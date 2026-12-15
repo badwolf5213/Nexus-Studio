@@ -11,7 +11,7 @@ from bpy.types import Operator, Panel
 MODULES = {
     "modeling": {"label": "Modeling and OpenSim Studio", "version": "1.1.0", "dependencies": ()},
     "alice": {"label": "Alice Assistant", "version": "1.0.5", "dependencies": ()},
-    "github": {"label": "GitHub Workspace", "version": "1.0.5", "dependencies": ()},
+    "github": {"label": "GitHub Workspace", "version": "1.0.5", "dependencies": ("modeling",)},
     "recovery": {"label": "Project Version and Recovery", "version": "0.1.0", "dependencies": ()},
     "assets": {"label": "Integrated Asset Library", "version": "0.1.0", "dependencies": ()},
     "lsl": {"label": "LSL Script Studio", "version": "0.1.0", "dependencies": ()},
@@ -38,20 +38,51 @@ def settings():
             values = {}
     except (OSError, ValueError):
         values = {}
-    return {key: bool(values.get(key, default)) for key, default in DEFAULTS.items()}
+    result = {key: bool(values.get(key, default)) for key, default in DEFAULTS.items()}
+    # Old or hand-edited settings may violate a newly declared dependency.
+    # Keep the saved choice visible, but make the module ineffective until its
+    # prerequisites are enabled. set_enabled() repairs this on the next change.
+    return result
 
 
 def enabled(module):
-    return settings().get(module, False)
+    values = settings()
+    if module not in MODULES or not values.get(module, False):
+        return False
+    return all(enabled(dependency) for dependency in MODULES[module]["dependencies"])
+
+
+def _dependents(module):
+    """Return enabled modules that transitively require *module*."""
+    values = settings()
+    found = set()
+    pending = [module]
+    while pending:
+        dependency = pending.pop()
+        for key, info in MODULES.items():
+            if key not in found and values.get(key, False) and dependency in info["dependencies"]:
+                found.add(key)
+                pending.append(key)
+    return found
+
+
+def _enable_dependencies(module, values):
+    for dependency in MODULES[module]["dependencies"]:
+        values[dependency] = True
+        _enable_dependencies(dependency, values)
 
 
 def set_enabled(module, value):
     if module not in MODULES:
         raise ValueError("Unknown Aurora Nexus module.")
     values = settings()
-    values[module] = bool(value)
-    if module == "modeling" and not value:
-        values["github"] = False
+    if value:
+        values[module] = True
+        _enable_dependencies(module, values)
+    else:
+        values[module] = False
+        for dependent in _dependents(module):
+            values[dependent] = False
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
@@ -118,12 +149,21 @@ class VIEW3D_PT_aurora_modules(Panel):
         for key, info in MODULES.items():
             box = layout.box()
             row = box.row(align=True)
+            effective = enabled(key)
             row.label(text=info["label"])
-            op = row.operator("view3d.aurora_module_toggle", text="Enabled" if current[key] else "Disabled",
-                              depress=current[key])
-            op.module, op.enabled = key, not current[key]
+            op = row.operator("view3d.aurora_module_toggle",
+                              text="Enabled" if effective else "Enable" if current[key] else "Disabled",
+                              depress=effective)
+            op.module, op.enabled = key, not effective
             box.label(text="Version " + info["version"])
             box.label(text="Dependencies: " + (", ".join(info["dependencies"]) or "None"))
+            if current[key] and not effective:
+                missing = [MODULES[name]["label"] for name in info["dependencies"] if not enabled(name)]
+                box.label(text="Unavailable; enable: " + ", ".join(missing), icon='ERROR')
+            elif effective:
+                box.label(text="Ready", icon='CHECKMARK')
+            else:
+                box.label(text="Disabled", icon='PAUSE')
             op = box.operator("view3d.aurora_module_reset", text="Restore Defaults")
             op.module = key
 

@@ -35,7 +35,7 @@ Native Studio Materials / UVs panel: create and assign Principled materials with
 
 ## Phase 2 update · 2026-12-15
 
-Expansion 01 started. Persistent Module Manager now controls the existing Modeling/OpenSim, Alice and GitHub panels, reports module versions and dependencies, and can restore default enabled states. Module configuration is user-local JSON. Modules are still imported at Blender startup, so lazy loading is not yet implemented.
+Expansion 01 update: Module Manager declares GitHub's Modeling prerequisite and now enforces declared dependencies when enabling or disabling modules. The panel shows effective availability and identifies disabled prerequisites; configuration remains user-local JSON. Existing classes stay registered under Blender's built-in UI startup architecture, so lazy unloading is not implemented. Source changes are unverified; runtime preference and panel checks remain deferred until the owner-authorized testing phase.
 
 
 ## Phase 2 expansion roadmap

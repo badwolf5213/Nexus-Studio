@@ -1,4 +1,5 @@
 # Known issues
+- The working clone has five declared platform-library submodules under `lib/`, all currently uninitialized (Git reports each with a leading `-`). `git lfs ls-files` reports no tracked LFS objects. The appropriate library submodule must be populated when native build work is authorized; no build was attempted.
 - Studio profiles only control visibility of the native sidebar panels, not full workspace/editor layout or keyboard maps.
 - Border selects open boundary edges rather than providing a persistent Max border-selection mode. Element expands selected mesh islands rather than adding a new click-selection mode.
 - Modifier equivalents are not identical to Max; settings and destructive operations use native Blender Properties.
@@ -19,7 +20,7 @@ Alice edit mode handles one bounded operation per prompt; requires explicit appl
 
 1.0.3 preview: Windows only OAuth protected storage; account-specific Business eligibility unknown until user-authorized successful request. ChatGPT account history/projects/memory unavailable. Local project history opt-in, unencrypted JSON; saved path identity, no automatic migration. Sign-in status may require reconnect after provider revocation. Native scene operation scope unchanged. No automatic fallback to separately billed API.
 
-GitHub App registration requires account-owner UI; no bundled client ID. Read-only preview, no binary transfers/write operations, local sign-out only; remote revoke via GitHub. No live authorization certified.
+GitHub App registration requires account-owner UI; no bundled client ID. Workspace access is read-only. Authorized file and Git LFS downloads are implemented with a 100 MiB cap and checksum validation, but progress/cancellation and live authorization are not verified. Remote revoke remains in GitHub settings.
 
 ## Development update · 2026-12-14
 
@@ -31,7 +32,7 @@ Material workflow currently creates one Principled material at a time and sets v
 
 ## Phase 2 update · 2026-12-15
 
-Module Manager currently governs visibility of Studio/Alice/GitHub panels. Existing Python modules and registered operators remain loaded. It is not a general plugin discovery system and does not yet provide diagnostics or lazy import.
+Module Manager governs visibility of Studio/Alice/GitHub and roadmap panels. Existing Python modules and registered operators remain loaded because Blender's built-in UI classes are registered at startup. It is not a general plugin discovery system. Declared prerequisites are enforced when toggling modules, and the UI reports a saved enabled choice whose prerequisite is disabled. Broader service/dependency diagnostics and lazy loading are not implemented.
 
 ## Phase 2 update
 
@@ -39,7 +40,7 @@ Recovery snapshots are full compressed .blend copies and may consume substantial
 
 ## Expansion 03 progress
 
-Asset Library importer operators depend on Blender version and installed format support. Metadata is cached locally and not encrypted. Hashing is limited to files up to 128 MiB, so duplicate detection excludes larger files. Indexed scripts and archives are never executed or extracted. No thumbnail generation, favorite/tag metadata or network credential handling yet.
+Asset Library importer operators depend on Blender version and installed format support. Metadata is cached locally and not encrypted. Hashing is limited to files up to 128 MiB, so duplicate detection excludes larger files. Indexed scripts and archives are never executed or extracted. Image thumbnails are generated in the running session; persistent thumbnail caching and 3D model previews are not implemented.
 
 ## Phase 2 implementation progress
 
@@ -59,11 +60,11 @@ Architecture tool currently generates single wall segments with rectangular open
 
 ## Local provider progress
 
-Local provider currently supports synchronous OpenAI-compatible chat-completion JSON only. Endpoint auth tokens are not configured through the UI. No model discovery, streaming, vision or provider capability detection. Rain has not been contacted or modified.
+Local provider supports synchronous OpenAI-compatible chat-completion requests, optional Windows Credential Manager tokens, model discovery and explicit connection checks. Streaming and general capability/vision detection remain unimplemented. Rain has not been contacted or modified.
 
 ## GitHub asset progress
 
-GitHub downloads require a registered GitHub App and authorized installation. Current transfer limit is 100 MiB. LFS pointer detection is implemented, but object fetch is explicitly unsupported. Executable files are blocked by extension, not content scanning.
+GitHub downloads require a registered GitHub App and authorized installation. Transfers are capped at 100 MiB. Git LFS batch retrieval validates the HTTPS action host, pointer size and SHA-256; the implementation still needs live repository/platform verification. Executable files are blocked by extension, not content scanning.
 
 ## Migration progress
 

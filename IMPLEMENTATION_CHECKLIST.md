@@ -38,7 +38,7 @@ Materials / UV workflow: P. Principled material assignment and Smart UV projecti
 
 ## Phase 2 update · 2026-12-15
 
-Phase 2 Expansion 01: P. Module enable/disable controls, version/dependency display and per-module defaults implemented for existing modules. Configuration persists locally. No dynamic discovery, diagnostics, shared provider service or lazy loading yet.
+Phase 2 Expansion 01: P. Module enable/disable controls, version/dependency display and per-module defaults persist locally. Declared prerequisites are enabled with dependents; disabling a prerequisite disables its enabled dependents. Stale settings expose unavailable modules and can be repaired by enabling them. No dynamic discovery, shared provider service or lazy loading yet; Blender registers built-in UI classes at startup.
 
 ## Phase 2 update
 

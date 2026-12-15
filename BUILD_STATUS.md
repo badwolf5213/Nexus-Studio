@@ -17,6 +17,8 @@ Prior Studio release remains available, unchanged. Branding source e44870c; pack
 
 **Packaging hold (2026-12-14):** Per Nikki, no installer, portable release, or full release build may be started during feature development. Packaging workflows on this branch are manual-only. Keep lightweight source and regression tests enabled. Resume packaging only on explicit approval after feature completion. Do not interrupt existing runs without separate authorization or claim cancellation without evidence.
 
+Checkout inspection: all five `lib/` platform-library submodules are declared but uninitialized in this clone. `git lfs ls-files` reports no tracked LFS objects. Populate only the required library submodule when full native build work is authorized.
+
 ## Development update · 2026-12-14
 
 Blender 4.3.2 headless module tests only. No builds, workflow edits or packaging. The hold remains in effect.
@@ -28,6 +30,8 @@ Materials / UV source milestone added. Python syntax compilation passed. No inst
 ## Phase 2 update · 2026-12-15
 
 Phase 2 Module Manager source committed without launching any build or packaging workflow. Python syntax compilation completed locally. Packaging hold remains active.
+
+Module dependency correction: GitHub Workspace now declares its Modeling prerequisite. Module toggles enable required modules and disable enabled dependents when a prerequisite is disabled. The manager reports when stored settings leave a module unavailable. Source inspection only; runtime verification remains deferred. No build, test, or packaging workflow was started.
 
 ## Phase 2 update
 
