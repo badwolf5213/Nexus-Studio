@@ -6,7 +6,8 @@ from pathlib import Path
 import bpy
 from bl_ui import aurora_nexus_identity as brand
 
-assert brand.VERSION == "1.0.4"
+expected_version = os.environ["NEXUS_VERSION"]
+assert brand.VERSION == expected_version, (brand.VERSION, expected_version)
 from bl_ui import aurora_alice_credentials as creds
 assert creds._read(creds.TARGET + "/nonexistent-test") == ""
 from bl_ui import aurora_alice_chatgpt as oauth
