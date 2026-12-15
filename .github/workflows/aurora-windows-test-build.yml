@@ -2,6 +2,11 @@ name: Aurora Nexus Windows native test build
 
 on:
   workflow_dispatch:
+    inputs:
+      build_installer:
+        description: 'Build and smoke-test setup EXE (requires approved Inno Setup 6 toolchain)'
+        type: boolean
+        default: true
 permissions:
   contents: read
 concurrency:
@@ -143,7 +148,7 @@ jobs:
           This artifact contains a native source build and its portable runtime files.
           Headless native smoke testing passed. Interactive GUI testing has not been performed.
           The updater executable is included for development only; production update installation remains disabled.
-          No installer or release was created. This build is unsigned and experimental.
+          This portable build is unsigned and experimental. No release was published.
           Launch AuroraNexus.exe to use isolated settings in portable-user-resources.
           Keep it separate from existing installations and use test projects and credentials.
           GPU-specific Cycles kernels are not precompiled in this build.
@@ -155,6 +160,32 @@ jobs:
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $([IO.Path]::GetFileName($zip))" | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
           Get-ChildItem $out | Select-Object Name,Length
+
+      - name: Build and verify full Windows installer
+        if: inputs.build_installer
+        run: |
+          $stage = $env:AURORA_BUILD_STAGE
+          $out = Join-Path $env:GITHUB_WORKSPACE 'aurora-test-dist'
+          $version = python -c "import runpy; print(runpy.run_path('scripts/startup/bl_ui/aurora_nexus_identity.py')['VERSION'])"
+          if ($LASTEXITCODE) { throw "Version detection failed" }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (!(Test-Path $iscc)) { throw "Approved Inno Setup 6 compiler missing; do not substitute an unlicensed toolchain." }
+          Remove-Item (Join-Path $stage 'AuroraNexus.portable-test') -ErrorAction Stop
+          & $iscc "/DAppVersion=$version" "/DStagePath=$stage" "/DOutputPath=$out" build_files/aurora/branding/nexus-installer.iss
+          $setup = Join-Path $out "AuroraNexus-$version-Windows-x64-Setup.exe"
+          if ($LASTEXITCODE -or !(Test-Path $setup)) { throw "Setup compilation failed" }
+          $dest = Join-Path $env:RUNNER_TEMP 'aurora-setup-test'
+          $proc = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dest + '"')) -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "Setup failed: $($proc.ExitCode)" }
+          if (!(Test-Path "$dest/AuroraNexus.exe") -or !(Test-Path "$dest/updater/AuroraNexusUpdater.exe")) { throw "Installed runtime incomplete" }
+          $env:BLENDER_USER_RESOURCES = Join-Path $env:RUNNER_TEMP 'aurora-installed-smoke-user'
+          $env:AURORA_TEST_ROOT = $env:GITHUB_WORKSPACE
+          $env:AURORA_TEST_BUNDLED = '1'
+          $env:AURORA_DAE_FIXTURES = Join-Path $env:RUNNER_TEMP 'aurora-installed-dae'
+          $env:OPENAI_API_KEY = ''
+          & "$dest/blender.exe" --background --factory-startup --python-exit-code 1 --python tests/python/aurora_native_smoke.py
+          if ($LASTEXITCODE) { throw "Installed application smoke test failed" }
+          Get-ChildItem $out -File | Where-Object { $_.Extension -in '.zip','.exe' } | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
 
       - name: Upload portable test artifact
         uses: actions/upload-artifact@v4
