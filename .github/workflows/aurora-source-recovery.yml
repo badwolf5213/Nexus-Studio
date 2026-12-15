@@ -1,0 +1,100 @@
+name: One-time Aurora Nexus source recovery
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/aurora-source-recovery.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: aurora-source-recovery
+  cancel-in-progress: false
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GIT_LFS_SKIP_SMUDGE: "1"
+      SOURCE_SHA: 12989ba6e54e35cd75e19419662a37dd823bee94
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Fetch source objects without building or running source code
+        shell: bash
+        run: |
+          set -euo pipefail
+          git remote add recovery-source https://github.com/badwolf5213/blender.git
+          git fetch --depth=1 --no-tags recovery-source "$SOURCE_SHA"
+          git lfs install --local
+          for endpoint in https://projects.blender.org/blender/blender.git/info/lfs https://github.com/badwolf5213/blender.git/info/lfs https://github.com/blender/blender.git/info/lfs; do
+            git -c "lfs.url=$endpoint" lfs fetch --include="assets/**,doc/**,release/**,scripts/**" --exclude="" recovery-source "$SOURCE_SHA" || true
+          done
+      - name: Restore missing entries only and verify LFS payloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess, hashlib
+          from pathlib import Path
+          def git(*args, **kwargs):
+              return subprocess.check_output(['git', *args], **kwargs)
+          def tree(ref):
+              out = {}
+              for line in git('ls-tree', '-rlz', '--full-tree', ref).split(b'\0'):
+                  if not line:
+                      continue
+                  meta, path = line.split(b'\t', 1)
+                  mode, kind, sha, size = meta.split()
+                  out[path] = (mode, kind, sha, int(size) if size != b'-' else -1)
+              return out
+          source = tree(os.environ['SOURCE_SHA'])
+          dest = tree('HEAD')
+          missing = {p: v for p, v in source.items() if p not in dest}
+          occupied_dirs = {b'/'.join(p.split(b'/')[:i]) for p in dest for i in range(1,len(p.split(b'/')))}
+          ordinary, lfs, unavailable = [], [], []
+          pattern = re.compile(rb'version https://git-lfs.github.com/spec/v1\noid sha256:([a-f0-9]{64})\nsize ([0-9]+)\n?')
+          lfs_dir = Path(os.fsdecode(git('rev-parse','--git-path','lfs/objects').strip()))
+          for path, (mode, kind, sha, size) in missing.items():
+              if path in occupied_dirs or any(b'/'.join(path.split(b'/')[:i]) in dest for i in range(1,len(path.split(b'/')))):
+                  unavailable.append(path)
+                  continue
+              if kind == b'blob' and 0 < size <= 1024:
+                  match = pattern.fullmatch(git('cat-file','blob',sha.decode()))
+                  if match:
+                      oid = match[1].decode()
+                      obj = lfs_dir / oid[:2] / oid[2:4] / oid
+                      if obj.is_file() and obj.stat().st_size == int(match[2]) and hashlib.sha256(obj.read_bytes()).hexdigest() == oid:
+                          lfs.append((path,mode,sha,oid))
+                      else:
+                          unavailable.append(path)
+                      continue
+              ordinary.append((path,mode,sha))
+          if lfs:
+              oids = sorted({row[3] for row in lfs})
+              result = subprocess.run(['git','lfs','push','--object-id','origin',*oids])
+              if result.returncode:
+                  unavailable.extend(row[0] for row in lfs)
+                  lfs = []
+          rows = ordinary + [(p,m,s) for p,m,s,_ in lfs]
+          index_data = b''.join(m+b' '+s+b'\t'+p+b'\0' for p,m,s in rows)
+          if index_data:
+              subprocess.run(['git','update-index','-z','--index-info'],input=index_data,check=True)
+          print(f'Restored {len(ordinary)} ordinary entries and {len(lfs)} verified LFS entries; {len(unavailable)} unresolved.')
+          for path in unavailable:
+              if not path.startswith(b'tests/files/'):
+                  print('UNRESOLVED:',os.fsdecode(path))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(f'Restored {len(ordinary)} ordinary entries and {len(lfs)} verified LFS entries. Unresolved: {len(unavailable)}. Existing paths were preserved. No build or tests were run.\n')
+          PY
+          if git diff --cached --quiet; then
+            echo "No additional source entries recovered."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Recover missing Aurora Nexus source and verified assets from original branch"
+          git push origin HEAD:refs/heads/main
