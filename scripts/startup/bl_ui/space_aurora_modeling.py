@@ -60,7 +60,6 @@ def _view_state(view):
         "rotation": list(view.view_rotation),
         "distance": float(view.view_distance),
         "perspective": view.view_perspective,
-        "lens": float(view.lens),
     }
 
 
@@ -90,7 +89,6 @@ def _restore_quad_state(window, area):
             view.view_rotation = state["rotation"]
             view.view_distance = state["distance"]
             view.view_perspective = state["perspective"]
-            view.lens = state["lens"]
         except (KeyError, TypeError, ValueError, AttributeError):
             return False
     return True
@@ -148,10 +146,15 @@ def set_quad_view(window, area, enabled):
         return False
     if enabled:
         if not _restore_quad_state(window, area):
-            bpy.app.timers.register(
-                lambda: _set_quad_defaults(window, area) if area.type == 'VIEW_3D' else None,
-                first_interval=0.2,
-            )
+            def initialize_quad():
+                try:
+                    if area.type == 'VIEW_3D' and area.spaces.active.region_quadviews:
+                        _set_quad_defaults(window, area)
+                except ReferenceError:
+                    pass
+                return None
+
+            bpy.app.timers.register(initialize_quad, first_interval=0.2)
     return True
 
 
@@ -230,8 +233,10 @@ class VIEW3D_OT_aurora_modeling_keyframe(Operator):
     def execute(self, context):
         obj = context.object
         frame = context.scene.frame_current
+        rotation_path = {"QUATERNION": "rotation_quaternion",
+                         "AXIS_ANGLE": "rotation_axis_angle"}.get(obj.rotation_mode, "rotation_euler")
         inserted = [obj.keyframe_insert(data_path=path, frame=frame)
-                    for path in ("location", "rotation_euler", "scale")]
+                    for path in ("location", rotation_path, "scale")]
         if not any(inserted):
             self.report({'WARNING'}, "No transform keyframes were inserted.")
             return {'CANCELLED'}
