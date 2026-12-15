@@ -33,6 +33,8 @@ Phase 2 Module Manager source committed without launching any build or packaging
 
 Module dependency correction: GitHub Workspace now declares its Modeling prerequisite. Module toggles enable required modules and disable enabled dependents when a prerequisite is disabled. The manager reports when stored settings leave a module unavailable. Source inspection only; runtime verification remains deferred. No build, test, or packaging workflow was started.
 
+Recovery correction: unreadable module settings now display defaults but refuse writes, preserving the file until repaired. Runtime verification remains deferred.
+
 ## Phase 2 update
 
 Recovery Manager source development committed. No build or packaging workflow started. Testing is intentionally deferred until the implementation work is complete.

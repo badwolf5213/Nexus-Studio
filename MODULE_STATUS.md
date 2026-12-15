@@ -27,6 +27,7 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 - ChatGPT and GitHub live account operations have not been certified.
 - Rain has not been contacted or modified.
 - The GitHub Workspace declares Modeling as a prerequisite. Enabling a dependent enables its prerequisites; disabling a prerequisite disables active dependents. Runtime persistence and visibility checks remain deferred.
+- If the module settings JSON is unreadable, defaults are displayed and module toggles refuse to overwrite the file. Repair behavior still needs runtime review.
 - Normal/specular map node assignment exists, while viewer-specific OpenSim package transfer remains unresolved. No PBR workflow is planned.
 - Update Manager currently discovers releases only. Package installation and signatures are not implemented.
 - OAR/IAR tooling currently inspects and safely extracts archives without reconstructing region objects.

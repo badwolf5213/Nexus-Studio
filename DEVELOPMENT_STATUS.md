@@ -35,7 +35,7 @@ Native Studio Materials / UVs panel: create and assign Principled materials with
 
 ## Phase 2 update · 2026-12-15
 
-Expansion 01 update: Module Manager declares GitHub's Modeling prerequisite and now enforces declared dependencies when enabling or disabling modules. The panel shows effective availability and identifies disabled prerequisites; configuration remains user-local JSON. Existing classes stay registered under Blender's built-in UI startup architecture, so lazy unloading is not implemented. Source changes are unverified; runtime preference and panel checks remain deferred until the owner-authorized testing phase.
+Expansion 01 update: Module Manager declares GitHub's Modeling prerequisite and now enforces declared dependencies when enabling or disabling modules. The panel shows effective availability and identifies disabled prerequisites. Unreadable JSON falls back to displayed defaults while writes are refused, preserving the settings file. Existing classes stay registered under Blender's built-in UI startup architecture, so lazy unloading is not implemented. Source changes are unverified; runtime preference and panel checks remain deferred until the owner-authorized testing phase.
 
 
 ## Phase 2 expansion roadmap

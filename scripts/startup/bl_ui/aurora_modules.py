@@ -31,18 +31,32 @@ def _path():
     return Path(bpy.utils.user_resource('CONFIG', create=True)) / "aurora-modules.json"
 
 
+def _stored_settings():
+    path = _path()
+    try:
+        values = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"Module settings could not be read; the file was preserved: {exc}") from None
+    if not isinstance(values, dict):
+        raise RuntimeError("Module settings are not a JSON object; the file was preserved.")
+    return {key: bool(values.get(key, default)) for key, default in DEFAULTS.items()}
+
+
 def settings():
     try:
-        values = json.loads(_path().read_text(encoding="utf-8"))
-        if not isinstance(values, dict):
-            values = {}
-    except (OSError, ValueError):
-        values = {}
-    result = {key: bool(values.get(key, default)) for key, default in DEFAULTS.items()}
-    # Old or hand-edited settings may violate a newly declared dependency.
-    # Keep the saved choice visible, but make the module ineffective until its
-    # prerequisites are enabled. set_enabled() repairs this on the next change.
-    return result
+        return _stored_settings()
+    except RuntimeError:
+        # Keep the panels usable with safe defaults, but never write over the
+        # unreadable file without the user first repairing or removing it.
+        return DEFAULTS.copy()
+
+
+def settings_problem():
+    try:
+        _stored_settings()
+    except RuntimeError as exc:
+        return str(exc)
+    return ""
 
 
 def enabled(module):
@@ -52,9 +66,8 @@ def enabled(module):
     return all(enabled(dependency) for dependency in MODULES[module]["dependencies"])
 
 
-def _dependents(module):
+def _dependents(module, values):
     """Return enabled modules that transitively require *module*."""
-    values = settings()
     found = set()
     pending = [module]
     while pending:
@@ -75,13 +88,13 @@ def _enable_dependencies(module, values):
 def set_enabled(module, value):
     if module not in MODULES:
         raise ValueError("Unknown Aurora Nexus module.")
-    values = settings()
+    values = _stored_settings()
     if value:
         values[module] = True
         _enable_dependencies(module, values)
     else:
         values[module] = False
-        for dependent in _dependents(module):
+        for dependent in _dependents(module, values):
             values[dependent] = False
     path = _path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,7 +123,7 @@ class VIEW3D_OT_aurora_module_toggle(Operator):
     def execute(self, context):
         try:
             set_enabled(self.module, self.enabled)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
         for window in context.window_manager.windows:
@@ -127,7 +140,7 @@ class VIEW3D_OT_aurora_module_reset(Operator):
     def execute(self, context):
         try:
             reset(self.module)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RuntimeError) as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
         for window in context.window_manager.windows:
@@ -145,6 +158,10 @@ class VIEW3D_PT_aurora_modules(Panel):
 
     def draw(self, context):
         layout = self.layout
+        problem = settings_problem()
+        if problem:
+            layout.label(text="Module settings are unreadable; defaults are shown.", icon='ERROR')
+            layout.label(text="The settings file was preserved. Repair it before changing modules.")
         current = settings()
         for key, info in MODULES.items():
             box = layout.box()

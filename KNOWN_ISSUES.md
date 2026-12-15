@@ -32,7 +32,7 @@ Material workflow currently creates one Principled material at a time and sets v
 
 ## Phase 2 update · 2026-12-15
 
-Module Manager governs visibility of Studio/Alice/GitHub and roadmap panels. Existing Python modules and registered operators remain loaded because Blender's built-in UI classes are registered at startup. It is not a general plugin discovery system. Declared prerequisites are enforced when toggling modules, and the UI reports a saved enabled choice whose prerequisite is disabled. Broader service/dependency diagnostics and lazy loading are not implemented.
+Module Manager governs visibility of Studio/Alice/GitHub and roadmap panels. Existing Python modules and registered operators remain loaded because Blender's built-in UI classes are registered at startup. It is not a general plugin discovery system. Declared prerequisites are enforced when toggling modules, and the UI reports unavailable prerequisites. An unreadable settings file falls back to displayed defaults, but writes are refused so that file is preserved. Broader service/dependency diagnostics and lazy loading are not implemented.
 
 ## Phase 2 update
 
