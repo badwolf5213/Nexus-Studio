@@ -194,6 +194,11 @@ static const EnumPropertyItem rna_enum_space_type_items_data[] = {
      ICON_PROJECT,
      "Project Settings",
      "Manage the current Blender project"},
+    {SPACE_AURORA,
+     "AURORA",
+     ICON_PROPERTIES,
+     "Aurora Nexus",
+     "Aurora command panel and Alice conversation"},
 };
 
 const Span<EnumPropertyItem> rna_enum_space_type_items = rna_enum_space_type_items_data;
@@ -828,6 +833,8 @@ static StructRNA *rna_Space_refine(PointerRNA *ptr)
       return RNA_SpaceSpreadsheet;
     case SPACE_PROJECT:
       return RNA_SpaceProject;
+    case SPACE_AURORA:
+      return RNA_SpaceAurora;
 
       /* Currently no type info. */
     case SPACE_SCRIPT:
@@ -9605,6 +9612,40 @@ static void rna_def_space_project(BlenderRNA *brna)
       .description("Choose the category of options to display");
 }
 
+static void rna_def_space_aurora(BlenderRNA *brna)
+{
+  static const EnumPropertyItem command_tabs[] = {
+      {0, "CREATE", ICON_ADD, "Create", "Create objects and assemblies"},
+      {1, "MODIFY", ICON_MODIFIER, "Modify", "Edit geometry and modifiers"},
+      {2, "HIERARCHY", ICON_OUTLINER, "Hierarchy", "Manage parents, pivots and transforms"},
+      {3, "MOTION", ICON_KEY_HLT, "Motion", "Animation and rigging tools"},
+      {4, "DISPLAY", ICON_HIDE_OFF, "Display", "Visibility and viewport display controls"},
+      {5, "UTILITIES", ICON_PREFERENCES, "Utilities", "Aurora Nexus creation utilities"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  static const EnumPropertyItem editor_modes[] = {
+      {0, "COMMAND", 0, "Command Panel", "Aurora Nexus modeling command panel"},
+      {1, "ALICE", ICON_EVENT_A, "Alice", "Alice conversation and creation status"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+
+  rna::StructBuilder srna = rna::add_struct(brna, "SpaceAurora", "Space");
+  srna.sdna("SpaceAurora").label("Aurora Nexus").description(
+      "Native Aurora Nexus command and conversation editor");
+  srna.add_enum("active_tab")
+      .sdna("active_tab")
+      .items(command_tabs)
+      .label("Command Tab")
+      .description("Command panel section")
+      .update(NC_SPACE | ND_SPACE_PROPERTIES);
+  srna.add_enum("editor_mode")
+      .sdna("editor_mode")
+      .items(editor_modes)
+      .label("Editor Mode")
+      .description("Show the command panel or Alice conversation")
+      .update(NC_SPACE | ND_SPACE_PROPERTIES);
+}
+
 void RNA_def_space(BlenderRNA *brna)
 {
   rna_def_space(brna);
@@ -9634,6 +9675,7 @@ void RNA_def_space(BlenderRNA *brna)
   rna_def_space_clip(brna);
   rna_def_space_spreadsheet(brna);
   rna_def_space_project(brna);
+  rna_def_space_aurora(brna);
 }
 
 }  // namespace blender

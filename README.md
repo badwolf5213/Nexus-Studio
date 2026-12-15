@@ -15,7 +15,7 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 | --- | --- |
 | Alice AI | Docked, session-local conversation UI with ChatGPT plan, local AI and explicitly authorized API providers; validated scene-edit modes and project memory |
 | Modeling and architecture | Creative modeling controls, architectural building tools and reusable components |
-| Modeling workspace | Factory Modeling workspace with four independent 3D editor areas, a separate single-view Layout workspace, a right-side horizontal command panel, Scene Explorer and Alice conversation |
+| Modeling workspace | Native Aurora command editor with horizontal tabs, separate Alice area, Scene Explorer and four independent View3D areas; native runtime validation is pending |
 | Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
 | Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
 | Avatar Studio | Checkpointed setup from local versioned skeletons, BVH import and project animation previews; body/clothing workflows remain in development |
@@ -41,10 +41,10 @@ The preferred authentication design is official Sign in with ChatGPT where suppo
 Aurora Nexus development has moved from the original Blender fork's development branch into this dedicated repository.
 
 - **Development branch:** `main`
-- **Current phase:** Alpha 1.0.8 interface reconstruction and interactive corrections; runtime verification is deferred to Nikki's next preview
+- **Current phase:** native interface reconstruction; compile and graphical verification are blocked on the Windows toolchain and complete pinned LFS dependencies
 - **Release status:** pre-release; no production-ready installer is claimed
 
-Alpha 1.0.8 source corrections follow Nikki's 1.0.7 interactive test. Source checks passed, but runtime and visual verification await Nikki's next preview. No 1.0.8 package, installer or release has been generated. Routine Alpha packaging continues to use the documented successful preview workflow in `ALPHA_BUILD_HOWTO.md`; it is not triggered by this work.
+Alpha 1.0.8 interface work now includes a native `SPACE_AURORA` editor. The established upstream-runtime preview workflow cannot include that C++ editor, so it is not evidence or a delivery path for this interface. No 1.0.8 package, installer or release has been generated. See [the interface status](AURORA_MODELING_INTERFACE.md) for exact limits and the separate native-build gate.
 
 Universal Model Import uses Blender-native operators where available and bundles upstream implementations for Autodesk `.max`, `.3ds` and Maya ASCII `.ma`. STEP import remains blocked on a verified redistributable runtime. The Update Manager discovers releases asynchronously; installation stays locked until production signing and the update lifecycle are ready. See the [Universal Import status](AURORA_UNIVERSAL_IMPORT.md) and [Updater status](AURORA_UPDATER.md).
 

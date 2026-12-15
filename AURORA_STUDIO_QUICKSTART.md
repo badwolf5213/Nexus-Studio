@@ -1,6 +1,8 @@
 # Aurora Nexus Modeling and Alice quickstart
 
-On a new, unnamed project the launcher selects the single **Modeling** workspace. The startup initializer replaces its default Properties area with an Aurora command host, retains the Outliner as **Scene Explorer**, and splits the main 3D view into four separate 3D editor areas. The existing Blender workspace tabs and other workspaces remain available. Saved project layouts are left untouched during startup.
+The current source defines a native command editor with six horizontal sections and a separate resizable Alice editor area. This C++ editor is absent from the upstream-runtime preview build; its native compile and graphical behavior remain unverified. See [AURORA_MODELING_INTERFACE.md](AURORA_MODELING_INTERFACE.md).
+
+On a new, unnamed project the startup initializer selects **Modeling**, with four separate 3D editor areas, a native Aurora command editor, a separate Alice area and the Outliner as **Scene Explorer**. **Layout** provides the single-view workspace. Existing workspaces remain available and saved project layouts are left untouched. These native editor changes require a compiled Aurora engine and have not been visually verified; the precompiled runtime preview retains its legacy fallback.
 
 The application topbar has always-visible **Single View**, **Quad View**, **Maximize**, and **Restore** buttons. Single View switches to Blender's existing **Layout** workspace; Quad View returns to **Modeling**. The four Modeling views are separate editor areas arranged Top / Front above Left / Perspective. Their view orientation, navigation, shading and overlays are independent. Each viewport header also has a maximize control. The Outliner is labeled **Scene Explorer** and retains native hierarchy, selection, visibility and collection behavior.
 

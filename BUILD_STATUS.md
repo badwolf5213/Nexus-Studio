@@ -1,5 +1,9 @@
 # Build status
 
+## Native interface build gate
+
+The native interface source adds a Blender editor type and therefore cannot be verified through the established precompiled-runtime preview alone. This checkout has no `cl`, CMake, Ninja or `vswhere`. The selected native Windows setup is Visual Studio 2022/MSBuild 17.14.47, MSVC 19.44.35216+, Windows SDK 10.0.26100, CMake 3.31.7 and the pinned embedded Python 3.13.13 in `lib/windows_x64` revision `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Local `git lfs fsck` found absent library objects. The existing `aurora-windows-test-build.yml` continues through staging/package steps and is not a compile-only verification workflow. Do not dispatch it for this source change under the current build hold. A compile-only isolated Windows workflow must first be prepared or the dependency and toolchain must be made available on a separately authorized runner. The known successful upstream-runtime preview remains preserved and unchanged, but it cannot contain `SPACE_AURORA`.
+
 ## Alpha 1.0.8 interface reconstruction — 2026-12-15
 
 The documented upstream-runtime preview packaging workflow remains unchanged. The second-pass source now prepares independent four-area Modeling and single-view Layout workspaces, replaces the new-project right Properties area with a horizontal-tab command host, and updates both C++ window captions and Windows launcher branding logic. Python syntax, source integration assertions, bundler insertion checks and whitespace checks passed. No package, installer, release, preview workflow, or native compile was run. The launcher changes apply only when a later authorized preview recompiles `NexusLauncher.cs`; C++ title edits require native engine compilation to take effect. Runtime and visual validation are deferred because no compatible local Blender runtime was available.

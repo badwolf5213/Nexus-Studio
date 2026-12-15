@@ -125,7 +125,7 @@ def _redraw_alice():
     try:
         for window in bpy.context.window_manager.windows:
             for area in window.screen.areas:
-                if area.type == 'VIEW_3D':
+                if area.type in {'VIEW_3D', 'AURORA'}:
                     area.tag_redraw()
     except (AttributeError, ReferenceError, RuntimeError):
         pass
@@ -1119,8 +1119,7 @@ class VIEW3D_PT_aurora_ai(Panel):
         row.operator("view3d.aurora_chat_delete", text="", icon='TRASH')
 
         transcript = layout.column(align=True)
-        for index, message in enumerate(conversation["messages"][-12:],
-                                        max(0, len(conversation["messages"]) - 12)):
+        for index, message in enumerate(conversation["messages"]):
             bubble = transcript.box()
             if message["role"] == "user":
                 bubble.label(text="You", icon='USER')
@@ -1147,7 +1146,11 @@ class VIEW3D_PT_aurora_ai(Panel):
         if wm.aurora_alice_use_memory and not bpy.data.filepath:
             layout.label(text="Unsaved chats stay in this session; save the project to use project memory.", icon='INFO')
 
-        layout.prop(wm, "aurora_alice_draft", text="")
+        if context.area is not None and context.area.type == 'AURORA':
+            layout.textbox(wm, "aurora_alice_draft", initial_visible_lines=3,
+                           placeholder="Message Alice (Enter sends, Shift+Enter adds a line)")
+        else:
+            layout.prop(wm, "aurora_alice_draft", text="")
         row = layout.row(align=True)
         row.enabled = _job is None and bool(wm.aurora_alice_draft.strip())
         row.operator("wm.aurora_ai_send", text="Send", icon='PLAY')

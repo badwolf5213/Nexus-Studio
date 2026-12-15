@@ -5,7 +5,7 @@ import math
 
 import bpy
 from bpy.props import EnumProperty
-from bpy.types import Menu, Operator, Panel
+from bpy.types import Header, Menu, Operator, Panel
 from mathutils import Quaternion
 
 
@@ -245,19 +245,25 @@ def create_independent_quad(window, area):
 
 
 def configure_command_area(area):
-    """Replace the default right Properties editor with Aurora's command host."""
-    if area.type == 'PROPERTIES':
-        area.type = 'VIEW_3D'
-    if area.type != 'VIEW_3D':
-        return False
-    space = area.spaces.active
-    space.show_region_toolbar = False
-    space.show_region_ui = True
-    space.show_region_tool_header = False
-    space.overlay.show_floor = False
-    space.overlay.show_axis_x = False
-    space.overlay.show_axis_y = False
-    space.overlay.show_overlays = False
+    """Use the dedicated native editor when provided by an Aurora engine build."""
+    if not hasattr(bpy.types, "SpaceAurora"):
+        # Keep the published precompiled 5.3 preview usable until a native engine
+        # build carrying SPACE_AURORA is produced. This legacy path is not the
+        # reconstructed command panel.
+        if area.type == 'PROPERTIES':
+            area.type = 'VIEW_3D'
+        if area.type != 'VIEW_3D':
+            return False
+        space = area.spaces.active
+        space.show_region_toolbar = False
+        space.show_region_ui = True
+        space.show_region_tool_header = False
+        space.overlay.show_overlays = False
+        area.tag_redraw()
+        return True
+    if area.type != 'AURORA':
+        area.type = 'AURORA'
+    area.spaces.active.editor_mode = 'COMMAND'
     area.tag_redraw()
     return True
 
@@ -439,11 +445,106 @@ class VIEW3D_PT_aurora_command(Panel):
                 if getattr(panel_type, "bl_idname", "").startswith("VIEW3D_PT_"):
                     _embedded_panel(layout, panel_type, context, panel_type.bl_label)
 
-        # Keep Alice visible while the user switches command tabs.
-        layout.separator(factor=0.7)
-        alice_box = layout.box()
-        alice_box.label(text="Alice Conversation", icon='EVENT_A')
-        _embedded_panel(alice_box, alice.VIEW3D_PT_aurora_ai, context)
+
+
+class AURORA_HT_header(Header):
+    bl_space_type = 'AURORA'
+
+    def draw(self, context):
+        layout = self.layout
+        space = context.space_data
+        if space.editor_mode == 'COMMAND':
+            layout.prop(space, "active_tab", text="", expand=True)
+        else:
+            layout.label(text="Alice", icon='EVENT_A')
+        layout.separator(factor=0.5)
+        layout.prop(space, "editor_mode", text="", expand=True)
+
+
+class AURORA_PT_command(Panel):
+    bl_space_type = 'AURORA'
+    bl_region_type = 'WINDOW'
+    bl_label = "Aurora Nexus Command Panel"
+
+    @classmethod
+    def poll(cls, context):
+        return context.space_data.editor_mode == 'COMMAND'
+
+    def draw(self, context):
+        layout = self.layout
+        selected = context.space_data.active_tab
+        from . import space_aurora_studio as studio
+        from . import aurora_avatar_studio as avatar
+        from . import space_aurora_ai as alice
+
+        if selected == 'CREATE':
+            _embedded_panel(layout, studio.VIEW3D_PT_aurora_studio_create, context)
+            _embedded_panel(layout, studio.architecture.VIEW3D_PT_aurora_architecture,
+                            context, "Architecture")
+        elif selected == 'MODIFY':
+            _embedded_panel(layout, studio.VIEW3D_PT_aurora_studio_modify, context)
+            _embedded_panel(layout, studio.VIEW3D_PT_aurora_studio_poly, context)
+            _embedded_panel(layout, studio.VIEW3D_PT_aurora_studio_material_uv, context)
+            _embedded_panel(layout, studio.texture_studio.VIEW3D_PT_aurora_texture_studio,
+                            context, "Texture Studio")
+        elif selected == 'HIERARCHY':
+            _embedded_panel(layout, VIEW3D_PT_aurora_modeling_hierarchy, context)
+        elif selected == 'MOTION':
+            _embedded_panel(layout, VIEW3D_PT_aurora_modeling_motion, context)
+            _embedded_panel(layout, avatar.VIEW3D_PT_aurora_avatar_studio, context,
+                            "Avatar / Clothing / Animation")
+        elif selected == 'DISPLAY':
+            _draw_display_tools(layout, context)
+        elif selected == 'UTILITIES':
+            _embedded_panel(layout, studio.VIEW3D_PT_aurora_studio_opensim,
+                            context, "OpenSim / Export")
+            utility_modules = (
+                studio.migration, studio.recovery, studio.asset_library, studio.performance,
+                studio.archive_manager, studio.lsl_studio, studio.updates, studio.protection,
+                studio.modules, alice.github_ui,
+            )
+            seen = set()
+            for module in utility_modules:
+                for panel_type in getattr(module, "classes", ()):
+                    if (getattr(panel_type, "bl_idname", "").startswith("VIEW3D_PT_")
+                            and getattr(panel_type, "bl_category", "") == "Utilities"
+                            and panel_type not in seen):
+                        seen.add(panel_type)
+                        _embedded_panel(layout, panel_type, context, panel_type.bl_label)
+
+
+class AURORA_PT_alice(Panel):
+    bl_space_type = 'AURORA'
+    bl_region_type = 'WINDOW'
+    bl_label = "Alice Conversation"
+
+    @classmethod
+    def poll(cls, context):
+        return context.space_data.editor_mode == 'ALICE'
+
+    def draw(self, context):
+        from . import space_aurora_ai as alice
+        _embedded_panel(self.layout, alice.VIEW3D_PT_aurora_ai, context)
+        row = self.layout.row(align=True)
+        row.enabled = alice._job is not None
+        row.operator("view3d.aurora_ai_cancel", text="Stop Generation", icon='CANCEL')
+
+
+def _draw_display_tools(layout, context):
+    layout.label(text="Viewport controls are available in each viewport header.", icon='INFO')
+    for area in context.screen.areas:
+        if area.type != 'VIEW_3D':
+            continue
+        view = area.spaces.active
+        box = layout.box()
+        box.label(text="Viewport %d × %d" % (area.width, area.height), icon='VIEW3D')
+        box.prop(view.shading, "type", text="Shading")
+        box.prop(view.overlay, "show_floor", text="Grid")
+        box.prop(view.overlay, "show_outline_selected", text="Selection Outline")
+        box.operator_context = 'INVOKE_REGION_WIN'
+        row = box.row(align=True)
+        row.operator("wm.aurora_modeling_maximize", text="Maximize", icon='FULLSCREEN_ENTER')
+        row.operator("wm.aurora_modeling_restore", text="Restore", icon='SCREEN_BACK')
 
 
 def schedule_default_workspace(quad_view=True):
@@ -467,19 +568,30 @@ def schedule_default_workspace(quad_view=True):
                     command_area = next((area for area in views
                                          if area.spaces.active.show_region_ui
                                          and area.width < max((item.width for item in views), default=0) * 0.75), None)
-                if command_area is not None:
+                if command_area is not None and hasattr(bpy.types, "SpaceAurora"):
+                    bounds = (command_area.x, command_area.y, command_area.width, command_area.height)
                     configure_command_area(command_area)
-                main_views = [area for area in views if area != command_area]
+                    _split_area(window, command_area, 'HORIZONTAL', 0.57)
+                    x, y, width, height = bounds
+                    right_areas = [area for area in screen.areas
+                                   if area.x >= x - 2 and area.x + area.width <= x + width + 2
+                                   and area.y >= y - 2 and area.y + area.height <= y + height + 2
+                                   and area.type in {'AURORA', 'PROPERTIES'}]
+                    right_areas.sort(key=lambda area: area.y + area.height / 2, reverse=True)
+                    if len(right_areas) >= 2:
+                        command_area, alice_area = right_areas[:2]
+                        configure_command_area(command_area)
+                        alice_area.type = 'AURORA'
+                        alice_area.spaces.active.editor_mode = 'ALICE'
+                        alice_area.tag_redraw()
+                main_views = [area for area in screen.areas if area.type == 'VIEW_3D']
                 if want_quad and len(main_views) < 4 and main_views:
                     main = max(main_views, key=lambda area: area.width * area.height)
                     if not create_independent_quad(window, main):
                         print("Aurora: independent viewport layout could not be initialized")
                 for area in screen.areas:
                     if area.type == 'VIEW_3D':
-                        if area == command_area:
-                            configure_command_area(area)
-                        else:
-                            configure_modeling_area(area)
+                        configure_modeling_area(area)
             window.workspace = workspace
         return None
 
@@ -656,23 +768,36 @@ classes = (
     WM_OT_aurora_modeling_layout,
     WM_OT_aurora_modeling_maximize,
     WM_OT_aurora_modeling_restore,
-    WM_OT_aurora_command_tab,
     TOPBAR_MT_aurora_modeling,
     VIEW3D_OT_aurora_modeling_view_layout,
     VIEW3D_OT_aurora_modeling_keyframe,
-    VIEW3D_PT_aurora_modeling_hierarchy,
-    VIEW3D_PT_aurora_modeling_motion,
-    VIEW3D_PT_aurora_modeling_display,
-    VIEW3D_PT_aurora_command,
 )
+
+_NATIVE_EDITOR = hasattr(bpy.types, "SpaceAurora")
+if _NATIVE_EDITOR:
+    classes = classes + (AURORA_HT_header, AURORA_PT_command, AURORA_PT_alice)
+else:
+    # The checksum-verified 5.3 preview runtime predates the native editor type.
+    # Retain its legacy controls until a native Aurora engine is explicitly built.
+    classes = classes + (
+        VIEW3D_PT_aurora_modeling_hierarchy,
+        VIEW3D_PT_aurora_modeling_motion,
+        VIEW3D_PT_aurora_modeling_display,
+        WM_OT_aurora_command_tab,
+        VIEW3D_PT_aurora_command,
+    )
 
 
 def _draw_viewport_layout_controls(self, context):
     if context.workspace is None or context.workspace.name not in {'Modeling', 'Layout'}:
         return
     row = self.layout.row(align=True)
-    row.operator("wm.aurora_modeling_maximize", text="", icon='FULLSCREEN_ENTER')
-    row.operator("wm.aurora_modeling_restore", text="", icon='SCREEN_BACK')
+    single = row.operator("wm.aurora_modeling_layout", text="Single", icon='VIEW_PERSPECTIVE')
+    single.mode = 'SINGLE'
+    quad = row.operator("wm.aurora_modeling_layout", text="Quad", icon='WINDOW')
+    quad.mode = 'QUAD'
+    row.operator("wm.aurora_modeling_maximize", text="Maximize", icon='FULLSCREEN_ENTER')
+    row.operator("wm.aurora_modeling_restore", text="Restore", icon='SCREEN_BACK')
 
 
 def _draw_scene_explorer_label(self, context):

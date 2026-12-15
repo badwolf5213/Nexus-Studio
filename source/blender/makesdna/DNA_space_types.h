@@ -1333,6 +1333,24 @@ struct SpaceProject {
   /* End 'SpaceLink' header. */
 };
 
+/** Aurora Nexus command and conversation editor. */
+struct SpaceAurora {
+  DNA_DEFINE_CXX_METHODS(SpaceAurora)
+
+  SpaceLink *next = nullptr, *prev = nullptr;
+  ListBaseT<ARegion> regionbase = {nullptr, nullptr};
+  char spacetype = 0;
+  char link_flag = 0;
+  char _pad0[6] = {};
+  /* End 'SpaceLink' header. */
+
+  /** Active command tab (RNA enum: Create through Utilities). */
+  char active_tab = 0;
+  /** Command editor or Alice conversation view. */
+  char editor_mode = 0;
+  char _pad1[6] = {};
+};
+
 /** \} */
 
 }  // namespace blender

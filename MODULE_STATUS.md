@@ -1,5 +1,9 @@
 # Aurora Nexus Module Status
 
+## Modeling interface native editor update
+
+`SPACE_AURORA` and its RNA, region, CMake and editor registration are **Implemented in source**. The command panel has six horizontal tabs and no View3D canvas; Alice is a distinct editor area with a multiline textbox. The Scene Explorer is the native Outliner. Four separate View3D areas are arranged in Modeling, with Layout as the single-view workspace. **Verification deferred**: no native build or GUI was available. Whole Scene Explorer collapse/reopen, auto-scroll/stream behavior and View3D-context routing for all hosted tools remain incomplete. Detailed status: `AURORA_MODELING_INTERFACE.md`.
+
 Implementation status describes current source additions. **All Phase 2 runtime and UI testing is deferred** until Nikki says feature additions are complete.
 
 | Module | Implementation | Verification | Remaining work |

@@ -1,5 +1,9 @@
 # Repository migration
 
+## Native Modeling interface second pass
+
+Added a registered `SPACE_AURORA` editor with persistent command/chat mode and tab state, a native top header, and a panel-only content region. Native workspace initialization now uses separate command and Alice areas while preserving the Outliner as Scene Explorer, and creates four physical View3D areas in the Modeling workspace. See [AURORA_MODELING_INTERFACE.md](AURORA_MODELING_INTERFACE.md) for the acceptance matrix. **Implemented in source; native compile, runtime and visual verification are deferred.** The upstream-runtime preview cannot include this editor. The local Windows toolchain is absent and the pinned Windows LFS library set is incomplete, so no compile or package was attempted.
+
 Authoritative repository: https://github.com/badwolf5213/Aurora-Nexus; active branch: main. All testing, full builds and installer packaging are owner-controlled and manual-only. The original Blender fork and historical run links remain recovery references.
 
 ## Alpha 1.0.8 interface reconstruction — source implementation
