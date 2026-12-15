@@ -76,6 +76,9 @@ internal static class NexusLauncher {
         Directory.CreateDirectory(config);
         var info = new ProcessStartInfo(Path.Combine(root, "blender.exe"));
         info.UseShellExecute = false;
+        // The console-subsystem engine must not own a visible Windows console.
+        // Closing that console would terminate the graphical application.
+        info.CreateNoWindow = true;
         info.WorkingDirectory = Environment.CurrentDirectory;
         foreach(string name in new[]{"BLENDER_USER_CONFIG","BLENDER_USER_SCRIPTS","BLENDER_USER_EXTENSIONS","BLENDER_USER_DATAFILES"})
             info.EnvironmentVariables.Remove(name);
@@ -96,7 +99,6 @@ internal static class NexusLauncher {
         if(capture) {
             info.RedirectStandardOutput = true;
             info.RedirectStandardError = true;
-            info.CreateNoWindow = true;
         }
         try {
             using(var child=Process.Start(info)) {
