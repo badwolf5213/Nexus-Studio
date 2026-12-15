@@ -60,6 +60,11 @@ jobs:
         with:
           name: nexus-artwork
           path: nexus-art
+      - name: Validate Aurora Python sources before runtime download
+        shell: pwsh
+        run: |
+          python -m compileall -q scripts/startup/bl_ui scripts/addons_core build_files/aurora/bundle-runtime-preview.py
+          if ($LASTEXITCODE) { throw 'Python syntax validation failed' }
       - name: Download verified upstream Windows 5.3.0 runtime
         shell: pwsh
         run: |
