@@ -18,6 +18,7 @@ from mathutils import Matrix
 
 
 _MAX_PACKAGE_BYTES = 256 * 1024 * 1024
+_MAX_METADATA_BYTES = 16 * 1024 * 1024
 _PLATFORMS = (
     ("OPENSIM_UNVERIFIED", "OpenSimulator (unverified)", "Profile label only; compatibility is not certified"),
     ("SL_REFERENCE", "Second Life naming reference", "Uses a viewer naming reference; not OpenSimulator certification"),
@@ -74,6 +75,22 @@ def _metadata_path(package_path):
     return package_path.with_suffix(".json")
 
 
+def _validate_bone_records(records):
+    if len(records) > 10000:
+        raise ValueError("Skeleton metadata exceeds the structural inspection limit.")
+    for record in records:
+        if (not isinstance(record, dict) or
+                not isinstance(record.get("name"), str) or not 0 < len(record["name"]) <= 63 or
+                not isinstance(record.get("parent"), str) or len(record["parent"]) > 63 or
+                type(record.get("deform")) is not bool):
+            raise ValueError("Skeleton metadata contains an invalid bone record.")
+        for key, size in (("head", 3), ("tail", 3), ("matrix", 16)):
+            values = record.get(key)
+            if (not isinstance(values, list) or len(values) != size or
+                    any(type(value) not in (int, float) or not math.isfinite(value) for value in values)):
+                raise ValueError("Skeleton metadata contains invalid rest-pose values.")
+
+
 def _read_metadata(package_path, verify_checksum=True):
     package_path = Path(package_path)
     if package_path.suffix.lower() != ".blend" or not package_path.is_file():
@@ -82,6 +99,8 @@ def _read_metadata(package_path, verify_checksum=True):
     if not 0 < size <= _MAX_PACKAGE_BYTES:
         raise ValueError("Skeleton package is empty or exceeds the 256 MiB size limit.")
     metadata_path = _metadata_path(package_path)
+    if metadata_path.stat().st_size > _MAX_METADATA_BYTES:
+        raise ValueError("Skeleton package metadata exceeds the 16 MiB size limit.")
     try:
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError):
@@ -97,8 +116,7 @@ def _read_metadata(package_path, verify_checksum=True):
             not re.fullmatch(r"[0-9a-f]{64}", metadata["sha256"]) or
             not isinstance(metadata.get("bones"), list)):
         raise ValueError("Unsupported or incomplete skeleton package metadata.")
-    if len(metadata["bones"]) > 10000:
-        raise ValueError("Skeleton metadata exceeds the structural inspection limit.")
+    _validate_bone_records(metadata["bones"])
     if verify_checksum and _digest(package_path) != metadata.get("sha256"):
         raise ValueError("Skeleton package checksum does not match its metadata.")
     return metadata
