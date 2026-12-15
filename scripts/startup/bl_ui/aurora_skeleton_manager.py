@@ -167,6 +167,15 @@ def default_summary():
     return "%s %s (%d bones)" % (metadata["name"], metadata["version"], len(metadata["bones"]))
 
 
+def preferred_package():
+    result = _read_default()
+    if result is None:
+        raise ValueError("Install and select a preferred skeleton version first.")
+    metadata, package_path = result
+    _read_metadata(package_path, verify_checksum=True)
+    return metadata, package_path
+
+
 def catalog_count():
     return len(_catalog_entries())
 

@@ -49,6 +49,8 @@ Avatar Studio source increment: toggleable module, duplicated workspace, structu
 
 Avatar Studio skeleton library increment: armature-only version packages, sidecar source/license and structural metadata, SHA-256 validation, safe non-replacing append, preferred local default and structural version comparison. Source review only; no Blender runtime test, build or package was run.
 
+Avatar setup increment: confirmed setup checkpoints the saved project, appends the exact preferred skeleton version and stores its ID/version/checksum as project scene metadata. It creates an armature starting point only. Source review only; no runtime verification, build or package was run.
+
 ## Phase 2 update
 
 Recovery Manager source development committed. No build or packaging workflow started. Testing is intentionally deferred until the implementation work is complete.

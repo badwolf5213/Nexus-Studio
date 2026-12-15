@@ -1,5 +1,5 @@
 # Next steps
-1. Continue [Avatar Studio](AURORA_AVATAR_STUDIO.md): confirm and persist the preferred skeleton in a new-avatar flow, add safe project migration, then build body/clothing and rig workflows. Local versioned skeleton packages, checksums, default selection and structural comparison are in source.
+1. Continue [Avatar Studio](AURORA_AVATAR_STUDIO.md): extend checkpointed skeleton setup with body templates, then add safe rig migration and clothing/weight workflows. Local versioned skeleton packages, default selection, structural comparison and project-recorded new-avatar armature setup are in source.
 2. Continue [Alice Live Creation Engine](ALICE_LIVE_CREATION_ENGINE.md): expand typed mesh operations and dependent multi-step plans, persistent project/reference state, visual inspection and enforced protection. Keep provider I/O off the UI thread and scene changes on Blender's main thread.
 3. Extend workspace layout and command panels, profile/keymap settings, alignment/pivot tools, user-customizable favorites.
 4. Add local preflight inspection, remaining materials/UV workflow and component protection depth.

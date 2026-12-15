@@ -19,7 +19,7 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 | Performance Analyzer | Partial | Not tested | Evaluated geometry, LOD, physics, texture-content deduplication, verified viewer data |
 | 3ds Max Migration | Partial | Not tested | Native .max support investigation, conversion assessment, textures/materials/rig validation |
 | Update Manager | Partially implemented | Verification deferred | Development commit discovery is informational only; signed package verification, secure download/install, rollback and preference migration |
-| Avatar, Clothing and Animation Studio | Partially implemented | Verification deferred | New-project skeleton assignment confirmation/records, NAS/Asset Library/GitHub sources, safe migration, body/clothing/rigging workflows, reusable cross-project animation defaults, deformation inspection, Alice operations and verified animation export. Local armature-only version packages, checksum validation, preferred default and structural comparison are in source. |
+| Avatar, Clothing and Animation Studio | Partially implemented | Verification deferred | Body templates, NAS/Asset Library/GitHub sources, safe migration, clothing/rigging workflows, reusable cross-project animation defaults, deformation inspection, Alice operations and verified animation export. Local armature-only packages, checksum/default/version comparison and confirmed checkpointed new-avatar armature setup with project assignment record are in source. |
 
 ## Current boundaries
 

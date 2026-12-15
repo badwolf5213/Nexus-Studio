@@ -11,6 +11,7 @@ from bpy.types import Operator, Panel
 from bpy_extras.io_utils import ImportHelper
 
 from . import aurora_modules as modules
+from . import aurora_recovery as recovery
 from . import aurora_skeleton_manager as skeletons
 
 
@@ -117,6 +118,95 @@ class VIEW3D_OT_aurora_avatar_set_armature(Operator):
             self.report({'ERROR'}, "Select an armature or a mesh bound to one.")
             return {'CANCELLED'}
         context.scene["aurora_avatar_armature"] = armature.name
+        if armature.get("aurora_skeleton_id"):
+            context.scene["aurora_avatar_skeleton_id"] = armature["aurora_skeleton_id"]
+            context.scene["aurora_avatar_skeleton_version"] = armature.get("aurora_skeleton_version", "")
+            context.scene["aurora_avatar_skeleton_sha256"] = armature.get("aurora_skeleton_sha256", "")
+        else:
+            for key in ("aurora_avatar_skeleton_id", "aurora_avatar_skeleton_version",
+                        "aurora_avatar_skeleton_sha256"):
+                if key in context.scene:
+                    del context.scene[key]
+        return {'FINISHED'}
+
+
+class VIEW3D_OT_aurora_avatar_from_skeleton(Operator):
+    bl_idname = "view3d.aurora_avatar_from_skeleton"
+    bl_label = "Create Avatar from Preferred Skeleton"
+    bl_description = "Checkpoint this project, append the selected skeleton version and record its exact identity"
+    bl_options = {'REGISTER'}
+    skeleton_name: StringProperty(options={'HIDDEN'})
+    skeleton_version: StringProperty(options={'HIDDEN'})
+    skeleton_id: StringProperty(options={'HIDDEN'})
+    skeleton_sha256: StringProperty(options={'HIDDEN'})
+
+    @classmethod
+    def poll(cls, _context):
+        return _PREVIEW is None
+
+    def invoke(self, context, _event):
+        try:
+            metadata, _package_path = skeletons.preferred_package()
+        except (OSError, ValueError, TypeError) as exc:
+            self.report({'ERROR'}, str(exc)[:180])
+            return {'CANCELLED'}
+        self.skeleton_name = metadata["name"]
+        self.skeleton_version = metadata["version"]
+        self.skeleton_id = metadata["id"]
+        self.skeleton_sha256 = metadata["sha256"]
+        return context.window_manager.invoke_props_dialog(self, width=500)
+
+    def draw(self, _context):
+        layout = self.layout
+        layout.label(text="Create an armature from the preferred local skeleton?")
+        layout.label(text=f"{self.skeleton_name} - {self.skeleton_version}", icon='ARMATURE_DATA')
+        layout.label(text="A recovery checkpoint is created first. No body mesh is included.", icon='INFO')
+
+    def execute(self, context):
+        existing_objects = set()
+        created_armature = None
+        try:
+            metadata, package_path = skeletons.preferred_package()
+            if (metadata["name"] != self.skeleton_name or
+                    metadata["version"] != self.skeleton_version or
+                    metadata["id"] != self.skeleton_id or
+                    metadata["sha256"] != self.skeleton_sha256):
+                raise ValueError("Preferred skeleton changed after confirmation. Review it and try again.")
+            recovery.snapshot(
+                label="Before Avatar Setup",
+                description="Recovery checkpoint before appending %s %s." %
+                            (metadata["name"], metadata["version"]),
+                protect=False,
+            )
+            existing_objects = {obj.as_pointer() for obj in context.scene.objects}
+            result = bpy.ops.wm.aurora_skeleton_import('EXEC_DEFAULT', filepath=str(package_path))
+            if result != {'FINISHED'}:
+                raise RuntimeError("The preferred skeleton could not be appended.")
+            armature = next((obj for obj in context.scene.objects
+                             if obj.type == 'ARMATURE' and obj.get("aurora_skeleton_id") == metadata["id"]
+                             and obj.as_pointer() not in existing_objects), None)
+            if armature is None:
+                raise RuntimeError("The skeleton import finished without a new armature in this scene.")
+            created_armature = armature
+            context.scene["aurora_avatar_armature"] = armature.name
+            context.scene["aurora_avatar_skeleton_id"] = metadata["id"]
+            context.scene["aurora_avatar_skeleton_version"] = metadata["version"]
+            context.scene["aurora_avatar_skeleton_sha256"] = metadata["sha256"]
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            if created_armature is not None:
+                armature_data = created_armature.data
+                try:
+                    bpy.data.objects.remove(created_armature, do_unlink=True)
+                except (ReferenceError, RuntimeError):
+                    pass
+                if armature_data.users == 0:
+                    try:
+                        bpy.data.armatures.remove(armature_data)
+                    except (ReferenceError, RuntimeError):
+                        pass
+            self.report({'ERROR'}, "Avatar setup stopped: " + str(exc)[:180])
+            return {'CANCELLED'}
+        self.report({'INFO'}, "Avatar armature created from the confirmed preferred skeleton version.")
         return {'FINISHED'}
 
 
@@ -386,7 +476,11 @@ class VIEW3D_PT_aurora_avatar_studio(Panel):
         layout.operator("view3d.aurora_avatar_workspace", icon='WORKSPACE')
         skeleton_box = layout.box()
         skeleton_box.label(text="Skeleton Manager")
-        skeleton_box.label(text="Preferred: " + skeletons.default_summary(), icon='ARMATURE_DATA')
+        default = skeletons.default_summary()
+        skeleton_box.label(text="Preferred: " + default, icon='ARMATURE_DATA')
+        create_avatar = skeleton_box.operator("view3d.aurora_avatar_from_skeleton",
+                                              text="Create Avatar from Preferred Skeleton", icon='OUTLINER_OB_ARMATURE')
+        create_avatar.enabled = default != "No valid preferred skeleton is installed." and _PREVIEW is None
         row = skeleton_box.row(align=True)
         row.operator("wm.aurora_skeleton_export", text="Install Selected Version", icon='EXPORT')
         row.operator("wm.aurora_skeleton_import", text="Append Version", icon='IMPORT')
@@ -447,6 +541,7 @@ class VIEW3D_PT_aurora_avatar_studio(Panel):
 classes = (
     *skeletons.classes,
     VIEW3D_OT_aurora_avatar_set_armature,
+    VIEW3D_OT_aurora_avatar_from_skeleton,
     VIEW3D_OT_aurora_avatar_slot,
     VIEW3D_OT_aurora_avatar_import_bvh,
     VIEW3D_OT_aurora_avatar_play,
