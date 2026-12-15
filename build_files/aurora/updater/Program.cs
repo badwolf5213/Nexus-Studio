@@ -23,7 +23,7 @@ internal static class Program
     // The matching private key must remain outside source control and release artifacts.
     private const string TrustedPublicKeyPem = "";
     private static readonly string[] ProtectedRoots = [
-        "config", "projects", "assets", "recovery", "alice", "credentials", "user-data"
+        "config", "projects", "assets", "recovery", "alice", "credentials", "user-data", "portable-user-resources", "AuroraNexus.portable-test"
     ];
 
     [STAThread]
@@ -49,6 +49,8 @@ internal static class Program
         if (string.IsNullOrWhiteSpace(TrustedPublicKeyPem))
             throw new InvalidOperationException("No production update signing identity is configured.");
         var install = Path.GetFullPath(options.InstallDirectory);
+        if (!string.Equals(options.RestartExecutable, "AuroraNexus.exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Only the Aurora Nexus launcher may be restarted.");
         ValidateInstall(install);
         var installedVersion = FileVersionInfo.GetVersionInfo(Path.Combine(install, "AuroraNexus.exe")).ProductVersion;
         if (!TryVersion(installedVersion, out var current) || !TryVersion(options.Version, out var candidate) ||
@@ -58,6 +60,16 @@ internal static class Program
         if (!File.Exists(package) || new FileInfo(package).Length > MaxPackageBytes)
             throw new InvalidDataException("Update package is missing or exceeds the package size limit.");
         if (options.ProcessId > 0) WaitForApplication(options.ProcessId, install);
+        foreach (var name in new[] { "AuroraNexus", "blender" })
+            foreach (var process in Process.GetProcessesByName(name))
+                using (process)
+                {
+                    string? executable;
+                    try { executable = process.MainModule?.FileName; }
+                    catch { throw new InvalidOperationException("Cannot verify application shutdown. Close other modeling processes before updating."); }
+                    if (executable is not null && string.Equals(Path.GetDirectoryName(executable), install, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Aurora Nexus is still running. Close all instances before updating.");
+                }
         var stagingRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Aurora Systems", "Aurora Nexus", "updates");
         Directory.CreateDirectory(stagingRoot);
