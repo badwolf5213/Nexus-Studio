@@ -49,7 +49,7 @@ Asset Library and Recovery Manager source changes committed without running buil
 
 LSL Script Studio and Texture Studio source modules added. No builds or packaging workflows started. Testing remains deferred until feature implementation is complete.
 
-LSL Studio update: added multi-text selection, notecard open/save and a separate-copy formatter. Source inspection only; tests and GUI behavior remain deferred.
+LSL Studio update: added multi-text selection, notecard open/save, starter templates and a separate-copy formatter. Source inspection only; tests and GUI behavior remain deferred.
 
 ## Expansion 10 progress
 

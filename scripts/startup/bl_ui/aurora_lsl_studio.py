@@ -58,7 +58,14 @@ def _active_text(context):
 
 def _script_text_items(self, context):
     return [(text.name, text.name, "Select this open script or notecard")
-            for text in bpy.data.texts if text.name.lower().endswith((".lsl", ".ossl", ".txt"))]
+            for text in bpy.data.texts if _is_script_text(text)]
+
+
+def _is_script_text(text):
+    name = text.name.lower()
+    return name.endswith((".lsl", ".ossl", ".txt")) or bool(
+        re.search(r"\.(?:lsl|ossl|txt)\.\d{3}$", name)
+    )
 
 
 def _format_script(source):
@@ -113,6 +120,27 @@ class TEXT_OT_aurora_lsl_new(Operator):
     def execute(self, context):
         text = bpy.data.texts.new("NewScript.lsl")
         text.write("default\n{\n    state_entry()\n    {\n        llOwnerSay(\"Hello, world!\");\n    }\n}\n")
+        bpy.data.texts.active = text
+        return {'FINISHED'}
+
+
+class TEXT_OT_aurora_lsl_template(Operator):
+    bl_idname = "text.aurora_lsl_template"
+    bl_label = "Create LSL Starter Template"
+    template: bpy.props.EnumProperty(name="Template", items=[
+        ("HELLO", "Owner Message", "Say a message when the script starts"),
+        ("TOUCH", "Touch Response", "Say a message when the object is touched"),
+        ("TIMER", "Timer Example", "Start a timer and report each timer event"),
+    ])
+
+    def execute(self, context):
+        templates = {
+            "HELLO": 'default\n{\n    state_entry()\n    {\n        llOwnerSay("Hello, world!");\n    }\n}\n',
+            "TOUCH": 'default\n{\n    touch_start(integer total_number)\n    {\n        llOwnerSay("Touched.");\n    }\n}\n',
+            "TIMER": 'default\n{\n    state_entry()\n    {\n        llSetTimerEvent(5.0);\n    }\n\n    timer()\n    {\n        llOwnerSay("Timer event.");\n    }\n\n    state_exit()\n    {\n        llSetTimerEvent(0.0);\n    }\n}\n',
+        }
+        text = bpy.data.texts.new(self.template.title().replace("_", "") + ".lsl")
+        text.write(templates[self.template])
         bpy.data.texts.active = text
         return {'FINISHED'}
 
@@ -203,7 +231,11 @@ class TEXT_OT_aurora_lsl_format(Operator):
         except ValueError as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
-        copy = bpy.data.texts.new(text.name + ".formatted")
+        base = re.sub(r"\.\d{3}$", "", text.name)
+        stem = Path(base).stem
+        extension = Path(base).suffix.lower()
+        extension = extension if extension in {".lsl", ".ossl"} else ".lsl"
+        copy = bpy.data.texts.new(stem + ".formatted" + extension)
         copy.write(formatted)
         bpy.data.texts.active = copy
         self.report({'INFO'}, "Formatted copy created; the original script is unchanged.")
@@ -242,9 +274,10 @@ class VIEW3D_PT_aurora_lsl(Panel):
     def draw(self, context):
         layout = self.layout
         layout.operator("text.aurora_lsl_new")
+        layout.operator("text.aurora_lsl_template", text="Create Starter Template")
         layout.label(text="Open scripts / notecards")
         for text in bpy.data.texts:
-            if text.name.lower().endswith((".lsl", ".ossl", ".txt")):
+            if _is_script_text(text):
                 op = layout.operator("text.aurora_lsl_activate", text=text.name[:48])
                 op.text_name = text.name
         layout.operator("text.aurora_lsl_open")
@@ -255,7 +288,7 @@ class VIEW3D_PT_aurora_lsl(Panel):
         layout.label(text="Checks are structural, not grid compiler results.")
 
 
-classes = (TEXT_OT_aurora_lsl_new, TEXT_OT_aurora_lsl_open,
+classes = (TEXT_OT_aurora_lsl_new, TEXT_OT_aurora_lsl_template, TEXT_OT_aurora_lsl_open,
            TEXT_OT_aurora_lsl_save, TEXT_OT_aurora_lsl_activate,
            TEXT_OT_aurora_lsl_format, TEXT_OT_aurora_lsl_check,
            VIEW3D_PT_aurora_lsl)

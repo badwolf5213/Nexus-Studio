@@ -69,7 +69,7 @@ Phase 2 Expansion 03 implementation started. Asset Library stores configurable l
 
 Expansion 06 initial tools: Texture Studio can create and assign UV bake images, run native AO/diffuse/normal/emission baking, and save the active baked image. Expansion 07 initial tools: LSL Script Studio can create/open/save source and run conservative delimiter/default-state checks. These are not grid compiler or advanced image editor replacements.
 
-LSL Studio source update: added open-script selection, `.txt` notecard file support, and a brace-indentation formatter that creates a separate text datablock and refuses malformed brace/quote input. No compiler, syntax highlighting or autocomplete is implied; GUI verification remains deferred.
+LSL Studio source update: added open-script selection (including Blender auto-suffixed names), `.txt` notecard support, three starter templates, and a brace-indentation formatter that creates a separate text datablock and refuses malformed brace/quote input. No compiler, syntax highlighting or autocomplete is implied; GUI verification remains deferred.
 
 ## Expansion 10 progress
 

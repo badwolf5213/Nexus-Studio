@@ -13,7 +13,7 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 | Project Recovery | Partial | Not tested | Component groups/relationships, geometry/material diff, crash recovery, NAS backups, thumbnails |
 | Asset Library | Partially implemented | Verification deferred | 3D previews, persistent thumbnail cache, collections, dependency tracking, stronger duplicate detection |
 | Texture Studio | Partially implemented | Verification deferred | Layered image editing, masks/recoloring, seamless edge repair, atlas tools and viewer validation of classic material packages |
-| LSL Script Studio | Partially implemented | Verification deferred | Syntax highlighting, autocomplete, function reference, templates/libraries, configurable compiler and grid validation |
+| LSL Script Studio | Partially implemented | Verification deferred | Syntax highlighting, autocomplete, function reference, reusable libraries, configurable compiler and grid validation |
 | Architecture Tools | Partial | Not tested | Modular buildings, detailed doors/windows/trim, collision, assemblies and alignment validation |
 | OAR/IAR Archive Manager | Partial | Not tested | Object/asset reconstruction, permissions, dependency resolution, round-trip validation |
 | Performance Analyzer | Partial | Not tested | Evaluated geometry, LOD, physics, texture-content deduplication, verified viewer data |
