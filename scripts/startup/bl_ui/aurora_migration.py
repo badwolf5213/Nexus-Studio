@@ -293,17 +293,20 @@ class WM_OT_aurora_import_models(Operator, ImportHelper):
         if not paths or any(not path.is_file() or path.suffix.lower() not in SUPPORTED for path in paths):
             self.report({'ERROR'}, "Select existing supported model files.")
             return {'CANCELLED'}
-        if not bpy.data.filepath:
-            self.report({'ERROR'}, "Save the current project first so Recovery can protect this import.")
-            return {'CANCELLED'}
-        try:
-            recovery.snapshot(
-                "Before Universal Import",
-                "Recovery checkpoint before importing %d model file(s)." % len(paths),
-                protect=True,
-            )
-        except (RuntimeError, ValueError, OSError) as exc:
-            self.report({'ERROR'}, "Import stopped before scene changes: " + str(exc)[:180])
+        # An untouched, unnamed startup scene has no saved project to protect.
+        # Keep Recovery mandatory for named projects and unsaved edits.
+        if bpy.data.filepath:
+            try:
+                recovery.snapshot(
+                    "Before Universal Import",
+                    "Recovery checkpoint before importing %d model file(s)." % len(paths),
+                    protect=True,
+                )
+            except (RuntimeError, ValueError, OSError) as exc:
+                self.report({'ERROR'}, "Import stopped before scene changes: " + str(exc)[:180])
+                return {'CANCELLED'}
+        elif bpy.data.is_dirty:
+            self.report({'ERROR'}, "Save unsaved scene changes before importing so Recovery can protect them.")
             return {'CANCELLED'}
 
         records = []
