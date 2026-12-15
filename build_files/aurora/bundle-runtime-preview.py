@@ -34,6 +34,19 @@ start = text.index("class TOPBAR_MT_file_import(Menu):")
 point = text.index("        self.layout", start)
 text = text[:point] + '        self.layout.operator("wm.aurora_import_models", text="Universal Model Import...")\n' + text[point:]
 topbar.write_text(text, encoding="utf-8")
-for path in (init, topbar, *(ui / module.name for module in modules)):
+# Expose product controls directly in each viewport header, including quad view.
+view3d = ui / "space_view3d.py"
+view_text = view3d.read_text(encoding="utf-8")
+start = view_text.index("class VIEW3D_HT_header(")
+point = view_text.index("        layout = self.layout", start)
+point = view_text.index("\n", point) + 1
+view_text = view_text[:point] + """        row = layout.row(align=True)
+        row.operator("view3d.aurora_ai_ask", text="Alice", icon='USER')
+        row.operator("view3d.aurora_chatgpt", text="", icon='PREFERENCES').command = "LOGIN"
+        row.operator("screen.region_quadview", text="1 / 4 Views", icon='VIEW3D')
+        row.operator("screen.screen_full_area", text="", icon='FULLSCREEN_ENTER')
+""" + view_text[point:]
+view3d.write_text(view_text, encoding="utf-8")
+for path in (init, topbar, view3d, *(ui / module.name for module in modules)):
     compile(path.read_text(encoding="utf-8"), str(path), "exec")
 print("PASS: patched bundled startup and export menu")
