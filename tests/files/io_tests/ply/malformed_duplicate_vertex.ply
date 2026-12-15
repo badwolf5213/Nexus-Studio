@@ -1,3 +1,20 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:dda215574ec9bd63f84f753e3b094a24571a5c12cb0795667d40e9912746853b
-size 342
+ply
+format ascii 1.0
+comment Second vertex element with more rows than the first must be rejected.
+element vertex 2
+property float x
+property float y
+property float z
+property float custom_a
+element vertex 4
+property float x
+property float y
+property float z
+property float custom_b
+end_header
+0 0 0 1
+1 0 0 2
+0 1 0 3
+1 1 0 4
+0 0 1 5
+1 0 1 6

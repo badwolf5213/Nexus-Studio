@@ -1,3 +1,130 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:aa11c48962d7a6b0c7b369a799bbef31760f13643947bff20a254440ff59e732
-size 4072
+; FBX 7.4.0 project file
+; Armature node scaled by 0.01, with two X-axis chains Root -> Mid -> Tip, where Tip is
+; 20 degrees off the Root -> Mid direction, so automatic bone orientation makes the Mid
+; bone tail end exactly at the Tip head in the bind pose. In the current pose the "Still"
+; Tip is at its bind position, so it is connected to Mid. The "Moved" Tip is 0.005
+; armature units away from its bind position (above the connection threshold in armature
+; units, but below it in world units), so it must not be connected, and must keep that
+; offset in its pose.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1, "Model::Armature", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",0.01,0.01,0.01
+        }
+    }
+    Model: 2, "Model::StillRoot", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 1002, "NodeAttribute::StillRoot", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 3, "Model::StillMid", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",100,0,0
+        }
+    }
+    NodeAttribute: 1003, "NodeAttribute::StillMid", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 4, "Model::StillTip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",93.96926208,34.20201433,0
+        }
+    }
+    NodeAttribute: 1004, "NodeAttribute::StillTip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 5, "Model::MovedRoot", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,200,0
+        }
+    }
+    NodeAttribute: 1005, "NodeAttribute::MovedRoot", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 6, "Model::MovedMid", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",100,0,0
+        }
+    }
+    NodeAttribute: 1006, "NodeAttribute::MovedMid", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 7, "Model::MovedTip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",93.96926208,34.20701433,0
+        }
+    }
+    NodeAttribute: 1007, "NodeAttribute::MovedTip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Pose: 3000, "Pose::Bind", "BindPose" {
+        Type: "BindPose"
+        Version: 100
+        NbPoseNodes: 6
+        PoseNode: {
+            Node: 2
+            Matrix: *16 { a: 0.01,0,0,0,0,0.01,0,0,0,0,0.01,0,0,0,0,1 }
+        }
+        PoseNode: {
+            Node: 3
+            Matrix: *16 { a: 0.01,0,0,0,0,0.01,0,0,0,0,0.01,0,1,0,0,1 }
+        }
+        PoseNode: {
+            Node: 4
+            Matrix: *16 { a: 0.01,0,0,0,0,0.01,0,0,0,0,0.01,0,1.939692621,0.3420201433,0,1 }
+        }
+        PoseNode: {
+            Node: 5
+            Matrix: *16 { a: 0.01,0,0,0,0,0.01,0,0,0,0,0.01,0,0,2,0,1 }
+        }
+        PoseNode: {
+            Node: 6
+            Matrix: *16 { a: 0.01,0,0,0,0,0.01,0,0,0,0,0.01,0,1,2,0,1 }
+        }
+        PoseNode: {
+            Node: 7
+            Matrix: *16 { a: 0.01,0,0,0,0,0.01,0,0,0,0,0.01,0,1.939692621,2.342020143,0,1 }
+        }
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",1002,2
+    C: "OO",3,2
+    C: "OO",1003,3
+    C: "OO",4,3
+    C: "OO",1004,4
+    C: "OO",5,1
+    C: "OO",1005,5
+    C: "OO",6,5
+    C: "OO",1006,6
+    C: "OO",7,6
+    C: "OO",1007,7
+}

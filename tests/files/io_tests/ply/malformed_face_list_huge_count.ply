@@ -1,3 +1,16 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:da09fb256ffad56250c4f59b6891157cba45c4d6b3c5f3280f21d5e879e54e8f
-size 314
+ply
+format ascii 1.0
+comment List property before vertex indices with a huge count, must not hang.
+element vertex 3
+property float x
+property float y
+property float z
+element face 2
+property list int int foo
+property list uchar int vertex_indices
+end_header
+0 0 0
+1 0 0
+1 1 0
+2000000000 3 0 1 2
+2000000000 3 0 1 2

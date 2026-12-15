@@ -1,3 +1,12 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:8df36f7888ad44d1bfb5043e19a7f3a929512196dd3e08c65008036b340f5cd0
-size 158
+ply
+format ascii 1.0
+element vertex 3
+property float x
+property float y
+property float z
+element foo 2147483647
+property int bar
+end_header
+0 0 0
+1 0 0
+1 1 0

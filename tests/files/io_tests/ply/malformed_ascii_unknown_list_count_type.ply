@@ -1,3 +1,14 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:d3a07ca8f17e05a0bcbd472c2b816f6a1e880ae83bd3522adf80e4545d7c7f97
-size 250
+ply
+format ascii 1.0
+comment Face list with unknown count type, which ASCII does not need.
+element vertex 3
+property float x
+property float y
+property float z
+element face 1
+property list int64 int vertex_indices
+end_header
+0 0 0
+1 0 0
+1 1 0
+3 0 1 2

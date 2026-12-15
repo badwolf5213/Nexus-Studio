@@ -1,3 +1,40 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:766cd68d22ac4f6c87e8ac95c45e9d715a5511fcd19ea9457b6005791dc7caf7
-size 1139
+ply
+format ascii 1.0
+comment Custom uchar <prefix>_r/_g/_b(/_a) properties import as byte color attributes
+comment - col: with alpha
+comment - rgb: no alpha
+comment - ord: properties out of order
+comment - position: name of a built-in attribute, imported as per-channel floats
+comment - f: float type
+comment - part: missing _b
+comment - dup: base name is itself a property
+element vertex 3
+property float x
+property float y
+property float z
+property uchar col_r
+property uchar col_g
+property uchar col_b
+property uchar col_a
+property uchar rgb_r
+property uchar rgb_g
+property uchar rgb_b
+property uchar ord_b
+property uchar ord_r
+property uchar ord_g
+property uchar position_r
+property uchar position_g
+property uchar position_b
+property float f_r
+property float f_g
+property float f_b
+property uchar part_r
+property uchar part_g
+property uchar dup
+property uchar dup_r
+property uchar dup_g
+property uchar dup_b
+end_header
+0 0 0 255 0 0 255 10 20 30 200 0 100 11 12 13 0.25 0.5 0.75 1 2 9 4 5 6
+1 0 0 0 255 0 128 40 50 60 0 255 0 21 22 23 1.25 1.5 1.75 3 4 8 7 8 9
+0 1 0 0 0 255 0 70 80 90 255 255 0 31 32 33 2.25 2.5 2.75 5 6 7 10 11 12

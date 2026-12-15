@@ -1,3 +1,230 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:f7aebd68990a1fc5ab28c1c7266a9865f9793558d1d195c90ba6acf3b94382d2
-size 7123
+; FBX 7.4.0 project file
+; Four X-axis chains Root -> Mid -> Tip, where Tip is 20 degrees off the Root -> Mid
+; direction. The Mid bone of the "Uniform" chain is rotated to point exactly at Tip. The
+; "Static" Mid has non-uniform scale (1,2,1), and the "Anim" Mid has X scale animated
+; from 1 to 2; these keep the 90 degree axis aligned orientation (an arbitrary rotation
+; would turn the scale into shear). "AnimUniform" Mid has uniform scale animated from
+; 1 to 2, so it is rotated to point at Tip.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1, "Model::Armature", "Null" {
+        Version: 232
+    }
+    Model: 2, "Model::UniformRoot", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 1002, "NodeAttribute::UniformRoot", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 3, "Model::UniformMid", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+        }
+    }
+    NodeAttribute: 1003, "NodeAttribute::UniformMid", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 4, "Model::UniformTip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",9.396926208,3.420201433,0
+        }
+    }
+    NodeAttribute: 1004, "NodeAttribute::UniformTip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 5, "Model::StaticRoot", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,10,0
+        }
+    }
+    NodeAttribute: 1005, "NodeAttribute::StaticRoot", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 6, "Model::StaticMid", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+            P: "Lcl Scaling", "Lcl Scaling", "", "A",1,2,1
+        }
+    }
+    NodeAttribute: 1006, "NodeAttribute::StaticMid", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 7, "Model::StaticTip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",9.396926208,3.420201433,0
+        }
+    }
+    NodeAttribute: 1007, "NodeAttribute::StaticTip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 8, "Model::AnimRoot", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,20,0
+        }
+    }
+    NodeAttribute: 1008, "NodeAttribute::AnimRoot", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 9, "Model::AnimMid", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+        }
+    }
+    NodeAttribute: 1009, "NodeAttribute::AnimMid", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 10, "Model::AnimTip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",9.396926208,3.420201433,0
+        }
+    }
+    NodeAttribute: 1010, "NodeAttribute::AnimTip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 11, "Model::AnimUniformRoot", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,30,0
+        }
+    }
+    NodeAttribute: 1011, "NodeAttribute::AnimUniformRoot", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 12, "Model::AnimUniformMid", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+        }
+    }
+    NodeAttribute: 1012, "NodeAttribute::AnimUniformMid", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 13, "Model::AnimUniformTip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",9.396926208,3.420201433,0
+        }
+    }
+    NodeAttribute: 1013, "NodeAttribute::AnimUniformTip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    AnimationStack: 2000, "AnimStack::Take", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "", 0
+            P: "LocalStop", "KTime", "Time", "", 46186158000
+        }
+    }
+    AnimationLayer: 2001, "AnimLayer::BaseLayer", "" { }
+    AnimationCurveNode: 2002, "AnimCurveNode::S", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",1
+            P: "d|Y", "Number", "", "A",1
+            P: "d|Z", "Number", "", "A",1
+        }
+    }
+    AnimationCurve: 2003, "AnimCurve::", "" {
+        Default: 1
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,2 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurveNode: 2004, "AnimCurveNode::S", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A",1
+            P: "d|Y", "Number", "", "A",1
+            P: "d|Z", "Number", "", "A",1
+        }
+    }
+    AnimationCurve: 2005, "AnimCurve::", "" {
+        Default: 1
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,2 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurve: 2006, "AnimCurve::", "" {
+        Default: 1
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,2 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurve: 2007, "AnimCurve::", "" {
+        Default: 1
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,2 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",1002,2
+    C: "OO",3,2
+    C: "OO",1003,3
+    C: "OO",4,3
+    C: "OO",1004,4
+    C: "OO",5,1
+    C: "OO",1005,5
+    C: "OO",6,5
+    C: "OO",1006,6
+    C: "OO",7,6
+    C: "OO",1007,7
+    C: "OO",8,1
+    C: "OO",1008,8
+    C: "OO",9,8
+    C: "OO",1009,9
+    C: "OO",10,9
+    C: "OO",1010,10
+    C: "OO",11,1
+    C: "OO",1011,11
+    C: "OO",12,11
+    C: "OO",1012,12
+    C: "OO",13,12
+    C: "OO",1013,13
+    C: "OO",2001,2000
+    C: "OO",2002,2001
+    C: "OO",2004,2001
+    C: "OP",2002,9,"Lcl Scaling"
+    C: "OP",2003,2002,"d|X"
+    C: "OP",2004,12,"Lcl Scaling"
+    C: "OP",2005,2004,"d|X"
+    C: "OP",2006,2004,"d|Y"
+    C: "OP",2007,2004,"d|Z"
+}

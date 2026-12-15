@@ -1,3 +1,7 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:1b34ba97fe1b5fa22154f686261e949fa86aaf18be10a5b390954ffbd77aec58
-size 182
+# NURBS curve without any vertices.
+o NoVertices
+cstype bspline
+deg 3
+curv 0.000000 1.000000 1 2 3
+parm u 0.000000 0.000000 0.000000 0.000000 1.000000 1.000000 1.000000 1.000000
+end

@@ -1,3 +1,86 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:e44fce69900cfda7eb8fcd53ca827b68bd237869d3edecbcea3a48a614e347bf
-size 1271
+{
+  "asset": {
+    "version": "2.0"
+  },
+  "buffers": [
+    {
+      "byteLength": 52,
+      "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAQAAAAAAoEAAAKBAAACgQA=="
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 0,
+      "byteOffset": 0,
+      "byteLength": 36,
+      "byteStride": -8
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 36,
+      "byteLength": 4
+    },
+    {
+      "buffer": 0,
+      "byteOffset": 40,
+      "byteLength": 12
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3",
+      "min": [
+        0,
+        0,
+        0
+      ],
+      "max": [
+        5,
+        5,
+        5
+      ],
+      "sparse": {
+        "count": 1,
+        "indices": {
+          "bufferView": 1,
+          "componentType": 5125
+        },
+        "values": {
+          "bufferView": 2
+        }
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          }
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "translation": [
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "nodes": [
+        0
+      ]
+    }
+  ],
+  "scene": 0
+}

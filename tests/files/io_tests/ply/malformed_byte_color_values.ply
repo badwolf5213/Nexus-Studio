@@ -1,3 +1,18 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:1ab9e3e313b9ef06f92eec85d1a871dfbe2c23051a2ebdfe76f4220c4b4b7ec5
-size 426
+ply
+format ascii 1.0
+comment Out of range or NaN values in uchar <prefix>_r/_g/_b/_a properties
+comment - row 1: valid values
+comment - row 2: negative and above 255
+comment - row 3: nan, inf and huge
+element vertex 3
+property float x
+property float y
+property float z
+property uchar col_r
+property uchar col_g
+property uchar col_b
+property uchar col_a
+end_header
+0 0 0 10 20 30 40
+1 0 0 -5 300 256 -1
+0 1 0 nan inf 1e20 -inf

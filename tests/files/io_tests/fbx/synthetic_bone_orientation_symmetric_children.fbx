@@ -1,3 +1,163 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:b627c1bf13aafe7654b42cb25d042a3e7461dc844841f5157bbf4ec9d3dc2c82
-size 5310
+; FBX 7.4.0 project file
+; Two X-axis legs where each Thigh has equal length (20) children at +4 and -4 degrees
+; from the incoming (+X) direction, which tie exactly for the best aligned child, and a
+; longer (30) child at +8 degrees, which is within the same-direction tolerance of the +4
+; but not the -4 degree child. The exact tie must be resolved independently of child
+; order, so both thighs pick the same child: LeftThigh lists children in +4/-4/+8 order,
+; RightThigh in -4/+4/+8 order.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1, "Model::Armature", "Null" {
+        Version: 232
+    }
+    Model: 2, "Model::Hip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 102, "NodeAttribute::Hip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 3, "Model::LeftPelvis", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,10,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 103, "NodeAttribute::LeftPelvis", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 4, "Model::LeftThigh", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 104, "NodeAttribute::LeftThigh", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 5, "Model::LeftChildPos4", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",19.9513,1.39513,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 105, "NodeAttribute::LeftChildPos4", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 6, "Model::LeftChildNeg4", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",19.9513,-1.39513,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 106, "NodeAttribute::LeftChildNeg4", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 7, "Model::LeftChildPos8", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",29.708,4.17519,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 107, "NodeAttribute::LeftChildPos8", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 8, "Model::RightPelvis", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,-10,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 108, "NodeAttribute::RightPelvis", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 9, "Model::RightThigh", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 109, "NodeAttribute::RightThigh", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 10, "Model::RightChildNeg4", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",19.9513,-1.39513,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 110, "NodeAttribute::RightChildNeg4", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 11, "Model::RightChildPos4", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",19.9513,1.39513,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 111, "NodeAttribute::RightChildPos4", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 12, "Model::RightChildPos8", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",29.708,4.17519,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 112, "NodeAttribute::RightChildPos8", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",102,2
+    C: "OO",3,2
+    C: "OO",103,3
+    C: "OO",4,3
+    C: "OO",104,4
+    C: "OO",5,4
+    C: "OO",105,5
+    C: "OO",6,4
+    C: "OO",106,6
+    C: "OO",7,4
+    C: "OO",107,7
+    C: "OO",8,2
+    C: "OO",108,8
+    C: "OO",9,8
+    C: "OO",109,9
+    C: "OO",10,9
+    C: "OO",110,10
+    C: "OO",11,9
+    C: "OO",111,11
+    C: "OO",12,9
+    C: "OO",112,12
+}

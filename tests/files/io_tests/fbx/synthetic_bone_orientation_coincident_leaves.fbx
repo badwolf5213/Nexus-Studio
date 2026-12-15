@@ -1,3 +1,125 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:7cc53844a037f08e2151073d262cdc87a72181a11c0c9acb6cfce383a2b66427
-size 3937
+; FBX 7.4.0 project file
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+; Mirrored X-axis chains with almost-coincident leaf joints.
+; Opposite tiny local X offsets must not override the parent orientation sign.
+; The non-coincident tips establish +X as the common local bone axis.
+; Reverse leaves have meaningful negative X offsets and must flip their signs.
+Objects: {
+    Model: 1, "Model::Armature", "Null" {
+        Version: 232
+    }
+    Model: 2, "Model::Left", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",2,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 102, "NodeAttribute::Left", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 3, "Model::LeftCoincidentLeaf", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",-1e-07,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 103, "NodeAttribute::LeftCoincidentLeaf", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 4, "Model::LeftTip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",1,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 104, "NodeAttribute::LeftTip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 5, "Model::LeftReverseLeaf", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",-0.5,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 105, "NodeAttribute::LeftReverseLeaf", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 6, "Model::Right", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",-2,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,180
+        }
+    }
+    NodeAttribute: 106, "NodeAttribute::Right", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 7, "Model::RightCoincidentLeaf", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",1e-07,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 107, "NodeAttribute::RightCoincidentLeaf", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 8, "Model::RightTip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",1,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 108, "NodeAttribute::RightTip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 9, "Model::RightReverseLeaf", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",-0.5,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 109, "NodeAttribute::RightReverseLeaf", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",102,2
+    C: "OO",3,2
+    C: "OO",103,3
+    C: "OO",4,2
+    C: "OO",104,4
+    C: "OO",5,2
+    C: "OO",105,5
+    C: "OO",6,1
+    C: "OO",106,6
+    C: "OO",7,6
+    C: "OO",107,7
+    C: "OO",8,6
+    C: "OO",108,8
+    C: "OO",9,6
+    C: "OO",109,9
+}

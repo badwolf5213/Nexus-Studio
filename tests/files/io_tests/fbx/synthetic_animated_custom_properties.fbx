@@ -1,3 +1,196 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:a5496b00d4415d28d1d04b1c700f93e668e3fad6d97b66e5ffb3120eb8dc809a
-size 6291
+; FBX 7.4.0 project file
+; Animated user properties on an empty (Control) and on a bone (Bone).
+; Control: float, int (stepped), bool, vector, a constant curve equal to the static
+; value (skipped), and a long name that gets truncated and hashed.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "", 2
+        P: "UpAxisSign", "int", "Integer", "", 1
+        P: "FrontAxis", "int", "Integer", "", 1
+        P: "FrontAxisSign", "int", "Integer", "", -1
+        P: "CoordAxis", "int", "Integer", "", 0
+        P: "CoordAxisSign", "int", "Integer", "", 1
+        P: "UnitScaleFactor", "double", "Number", "", 100
+    }
+}
+Objects: {
+    Model: 1, "Model::Control", "Null" {
+        Version: 232
+        Properties70: {
+            P: "roll", "Number", "", "A+U", 0.25
+            P: "mode", "int", "Integer", "A+U", 0
+            P: "enabled", "bool", "", "A+U", 1
+            P: "offset", "Vector", "", "A+U", 0,0,0
+            P: "steady", "Number", "", "A+U", 5
+            P: "long_animated_property_name_with_more_than_63_characters_0123456789", "Number", "", "A+U", 0
+        }
+    }
+    Model: 2, "Model::Rig", "Null" { Version: 232 }
+    Model: 3, "Model::Bone", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "twist", "Number", "", "A+U", 0
+        }
+    }
+    NodeAttribute: 4, "NodeAttribute::Bone", "LimbNode" { TypeFlags: "Skeleton" }
+    AnimationStack: 5, "AnimStack::Properties", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "", 0
+            P: "LocalStop", "KTime", "Time", "", 46186158000
+        }
+    }
+    AnimationLayer: 6, "AnimLayer::BaseLayer", "" { }
+    AnimationCurveNode: 10, "AnimCurveNode::roll", "" {
+        Properties70: {
+            P: "d|roll", "Number", "", "A", 0.25
+        }
+    }
+    AnimationCurve: 11, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,1 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurveNode: 12, "AnimCurveNode::mode", "" {
+        Properties70: {
+            P: "d|mode", "Number", "", "A", 0
+        }
+    }
+    AnimationCurve: 13, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *3 { a: 0,23093079000,46186158000 }
+        KeyValueFloat: *3 { a: 0,2,1 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 3 }
+    }
+    AnimationCurveNode: 14, "AnimCurveNode::enabled", "" {
+        Properties70: {
+            P: "d|enabled", "Number", "", "A", 1
+        }
+    }
+    AnimationCurve: 15, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,0 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurveNode: 16, "AnimCurveNode::offset", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A", 0
+            P: "d|Y", "Number", "", "A", 0
+            P: "d|Z", "Number", "", "A", 0
+        }
+    }
+    AnimationCurve: 17, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,1 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurve: 18, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,2 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurve: 19, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,3 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurveNode: 20, "AnimCurveNode::steady", "" {
+        Properties70: {
+            P: "d|steady", "Number", "", "A", 5
+        }
+    }
+    AnimationCurve: 21, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 5,5 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurveNode: 22, "AnimCurveNode::long_animated_property_name_with_more_than_63_characters_0123456789", "" {
+        Properties70: {
+            P: "d|long_animated_property_name_with_more_than_63_characters_0123456789", "Number", "", "A", 0
+        }
+    }
+    AnimationCurve: 23, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,4 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    AnimationCurveNode: 24, "AnimCurveNode::twist", "" {
+        Properties70: {
+            P: "d|twist", "Number", "", "A", 0
+        }
+    }
+    AnimationCurve: 25, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,0.5 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,0
+    C: "OO",3,2
+    C: "OO",4,3
+    C: "OO",6,5
+    C: "OO",10,6
+    C: "OP",10,1,"roll"
+    C: "OP",11,10,"d|roll"
+    C: "OO",12,6
+    C: "OP",12,1,"mode"
+    C: "OP",13,12,"d|mode"
+    C: "OO",14,6
+    C: "OP",14,1,"enabled"
+    C: "OP",15,14,"d|enabled"
+    C: "OO",16,6
+    C: "OP",16,1,"offset"
+    C: "OP",17,16,"d|X"
+    C: "OP",18,16,"d|Y"
+    C: "OP",19,16,"d|Z"
+    C: "OO",20,6
+    C: "OP",20,1,"steady"
+    C: "OP",21,20,"d|steady"
+    C: "OO",22,6
+    C: "OP",22,1,"long_animated_property_name_with_more_than_63_characters_0123456789"
+    C: "OP",23,22,"d|long_animated_property_name_with_more_than_63_characters_0123456789"
+    C: "OO",24,6
+    C: "OP",24,3,"twist"
+    C: "OP",25,24,"d|twist"
+}

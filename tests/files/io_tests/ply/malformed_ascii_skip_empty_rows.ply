@@ -1,3 +1,18 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:786a0a81b492aff304d03ecf22cbcde7dc63a71fd2d0180909582163fb503910
-size 278
+ply
+format ascii 1.0
+comment Element without properties with empty rows, which must be skipped.
+element vertex 4
+property float x
+property float y
+property float z
+element foo 2
+element face 1
+property list uchar int vertex_indices
+end_header
+0 0 0
+1 0 0
+1 1 0
+0 1 0
+
+
+3 0 1 3

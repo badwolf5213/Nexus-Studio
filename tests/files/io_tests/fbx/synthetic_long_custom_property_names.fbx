@@ -1,3 +1,23 @@
-version https://git-lfs.github.com/spec/v1
-oid sha256:3e5deeb03e9590ecd672351190e753a26db0509d93057e604fdc62d55fde35cf
-size 958
+; FBX 7.4.0 project file
+; Ordinary and UDP3DSMAX keys that collide if shortened by truncation alone.
+; The UDP keys also put a multibyte character across the 55-byte prefix boundary.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+Objects: {
+    Model: 1, "Model::LongProperties", "Null" {
+        Properties70: {
+            P: "long_property_name_with_a_shared_prefix_01234567890123456789012", "int", "Integer", "U", 33
+            P: "long_property_name_with_a_shared_prefix_01234567890123456789012_first", "int", "Integer", "U", 11
+            P: "long_property_name_with_a_shared_prefix_01234567890123456789012_second", "int", "Integer", "U", 22
+            P: "UDP3DSMAX", "KString", "", "U", "max_property_name_with_the_same_prefix_012345678901234é_long__first=one
+max_property_name_with_the_same_prefix_012345678901234é_long__second=two
+duplicate=first
+duplicate=second"
+        }
+    }
+}
+Connections: {
+    C: "OO", 1,0
+}
