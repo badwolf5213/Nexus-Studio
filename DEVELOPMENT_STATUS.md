@@ -2,6 +2,19 @@
 
 Authoritative repository: https://github.com/badwolf5213/Aurora-Nexus; active branch: main. All testing, full builds and installer packaging are owner-controlled and manual-only. The original Blender fork and historical run links remain recovery references.
 
+## Current blocker-resolution checkpoint · 2026-12-15
+
+The requested starting commit was `fed71c297f6ca2c62a499b1b737ecbd9da000e6b` in `C:\src\Aurora-Nexus`. While this work was in progress, GitHub Desktop fast-forwarded local `main` to merge commit `8daf21965e2f98cf7cc6c77d640975d4f69db46a` and began a recursive submodule checkout. That user-initiated update is preserved as the active base; Alice and Avatar Studio are not being redeveloped.
+
+- **Implemented in source:** Autodesk MAX 1.9.4 and Autodesk 3DS 2.8.4 import add-ons from pinned Blender extension revisions are bundled under `scripts/addons_core`; universal import routes MAX into its native operator. Runtime compatibility and fixture coverage are **Verification deferred**.
+- **Implemented in source:** Maya Scene IO's ASCII parser, scene model and builder are bundled at upstream revision `076671765ae70e732017dfc44fd2715bbef101ab` with a 512 MiB input limit. The optional Maya bridge, MEL, `.mb` parser and exporter are excluded; image reads are restricted to regular, non-linked files under the selected scene directory. Runtime compatibility and sample coverage are **Verification deferred**.
+- **Blocked:** STEP importer candidate is GPL-3.0-or-later and Blender 5.1+, but the reviewed repository lacks its advertised Cascadio wheel artifacts; compatible, redistributable dependency packaging is unresolved.
+- **Implemented in source, incomplete:** updater targets .NET 10 SDK 10.0.405 and retains fail-closed RSA signature validation plus bounded archive extraction and install-time rollback. Production key is unset. Download/resume, package generation, app handoff, save/close, startup health rollback and update history remain unfinished.
+- **Environment:** CMake 3.31.7 and .NET SDK 10.0.405 are installed per-user. Inno Setup 7.1.1 is installed, with its commercial-license requirement documented. Build Tools installation was explicitly authorized by Nikki but rejected by the session's `approval policy is Never` guard. The Windows x64 submodule checkout is active; remaining platform libraries are untouched.
+- **Verification deferred:** no app/updater build, installer, release workflow, runtime/GUI test, live authentication, OpenSim operation or Rain operation was run. No installer or release was created.
+
+Current authoritative blockers and next actions are in `BUILD_STATUS.md`, `KNOWN_ISSUES.md` and `NEXT_STEPS.md`; the roadmap matrix is in `MODULE_STATUS.md` and `IMPLEMENTATION_CHECKLIST.md`.
+
 # Aurora OpenSim Studio development status
 Scope: Blender only, per latest owner instruction; Bforartists frozen. Baseline: 4f88a6bd9328c66a6df4cba8111c1bd6eba2ade1. Development branch aurora-studio-development. The existing 5.3 runtime preview is a verified published prerelease; full source build 49429672283 was compiling at baseline review. Neither is a production-certified OpenSim build.
 
@@ -211,7 +224,7 @@ Confirmed new-avatar setup now creates a Recovery Manager snapshot, appends the 
 
 The active request narrows new feature implementation to Universal Model Import/Migration and the integrated Update Manager. Earlier Alice and Avatar work is preserved; it is not being restarted.
 
-Universal import source replaces legacy FBX operator calls with Blender's current `wm.fbx_import` interface, adds current-scene multi-file import and bounded BLEND append, reuses the importer in Asset Library, captures a protected Recovery checkpoint before import, removes newly created scene data on failed operations, applies explicit root scale/axis conversion, reports missing linked images when found, and preserves source files. Conditional Blender-native formats depend on build operators. MAX, safe Maya ASCII and STEP remain blocked on reviewed, pinned, redistributable parser dependencies; 3DS is not bundled. The source does not yet meet the full format matrix or cancellation/fidelity requirements.
+Initial Universal Import implementation status at that milestone (superseded by the current blocker-resolution checkpoint above): it replaced legacy FBX calls, added multi-file import, bounded BLEND append, Recovery snapshots and failed-import rollback. At that point MAX, Maya ASCII, 3DS and STEP were still blocked. The current source now bundles MAX, 3DS and narrowed Maya ASCII implementations; STEP remains blocked.
 
 Update discovery now runs in a worker thread, handles stable/preview release channels and reports development commits as source-only. Help exposes a stable-channel check. New .NET 8 Windows updater source defines detached RSA signature verification, archive/path/size limits, per-file SHA-256 validation, staging, replacement backups, rollback and restart. The production public key is unset, and signed packages do not exist; the in-app install action remains disabled. This is not a working updater release.
 

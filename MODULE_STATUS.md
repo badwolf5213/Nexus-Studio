@@ -17,8 +17,8 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 | Architecture Tools | Partial | Not tested | Modular buildings, detailed doors/windows/trim, collision, assemblies and alignment validation |
 | OAR/IAR Archive Manager | Partial | Not tested | Object/asset reconstruction, permissions, dependency resolution, round-trip validation |
 | Performance Analyzer | Partial | Not tested | Evaluated geometry, LOD, physics, texture-content deduplication, verified viewer data |
-| Universal Model Import | Partially implemented | Verification deferred | Native `.blend`, FBX, OBJ, STL, Alembic, USD and conditional DAE/glTF routes; `.max`, safe `.ma`, `.3ds` bundling and STEP dependencies are not integrated; drag/drop, cancellation, detailed conversion reports and fidelity validation |
-| Update Manager / Updater | Partially implemented | Verification deferred | Async stable/preview/development discovery and a fail-closed signed-package updater source exist; trusted production key, signed package publishing, download/app integration, compilation, startup health rollback, preferences/history remain blocked or incomplete |
+| Universal Model Import | Partially implemented | Verification deferred | Native `.blend`, FBX, OBJ, STL, Alembic, USD, conditional DAE/glTF, and bundled `.3ds`, `.max` and Maya ASCII `.ma` routes are wired in source; STEP remains blocked pending verified redistributable runtime; drag/drop, cancellation, detailed conversion reports and fidelity validation remain |
+| Update Manager / Updater | Partially implemented | Verification deferred | Async stable/preview/development discovery, full/incremental signed package generation and fail-closed apply source exist; trusted production key, signed package publishing, download/app integration, compilation, startup health rollback, preferences/history remain blocked or incomplete |
 | Avatar, Clothing and Animation Studio | Partially implemented | Verification deferred | Body templates, NAS/Asset Library/GitHub sources, safe migration, clothing/rigging workflows, reusable cross-project animation defaults, deformation inspection, Alice operations and verified animation export. Local armature-only packages, checksum/default/version comparison and confirmed checkpointed new-avatar armature setup with project assignment record are in source. |
 
 ## Current boundaries
@@ -29,8 +29,9 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 - The GitHub Workspace declares Modeling as a prerequisite. Enabling a dependent enables its prerequisites; disabling a prerequisite disables active dependents. Runtime persistence and visibility checks remain deferred.
 - If the module settings JSON is unreadable, defaults are displayed and module toggles refuse to overwrite the file. Repair behavior still needs runtime review.
 - Normal/specular map node assignment exists, while viewer-specific OpenSim package transfer remains unresolved. No PBR workflow is planned.
-- Update Manager discovers stable/beta releases and reports the latest public `main` commit as source information for the development channel. It cannot compare the running build's source revision. Package installation, signatures, rollback and preference migration are not implemented.
+- Update Manager discovers stable/preview releases and reports the latest public `main` commit as source information for the development channel. It cannot compare the running build's source revision. Separate packer/updater source supports full and base-specific incremental signed packages, deletions, fail-closed RSA verification and install-error rollback; production signing, app handoff, package download, health rollback and preference migration are incomplete.
 - Alice's current bounds and the continuation roadmap are tracked in ALICE_LIVE_CREATION_ENGINE.md.
 - Avatar Studio source scope and deferred implementation are tracked in AURORA_AVATAR_STUDIO.md.
 - OAR/IAR tooling currently inspects and safely extracts archives without reconstructing region objects.
-- No installer or build has been started during the packaging hold.
+- Autodesk MAX, 3DS and narrowed Maya ASCII upstream importer source is bundled and routed through Universal Import; runtime/fixture verification is deferred. STEP remains blocked pending a verified redistributable CAD dependency. See `AURORA_UNIVERSAL_IMPORT.md`.
+- Build tools and testing environment status is maintained in `BUILD_STATUS.md`; source integration remains unverified until runtime validation.

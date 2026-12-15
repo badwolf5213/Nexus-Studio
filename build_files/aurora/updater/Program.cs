@@ -68,7 +68,8 @@ internal static class Program
         var changed = new List<(string Target, string? Backup)>();
         try
         {
-            var entries = ReadAndVerifyPackage(package, stage, options.Version);
+            var packageContents = ReadAndVerifyPackage(package, stage, options.Version, installedVersion);
+            var entries = packageContents.Files;
             var total = entries.Sum(item => item.Size);
             if (total > MaxExpandedBytes) throw new InvalidDataException("Expanded update exceeds the size limit.");
             foreach (var item in entries)
@@ -91,6 +92,19 @@ internal static class Program
                 File.Copy(staged, replacement, false);
                 if (File.Exists(target)) File.Replace(replacement, target, null, true);
                 else File.Move(replacement, target);
+            }
+            foreach (var relative in packageContents.Delete)
+            {
+                var target = ResolveUnder(install, relative);
+                EnsureNoReparsePoints(install, Path.GetDirectoryName(target)!);
+                if (!File.Exists(target)) continue;
+                if ((File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("Installation contains a linked file targeted by this update.");
+                var backupPath = ResolveUnder(backup, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(backupPath)!);
+                File.Copy(target, backupPath, false);
+                changed.Add((target, backupPath));
+                File.Delete(target);
             }
             var restart = ResolveUnder(install, options.RestartExecutable);
             if (!File.Exists(restart)) throw new IOException("Updated application executable was not found.");
@@ -124,7 +138,8 @@ internal static class Program
         }
     }
 
-    private static List<ManifestFile> ReadAndVerifyPackage(string package, string stage, string expectedVersion)
+    private static PackageContents ReadAndVerifyPackage(string package, string stage,
+        string expectedVersion, string installedVersion)
     {
         using var archive = ZipFile.OpenRead(package);
         if (archive.Entries.Count > MaxFiles + 2) throw new InvalidDataException("Update contains too many entries.");
@@ -152,6 +167,15 @@ internal static class Program
         var version = root.GetProperty("version").GetString() ?? "";
         if (version != expectedVersion || !Regex.IsMatch(version, @"^\d+\.\d+\.\d+(?:-alpha\.\d+)?$"))
             throw new InvalidDataException("Invalid update version.");
+        string? baseVersion = null;
+        if (root.TryGetProperty("base_version", out var baseNode) && baseNode.ValueKind != JsonValueKind.Null)
+            baseVersion = baseNode.GetString();
+        if (baseVersion is not null)
+        {
+            if (!TryVersion(baseVersion, out var packageBase) || !TryVersion(installedVersion, out var installed) ||
+                CompareVersion(packageBase, installed) != 0)
+                throw new InvalidDataException("Incremental update does not match the installed base version.");
+        }
         var files = new List<ManifestFile>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long expanded = 0;
@@ -173,6 +197,24 @@ internal static class Program
         }
         if (files.Count == 0 || expanded > MaxExpandedBytes) throw new InvalidDataException("Update file set is empty or too large.");
         if (!seen.Contains("AuroraNexus.exe")) throw new InvalidDataException("Update package does not contain the Aurora Nexus executable.");
+        var deleted = new List<string>();
+        var deleteSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (root.TryGetProperty("delete", out var deleteNode))
+        {
+            if (deleteNode.ValueKind != JsonValueKind.Array || deleteNode.GetArrayLength() > MaxFiles)
+                throw new InvalidDataException("Update deletion list is invalid or too large.");
+            foreach (var item in deleteNode.EnumerateArray())
+            {
+                var path = item.GetString() ?? "";
+                ValidateRelativePath(path);
+                if (ProtectedRoots.Any(prefix => path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase) ||
+                                                   string.Equals(path, prefix, StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidDataException("Update deletion targets protected user data.");
+                if (seen.Contains(path) || !deleteSeen.Add(path))
+                    throw new InvalidDataException("Update contains a conflicting or duplicate file deletion.");
+                deleted.Add(path);
+            }
+        }
         var allowed = new HashSet<string>(files.Select(file => file.Path), StringComparer.OrdinalIgnoreCase)
         { "aurora-update-manifest.json", "aurora-update-manifest.sig" };
         foreach (var entry in archive.Entries)
@@ -203,7 +245,7 @@ internal static class Program
             var actual = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
             if (written != item.Size || actual != item.Sha256) throw new CryptographicException("Package file checksum failed.");
         }
-        return files;
+        return new PackageContents(files, deleted);
     }
 
     private static byte[] ReadEntry(ZipArchiveEntry entry, int limit)
@@ -226,6 +268,7 @@ internal static class Program
         if (string.IsNullOrEmpty(root) || string.Equals(install.TrimEnd(Path.DirectorySeparatorChar),
             root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Installation directory is unsafe.");
+        EnsureNoReparsePoints(root!, install);
         var executable = Path.Combine(install, "AuroraNexus.exe");
         if (!File.Exists(executable)) throw new InvalidDataException("Aurora Nexus installation was not found at the selected directory.");
         if ((File.GetAttributes(install) & FileAttributes.ReparsePoint) != 0)
@@ -316,6 +359,7 @@ internal static class Program
     }
 
     private sealed record ManifestFile(string Path, long Size, string Sha256);
+    private sealed record PackageContents(List<ManifestFile> Files, List<string> Delete);
     private readonly record struct ReleaseVersion(int Major, int Minor, int Patch, bool IsAlpha, int Alpha);
 
     private sealed record Options(string InstallDirectory, string PackagePath, string Version,

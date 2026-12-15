@@ -92,10 +92,20 @@ def _import(path):
     ext = path.suffix.lower()
     if ext == ".blend":
         return _append_blend(path)
-    if ext in {".max", ".ma", ".step", ".stp"}:
+    if ext == ".max":
+        _ensure_addon("io_scene_max")
+        operator = getattr(bpy.ops.import_scene, "max", None)
+        if operator is None:
+            raise RuntimeError("The bundled Autodesk MAX importer did not register its import operator.")
+        return operator(filepath=str(path))
+    if ext == ".ma":
+        _ensure_addon("io_scene_maya_ascii")
+        operator = getattr(bpy.ops.import_scene, "maya_ascii", None)
+        if operator is None:
+            raise RuntimeError("The bundled Maya ASCII importer did not register its import operator.")
+        return operator(filepath=str(path))
+    if ext in {".step", ".stp"}:
         reasons = {
-            ".max": "The candidate MAX parser and its olefile dependency are not yet pinned, packaged or reviewed against test fixtures.",
-            ".ma": "A non-executing Maya ASCII parser is not yet bundled; MEL and embedded script nodes must remain inert.",
             ".step": "STEP conversion requires a pinned, redistributable CAD wheel and verified tessellation/runtime integration.",
             ".stp": "STEP conversion requires a pinned, redistributable CAD wheel and verified tessellation/runtime integration.",
         }

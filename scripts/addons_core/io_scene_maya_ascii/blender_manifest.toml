@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+id = "io_scene_maya_ascii"
+version = "1.1.0"
+name = "Maya ASCII Import (.ma)"
+tagline = "Import Maya ASCII scenes without launching Maya"
+maintainer = "MenuuTUX and Maya Scene IO contributors"
+type = "add-on"
+tags = ["Import-Export", "Mesh", "Rigging", "Animation"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+website = "https://github.com/MenuuTUX/maya-scene-io"
+copyright = ["2024-2026 Maya Scene IO contributors"]
+[permissions]
+files = "Read the selected Maya ASCII file and local texture files in its directory"

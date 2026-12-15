@@ -2,11 +2,43 @@
 
 ## Current final-development gate - 2026-12-15
 
-The owner-authorized sequence permits compiling only after Universal Import and updater implementation plus integration review are complete. That gate is not yet cleared. No native compile, updater compile, installer build, release workflow, installation or GUI test has been started in this phase.
+The owner authorized compiling after Universal Import and updater implementation plus integration review are complete. That source gate remains open. No native compile, updater compile, installer build, release workflow, Aurora Nexus installation or GUI test has been started.
 
-Environment discovery: Windows 11 Home x64; no msbuild, iscc, Blender executable or .NET SDK was detected. dotnet is present but reports no installed SDK. Five required library submodules remain uninitialized and git lfs ls-files lists no tracked LFS objects. No dedicated VM, Windows Sandbox, WSL GUI or hypervisor environment was found; optional Windows feature discovery required elevation and was not changed. Do not populate submodules or install system-wide build tooling as part of source work.
+### Exact Windows toolchain
 
-The host installation is not an approved test target. If stronger isolation remains unavailable after build tools are provisioned, request Nikki's explicit approval before any dedicated local install. No installer should be run on the ordinary Windows environment.
+| Tool | Required/current selection | State |
+| --- | --- | --- |
+| Visual Studio Build Tools | 2022 17.14.47; MSVC toolset at least 19.44.35216; MSBuild; repo `build_files/build_environment/windows/vsconfig` | Not installed; machine-wide admin action required |
+| Windows SDK | 10.0.26100 (serviced package 10.0.26100.9457) | Included in requested Build Tools workload; `.vsconfig` corrected from stale 22621 to 26100 |
+| CMake | 3.31.7 (Blender Windows dependency setup pin) | Installed per-user under `%LOCALAPPDATA%\Aurora-Nexus\BuildTools\cmake` and version checked |
+| .NET SDK | 10.0.405, pinned by updater `global.json` | Installed per-user under `%LOCALAPPDATA%\Aurora-Nexus\BuildTools\dotnet` and version checked |
+| Inno Setup | 7.1.1 | Installed per-user. Commercial use requires a commercial license; obtain it before compiling the Aurora Nexus installer |
+| Python | Bundled Python 3.13.13 from `lib/windows_x64`; CMake requires >=3.13 | Library checkout still in progress. System Python 3.11.9 is not the target build Python |
+| Native dependencies | Blender's pinned Windows x64 library submodule plus compiler/SDK components selected by repo configuration | Checkout still in progress; do not build until complete |
+
+Visual Studio installation command (run in an **Administrator PowerShell** opened by Nikki):
+
+```powershell
+winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --version 17.14.47 --scope machine --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity --override '--wait --quiet --norestart --installPath "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools" --config "C:\src\Aurora-Nexus\build_files\build_environment\windows\vsconfig"'
+```
+
+Nikki authorized this installation, but the session's execution policy rejected the elevated request before the installer ran. Do not use an alternate privilege mechanism.
+
+The already installed user-scope tools were installed without changing the machine PATH. Inno Setup reinstall command, if needed:
+
+```powershell
+winget install --id JRSoftware.InnoSetup.7 --exact --version 7.1.1 --scope user --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity
+```
+
+CMake 3.31.7 came from Kitware's official Windows x64 portable ZIP and was checked against the published SHA-256 before extraction. .NET SDK 10.0.405 came from Microsoft's official `dotnet-install.ps1` with `-Version 10.0.405 -NoPath`. Both versions were queried after installation.
+
+### Host and isolation
+
+Windows 11 Home x64; MSI Cyborg A17 AI B2HWEKG; Ryzen 7 260 (8 cores/16 threads); 16 GB RAM; Radeon 780M plus NVIDIA RTX 5050 Laptop GPU (4 GB); 1 TB NVMe with approximately 468 GB free at inspection. No existing VM, Windows Sandbox, VMware/VirtualBox install or WSL GUI distribution was found. The hypervisor-present flag is inconclusive; no BIOS or Windows virtualization settings were changed. The host is not an approved GUI test target. If no authorized remote GUI environment becomes available, Nikki must approve a dedicated local test install using separate app/config paths, temporary project data and synthetic user data before installation.
+
+Five platform-library submodules point to Blender's official upstream project and pinned commits. During this work, GitHub Desktop fast-forwarded local `main` from requested base `fed71c29` to merge commit `8daf2196` and started a recursive submodule checkout. That user-initiated operation is still active; do not start another submodule command. Exact revisions are recorded in the parent gitlinks, but populated contents and LFS integrity remain **Verification deferred** until GitHub Desktop finishes. No build or consolidated test was run. No paid cloud resources, normal-user install, live grid or Rain operation occurred.
+
+The complete native library version table is `lib/windows_x64/deps.md`, pinned with that submodule revision. The clean-VM helper `build_files/build_environment/windows/vmprep.cmd.txt` also lists Meson 1.9.1, CUDA 12.8.0, HIP SDK 7.1.51803 and a legacy VS 2010 redistributable for dependency-building scenarios. It explicitly targets a clean VM and must not be run on this laptop. Do not install these optional dependency-build tools unless source configuration proves they are needed for the selected application build.
 
 - Baseline published runtime preview: https://github.com/badwolf5213/blender/releases/tag/aurora-runtime-preview-4f88a6bd9328-49431466693-1
 - Baseline runtime preview CI: https://github.com/badwolf5213/blender/actions/runs/49431466693 (build and publish succeeded).

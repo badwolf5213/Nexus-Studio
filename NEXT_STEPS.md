@@ -1,10 +1,11 @@
 # Next steps
-1. Complete source integration review for [Universal Model Import](AURORA_UNIVERSAL_IMPORT.md) and correct source defects found; keep unsupported MAX/Maya/STEP dependencies explicit.
-2. Complete [Updater](AURORA_UPDATER.md) integration that is independently implementable. Production install remains blocked until a trusted signing identity and signed release packages are provisioned.
-3. Perform the requested source/regression verification after integration review; do not start runtime GUI testing before an isolated Windows environment is available.
-4. Establish isolated Windows x64 testing. If no stronger isolation is available, ask Nikki whether a dedicated local installation with synthetic data is approved before installing.
-5. Obtain Visual Studio/MSBuild, a .NET 8 SDK, Inno Setup and required initialized source submodules before native/updater/installer builds. Do not use paid cloud resources without authorization.
-6. After environment blockers are resolved, follow the acceptance sequence in the attached final development directive. No push or public release is authorized.
+1. Review Maya ASCII hardening and STEP dependency licensing; MAX/3DS/Maya ASCII are in source, but their runtime support remains **Verification deferred**.
+2. Continue updater integration: download/resume and progress, app handoff, save/close coordination, startup health rollback and verified user-data layout. Full/incremental signed package source now exists but remains uncompiled and unverified.
+3. Complete the pinned `lib/windows_x64` LFS checkout and verify all five upstream submodule revisions. Do not change pins or push.
+4. Have an administrator run the Visual Studio command in `BUILD_STATUS.md`; this session cannot launch an elevated installer despite Nikki's authorization.
+5. Obtain an Inno Setup 7 commercial license before compiling the commercial Aurora Nexus installer. No purchase has been made or authorized.
+6. Select an authorized isolated Windows GUI environment. If none is available, Nikki must approve a dedicated local test install with separate app/config paths and synthetic project/user data before installation.
+7. Once source and environment gates are satisfied, follow the final development directive. No push, live grid operation, live Rain operation or public release is authorized.
 
 The undated notes below and dated entries later in this file are historical progress context. `MODULE_STATUS.md` and the current prioritized list above are authoritative for present status.
 
