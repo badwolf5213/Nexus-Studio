@@ -1,42 +1,62 @@
-<!--
-Keep this document short & concise,
-linking to external resources instead of including content in-line.
-See 'release/text/readme.html' for the end user read-me.
--->
+# Aurora Nexus
 
-> [!IMPORTANT]
-> Cloning from this [GitHub mirror](https://github.com/blender/blender) may cause Git LFS errors. To avoid this, use `GIT_LFS_SKIP_SMUDGE=1` when doing your initial clone.  
-> See [the documentation](https://developer.blender.org/docs/handbook/contributing/using_git/clone_update/#github-mirror) for full instructions.
+**Imagine it. Create it. Bring it to life.**
 
-Blender
-=======
+Aurora Nexus is an independent, AI-powered 3D creation studio developed by **Aurora Systems**, built upon the open-source Blender codebase and designed especially for virtual-world creators, builders, merchants and artists.
 
-Blender is the free and open source 3D creation suite.
-It supports the entirety of the 3D pipeline—modeling, rigging, animation, simulation, rendering, compositing,
-motion tracking and video editing.
+Our goal is to bring modeling, texturing, scripting, animation, asset management and virtual-world export into one cohesive creative environment, with Alice as an integrated AI assistant.
 
-![Blender screenshot](https://code.blender.org/wp-content/uploads/2018/12/springrg.jpg "Blender screenshot")
+## Development focus
 
-Project Pages
--------------
+| Area | Scope |
+| --- | --- |
+| Alice AI | Integrated creative assistance, modeling workflows, optional local AI through Rain, and authentication integrations |
+| Modeling and architecture | Creative modeling controls, architectural building tools and reusable components |
+| Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
+| Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
+| Asset Library | Reusable meshes, textures, sounds, animations and project assets |
+| Project recovery | Project versioning, backups and recovery-first workflows |
+| LSL Script Editor | Scripting tools for OpenSimulator and compatible virtual worlds |
+| OpenSim integration | OAR/IAR workflows and native asset pipeline development |
+| Performance | Mesh and asset analysis, optimization and export diagnostics |
+| Creator migration | Workflows for creators moving from 3ds Max and other modeling tools |
+| GitHub integration | Repository access and project development workflows |
+| Aurora interface | Aurora Nexus branding, Aurora Midnight theme and integrated studio tools |
 
-- [Main Website](http://www.blender.org)
-- [Reference Manual](https://docs.blender.org/manual/en/latest/index.html)
-- [User Community](https://www.blender.org/community/)
+These areas describe the development scope, not a certification that every feature is finished or production-ready. Avatar and clothing tools, automatic updates and further workflow refinements are also part of the project roadmap.
 
-Development
------------
+## Alice AI
 
-- [Build Instructions](https://developer.blender.org/docs/handbook/building_blender/)
-- [Code Review & Bug Tracker](https://projects.blender.org)
-- [Developer Forum](https://devtalk.blender.org)
-- [Developer Documentation](https://developer.blender.org/docs/)
+Alice is intended to help creators develop, refine and troubleshoot their work directly within Aurora Nexus.
 
+The preferred authentication design is official Sign in with ChatGPT where supported and authorized, with manual API-key configuration as an optional alternative. Separately billed API usage must not be enabled automatically without explicit user consent. Live authentication, permissions and service compatibility require verification.
 
-License
--------
+## Project status
 
-Blender as a whole is licensed under the GNU General Public License, Version 3.
-Individual files may have a different but compatible license.
+Aurora Nexus development has moved from the original Blender fork's development branch into this dedicated repository.
 
-See [blender.org/about/license](https://www.blender.org/about/license) for details.
+- **Development branch:** `main`
+- **Current phase:** source consolidation and feature development, followed by integrated testing
+- **Release status:** pre-release; no production-ready installer is claimed
+
+Installer and release builds are deferred until feature development is complete. Migrated source, assets, integrations and platform-specific behavior must be validated before public release.
+
+## Development resources
+
+- [Aurora Nexus repository](https://github.com/badwolf5213/Aurora-Nexus)
+- [Aurora Nexus issue tracker](https://github.com/badwolf5213/Aurora-Nexus/issues)
+- [Aurora Systems](https://github.com/badwolf5213/Aurora_Systems)
+
+Aurora Nexus inherits much of Blender's native build infrastructure. The [upstream build handbook](https://developer.blender.org/docs/handbook/building_blender/) and [developer documentation](https://developer.blender.org/docs/) remain useful technical references; Aurora-specific configuration and dependencies may differ.
+
+## Attribution and licensing
+
+Aurora Nexus is an independent derivative of [Blender](https://www.blender.org/), made possible by the work of the Blender Foundation and its worldwide contributor community. It is not an official Blender Foundation product.
+
+The inherited Blender codebase is licensed under the GNU General Public License, version 3, with individual files and third-party components subject to their applicable licenses. Existing copyright notices, license terms and attribution must be preserved. See the repository's license files and [Blender licensing information](https://www.blender.org/about/license/) for details.
+
+---
+
+**Aurora Nexus | Developed by Aurora Systems**
+
+Imagine it. Create it. Bring it to life.
