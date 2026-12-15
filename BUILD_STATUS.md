@@ -1,5 +1,8 @@
 # Build status
 
+**For all routine Windows Alpha test builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Aurora-Nexus/blob/main/ALPHA_BUILD_HOWTO.md).** Use the successful preview packaging workflow, not the separate native engine compilation workflow.
+
+
 ## Current final-development gate - 2026-12-15
 
 Nikki requested a manual GitHub Actions build artifact so she can test it herself. `.github/workflows/aurora-windows-test-build.yml` is a manual-only workflow that compiles the native Windows source and uploads a portable runtime ZIP plus SHA-256 manifest. It does not run application tests, build an installer, install Aurora Nexus on the runner, or publish a release. It has not been triggered.
