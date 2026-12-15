@@ -19,6 +19,7 @@ Return exactly one JSON object with keys message (short explanation) and action
 Sphere within assembly: {"op":"create_sphere","name":"name","radius":1,"segments":32,"location":[x,y,z]}
 Use assembly for 1-32 new independent parts with unique names and absolute centers.
 {"op":"move_by","target":"exact selected name","delta":[x,y,z]}
+{"op":"set_dimensions","target":"exact selected name","dimensions":[width,depth,height]}
 {"op":"rotate_by","target":"exact selected name","degrees":[x,y,z]}
 {"op":"bevel","target":"exact selected name","width":0.05,"segments":3}
 {"op":"solidify","target":"exact selected name","thickness":0.1}
@@ -37,6 +38,7 @@ FIELDS = {
     "create_box": {"op","name","dimensions","location"},
     "create_cylinder": {"op","name","radius","height","segments","location"},
     "move_by": {"op","target","delta"},
+    "set_dimensions": {"op","target","dimensions"},
     "rotate_by": {"op","target","degrees"},
     "bevel": {"op","target","width","segments"},
     "solidify": {"op","target","thickness"},
@@ -157,6 +159,10 @@ def validate(action, context, allowed_names):
     obj=_target(context,name)
     if op=="move_by":
         _vec(action["delta"],-10000,10000)
+    elif op=="set_dimensions":
+        dimensions = _vec(action["dimensions"],0.0001,100000)
+        if any(float(value) <= 0.0001 for value in obj.dimensions):
+            raise ValueError("Cannot resize a mesh with a zero-sized axis.")
     elif op=="rotate_by":
         if obj.rotation_mode not in {'XYZ','XZY','YXZ','YZX','ZXY','ZYX'}:
             raise ValueError("Euler rotation mode is required.")
@@ -376,6 +382,19 @@ def apply(action, context, allowed_names, expected):
         obj.location=action["location"]
     elif op=="move_by":
         obj.location += Vector(action["delta"])
+    elif op=="set_dimensions":
+        requested = Vector(action["dimensions"])
+        original_scale = obj.scale.copy()
+        try:
+            obj.dimensions = requested
+            context.view_layer.update()
+            if any(not math.isclose(float(actual), float(wanted), rel_tol=1e-4, abs_tol=1e-5)
+                   for actual, wanted in zip(obj.dimensions, requested)):
+                raise RuntimeError("Blender could not produce the requested object dimensions.")
+        except Exception:
+            obj.scale = original_scale
+            context.view_layer.update()
+            raise
     elif op=="rotate_by":
         for i,angle in enumerate(action["degrees"]):
             obj.rotation_euler[i]+=math.radians(angle)

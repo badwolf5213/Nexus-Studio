@@ -192,3 +192,5 @@ Successfully downloaded authorized GitHub assets are registered in the local Ass
 ## Alice Live Creation Engine · 2026-12-15
 
 Alice provider communication now runs in a background worker. ChatGPT streamed text is queued to a main-thread timer; local and manual API responses are currently delivered when complete. The Ask panel exposes Advisor, Review, Live Creator and Autonomous Project (bounded assembly) modes. Live Creator applies eligible validated single actions after a recovery copy. Autonomous mode creates a validated assembly one part per main-thread timer tick, with pause/resume, stop/rollback and scene/context conflict checks. Current registry scope remains bounded; see ALICE_LIVE_CREATION_ENGINE.md for implemented limits and remaining roadmap. Source inspection only; no runtime tests, builds, authentication or live provider operations were performed.
+
+Alice's typed action registry now includes setting selected mesh dimensions with range checks and post-change verification; it restores the original scale if Blender cannot meet the requested dimensions. This source change has not been runtime verified.
