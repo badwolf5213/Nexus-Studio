@@ -46,7 +46,7 @@ internal static class NexusLauncher {
         var cmd = new StringBuilder();
         foreach(string arg in args) { if(cmd.Length>0) cmd.Append(' '); cmd.Append(Quote(arg)); }
         bool background = Array.IndexOf(args,"--background")>=0 || Array.IndexOf(args,"-b")>=0;
-        if(!background && !File.Exists(Path.Combine(config,"config","userpref.blend"))) {
+        if(!background && args.Length == 0) {
             cmd.Append(" --python "); cmd.Append(Quote(Path.Combine(root,"nexus-art","first-run.py")));
         }
         info.Arguments=cmd.ToString();
