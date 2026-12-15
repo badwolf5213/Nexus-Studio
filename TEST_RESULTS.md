@@ -162,3 +162,9 @@ Local endpoint connection test UI is untested. No Rain service was contacted.
 ## GitHub Asset Library integration progress
 
 GitHub Asset Library registration is untested.
+# Alpha 1.0.8 Test 3 correction source pass · 2026-12-15
+
+- **Source changes only.** No Blender runtime was available in the standard path checked; no test script, preview workflow, installer, package, or native build was executed.
+- Python AST parsing passed for 13 changed Python files. Source integration assertions passed for Alice send/settings registration, identity version, import recovery routing, preview bundler integration and statusbar branding. `git diff --check` passed; only line-ending normalization notices were emitted.
+- Added deferred runtime regression coverage for session chat/modeling operators, default/unsaved import recovery, a UV-mapped manifold capsule, and the delegated-access denial explanation. These have not been run and are not claimed as passed.
+- Nikki must visually inspect the Alice sidebar, persistent Modeling menu, startup workspace, recovery message and branding in the eventual 1.0.8 preview. No visual or interactive validation is claimed.

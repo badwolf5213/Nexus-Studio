@@ -25,7 +25,7 @@ from . import aurora_alice_chatgpt as chatgpt
 from . import aurora_alice_memory as memory
 from . import aurora_github as github
 from . import space_aurora_github as github_ui
-from bpy.props import BoolProperty, StringProperty, EnumProperty, FloatVectorProperty
+from bpy.props import BoolProperty, StringProperty, EnumProperty, FloatVectorProperty, IntProperty
 from bpy.types import Operator, Panel, Menu
 
 
@@ -35,6 +35,100 @@ _MAX_HISTORY = 12
 _pending = None
 _job = None
 _job_status = "Idle"
+_conversations = []
+_active_conversation_id = None
+_MAX_CONVERSATIONS = 40
+_conversation_enum_items = []
+
+_CHAT_MODES = (
+    ("ADVISOR", "Advisor", "Answer and analyze without editing the scene"),
+    ("REVIEW", "Review", "Propose a validated edit and wait for approval"),
+    ("LIVE_CREATOR", "Live Creator", "Apply eligible validated edits after recovery checks"),
+    ("AUTONOMOUS", "Autonomous", "Run currently supported bounded creation actions"),
+)
+
+# The draft and choices live in the window session, not in a .blend file.
+_wm_properties = bpy.types.WindowManager.bl_rna.properties
+if not _wm_properties.get("aurora_alice_draft"):
+    bpy.types.WindowManager.aurora_alice_draft = StringProperty(
+        name="Message", description="Enter a message for Alice", maxlen=12000,
+        options={'SKIP_SAVE'},
+    )
+if not _wm_properties.get("aurora_alice_provider"):
+    bpy.types.WindowManager.aurora_alice_provider = EnumProperty(
+        name="Provider", items=(
+            ("CHATGPT", "ChatGPT plan", "Use the signed-in ChatGPT subscription"),
+            ("LOCAL", "Local AI", "Use only the configured local endpoint"),
+            ("API", "Manual API", "Separately billed; requires per-request consent"),
+        ), default="CHATGPT", options={'SKIP_SAVE'},
+    )
+if not _wm_properties.get("aurora_alice_mode"):
+    bpy.types.WindowManager.aurora_alice_mode = EnumProperty(
+        name="Mode", items=_CHAT_MODES, default="ADVISOR", options={'SKIP_SAVE'},
+    )
+if not _wm_properties.get("aurora_alice_model"):
+    bpy.types.WindowManager.aurora_alice_model = StringProperty(
+        name="Model", description="Optional for ChatGPT; required by the selected local provider",
+        maxlen=128, options={'SKIP_SAVE'},
+    )
+if not _wm_properties.get("aurora_alice_api_consent"):
+    bpy.types.WindowManager.aurora_alice_api_consent = BoolProperty(
+        name="Authorize separately billed API request", default=False, options={'SKIP_SAVE'},
+    )
+if not _wm_properties.get("aurora_alice_use_memory"):
+    bpy.types.WindowManager.aurora_alice_use_memory = BoolProperty(
+        name="Include saved project memory", default=False, options={'SKIP_SAVE'},
+    )
+if not _wm_properties.get("aurora_alice_include_selection"):
+    bpy.types.WindowManager.aurora_alice_include_selection = BoolProperty(
+        name="Include selected object details", default=False, options={'SKIP_SAVE'},
+    )
+
+
+def _active_chat(create=True):
+    global _active_conversation_id
+    conversation = next((item for item in _conversations
+                         if item["id"] == _active_conversation_id), None)
+    if conversation is None and create:
+        conversation = {"id": uuid.uuid4().hex, "title": "New Chat", "messages": []}
+        _conversations.append(conversation)
+        _active_conversation_id = conversation["id"]
+    return conversation
+
+
+def _conversation_items(_self, _context):
+    global _conversation_enum_items
+    _conversation_enum_items = [(item["id"], item["title"][:60],
+                                 (item["messages"][-1]["content"][:100] if item["messages"] else "Empty conversation"))
+                                for item in reversed(_conversations)]
+    if not _conversation_enum_items:
+        _conversation_enum_items = [("NONE", "No conversations", "Start a new chat")]
+    return _conversation_enum_items
+
+
+def _conversation_update(self, _context):
+    global _active_conversation_id
+    selected = self.aurora_alice_conversation
+    if any(item["id"] == selected for item in _conversations):
+        _active_conversation_id = selected
+        _redraw_alice()
+
+
+if not _wm_properties.get("aurora_alice_conversation"):
+    bpy.types.WindowManager.aurora_alice_conversation = EnumProperty(
+        name="Conversation", items=_conversation_items, update=_conversation_update,
+        options={'SKIP_SAVE'},
+    )
+
+
+def _redraw_alice():
+    try:
+        for window in bpy.context.window_manager.windows:
+            for area in window.screen.areas:
+                if area.type == 'VIEW_3D':
+                    area.tag_redraw()
+    except (AttributeError, ReferenceError, RuntimeError):
+        pass
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -143,6 +237,21 @@ def _selected_metadata(context):
 def _root():
     return Path(bpy.utils.user_resource('CONFIG',create=True))
 
+
+def _provider_status(provider):
+    if provider == "CHATGPT":
+        status = chatgpt.status(_root())
+        connected = status.startswith("ChatGPT connected") or "plan authorized" in status or "plan request verified" in status
+        return status, ('CHECKMARK' if connected else 'ERROR')
+    if provider == "LOCAL":
+        config = local_ai.config()
+        if config.get("model"):
+            return "Local provider selected (endpoint not probed)", 'INFO'
+        return "Configure a local model in Alice Settings", 'ERROR'
+    if credentials.api_key():
+        return "Manual API selected (separate billing)", 'INFO'
+    return "Manual API selected; configure a key in Alice Settings", 'ERROR'
+
 def _account(provider):
     if provider == "API":
         key = credentials.api_key()
@@ -175,16 +284,6 @@ def _reference_items(_self, _context):
         return [("NONE", "No saved references", "Save the project and add a reference")]
 
 
-def _redraw_alice():
-    try:
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type == 'VIEW_3D':
-                    area.tag_redraw()
-    except (AttributeError, ReferenceError, RuntimeError):
-        pass
-
-
 def _finish_job(job, answer):
     global _answer, _pending, _job_status
     completion_status = "Ready"
@@ -207,6 +306,15 @@ def _finish_job(job, answer):
             else:
                 _pending = (action, job["allowed_names"], job["fingerprint"])
     _answer = answer
+    conversation = next((item for item in _conversations
+                         if item["id"] == job.get("conversation_id")), None)
+    if conversation is not None:
+        if not conversation["messages"] or conversation["messages"][-1].get("role") != "assistant":
+            conversation["messages"].append({"role": "assistant", "content": answer})
+        else:
+            conversation["messages"][-1]["content"] = answer
+        if conversation["title"] == "New Chat":
+            conversation["title"] = job.get("prompt", "New Chat").strip().splitlines()[0][:60] or "New Chat"
     if job["account"] is not None and job.get("creator") is None:
         try:
             memory.append(job["root"], job["blend_path"], job["account"], job["prompt"], answer)
@@ -239,6 +347,10 @@ def _poll_job(job_id):
             _redraw_alice()
             return 0.2
         _job = None
+        conversation = next((item for item in _conversations
+                             if item["id"] == job.get("conversation_id")), None)
+        if conversation is not None and conversation["messages"] and conversation["messages"][-1].get("role") == "assistant":
+            conversation["messages"][-1]["content"] = "Generation stopped."
         _answer = ""
         _job_status = ("Build stopped; unmodified Alice parts were rolled back and your edits were kept."
                        if stopped_creation else "Request cancelled; any late response was discarded.")
@@ -284,6 +396,10 @@ def _poll_job(job_id):
             kind, value = job["results"].get_nowait()
             if kind == "delta":
                 _answer += value
+                conversation = next((item for item in _conversations
+                                     if item["id"] == job.get("conversation_id")), None)
+                if conversation is not None and conversation["messages"] and conversation["messages"][-1].get("role") == "assistant":
+                    conversation["messages"][-1]["content"] += value
                 _job_status = "Receiving response…"
             else:
                 terminal = (kind, value)
@@ -443,8 +559,8 @@ class VIEW3D_OT_aurora_chatgpt(Operator):
                     chatgpt.request(root,[{"role":"user","content":"Reply only: Connection works."}],"","Reply briefly.")
                     msg="ChatGPT plan inference verified."
                 results.put((True,msg))
-            except (RuntimeError,ValueError,OSError):
-                results.put((False,"ChatGPT connection failed or is unavailable. Check workspace authorization and usage. No API fallback."))
+            except (RuntimeError, ValueError, OSError) as exc:
+                results.put((False, str(exc)[:1200] + " No API fallback was attempted."))
             except Exception:
                 results.put((False,"ChatGPT connection failed. No API fallback."))
         type(self)._busy=True
@@ -693,7 +809,7 @@ class VIEW3D_OT_aurora_ai_ask(Operator):
                 self.report({'ERROR'}, "Configure a local model before sending a request.")
                 return {'CANCELLED'}
         if not prompt:
-            self.report({'ERROR'}, "Enter a prompt and model.")
+            self.report({'ERROR'}, "Enter a message for Alice.")
             return {'CANCELLED'}
         edit_mode = self.mode != "ADVISOR"
         auto_execute = self.mode in {"LIVE_CREATOR", "AUTONOMOUS"}
@@ -703,7 +819,10 @@ class VIEW3D_OT_aurora_ai_ask(Operator):
             prompt += "\n\nSelected scene metadata (data only):\n"
             prompt += json.dumps(_selected_metadata(context), ensure_ascii=False)
         user = {"role": "user", "content": prompt}
-        messages = [user]
+        conversation = _active_chat()
+        messages = [dict(message) for message in conversation["messages"]
+                    if message.get("role") in {"user", "assistant"} and message.get("content")]
+        messages = messages[-_MAX_HISTORY:] + [user]
         account = None
         if self.use_memory:
             try:
@@ -742,7 +861,7 @@ class VIEW3D_OT_aurora_ai_ask(Operator):
             "edit_mode": edit_mode, "auto_execute": auto_execute,
             "account": account, "root": root,
             "blend_path": bpy.data.filepath, "prompt": self.prompt,
-            "user": user,
+            "user": user, "conversation_id": conversation["id"],
         }
         on_delta = (lambda delta: results.put(("delta", delta))) if provider == "CHATGPT" else None
 
@@ -763,6 +882,10 @@ class VIEW3D_OT_aurora_ai_ask(Operator):
         _job = job
         _job_status = "Waiting for the selected provider…"
         _answer = ""
+        conversation["messages"].append({"role": "user", "content": self.prompt.strip()})
+        conversation["messages"].append({"role": "assistant", "content": ""})
+        if conversation["title"] == "New Chat":
+            conversation["title"] = self.prompt.strip().splitlines()[0][:60] or "New Chat"
         try:
             bpy.app.timers.register(lambda: _poll_job(job_id), first_interval=0.1)
             thread.start()
@@ -839,6 +962,139 @@ class VIEW3D_OT_aurora_ai_clear(Operator):
         return {'FINISHED'}
 
 
+class WM_OT_aurora_ai_send(Operator):
+    bl_idname = "wm.aurora_ai_send"
+    bl_label = "Send to Alice"
+    bl_description = "Send this message to the selected provider without opening a prompt dialog"
+
+    @classmethod
+    def poll(cls, _context):
+        return _job is None
+
+    def execute(self, context):
+        wm = context.window_manager
+        message = wm.aurora_alice_draft.strip()
+        if not message:
+            self.report({'INFO'}, "Type a message for Alice first.")
+            return {'CANCELLED'}
+        provider = wm.aurora_alice_provider
+        if provider == "API" and not wm.aurora_alice_api_consent:
+            self.report({'ERROR'}, "Confirm separate API billing for this message in the panel.")
+            return {'CANCELLED'}
+        kwargs = {
+            "prompt": message, "provider": provider,
+            "mode": wm.aurora_alice_mode,
+            "use_memory": wm.aurora_alice_use_memory,
+            "include_selection": wm.aurora_alice_include_selection,
+            "allow_api_billing": wm.aurora_alice_api_consent,
+        }
+        if provider != "CHATGPT":
+            kwargs["model"] = wm.aurora_alice_model.strip()
+        try:
+            result = bpy.ops.view3d.aurora_ai_ask('EXEC_DEFAULT', **kwargs)
+        finally:
+            if provider == "API":
+                wm.aurora_alice_api_consent = False
+        if result == {'FINISHED'}:
+            wm.aurora_alice_draft = ""
+            _redraw_alice()
+            return {'FINISHED'}
+        return {'CANCELLED'}
+
+
+class VIEW3D_OT_aurora_chat_new(Operator):
+    bl_idname = "view3d.aurora_chat_new"
+    bl_label = "New Chat"
+    bl_description = "Start a new session-local conversation"
+
+    def execute(self, context):
+        global _active_conversation_id
+        if len(_conversations) >= _MAX_CONVERSATIONS:
+            self.report({'WARNING'}, "Close or delete an older chat before starting another.")
+            return {'CANCELLED'}
+        conversation = {"id": uuid.uuid4().hex, "title": "New Chat", "messages": []}
+        _conversations.append(conversation)
+        _active_conversation_id = conversation["id"]
+        context.window_manager.aurora_alice_conversation = conversation["id"]
+        context.window_manager.aurora_alice_draft = ""
+        _redraw_alice()
+        return {'FINISHED'}
+
+
+class VIEW3D_OT_aurora_chat_rename(Operator):
+    bl_idname = "view3d.aurora_chat_rename"
+    bl_label = "Rename Conversation"
+    title: StringProperty(name="Conversation name", maxlen=80, options={'SKIP_SAVE'})
+
+    def invoke(self, context, _event):
+        conversation = _active_chat(create=False)
+        if conversation is None:
+            return {'CANCELLED'}
+        self.title = conversation["title"]
+        return context.window_manager.invoke_props_dialog(self, width=420)
+
+    def execute(self, _context):
+        conversation = _active_chat(create=False)
+        title = self.title.strip()
+        if conversation is None or not title:
+            self.report({'ERROR'}, "Enter a conversation name.")
+            return {'CANCELLED'}
+        conversation["title"] = title[:80]
+        _redraw_alice()
+        return {'FINISHED'}
+
+
+class VIEW3D_OT_aurora_chat_delete(Operator):
+    bl_idname = "view3d.aurora_chat_delete"
+    bl_label = "Delete Conversation"
+    bl_description = "Delete this session-local conversation"
+
+    @classmethod
+    def poll(cls, _context):
+        return bool(_conversations) and _job is None
+
+    def invoke(self, context, _event):
+        return context.window_manager.invoke_confirm(self, _event)
+
+    def execute(self, _context):
+        global _active_conversation_id
+        _conversations[:] = [item for item in _conversations if item["id"] != _active_conversation_id]
+        _active_conversation_id = None
+        _active_chat()
+        _redraw_alice()
+        return {'FINISHED'}
+
+
+class VIEW3D_OT_aurora_chat_copy(Operator):
+    bl_idname = "view3d.aurora_chat_copy"
+    bl_label = "Copy Conversation"
+
+    def execute(self, context):
+        conversation = _active_chat(create=False)
+        if conversation is None:
+            return {'CANCELLED'}
+        context.window_manager.clipboard = "\n\n".join(
+            ("You" if item["role"] == "user" else "Alice") + ":\n" + item["content"]
+            for item in conversation["messages"] if item.get("content"))
+        return {'FINISHED'}
+
+
+class VIEW3D_OT_aurora_chat_copy_message(Operator):
+    bl_idname = "view3d.aurora_chat_copy_message"
+    bl_label = "Copy Message"
+    index: IntProperty(min=0)
+
+    def execute(self, context):
+        conversation = _active_chat(create=False)
+        if conversation is None or self.index >= len(conversation["messages"]):
+            return {'CANCELLED'}
+        item = conversation["messages"][self.index]
+        if item["role"] != "assistant":
+            return {'CANCELLED'}
+        context.window_manager.clipboard = item["content"]
+        return {'FINISHED'}
+
+
 class VIEW3D_PT_aurora_ai(Panel):
     @classmethod
     def poll(cls, context):
@@ -849,36 +1105,100 @@ class VIEW3D_PT_aurora_ai(Panel):
     bl_category = "Alice"
     bl_label = "Alice Assistant"
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
-        profile = nexus.local_profile()
-        if profile["greetings"] and profile["display_name"]:
-            layout.label(text="Welcome back, " + profile["display_name"])
-        layout.label(text="Choose ChatGPT, Local AI or optional API")
+        wm = context.window_manager
+        conversation = _active_chat()
+        if wm.aurora_alice_conversation != conversation["id"]:
+            wm.aurora_alice_conversation = conversation["id"]
+        header = layout.row(align=True)
+        header.prop(wm, "aurora_alice_conversation", text="")
+        header.operator("view3d.aurora_chat_new", text="", icon='ADD')
+        row = layout.row(align=True)
+        row.operator("view3d.aurora_chat_rename", text="", icon='GREASEPENCIL')
+        row.operator("view3d.aurora_chat_delete", text="", icon='TRASH')
+
+        transcript = layout.column(align=True)
+        for index, message in enumerate(conversation["messages"][-12:],
+                                        max(0, len(conversation["messages"]) - 12)):
+            bubble = transcript.box()
+            if message["role"] == "user":
+                bubble.label(text="You", icon='USER')
+            else:
+                row = bubble.row(align=True)
+                row.label(text="Alice", icon='EVENT_A')
+                copy = row.operator("view3d.aurora_chat_copy_message", text="", icon='COPYDOWN')
+                copy.index = index
+            bubble.label_multiline(text=message.get("content", "…"), max_lines=14)
+        if not conversation["messages"]:
+            layout.label(text="Ask a question or describe a supported scene edit.", icon='INFO')
+
+        status, status_icon = _provider_status(wm.aurora_alice_provider)
+        layout.label(text=status[:100], icon=status_icon)
+        layout.prop(wm, "aurora_alice_provider", text="Provider")
+        layout.prop(wm, "aurora_alice_mode", text="Mode")
+        if wm.aurora_alice_provider != "CHATGPT":
+            layout.prop(wm, "aurora_alice_model", text="Model")
+        if wm.aurora_alice_provider == "API":
+            layout.prop(wm, "aurora_alice_api_consent", text="Allow separate API billing")
+        options = layout.row(align=True)
+        options.prop(wm, "aurora_alice_use_memory", text="Project memory")
+        options.prop(wm, "aurora_alice_include_selection", text="Selected objects")
+        if wm.aurora_alice_use_memory and not bpy.data.filepath:
+            layout.label(text="Unsaved chats stay in this session; save the project to use project memory.", icon='INFO')
+
+        layout.prop(wm, "aurora_alice_draft", text="")
+        row = layout.row(align=True)
+        row.enabled = _job is None and bool(wm.aurora_alice_draft.strip())
+        row.operator("wm.aurora_ai_send", text="Send", icon='PLAY')
+        row.operator("view3d.aurora_chat_copy", text="Copy Chat", icon='COPYDOWN')
+        layout.label(text="Task: " + _job_status, icon='TIME')
+        if _job is not None:
+            if _job.get("creator") is not None:
+                layout.operator("view3d.aurora_ai_pause",
+                                text="Resume" if _job.get("paused") else "Pause",
+                                icon='PLAY' if _job.get("paused") else 'PAUSE')
+            layout.operator("view3d.aurora_ai_cancel", text="Stop / Discard Response", icon='CANCEL')
+        if _pending is not None:
+            proposal = layout.box()
+            proposal.label(text="Proposed native edit")
+            for step in _pending[0].get("parts", [_pending[0]]):
+                for key, value in step.items():
+                    for line in textwrap.wrap(key + " = " + str(value), width=32):
+                        proposal.label(text=line)
+            proposal.operator("view3d.aurora_ai_apply", icon='CHECKMARK')
+            proposal.operator("view3d.aurora_ai_discard")
+
+
+class VIEW3D_PT_aurora_ai_settings(Panel):
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Alice Settings"
+    bl_label = "Accounts / Project Context"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        return modules.enabled('alice')
+
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text=chatgpt.status(_root()), icon='URL')
+        layout.operator("view3d.aurora_chatgpt", text="Sign in / Switch Account").command = "LOGIN"
+        layout.operator("view3d.aurora_chatgpt", text="Add Account / Workspace").command = "NEW"
+        layout.operator("view3d.aurora_chatgpt", text="Verify ChatGPT Plan").command = "VERIFY"
+        layout.operator("view3d.aurora_chatgpt_select", text="Select Account")
+        layout.operator("view3d.aurora_chatgpt", text="Sign Out").command = "LOGOUT"
         layout.operator("wm.aurora_local_ai_config", text="Local AI Settings")
-        layout.label(text=chatgpt.status(_root()))
-        layout.operator("view3d.aurora_chatgpt",text="Continue with ChatGPT").command="LOGIN"
-        layout.operator("view3d.aurora_chatgpt",text="Verify ChatGPT Plan").command="VERIFY"
-        layout.operator("view3d.aurora_chatgpt",text="Add Account / Workspace").command="NEW"
-        layout.operator("view3d.aurora_chatgpt_select")
-        layout.operator("view3d.aurora_chatgpt",text="Sign Out").command="LOGOUT"
-        layout.operator("wm.url_open",text="Manage ChatGPT Usage").url="https://chatgpt.com/#settings/usage"
-        layout.operator("view3d.aurora_alice_memory").provider="CHATGPT"
-        layout.operator("view3d.aurora_alice_memory",text="Manual API Project Memory").provider="API"
-        row=layout.row(align=True)
-        row.operator("view3d.aurora_memory_export",text="Export Project Context").provider="CHATGPT"
-        row.operator("view3d.aurora_memory_import",text="Import Project Context").provider="CHATGPT"
-        layout.operator("wm.nexus_alice_settings")
-        if credentials.api_key():
-            layout.label(text="API key configured")
-        else:
-            layout.label(text="Connect Alice in Settings", icon='INFO')
-        if not _online_access():
-            layout.label(text="Online access is disabled.", icon='INFO')
-            system = _context.preferences.system
-            if hasattr(system, "use_online_access"):
-                layout.prop(system, "use_online_access", text="Allow Online Access")
-        layout.operator("view3d.aurora_ai_ask")
+        layout.operator("wm.nexus_alice_settings", text="Alice Profile / Optional API Key")
+        layout.operator("wm.url_open", text="Manage ChatGPT Usage").url = "https://chatgpt.com/#settings/usage"
+        if not _online_access() and hasattr(context.preferences.system, "use_online_access"):
+            layout.prop(context.preferences.system, "use_online_access", text="Allow Online Access")
+        layout.separator()
+        layout.operator("view3d.aurora_alice_memory", text="Project Memory").provider = "CHATGPT"
+        row = layout.row(align=True)
+        row.operator("view3d.aurora_memory_export", text="Export Context").provider = context.window_manager.aurora_alice_provider
+        row.operator("view3d.aurora_memory_import", text="Import Context").provider = context.window_manager.aurora_alice_provider
         references = layout.box()
         references.label(text="Project References")
         try:
@@ -894,33 +1214,7 @@ class VIEW3D_PT_aurora_ai(Panel):
                 remove = row.operator("view3d.aurora_reference_remove", text="", icon='X')
                 remove.reference_id = item["id"]
         except (RuntimeError, ValueError, OSError):
-            references.label(text="Save the project to manage local references.", icon='INFO')
-        layout.label(text="Task: " + _job_status)
-        if _job is not None:
-            if _job.get("creator") is not None:
-                layout.operator("view3d.aurora_ai_pause",
-                                text="Resume" if _job.get("paused") else "Pause",
-                                icon='PLAY' if _job.get("paused") else 'PAUSE')
-            layout.operator("view3d.aurora_ai_cancel", text="Stop / Discard Response", icon='CANCEL')
-        row = layout.row(align=True)
-        row.operator("view3d.aurora_ai_copy")
-        row.operator("view3d.aurora_ai_clear")
-        if _pending is not None:
-            proposal = layout.box()
-            proposal.label(text="Proposed native edit")
-            for step in _pending[0].get("parts", [_pending[0]]):
-                for key, value in step.items():
-                    for line in textwrap.wrap(key + " = " + str(value), width=32):
-                        proposal.label(text=line)
-            proposal.operator("view3d.aurora_ai_apply", icon='CHECKMARK')
-            proposal.operator("view3d.aurora_ai_discard")
-        if _answer:
-            box = layout.box()
-            for line in _answer[:2400].splitlines():
-                for part in textwrap.wrap(line, width=40) or [""]:
-                    box.label(text=part)
-            if len(_answer) > 2400:
-                box.label(text="Copy Response for full text.")
+            references.label(text="Save a project to manage persistent references.", icon='INFO')
 
 
 class WM_OT_aurora_alice_panel(Operator):
@@ -960,19 +1254,9 @@ class TOPBAR_MT_aurora_alice(Menu):
         layout.operator("view3d.aurora_ai_cancel", text="Stop Alice")
 
 
-class PROPERTIES_PT_aurora_alice(Panel):
-    bl_space_type = 'PROPERTIES'
-    bl_region_type = 'WINDOW'
-    bl_context = "scene"
-    bl_label = "Alice Assistant"
-
-    def draw(self, context):
-        VIEW3D_PT_aurora_ai.draw(self, context)
-
-
 classes = (
     *local_ai.classes,
-    WM_OT_aurora_alice_panel, TOPBAR_MT_aurora_alice, PROPERTIES_PT_aurora_alice,
+    WM_OT_aurora_alice_panel, TOPBAR_MT_aurora_alice,
     VIEW3D_OT_aurora_chatgpt,
     VIEW3D_OT_aurora_chatgpt_select,
     VIEW3D_OT_aurora_alice_memory,
@@ -986,5 +1270,11 @@ classes = (
     VIEW3D_OT_aurora_ai_discard,
     VIEW3D_OT_aurora_ai_copy,
     VIEW3D_OT_aurora_ai_clear,
-    VIEW3D_PT_aurora_ai,
+    WM_OT_aurora_ai_send,
+    VIEW3D_OT_aurora_chat_new,
+    VIEW3D_OT_aurora_chat_rename,
+    VIEW3D_OT_aurora_chat_delete,
+    VIEW3D_OT_aurora_chat_copy,
+    VIEW3D_OT_aurora_chat_copy_message,
+    VIEW3D_PT_aurora_ai, VIEW3D_PT_aurora_ai_settings,
 ) + github_ui.classes

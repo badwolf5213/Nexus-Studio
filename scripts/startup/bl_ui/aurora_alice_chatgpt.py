@@ -40,6 +40,25 @@ def _open(req, timeout=30):
     try:
         return urllib.request.build_opener(_NoRedirect()).open(req, timeout=timeout)
     except urllib.error.HTTPError as e:
+        try:
+            body = json.loads(e.read(65536).decode("utf-8", errors="replace"))
+            detail = body.get("error", body)
+            code = detail.get("code", "") if isinstance(detail, dict) else ""
+        except (ValueError, OSError, AttributeError):
+            code = ""
+        if code == "3p_delegated_access_policy_denied":
+            raise AuthError(
+                "Your organization or ChatGPT workspace blocks this third-party app through its delegated-access policy. "
+                "Ask the workspace administrator to review third-party app/delegated access permissions for Aurora Nexus "
+                "and confirm your account is allowed to use the ChatGPT plan. Buying API credits does not change this policy. "
+                "No API fallback was attempted."
+            ) from None
+        if e.code in (401, 403):
+            raise AuthError(
+                "ChatGPT denied this request. Check that the selected account and workspace allow ChatGPT plan access "
+                "and that the required authorization is active. API credits are not required for subscription inference. "
+                "No API fallback was attempted."
+            ) from None
         raise AuthError("OpenAI request rejected (HTTP %d). Check account, consent and usage settings. No API fallback." % e.code) from None
     except (OSError, ValueError):
         raise AuthError("Could not connect to OpenAI. No API fallback.") from None

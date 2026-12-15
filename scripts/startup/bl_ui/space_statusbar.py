@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 from bpy.types import Header
+from . import aurora_nexus_identity as brand
 
 
 class STATUSBAR_HT_header(Header):
@@ -10,6 +11,12 @@ class STATUSBAR_HT_header(Header):
 
     def draw(self, _context):
         layout = self.layout
+
+        # In Aurora Nexus the product version belongs in the status bar. Keep
+        # Blender's technical version available in About and diagnostics.
+        view = _context.preferences.view
+        if hasattr(view, "show_statusbar_version") and view.show_statusbar_version:
+            view.show_statusbar_version = False
 
         # input status
         layout.template_input_status()
@@ -29,6 +36,7 @@ class STATUSBAR_HT_header(Header):
 
         # Stats & Info
         layout.template_status_info()
+        layout.label(text=f"{brand.PRODUCT} {brand.VERSION} Alpha")
 
 
 classes = (

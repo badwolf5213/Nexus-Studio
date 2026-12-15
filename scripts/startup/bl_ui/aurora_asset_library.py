@@ -208,15 +208,11 @@ class WM_OT_aurora_asset_import(Operator):
         migration = None
         baseline = None
         try:
-            if not bpy.data.filepath:
-                raise ValueError("Save the current project first so Recovery can protect this import.")
-            from . import aurora_recovery as recovery
-            recovery.snapshot(
+            from . import aurora_migration as migration
+            checkpoint = migration.prepare_import_recovery(
                 "Before Asset Import",
                 "Recovery checkpoint before importing %s." % path.name,
-                protect=True,
             )
-            from . import aurora_migration as migration
             baseline = migration._data_snapshot()
             if suffix == ".blend":
                 if not self.object_name:raise ValueError("Choose an object to append.")
@@ -241,6 +237,8 @@ class WM_OT_aurora_asset_import(Operator):
             self.report({'ERROR'}, str(exc)[:240])
             return {'CANCELLED'}
         data=_load();data.setdefault("metadata",{}).setdefault(str(path),{})["last_used"]=time.time();_save(data)
+        if checkpoint:
+            self.report({'INFO'}, "Unsaved scene recovery copy: " + checkpoint["path"][:160])
         return {'FINISHED'}
 
 

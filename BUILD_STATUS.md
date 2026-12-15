@@ -1,5 +1,11 @@
 # Build status
 
+## Alpha 1.0.8 Test 3 corrections · 2026-12-15
+
+The 1.0.7 interactive corrections are being implemented against source. Preserve the proven 1.0.7 Alpha preview workflow described in [ALPHA_BUILD_HOWTO.md](ALPHA_BUILD_HOWTO.md); do not use the native Windows compile workflow for the 1.0.8 test artifact. **No Actions workflow was triggered and no package, installer or release was created.** The bundler source now overlays the changed statusbar module and exposes a persistent Modeling menu in the topbar. The preview workflow itself and its trigger conditions were not modified. Run the established preview workflow only after Nikki authorizes 1.0.8 packaging.
+
+Local standard-path inspection found no installed `blender.exe`; therefore this turn can provide source checks but not Blender runtime or visual verification. Added regression cases are pending execution by the authorized preview workflow.
+
 **For all routine Windows Alpha test builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Aurora-Nexus/blob/main/ALPHA_BUILD_HOWTO.md).** Use the successful preview packaging workflow, not the separate native engine compilation workflow.
 
 

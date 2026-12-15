@@ -9,6 +9,7 @@ candidates = list(stage.glob("*/scripts/startup/bl_ui/__init__.py"))
 assert len(candidates) == 1, candidates
 ui = candidates[0].parent
 source = root / "scripts/startup/bl_ui"
+shutil.copyfile(source / "space_statusbar.py", ui / "space_statusbar.py")
 modules = sorted(source.glob("*aurora*.py"))
 assert modules, "Missing Aurora modules"
 for module in modules:
@@ -30,6 +31,12 @@ start = text.index("class TOPBAR_MT_file_export(Menu):")
 point = text.index("        self.layout.separator()", start)
 text = text[:point] + '        self.layout.operator("wm.aurora_opensim_export", text="OpenSim COLLADA (.dae)")\n\n' + text[point:]
 text = text.replace('layout.menu("TOPBAR_MT_blender", text="", icon=\'BLENDER\')', 'layout.menu("TOPBAR_MT_blender", text="Aurora Nexus")').replace('layout.menu("TOPBAR_MT_blender", text="Blender")', 'layout.menu("TOPBAR_MT_blender", text="Aurora Nexus")').replace('class TOPBAR_MT_blender(Menu):\n    bl_label = "Blender"', 'class TOPBAR_MT_blender(Menu):\n    bl_label = "Aurora Nexus"').replace('layout.operator("wm.splash_about")', 'layout.operator("wm.nexus_about")')
+text, count = re.subn(
+    r'(?m)^(\s*)layout\.menu\("TOPBAR_MT_file"\)\s*$',
+    r'\1layout.menu("TOPBAR_MT_aurora_modeling", text="Modeling")\n\1layout.menu("TOPBAR_MT_file")',
+    text,
+)
+assert count == 1, "Persistent Modeling menu insertion failed"
 start = text.index("class TOPBAR_MT_file_import(Menu):")
 point = text.index("        self.layout", start)
 text = text[:point] + '        self.layout.operator("wm.aurora_import_models", text="Universal Model Import...")\n' + text[point:]

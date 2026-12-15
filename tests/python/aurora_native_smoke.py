@@ -17,7 +17,7 @@ bundled = os.environ.get("AURORA_TEST_BUNDLED") == "1"
 if not bundled:
     bl_ui.__path__.insert(0, str(root / "scripts/startup/bl_ui"))
 modules = [importlib.import_module("bl_ui." + name) for name in
-           ("space_aurora_nexus", "io_aurora_opensim", "space_aurora_ai", "space_aurora_studio", "space_aurora_preflight")]
+           ("space_aurora_nexus", "io_aurora_opensim", "space_aurora_ai", "space_aurora_studio", "space_aurora_modeling", "space_aurora_preflight")]
 if bundled:
     for module in modules:
         expected = root / "scripts/startup/bl_ui" / (module.__name__.split(".")[-1] + ".py")
@@ -32,7 +32,7 @@ else:
             bpy.utils.register_class(cls)
 
 try:
-    nexus, exporter, ai, studio, preflight = modules
+    nexus, exporter, ai, studio, modeling, preflight = modules
     assert bpy.ops.wm.nexus_about.get_rna_type()
     assert ("Aurora Nexus " + nexus.brand.VERSION) in nexus.info() and bpy.app.version_string in nexus.info()
     assert ai.VIEW3D_OT_aurora_ai_ask.bl_label == "Ask Alice"
@@ -44,6 +44,10 @@ try:
     print("PASS: independent Nexus identity, Alice labels and local preference persistence")
     assert bpy.ops.wm.aurora_opensim_export.get_rna_type()
     assert bpy.ops.view3d.aurora_ai_ask.get_rna_type()
+    assert bpy.ops.wm.aurora_ai_send.get_rna_type()
+    assert bpy.ops.wm.aurora_modeling_layout.get_rna_type()
+    assert bpy.ops.wm.aurora_modeling_maximize.get_rna_type()
+    assert bpy.ops.view3d.aurora_modeling_view_layout.get_rna_type()
     modes = {item.identifier for item in bpy.ops.wm.aurora_opensim_export.get_rna_type().properties["mode"].enum_items}
     assert modes == {"STATIC", "RIGGED", "FITTED"}, modes
     print("PASS: native operator registration and three export modes")
@@ -94,7 +98,7 @@ try:
         return result
 
     exporter._export = recording_export
-    for test in ("aurora_opensim_export_test.py", "aurora_opensim_rig_test.py", "aurora_opensim_edge_test.py", "aurora_studio_test.py", "aurora_preflight_test.py", "aurora_alice_actions_test.py", "aurora_alice_chatgpt_test.py", "aurora_github_test.py"):
+    for test in ("aurora_import_recovery_test.py", "aurora_opensim_export_test.py", "aurora_opensim_rig_test.py", "aurora_opensim_edge_test.py", "aurora_studio_test.py", "aurora_preflight_test.py", "aurora_alice_actions_test.py", "aurora_alice_chatgpt_test.py", "aurora_github_test.py"):
         runpy.run_path(str(root / "tests/python" / test), run_name="__main__")
         print("PASS:", test)
 

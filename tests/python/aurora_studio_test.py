@@ -39,7 +39,17 @@ for kind in ('BOX','SPHERE','CYLINDER','CONE','PLANE','TORUS','GEOSPHERE','PYRAM
         assert all(edge.is_manifold for edge in bm.edges)
         assert bm.calc_volume(signed=True) > 0
         bm.free()
-print("PASS: nine mesh primitives, UV maps, exact box dimensions and closed tube")
+print("PASS: nine base mesh primitives, UV maps, exact box dimensions and closed tube")
+reset()
+assert bpy.ops.mesh.aurora_studio_primitive(kind='CAPSULE', radius=1, height=4, segments=32, rings=16) == {'FINISHED'}
+capsule = bpy.context.object
+assert capsule.type == 'MESH' and capsule.data.uv_layers.active is not None
+bm = bmesh.new()
+bm.from_mesh(capsule.data)
+assert all(edge.is_manifold for edge in bm.edges)
+bm.free()
+assert abs(capsule.dimensions.z - 4.0) < 1e-5
+print("PASS: parametric watertight capsule with UV mapping")
 reset()
 bpy.ops.mesh.aurora_studio_primitive(kind='BOX')
 for kind in ('SUBSURF','SOLIDIFY','MIRROR','BEVEL','ARRAY','BOOLEAN','SIMPLE_DEFORM','LATTICE','SMOOTH','DECIMATE'):

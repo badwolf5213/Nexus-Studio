@@ -13,9 +13,9 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 
 | Area | Scope |
 | --- | --- |
-| Alice AI | Integrated creative assistance, modeling workflows, optional on-device AI using the computer running Aurora Nexus, and authentication integrations |
+| Alice AI | Docked, session-local conversation UI with ChatGPT plan, local AI and explicitly authorized API providers; validated scene-edit modes and project memory |
 | Modeling and architecture | Creative modeling controls, architectural building tools and reusable components |
-| Modeling workspace | Unified Modeling workspace with Create, Modify, Hierarchy, Motion, Display, Utilities and docked Alice sidebar panels; native single/quad view controls |
+| Modeling workspace | Modeling command tabs, persistent topbar single/quad controls, scene hierarchy access and editable Max-style primitive/modifier workflows |
 | Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
 | Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
 | Avatar Studio | Checkpointed setup from local versioned skeletons, BVH import and project animation previews; body/clothing workflows remain in development |
@@ -44,7 +44,7 @@ Aurora Nexus development has moved from the original Blender fork's development 
 - **Current phase:** Universal Model Import and Update Manager implementation; Windows compilation and verification follow only after source integration review
 - **Release status:** pre-release; no production-ready installer is claimed
 
-A manual **Aurora Nexus Windows native test build** workflow is prepared under GitHub Actions. After it is committed and pushed, Nikki can run it to create a portable native Windows artifact for her own testing. The workflow does not run tests, build an installer, install Aurora Nexus or publish a release.
+Alpha 1.0.8 source corrections are in progress following Nikki's 1.0.7 interactive test. No 1.0.8 package, installer or release has been generated. Routine Alpha packaging continues to use the documented successful preview workflow in `ALPHA_BUILD_HOWTO.md`; it is not triggered by this work.
 
 Universal Model Import uses Blender-native operators where available and bundles upstream implementations for Autodesk `.max`, `.3ds` and Maya ASCII `.ma`. STEP import remains blocked on a verified redistributable runtime. The Update Manager discovers releases asynchronously; installation stays locked until production signing and the update lifecycle are ready. See the [Universal Import status](../AURORA_UNIVERSAL_IMPORT.md) and [Updater status](../AURORA_UPDATER.md).
 

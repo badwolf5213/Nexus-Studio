@@ -2,9 +2,11 @@
 """Recovery-first model import and batch migration using Blender-native operators."""
 
 import json
+import hashlib
 import os
 from pathlib import Path
 import time
+import uuid
 
 import bpy
 from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, StringProperty
@@ -27,6 +29,85 @@ _DATA_COLLECTIONS = (
     "objects", "collections", "actions", "materials", "meshes", "curves",
     "armatures", "cameras", "lights", "textures", "images", "texts",
 )
+
+
+def _scene_has_meaningful_unsaved_content():
+    """Ignore an empty or untouched Blender startup scene, including its default objects."""
+    objects = list(bpy.context.scene.objects)
+    if not objects:
+        return False
+    expected = {"Cube": "MESH", "Camera": "CAMERA", "Light": "LIGHT"}
+    startup_transforms = {
+        "Cube": ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+        "Camera": ((7.35889, -6.92579, 4.95831), (1.109319, 0.0, 0.814929)),
+        "Light": ((4.076245, 1.005454, 5.903862), (0.650328, 0.055, 1.86639)),
+    }
+    for obj in objects:
+        if expected.get(obj.name) != obj.type:
+            return True
+        location, rotation = startup_transforms[obj.name]
+        if (any(abs(float(value) - target) > 1e-3 for value, target in zip(obj.location, location))
+                or any(abs(float(value) - target) > 1e-3 for value, target in zip(obj.rotation_euler, rotation))):
+            return True
+        if any(abs(float(value) - 1.0) > 1e-6 for value in obj.scale):
+            return True
+        if obj.name == "Cube":
+            if (obj.data is None or len(obj.data.vertices) != 8 or len(obj.data.edges) != 12
+                    or len(obj.data.polygons) != 6 or obj.data.materials):
+                return True
+            corners = {tuple(round(float(value), 5) for value in vertex.co) for vertex in obj.data.vertices}
+            expected_corners = {(x, y, z) for x in (-1.0, 1.0)
+                                for y in (-1.0, 1.0) for z in (-1.0, 1.0)}
+            if corners != expected_corners:
+                return True
+        if obj.name == "Camera" and (obj.data is None or obj.data.type != 'PERSP'
+                                      or abs(float(obj.data.lens) - 50.0) > 1e-5):
+            return True
+        if obj.name == "Light" and (obj.data is None or obj.data.type != 'POINT'
+                                     or abs(float(obj.data.energy) - 1000.0) > 1e-4
+                                     or any(abs(float(value) - 1.0) > 1e-5 for value in obj.data.color)):
+            return True
+        if obj.animation_data or obj.constraints or obj.parent or obj.children:
+            return True
+    if set(bpy.context.scene.keys()) - {"_RNA_UI"}:
+        return True
+    return bool(bpy.data.materials or bpy.data.images or bpy.data.actions or
+                any(text.as_string().strip() for text in bpy.data.texts))
+
+
+def prepare_import_recovery(label, description):
+    """Checkpoint saved projects or preserve meaningful unsaved work without renaming it."""
+    if bpy.data.filepath:
+        record = recovery.snapshot(label, description, protect=True)
+        return {"path": str(recovery._directory() / record["file"]), "sha256": record["sha256"]}
+    if not _scene_has_meaningful_unsaved_content():
+        return None
+
+    folder = Path(bpy.utils.user_resource('CONFIG', create=True)) / "aurora-recovery" / "unsaved-imports"
+    folder.mkdir(parents=True, exist_ok=True)
+    filename = time.strftime("%Y%m%dT%H%M%S", time.gmtime()) + "-" + uuid.uuid4().hex + ".blend"
+    destination = folder / filename
+    original = bpy.data.filepath
+    result = bpy.ops.wm.save_as_mainfile(filepath=str(destination), copy=True, compress=True)
+    if result != {'FINISHED'} or not destination.is_file() or destination.stat().st_size == 0 or bpy.data.filepath != original:
+        destination.unlink(missing_ok=True)
+        raise RuntimeError("Recovery could not verify a temporary copy of the unsaved scene; no import was started.")
+
+    digest = hashlib.sha256()
+    with destination.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    record = {"file": filename, "created": time.time(), "label": str(label)[:120],
+              "description": str(description)[:2000], "sha256": digest.hexdigest(),
+              "size": destination.stat().st_size, "source_project": None}
+    manifest = destination.with_suffix(".json")
+    temporary = manifest.with_suffix(".tmp")
+    try:
+        temporary.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        os.replace(temporary, manifest)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"path": str(destination), "sha256": record["sha256"]}
 
 
 def _data_snapshot():
@@ -293,20 +374,13 @@ class WM_OT_aurora_import_models(Operator, ImportHelper):
         if not paths or any(not path.is_file() or path.suffix.lower() not in SUPPORTED for path in paths):
             self.report({'ERROR'}, "Select existing supported model files.")
             return {'CANCELLED'}
-        # An untouched, unnamed startup scene has no saved project to protect.
-        # Keep Recovery mandatory for named projects and unsaved edits.
-        if bpy.data.filepath:
-            try:
-                recovery.snapshot(
-                    "Before Universal Import",
-                    "Recovery checkpoint before importing %d model file(s)." % len(paths),
-                    protect=True,
-                )
-            except (RuntimeError, ValueError, OSError) as exc:
-                self.report({'ERROR'}, "Import stopped before scene changes: " + str(exc)[:180])
-                return {'CANCELLED'}
-        elif bpy.data.is_dirty:
-            self.report({'ERROR'}, "Save unsaved scene changes before importing so Recovery can protect them.")
+        try:
+            checkpoint = prepare_import_recovery(
+                "Before Universal Import",
+                "Recovery checkpoint before importing %d model file(s)." % len(paths),
+            )
+        except (RuntimeError, ValueError, OSError) as exc:
+            self.report({'ERROR'}, "Import stopped before scene changes: " + str(exc)[:180])
             return {'CANCELLED'}
 
         records = []
@@ -329,6 +403,8 @@ class WM_OT_aurora_import_models(Operator, ImportHelper):
         self.report({'INFO' if imported else 'WARNING'},
                     "Imported %d of %d files; %d require attention. See Aurora Universal Import Report." %
                     (imported, len(records), failed))
+        if checkpoint:
+            self.report({'INFO'}, "Unsaved scene recovery copy: " + checkpoint["path"][:160])
         return {'FINISHED' if imported else 'CANCELLED'}
 
 
@@ -382,14 +458,10 @@ class WM_OT_aurora_migrate_folder(Operator):
         if not paths:
             self.report({'ERROR'}, "No supported model files found.")
             return {'CANCELLED'}
-        if not bpy.data.filepath:
-            self.report({'ERROR'}, "Save the current project first so Recovery can protect this migration.")
-            return {'CANCELLED'}
         try:
-            recovery.snapshot(
+            checkpoint = prepare_import_recovery(
                 "Before Universal Migration",
                 "Recovery checkpoint before importing %d model file(s)." % len(paths),
-                protect=True,
             )
         except (RuntimeError, ValueError, OSError) as exc:
             self.report({'ERROR'}, "Migration stopped before scene changes: " + str(exc)[:180])
@@ -411,19 +483,27 @@ class WM_OT_aurora_migrate_folder(Operator):
             context.window_manager.progress_end()
         _migration_report(root, records)
         if dest.exists():
-            self.report({'ERROR'}, "Destination appeared during migration; imported scene is still open and source files are unchanged.")
+            message = "Destination appeared during migration; imported scene is still open and source files are unchanged."
+            if checkpoint:
+                message += " Recovery: " + checkpoint["path"][:120]
+            self.report({'ERROR'}, message)
             return {'CANCELLED'}
         try:
             result = bpy.ops.wm.save_as_mainfile(filepath=str(dest), check_existing=False)
             if result != {'FINISHED'}:
                 raise RuntimeError("Blender did not save the migrated project.")
         except (RuntimeError, OSError) as exc:
-            self.report({'ERROR'}, "Imported data remains in the open scene, but destination save failed: " + str(exc)[:180])
+            message = "Imported data remains in the open scene, but destination save failed: " + str(exc)[:140]
+            if checkpoint:
+                message += " Recovery: " + checkpoint["path"][:100]
+            self.report({'ERROR'}, message)
             return {'CANCELLED'}
         imported = sum(item["status"] == "imported" for item in records)
         failed = len(records) - imported
-        self.report({'INFO' if imported else 'WARNING'},
-                    "Saved the new project with %d imported files; %d require attention." % (imported, failed))
+        message = "Saved the new project with %d imported files; %d require attention." % (imported, failed)
+        if checkpoint:
+            message += " Recovery: " + checkpoint["path"][:100]
+        self.report({'INFO' if imported else 'WARNING'}, message)
         return {'FINISHED'}
 
 

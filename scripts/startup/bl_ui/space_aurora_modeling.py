@@ -5,7 +5,7 @@ import math
 
 import bpy
 from bpy.props import EnumProperty
-from bpy.types import Operator, Panel
+from bpy.types import Menu, Operator, Panel
 from mathutils import Quaternion
 
 
@@ -174,6 +174,60 @@ def configure_modeling_area(area):
     overlay.show_outline_selected = True
 
 
+class WM_OT_aurora_modeling_layout(Operator):
+    bl_idname = "wm.aurora_modeling_layout"
+    bl_label = "Set Modeling View Layout"
+    mode: EnumProperty(items=(
+        ('SINGLE', "Single View", "Use one perspective viewport"),
+        ('QUAD', "Quad View", "Use top, front, left and perspective views"),
+    ), default='QUAD')
+
+    @classmethod
+    def poll(cls, context):
+        return context.window is not None
+
+    def execute(self, context):
+        area = next((item for item in context.window.screen.areas if item.type == 'VIEW_3D'), None)
+        if area is None:
+            self.report({'ERROR'}, "The Modeling workspace has no 3D viewport.")
+            return {'CANCELLED'}
+        if not set_quad_view(context.window, area, self.mode == 'QUAD'):
+            self.report({'ERROR'}, "Blender could not change the viewport layout.")
+            return {'CANCELLED'}
+        configure_modeling_area(area)
+        area.tag_redraw()
+        return {'FINISHED'}
+
+
+class WM_OT_aurora_modeling_maximize(Operator):
+    bl_idname = "wm.aurora_modeling_maximize"
+    bl_label = "Maximize / Restore Modeling View"
+    bl_description = "Use Blender's full-area toggle for the Modeling editor area"
+
+    def execute(self, context):
+        area = next((item for item in context.window.screen.areas if item.type == 'VIEW_3D'), None)
+        if area is None:
+            return {'CANCELLED'}
+        region = next((item for item in area.regions if item.type == 'WINDOW'), None)
+        if region is None:
+            return {'CANCELLED'}
+        with bpy.context.temp_override(window=context.window, area=area, region=region):
+            return bpy.ops.screen.screen_full_area()
+
+
+class TOPBAR_MT_aurora_modeling(Menu):
+    bl_idname = "TOPBAR_MT_aurora_modeling"
+    bl_label = "Modeling"
+
+    def draw(self, _context):
+        layout = self.layout
+        layout.operator("wm.aurora_modeling_layout", text="Single View", icon='VIEW_PERSPECTIVE').mode = 'SINGLE'
+        layout.operator("wm.aurora_modeling_layout", text="Quad View", icon='WINDOW').mode = 'QUAD'
+        layout.operator("wm.aurora_modeling_maximize", text="Maximize / Restore Modeling Area", icon='FULLSCREEN_ENTER')
+        layout.separator()
+        layout.operator("wm.aurora_alice_panel", text="Open Alice Conversation", icon='EVENT_A')
+
+
 def schedule_default_workspace(quad_view=True):
     """Set the factory startup screen to Modeling without touching opened projects."""
     def initialize():
@@ -326,7 +380,7 @@ class VIEW3D_PT_aurora_modeling_display(Panel):
         layout.operator_context = 'INVOKE_REGION_WIN'
         row = layout.row(align=True)
         row.operator("view3d.aurora_modeling_view_layout", text="Single / Quad", icon='WINDOW')
-        row.operator("screen.screen_full_area", text="Maximize / Restore", icon='FULLSCREEN_ENTER')
+        row.operator("screen.screen_full_area", text="Maximize / Restore View Area", icon='FULLSCREEN_ENTER')
         grid = layout.grid_flow(columns=3, even_columns=True, align=True)
         for view in ('TOP', 'BOTTOM', 'FRONT', 'BACK', 'LEFT', 'RIGHT'):
             operator = grid.operator("view3d.view_axis", text=view.title())
@@ -360,6 +414,9 @@ class VIEW3D_PT_aurora_modeling_display(Panel):
 
 
 classes = (
+    WM_OT_aurora_modeling_layout,
+    WM_OT_aurora_modeling_maximize,
+    TOPBAR_MT_aurora_modeling,
     VIEW3D_OT_aurora_modeling_view_layout,
     VIEW3D_OT_aurora_modeling_keyframe,
     VIEW3D_PT_aurora_modeling_hierarchy,

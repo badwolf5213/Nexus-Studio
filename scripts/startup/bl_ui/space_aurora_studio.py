@@ -131,6 +131,7 @@ class MESH_OT_aurora_studio_primitive(Operator):
         ('SPHERE', "Sphere", "UV sphere"),
         ('CYLINDER', "Cylinder", "Circular cylinder"),
         ('CONE', "Cone", "Circular cone"),
+        ('CAPSULE', "Capsule", "Cylindrical center with hemispherical ends"),
         ('PLANE', "Plane", "Rectangular surface"),
         ('TORUS', "Torus", "Ring with circular section"),
         ('GEOSPHERE', "Geosphere", "Icosphere"),
@@ -159,13 +160,13 @@ class MESH_OT_aurora_studio_primitive(Operator):
             l.prop(self, "dimensions")
         else:
             l.prop(self, "radius")
-            if self.kind in {'CYLINDER', 'CONE', 'PYRAMID', 'TUBE'}:
+            if self.kind in {'CYLINDER', 'CONE', 'PYRAMID', 'TUBE', 'CAPSULE'}:
                 l.prop(self, "height")
             if self.kind == 'TUBE':
                 l.prop(self, "wall")
-            if self.kind in {'SPHERE', 'CYLINDER', 'CONE', 'TUBE', 'TORUS'}:
+            if self.kind in {'SPHERE', 'CYLINDER', 'CONE', 'TUBE', 'TORUS', 'CAPSULE'}:
                 l.prop(self, "segments")
-            if self.kind in {'SPHERE', 'TORUS'}:
+            if self.kind in {'SPHERE', 'TORUS', 'CAPSULE'}:
                 l.prop(self, "rings")
             if self.kind == 'GEOSPHERE':
                 l.prop(self, "subdivisions")
@@ -193,6 +194,71 @@ class MESH_OT_aurora_studio_primitive(Operator):
         elif k == 'TORUS':
             bpy.ops.mesh.primitive_torus_add(major_radius=self.radius, minor_radius=self.radius * 0.25,
                                             major_segments=self.segments, minor_segments=self.rings, location=loc)
+        elif k == 'CAPSULE':
+            import math
+            if self.height < 2 * self.radius:
+                self.report({'ERROR'}, "Capsule height must be at least twice its radius.")
+                return {'CANCELLED'}
+            count = max(4, self.rings // 2)
+            cylinder = self.height - 2 * self.radius
+            profile = []
+            for step in range(1, count + 1):
+                angle = -math.pi / 2 + step * math.pi / (2 * count)
+                profile.append((self.radius * math.cos(angle), -cylinder / 2 + self.radius * math.sin(angle)))
+            if cylinder > 1e-8:
+                profile.append((self.radius, cylinder / 2))
+            for step in range(1, count):
+                angle = step * math.pi / (2 * count)
+                profile.append((self.radius * math.cos(angle), cylinder / 2 + self.radius * math.sin(angle)))
+            n = self.segments
+            vertices = [(0, 0, -self.height / 2)]
+            u_values = [0.5]
+            rings = []
+            for radius, z in profile:
+                start = len(vertices)
+                rings.append(list(range(start, start + n)))
+                for segment in range(n):
+                    angle = 2 * math.pi * segment / n
+                    vertices.append((radius * math.cos(angle), radius * math.sin(angle), z))
+                    u_values.append(segment / n)
+            top = len(vertices)
+            vertices.append((0, 0, self.height / 2))
+            u_values.append(0.5)
+            faces = []
+            for segment in range(n):
+                next_segment = (segment + 1) % n
+                faces.append((0, rings[0][next_segment], rings[0][segment]))
+                for lower, upper in zip(rings, rings[1:]):
+                    faces.append((lower[segment], lower[next_segment], upper[next_segment], upper[segment]))
+                faces.append((rings[-1][segment], rings[-1][next_segment], top))
+            mesh = bpy.data.meshes.new("Capsule")
+            mesh.from_pydata(vertices, [], faces)
+            bm = bmesh.new()
+            try:
+                bm.from_mesh(mesh)
+                bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+                bm.to_mesh(mesh)
+            finally:
+                bm.free()
+            mesh.update()
+            uv = mesh.uv_layers.new(name="UVMap")
+            for polygon in mesh.polygons:
+                polygon_u = [u_values[mesh.loops[index].vertex_index] for index in polygon.loop_indices]
+                cross_seam = max(polygon_u) - min(polygon_u) > 0.5
+                for loop_index in polygon.loop_indices:
+                    vertex_index = mesh.loops[loop_index].vertex_index
+                    co = mesh.vertices[vertex_index].co
+                    u = u_values[vertex_index]
+                    if cross_seam and u < 0.5:
+                        u += 1.0
+                    uv.data[loop_index].uv = (u, (co.z / self.height) + 0.5)
+            obj = bpy.data.objects.new("Capsule", mesh)
+            context.collection.objects.link(obj)
+            for previous in context.selected_objects:
+                previous.select_set(False)
+            obj.select_set(True)
+            context.view_layer.objects.active = obj
+            obj.location = loc
         elif k == 'TUBE':
             if self.wall >= self.radius:
                 self.report({'ERROR'}, "Wall thickness must be smaller than the radius")
@@ -344,7 +410,7 @@ class VIEW3D_PT_aurora_studio_create(_StudioPanel, Panel):
         l = self.layout
         l.enabled = context.mode == 'OBJECT'
         g = l.grid_flow(columns=2, even_columns=True, align=True)
-        for key, label in (('BOX','Box'),('SPHERE','Sphere'),('CYLINDER','Cylinder'),('CONE','Cone'),
+        for key, label in (('BOX','Box'),('SPHERE','Sphere'),('CYLINDER','Cylinder'),('CONE','Cone'),('CAPSULE','Capsule'),
                            ('PLANE','Plane'),('TORUS','Torus'),('GEOSPHERE','Geosphere'),
                            ('PYRAMID','Pyramid'),('TUBE','Tube')):
             _button(g, "mesh.aurora_studio_primitive", label, kind=key)
@@ -369,6 +435,7 @@ class VIEW3D_PT_aurora_studio_modify(_StudioPanel, Panel):
             l.label(text="Select a mesh object.")
             return
         l.enabled = context.mode == 'OBJECT'
+        l.prop(obj, "name", text="Object Name")
         for kind, name, _ in _MODIFIERS:
             _button(l, "object.aurora_studio_modifier", name, kind=kind)
         l.separator()
@@ -381,7 +448,40 @@ class VIEW3D_PT_aurora_studio_modify(_StudioPanel, Panel):
             row = box.row(align=True)
             _button(row, "object.modifier_move_up", "Up", modifier=mod.name)
             _button(row, "object.modifier_move_down", "Down", modifier=mod.name)
-        l.label(text="Apply/remove in native Modifier Properties.")
+            _button(row, "object.modifier_remove", "Remove", modifier=mod.name)
+            if mod.type == 'BEVEL':
+                box.prop(mod, "width")
+                box.prop(mod, "segments")
+                box.prop(mod, "limit_method")
+            elif mod.type == 'SOLIDIFY':
+                box.prop(mod, "thickness")
+                box.prop(mod, "offset")
+            elif mod.type == 'SUBSURF':
+                box.prop(mod, "levels", text="Viewport Levels")
+                box.prop(mod, "render_levels", text="Render Levels")
+            elif mod.type == 'MIRROR':
+                row = box.row(align=True)
+                for axis in ('x', 'y', 'z'):
+                    row.prop(mod, "use_axis", index={'x': 0, 'y': 1, 'z': 2}[axis], text=axis.upper())
+                box.prop(mod, "use_clip")
+            elif mod.type == 'ARRAY':
+                box.prop(mod, "count")
+                box.prop(mod, "relative_offset_displace", text="Relative Offset")
+            elif mod.type == 'BOOLEAN':
+                box.prop(mod, "operation")
+                box.prop(mod, "object", text="Operand")
+            elif mod.type == 'SIMPLE_DEFORM':
+                box.prop(mod, "deform_method")
+                box.prop(mod, "deform_axis")
+                box.prop(mod, "factor")
+            elif mod.type == 'DECIMATE':
+                box.prop(mod, "ratio")
+            elif mod.type == 'SMOOTH':
+                box.prop(mod, "factor")
+                box.prop(mod, "iterations")
+            elif mod.type == 'LATTICE':
+                box.prop(mod, "object", text="Lattice Object")
+        l.label(text="Modifier behavior follows native Blender evaluation.")
 
 
 class VIEW3D_PT_aurora_studio_poly(_StudioPanel, Panel):
