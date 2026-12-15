@@ -56,6 +56,56 @@ def _active_text(context):
     return bpy.data.texts.active
 
 
+def _script_text_items(self, context):
+    return [(text.name, text.name, "Select this open script or notecard")
+            for text in bpy.data.texts if text.name.lower().endswith((".lsl", ".ossl", ".txt"))]
+
+
+def _format_script(source):
+    """Format brace indentation only; reject unbalanced braces or quotes."""
+    lines = source.splitlines()
+    result = []
+    depth = 0
+    for line_number, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if not stripped:
+            result.append("")
+            continue
+        leading_closes = stripped.startswith("}")
+        level = max(0, depth - int(leading_closes))
+        result.append("    " * level + stripped)
+        quote = None
+        escaped = False
+        delta = 0
+        index = 0
+        while index < len(stripped):
+            char = stripped[index]
+            if quote:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == quote:
+                    quote = None
+            elif char in ('"', "'"):
+                quote = char
+            elif stripped[index:index + 2] == "//":
+                break
+            elif char == "{":
+                delta += 1
+            elif char == "}":
+                delta -= 1
+                if depth + delta < 0:
+                    raise ValueError(f"Line {line_number}: unmatched closing brace; source was not changed.")
+            index += 1
+        if quote:
+            raise ValueError(f"Line {line_number}: unclosed quote; source was not changed.")
+        depth += delta
+    if depth:
+        raise ValueError("Unclosed brace; source was not changed.")
+    return "\n".join(result).rstrip() + ("\n" if result else "")
+
+
 class TEXT_OT_aurora_lsl_new(Operator):
     bl_idname = "text.aurora_lsl_new"
     bl_label = "New LSL Script"
@@ -69,9 +119,9 @@ class TEXT_OT_aurora_lsl_new(Operator):
 
 class TEXT_OT_aurora_lsl_open(Operator):
     bl_idname = "text.aurora_lsl_open"
-    bl_label = "Open LSL / OSSL File"
+    bl_label = "Open LSL / OSSL / Notecard"
     filepath: StringProperty(subtype='FILE_PATH')
-    filter_glob: StringProperty(default="*.lsl;*.osSL", options={'HIDDEN'})
+    filter_glob: StringProperty(default="*.lsl;*.ossl;*.txt", options={'HIDDEN'})
 
     def invoke(self, context, event):
         context.window_manager.fileselect_add(self)
@@ -79,8 +129,8 @@ class TEXT_OT_aurora_lsl_open(Operator):
 
     def execute(self, context):
         path = Path(bpy.path.abspath(self.filepath))
-        if not path.is_file() or path.suffix.lower() not in {".lsl", ".ossl"}:
-            self.report({'ERROR'}, "Choose an existing .lsl or .ossl file.")
+        if not path.is_file() or path.suffix.lower() not in {".lsl", ".ossl", ".txt"}:
+            self.report({'ERROR'}, "Choose an existing .lsl, .ossl or .txt notecard.")
             return {'CANCELLED'}
         try:
             source = path.read_text(encoding="utf-8")
@@ -112,8 +162,8 @@ class TEXT_OT_aurora_lsl_save(Operator):
             self.report({'ERROR'}, "Open or create a text datablock first.")
             return {'CANCELLED'}
         path = Path(bpy.path.abspath(self.filepath))
-        if path.suffix.lower() not in {".lsl", ".ossl"}:
-            self.report({'ERROR'}, "Use an .lsl or .ossl extension.")
+        if path.suffix.lower() not in {".lsl", ".ossl", ".txt"}:
+            self.report({'ERROR'}, "Use an .lsl, .ossl or .txt extension.")
             return {'CANCELLED'}
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -122,6 +172,41 @@ class TEXT_OT_aurora_lsl_save(Operator):
         except OSError as exc:
             self.report({'ERROR'}, str(exc)[:240])
             return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+class TEXT_OT_aurora_lsl_activate(Operator):
+    bl_idname = "text.aurora_lsl_activate"
+    bl_label = "Select Open Script"
+    text_name: bpy.props.EnumProperty(name="Open script or notecard", items=_script_text_items)
+
+    def execute(self, context):
+        text = bpy.data.texts.get(self.text_name)
+        if text is None:
+            self.report({'ERROR'}, "That text datablock is no longer open.")
+            return {'CANCELLED'}
+        bpy.data.texts.active = text
+        return {'FINISHED'}
+
+
+class TEXT_OT_aurora_lsl_format(Operator):
+    bl_idname = "text.aurora_lsl_format"
+    bl_label = "Create Formatted Copy"
+
+    def execute(self, context):
+        text = _active_text(context)
+        if not text or not text.name.lower().endswith((".lsl", ".ossl")):
+            self.report({'ERROR'}, "Select an LSL or OSSL script first.")
+            return {'CANCELLED'}
+        try:
+            formatted = _format_script(text.as_string())
+        except ValueError as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        copy = bpy.data.texts.new(text.name + ".formatted")
+        copy.write(formatted)
+        bpy.data.texts.active = copy
+        self.report({'INFO'}, "Formatted copy created; the original script is unchanged.")
         return {'FINISHED'}
 
 
@@ -157,12 +242,20 @@ class VIEW3D_PT_aurora_lsl(Panel):
     def draw(self, context):
         layout = self.layout
         layout.operator("text.aurora_lsl_new")
+        layout.label(text="Open scripts / notecards")
+        for text in bpy.data.texts:
+            if text.name.lower().endswith((".lsl", ".ossl", ".txt")):
+                op = layout.operator("text.aurora_lsl_activate", text=text.name[:48])
+                op.text_name = text.name
         layout.operator("text.aurora_lsl_open")
         layout.operator("text.aurora_lsl_save")
+        layout.operator("text.aurora_lsl_format")
         layout.operator("text.aurora_lsl_check")
         layout.label(text="Open a Text Editor area to edit. Scripts are not executed.")
         layout.label(text="Checks are structural, not grid compiler results.")
 
 
 classes = (TEXT_OT_aurora_lsl_new, TEXT_OT_aurora_lsl_open,
-           TEXT_OT_aurora_lsl_save, TEXT_OT_aurora_lsl_check, VIEW3D_PT_aurora_lsl)
+           TEXT_OT_aurora_lsl_save, TEXT_OT_aurora_lsl_activate,
+           TEXT_OT_aurora_lsl_format, TEXT_OT_aurora_lsl_check,
+           VIEW3D_PT_aurora_lsl)
