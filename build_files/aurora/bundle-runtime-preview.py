@@ -9,8 +9,16 @@ candidates = list(stage.glob("*/scripts/startup/bl_ui/__init__.py"))
 assert len(candidates) == 1, candidates
 ui = candidates[0].parent
 source = root / "scripts/startup/bl_ui"
-for name in ("io_aurora_opensim.py", "aurora_opensim_skin.py", "space_aurora_ai.py", "space_aurora_studio.py", "space_aurora_preflight.py", "space_aurora_nexus.py", "aurora_nexus_identity.py", "aurora_alice_actions.py", "aurora_alice_credentials.py", "aurora_alice_chatgpt.py", "aurora_alice_memory.py", "aurora_github.py", "space_aurora_github.py"):
-    shutil.copyfile(source / name, ui / name)
+modules = sorted(source.glob("*aurora*.py"))
+assert modules, "Missing Aurora modules"
+for module in modules:
+    shutil.copyfile(module, ui / module.name)
+addons = root / "scripts/addons_core"
+target_addons = ui.parent.parent / "addons_core"
+for name in ("io_scene_max", "io_scene_3ds", "io_scene_maya_ascii"):
+    if not (addons / name / "__init__.py").is_file():
+        raise RuntimeError("Missing bundled importer: " + name)
+    shutil.copytree(addons / name, target_addons / name, dirs_exist_ok=True)
 init = ui / "__init__.py"
 text = init.read_text(encoding="utf-8")
 anchor = '    "space_view3d",'
@@ -22,7 +30,10 @@ start = text.index("class TOPBAR_MT_file_export(Menu):")
 point = text.index("        self.layout.separator()", start)
 text = text[:point] + '        self.layout.operator("wm.aurora_opensim_export", text="OpenSim COLLADA (.dae)")\n\n' + text[point:]
 text = text.replace('layout.menu("TOPBAR_MT_blender", text="", icon=\'BLENDER\')', 'layout.menu("TOPBAR_MT_blender", text="Aurora Nexus")').replace('layout.menu("TOPBAR_MT_blender", text="Blender")', 'layout.menu("TOPBAR_MT_blender", text="Aurora Nexus")').replace('class TOPBAR_MT_blender(Menu):\n    bl_label = "Blender"', 'class TOPBAR_MT_blender(Menu):\n    bl_label = "Aurora Nexus"').replace('layout.operator("wm.splash_about")', 'layout.operator("wm.nexus_about")')
+start = text.index("class TOPBAR_MT_file_import(Menu):")
+point = text.index("        self.layout", start)
+text = text[:point] + '        self.layout.operator("wm.aurora_import_models", text="Universal Model Import...")\n' + text[point:]
 topbar.write_text(text, encoding="utf-8")
-for path in (init, topbar, *(ui / name for name in ("io_aurora_opensim.py", "aurora_opensim_skin.py", "space_aurora_ai.py", "space_aurora_studio.py", "space_aurora_preflight.py", "space_aurora_nexus.py", "aurora_nexus_identity.py", "aurora_alice_actions.py", "aurora_alice_credentials.py", "aurora_alice_chatgpt.py", "aurora_alice_memory.py", "aurora_github.py", "space_aurora_github.py"))):
+for path in (init, topbar, *(ui / module.name for module in modules)):
     compile(path.read_text(encoding="utf-8"), str(path), "exec")
 print("PASS: patched bundled startup and export menu")
