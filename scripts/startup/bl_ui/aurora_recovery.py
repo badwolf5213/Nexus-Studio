@@ -136,7 +136,7 @@ def _settings_path():
 def preferences():
     try:
         data = json.loads(_settings_path().read_text(encoding="utf-8"))
-        return {"interval": max(0, min(1440, int(data.get("interval", 0))),
+        return {"interval": max(0, min(1440, int(data.get("interval", 0)))),
                 "retention": max(1, min(500, int(data.get("retention", 30))))}
     except (OSError, ValueError, TypeError):
         return {"interval": 0, "retention": 30}
