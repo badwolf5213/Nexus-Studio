@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Text;
+using System.Runtime.InteropServices;
+using System.Threading;
 [assembly: AssemblyTitle("Aurora Nexus")]
 [assembly: AssemblyProduct("Aurora Nexus")]
 [assembly: AssemblyDescription("AI-Powered 3D Creation Studio")]
@@ -12,6 +14,45 @@ using System.Text;
 [assembly: AssemblyFileVersion("1.0.0.0")]
 [assembly: AssemblyCopyright("Aurora Systems; Blender engine retains upstream copyright and GPL notices")]
 internal static class NexusLauncher {
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern bool SetWindowText(IntPtr hwnd, string text);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)]
+    static extern IntPtr LoadImage(IntPtr instance, string name, uint type, int width, int height, uint flags);
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")]
+    static extern bool DestroyIcon(IntPtr icon);
+    static void WatchWindow(Process child, string root) {
+        IntPtr big = LoadImage(IntPtr.Zero, Path.Combine(root,"nexus-art","AuroraNexus.ico"), 1, 32, 32, 0x10);
+        IntPtr small = LoadImage(IntPtr.Zero, Path.Combine(root,"nexus-art","AuroraNexus.ico"), 1, 16, 16, 0x10);
+        IntPtr last = IntPtr.Zero;
+        try {
+            while(!child.HasExited) {
+                child.Refresh();
+                IntPtr hwnd = child.MainWindowHandle;
+                if(hwnd != IntPtr.Zero) {
+                    var title = new StringBuilder(2048);
+                    GetWindowText(hwnd,title,title.Capacity);
+                    string value = title.ToString();
+                    int engine = value.LastIndexOf("Blender ", StringComparison.Ordinal);
+                    if(engine >= 0 && engine + 8 < value.Length && Char.IsDigit(value[engine+8])) {
+                        SetWindowText(hwnd, value.Substring(0,engine) + "Aurora Nexus " + Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
+                    }
+                    if(hwnd != last) {
+                        if(small != IntPtr.Zero) SendMessage(hwnd,0x80,IntPtr.Zero,small);
+                        if(big != IntPtr.Zero) SendMessage(hwnd,0x80,new IntPtr(1),big);
+                        last = hwnd;
+                    }
+                }
+                Thread.Sleep(750);
+            }
+        } catch(InvalidOperationException) {} finally {
+            if(big != IntPtr.Zero) DestroyIcon(big);
+            if(small != IntPtr.Zero) DestroyIcon(small);
+        }
+    }
     static string Quote(string s) {
         var b = new StringBuilder("\""); int slashes = 0;
         foreach(char c in s) {
@@ -64,7 +105,8 @@ internal static class NexusLauncher {
                     var stderr=child.StandardError.ReadToEndAsync();
                     child.WaitForExit();
                     File.WriteAllText(log, stdout.Result + Environment.NewLine + stderr.Result);
-                } else child.WaitForExit();
+                } else if (!background) { WatchWindow(child, root); child.WaitForExit(); }
+                else child.WaitForExit();
                 return child.ExitCode;
             }
         } catch(Exception ex) {
