@@ -580,7 +580,7 @@ class VIEW3D_OT_aurora_ai_ask(Operator):
     ], default="ADVISOR", options={'SKIP_SAVE'})
     include_reference_image: BoolProperty(name="Include Reference Image",description="Send one selected image file to the selected AI provider for this request",default=False,options={'SKIP_SAVE'})
     reference_image: StringProperty(name="Image File",subtype='FILE_PATH',options={'SKIP_SAVE'},maxlen=2000)
-    stored_reference: EnumProperty(name="Project Reference", items=_reference_items, default="NONE", options={'SKIP_SAVE'})
+    stored_reference: EnumProperty(name="Project Reference", items=_reference_items, options={'SKIP_SAVE'})
     include_selection: BoolProperty(
         name="Include Selected Object Metadata",
         description="Send selected object names, dimensions, locations and mesh counts to the selected provider",
