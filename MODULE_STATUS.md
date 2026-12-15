@@ -5,7 +5,7 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 | Module | Implementation | Verification | Remaining work |
 |---|---|---|---|
 | Module Manager | Partially implemented | Verification deferred | Shared services, dependency diagnostics beyond prerequisite status, full preference integration; lazy unloading is incompatible with current built-in class registration |
-| Modeling / OpenSim Studio | Partial | Not tested | Full Max-style workspace, protected components, expanded validated Alice operations |
+| Modeling / OpenSim Studio | Implemented in source | Verification deferred | GUI/runtime confirmation; Blender native quad view shares shading controls, and individual quadrant maximize is limited to Blender's full-area toggle |
 | Alice Assistant | Partially implemented | Verification deferred | Multi-step plans beyond bounded assemblies, broader native modeling operations, visual awareness, persistent references and expanded protection |
 | ChatGPT sign-in | Implemented in source | Live account test pending | Business workspace eligibility and Windows interactive verification |
 | Local AI | Partial | Not tested | Live Rain connection, capability discovery, streaming and local-only routing controls |

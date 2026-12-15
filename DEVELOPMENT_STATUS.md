@@ -17,6 +17,12 @@ The requested starting commit was `fed71c297f6ca2c62a499b1b737ecbd9da000e6b` in 
 Current authoritative blockers and next actions are in `BUILD_STATUS.md`, `KNOWN_ISSUES.md` and `NEXT_STEPS.md`; the roadmap matrix is in `MODULE_STATUS.md` and `IMPLEMENTATION_CHECKLIST.md`.
 
 # Aurora OpenSim Studio development status
+## Modeling workspace interface update · 2026-12-15
+
+Source implementation now uses the existing Blender Modeling workspace as Aurora's unified modeling workspace, consolidates an exact `Aurora Modeling` duplicate, and removes the prior workspace-duplication behavior. Native sidebar panels are organized into Create, Modify, Hierarchy, Motion, Display, Utilities and Alice categories. Modeling controls include workspace-level single/quad switching with view-state persistence, requested top/front/left/perspective defaults, display and grid controls, object hierarchy/pivot/alignment controls, animation/keyframe controls, plus the existing modeling, OpenSim, recovery, asset, texture, Alice and GitHub panels. Startup changes are restricted to the empty factory startup and do not rename/delete workspaces in an opened project. Python AST parsing passed for all changed UI modules and `git diff --check` passed. Runtime and visual verification are deferred.
+
+Known Blender UI limits: native quad viewport shading is shared across the four regions; maximize/restore uses Blender's native area toggle and does not implement a separate maximize toggle for one internal quad region. Blender's standard viewport header and controls remain to preserve native workflows.
+
 Scope: Blender only, per latest owner instruction; Bforartists frozen. Baseline: 4f88a6bd9328c66a6df4cba8111c1bd6eba2ade1. Development branch aurora-studio-development. The existing 5.3 runtime preview is a verified published prerelease; full source build 49429672283 was compiling at baseline review. Neither is a production-certified OpenSim build.
 
 Milestone 1: native OpenSim Studio sidebar with persistent profile selector, nine parameterized mesh primitives, native shape and scene creation buttons, ten non-destructive modifier equivalents, Editable Poly selection and editing buttons, numeric transforms, snapping, viewport controls and existing AI/DAE access. Source implementation, runtime verification pending until CI results are recorded. Original UI and keymaps retained. The profile selector controls the Studio panels, not full saved workspace layouts. No changes to Rain or NLG repositories.

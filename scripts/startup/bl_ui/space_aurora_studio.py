@@ -21,6 +21,7 @@ from . import aurora_migration as migration
 from . import aurora_updates as updates
 from . import aurora_protection as protection
 from . import aurora_avatar_studio as avatar_studio
+from . import space_aurora_modeling as modeling_ui
 
 PROFILES = (
     ('STANDARD', "Standard Blender", "Original Blender interface; hide Studio tool panels"),
@@ -92,12 +93,10 @@ class VIEW3D_OT_aurora_studio_profile(Operator):
                 if area.type == 'VIEW_3D':
                     space = area.spaces.active
                     if self.profile in {"MAX", "MAX_OPENSIM", "STANDARD"}:
-                        region = next((r for r in area.regions if r.type == "WINDOW"), None)
-                        if region is not None:
-                            with context.temp_override(window=window, area=area, region=region):
-                                want_quad = self.profile != "STANDARD"
-                                if bool(space.region_quadviews) != want_quad and bpy.ops.screen.region_quadview.poll():
-                                    bpy.ops.screen.region_quadview()
+                        want_quad = self.profile != "STANDARD"
+                        modeling_ui.configure_modeling_area(area)
+                        if bool(space.region_quadviews) != want_quad:
+                            modeling_ui.set_quad_view(window, area, want_quad)
                         space.show_region_ui = self.profile != "STANDARD"
                     area.tag_redraw()
         return {'FINISHED'}
@@ -105,32 +104,20 @@ class VIEW3D_OT_aurora_studio_profile(Operator):
 
 class VIEW3D_OT_aurora_studio_workspace(Operator):
     bl_idname = "view3d.aurora_studio_workspace"
-    bl_label = "Open OpenSim Studio Workspace"
-    bl_description = "Duplicate the current workspace once and open the Studio copy; original workspace remains intact"
+    bl_label = "Use Modeling Workspace"
+    bl_description = "Switch to the unified Modeling workspace"
 
     @classmethod
     def poll(cls, context):
         return context.window is not None and context.workspace is not None
 
     def execute(self, context):
-        target = bpy.data.workspaces.get("OpenSim Studio")
+        target = modeling_ui.ensure_modeling_workspace(context.window)
         if target is None:
-            before = {workspace.as_pointer() for workspace in bpy.data.workspaces}
-            if not bpy.ops.workspace.duplicate.poll():
-                self.report({'WARNING'}, "Workspace duplication is unavailable in this context.")
-                return {'CANCELLED'}
-            result = bpy.ops.workspace.duplicate()
-            created = [workspace for workspace in bpy.data.workspaces if workspace.as_pointer() not in before]
-            if result != {'FINISHED'} or len(created) != 1:
-                self.report({'ERROR'}, "Could not identify the duplicated workspace.")
-                return {'CANCELLED'}
-            target = created[0]
-            target.name = "OpenSim Studio"
-            for screen in target.screens:
-                for area in screen.areas:
-                    if area.type == 'VIEW_3D':
-                        area.spaces.active.show_region_ui = True
-        context.window.workspace = target
+            self.report({'ERROR'}, "The Modeling workspace is unavailable.")
+            return {'CANCELLED'}
+        for area in context.window.screen.areas:
+            modeling_ui.configure_modeling_area(area)
         return {'FINISHED'}
 
 
@@ -319,7 +306,7 @@ def _active(_context):
 class VIEW3D_PT_aurora_studio(Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "OpenSim Studio"
+    bl_category = "Utilities"
     bl_label = "Interface Profile"
 
     def draw(self, context):
@@ -341,8 +328,7 @@ class VIEW3D_PT_aurora_studio(Panel):
 class _StudioPanel:
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "OpenSim Studio"
-    bl_parent_id = "VIEW3D_PT_aurora_studio"
+    bl_category = "Modify"
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod
@@ -351,6 +337,7 @@ class _StudioPanel:
 
 
 class VIEW3D_PT_aurora_studio_create(_StudioPanel, Panel):
+    bl_category = "Create"
     bl_label = "Create"
 
     def draw(self, context):
@@ -372,6 +359,7 @@ class VIEW3D_PT_aurora_studio_create(_StudioPanel, Panel):
 
 
 class VIEW3D_PT_aurora_studio_modify(_StudioPanel, Panel):
+    bl_category = "Modify"
     bl_label = "Modify / Modifier Stack"
 
     def draw(self, context):
@@ -397,6 +385,7 @@ class VIEW3D_PT_aurora_studio_modify(_StudioPanel, Panel):
 
 
 class VIEW3D_PT_aurora_studio_poly(_StudioPanel, Panel):
+    bl_category = "Modify"
     bl_label = "Editable Poly / Mesh Editing"
 
     def draw(self, context):
@@ -513,6 +502,7 @@ class MESH_OT_aurora_studio_uv_project(Operator):
 
 
 class VIEW3D_PT_aurora_studio_material_uv(_StudioPanel, Panel):
+    bl_category = "Modify"
     bl_label = "Materials / UVs"
 
     def draw(self, context):
@@ -533,6 +523,7 @@ class VIEW3D_PT_aurora_studio_material_uv(_StudioPanel, Panel):
                 layout.label(text=slot.name or "Empty material slot")
 
 class VIEW3D_PT_aurora_studio_transform(_StudioPanel, Panel):
+    bl_category = "Modify"
     bl_label = "Transform / Snap"
 
     def draw(self, context):
@@ -556,30 +547,8 @@ class VIEW3D_PT_aurora_studio_transform(_StudioPanel, Panel):
         l.prop(context.scene.tool_settings,"snap_elements",text="Snap To")
 
 
-class VIEW3D_PT_aurora_studio_view(_StudioPanel, Panel):
-    bl_label = "Viewport / Navigation"
-
-    def draw(self, context):
-        l = self.layout
-        l.operator_context = 'INVOKE_REGION_WIN'
-        g = l.grid_flow(columns=3, even_columns=True, align=True)
-        for view in ('TOP','BOTTOM','FRONT','BACK','LEFT','RIGHT'):
-            _button(g, "view3d.view_axis", view.title(), type=view)
-        _button(l, "view3d.view_persportho", "Perspective / Orthographic")
-        _button(l, "view3d.view_camera", "Camera")
-        row = l.row(align=True)
-        _button(row, "view3d.view_selected", "Zoom Extents Selected")
-        _button(row, "view3d.view_all", "Zoom Extents")
-        _button(l, "screen.screen_full_area", "Maximize / Restore Viewport")
-        _button(l, "screen.region_quadview", "Four-View / Single View")
-        l.prop(context.space_data.shading, "type", expand=True)
-        l.prop(context.space_data.overlay, "show_wireframes", text="Edged Faces")
-        l.prop(context.space_data.overlay, "show_floor", text="Grid")
-        if context.space_data.shading.type in {'SOLID','WIREFRAME'}:
-            l.prop(context.space_data.shading, "show_xray", text="X-Ray")
-
-
 class VIEW3D_PT_aurora_studio_opensim(_StudioPanel, Panel):
+    bl_category = "Utilities"
     bl_label = "OpenSim / AI"
 
     def draw(self, context):
@@ -597,6 +566,9 @@ classes = (
     VIEW3D_PT_aurora_studio, VIEW3D_PT_aurora_studio_create,
     VIEW3D_PT_aurora_studio_modify, VIEW3D_PT_aurora_studio_poly,
     VIEW3D_PT_aurora_studio_material_uv,
-    VIEW3D_PT_aurora_studio_transform, VIEW3D_PT_aurora_studio_view,
+    VIEW3D_PT_aurora_studio_transform,
     VIEW3D_PT_aurora_studio_opensim,
 )
+
+
+modeling_ui.schedule_default_workspace(_get_profile() != 'STANDARD')

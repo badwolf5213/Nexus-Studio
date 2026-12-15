@@ -42,7 +42,7 @@ class WM_OT_aurora_performance_refresh(Operator):
 
 
 class VIEW3D_PT_aurora_performance(Panel):
-    bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category="OpenSim Studio"
+    bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category="Utilities"
     bl_label="OpenSim Performance Analyzer"; bl_options={'DEFAULT_CLOSED'}
     @classmethod
     def poll(cls, context): return modules.enabled("performance")

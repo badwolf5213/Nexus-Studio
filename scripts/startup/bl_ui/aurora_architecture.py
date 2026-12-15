@@ -100,7 +100,7 @@ class OBJECT_OT_aurora_arch_assembly(Operator):
 
 
 class VIEW3D_PT_aurora_architecture(Panel):
-    bl_space_type='VIEW_3D';bl_region_type='UI';bl_category="OpenSim Studio"
+    bl_space_type='VIEW_3D';bl_region_type='UI';bl_category="Create"
     bl_label="Architectural Building Tools";bl_options={'DEFAULT_CLOSED'}
     @classmethod
     def poll(cls,context):return modules.enabled("architecture")

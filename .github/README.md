@@ -12,6 +12,7 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 | --- | --- |
 | Alice AI | Integrated creative assistance, modeling workflows, optional on-device AI using the computer running Aurora Nexus, and authentication integrations |
 | Modeling and architecture | Creative modeling controls, architectural building tools and reusable components |
+| Modeling workspace | Unified Modeling workspace with Create, Modify, Hierarchy, Motion, Display, Utilities and docked Alice sidebar panels; native single/quad view controls |
 | Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
 | Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
 | Avatar Studio | Checkpointed setup from local versioned skeletons, BVH import and project animation previews; body/clothing workflows remain in development |

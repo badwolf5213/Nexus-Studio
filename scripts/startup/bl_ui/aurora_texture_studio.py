@@ -530,7 +530,7 @@ class NODE_PT_aurora_classic_map_transforms(Panel):
 
 
 class VIEW3D_PT_aurora_texture_studio(Panel):
-    bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category="OpenSim Studio"
+    bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category="Modify"
     bl_label="Texture Studio · Baking"; bl_options={'DEFAULT_CLOSED'}
     @classmethod
     def poll(cls, context): return modules.enabled("texture")

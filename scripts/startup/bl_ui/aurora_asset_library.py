@@ -260,7 +260,7 @@ def _preview_icon(path):
 class VIEW3D_PT_aurora_asset_library(Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "OpenSim Studio"
+    bl_category = "Utilities"
     bl_label = "Aurora Asset Library"
     bl_options = {'DEFAULT_CLOSED'}
 

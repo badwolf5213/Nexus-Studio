@@ -463,7 +463,7 @@ class VIEW3D_OT_aurora_avatar_workspace(Operator):
 class VIEW3D_PT_aurora_avatar_studio(Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "Avatar"
+    bl_category = "Motion"
     bl_label = "Avatar, Clothing and Animation Studio"
     bl_options = {'DEFAULT_CLOSED'}
 

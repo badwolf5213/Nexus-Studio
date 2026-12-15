@@ -42,7 +42,7 @@ class OBJECT_OT_aurora_protection(Operator):
 
 
 class VIEW3D_PT_aurora_protection(Panel):
-    bl_space_type='VIEW_3D';bl_region_type='UI';bl_category="OpenSim Studio"
+    bl_space_type='VIEW_3D';bl_region_type='UI';bl_category="Utilities"
     bl_label="Approved Components / Protection";bl_options={'DEFAULT_CLOSED'}
     @classmethod
     def poll(cls,context):return modules.enabled("protection") and modules.enabled("alice")

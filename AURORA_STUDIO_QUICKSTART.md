@@ -1,5 +1,8 @@
-# Aurora Blender OpenSim Studio — first preview
-Open the 3D viewport sidebar (click the small sidebar arrow or press N). Select the OpenSim Studio tab. The default profile is Max-Inspired OpenSim Studio; Standard Blender hides the additional tool panels, without changing Blender's original keymap. Choose Open OpenSim Studio Workspace to duplicate your current workspace rather than overwrite it. The workspace creation and visual layout are not yet GUI-certified.
+# Aurora Nexus Modeling Workspace
+
+Aurora Nexus uses Blender's existing **Modeling** workspace as its unified modeling environment. The older **Aurora Modeling** duplicate is consolidated into that workspace at startup. Studio controls are docked in the 3D View sidebar (`N`) under Create, Modify, Hierarchy, Motion, Display, Utilities and Alice. The default Max-Inspired OpenSim Studio profile enables the four-view layout; choose Standard Blender in Utilities to return to a single viewport and hide Studio controls. Blender's standard menus, headers, shortcuts and tools remain available.
+
+The Display panel switches between single and quad view and exposes maximize/restore, shading, grid and overlay controls. Quad layout defaults to Top, Front, Left and Perspective by screen quadrant, with per-view navigation state saved on the workspace when toggling back to single view. Blender shares shading settings across its native quad view. GUI behavior and session persistence have not been runtime-tested; see development status.
 
 Create: choose a named primitive, enter dimensions/radius and segments, confirm. Modify: add familiar non-destructive modifier equivalents and adjust their native settings. Editable Poly: click Vertex, Edge, Border, Polygon or Element; Border selects open edges and Element expands selected connected geometry. The panel exposes native editing buttons and transform/snap controls. Viewport includes axis views, zoom extents, quad-view toggle and shading.
 

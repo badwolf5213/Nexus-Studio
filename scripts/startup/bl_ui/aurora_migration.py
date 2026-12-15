@@ -427,7 +427,7 @@ class WM_OT_aurora_migrate_folder(Operator):
 class VIEW3D_PT_aurora_migration(Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "OpenSim Studio"
+    bl_category = "Utilities"
     bl_label = "Universal Model Import"
     bl_options = {'DEFAULT_CLOSED'}
 
