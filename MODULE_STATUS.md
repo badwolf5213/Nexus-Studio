@@ -12,7 +12,7 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 | GitHub Workspace | Partially implemented | Live App authorization pending | Review/branch workflows, push and commit, progress/cancel, transfer limits and platform validation |
 | Project Recovery | Partial | Not tested | Component groups/relationships, geometry/material diff, crash recovery, NAS backups, thumbnails |
 | Asset Library | Partially implemented | Verification deferred | 3D previews, persistent thumbnail cache, collections, dependency tracking, stronger duplicate detection |
-| Texture Studio | Partial | Not tested | Nondestructive image editing, recoloring, tiling, map generation, OpenSim material package interoperability |
+| Texture Studio | Partially implemented | Verification deferred | Layered image editing, masks/recoloring, seamless edge repair, atlas tools and viewer validation of classic material packages |
 | LSL Script Studio | Partially implemented | Verification deferred | Syntax highlighting, autocomplete, function reference, templates/libraries, configurable compiler and grid validation |
 | Architecture Tools | Partial | Not tested | Modular buildings, detailed doors/windows/trim, collision, assemblies and alignment validation |
 | OAR/IAR Archive Manager | Partial | Not tested | Object/asset reconstruction, permissions, dependency resolution, round-trip validation |

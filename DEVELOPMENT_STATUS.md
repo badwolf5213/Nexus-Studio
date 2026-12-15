@@ -163,6 +163,8 @@ Architecture tools now generate framed hinged door panels with a separate swing 
 
 Classic diffuse, normal, bump and specular image nodes now receive the mesh UV coordinate output explicitly, both when assigned directly and when restored from a classic materials package.
 
+Texture Studio update: each classic map now routes through its own Blender Mapping node with repeat, rotation and offset controls in the Shader Editor sidebar. This is source-only and does not establish viewer map transfer support.
+
 ## Alice reference image progress
 
 Alice Ask now supports one explicitly selected PNG/JPEG/WebP reference image per request. The image is sent only to the provider selected for that prompt, size-capped at 5 MiB, encoded in memory, and omitted from local conversation history.

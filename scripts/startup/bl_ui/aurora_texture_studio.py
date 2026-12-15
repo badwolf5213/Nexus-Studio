@@ -118,11 +118,27 @@ def _active_image(context):
     return None
 
 
-def _connect_uv(nodes,links,texture):
+def _connect_uv(nodes, links, texture, kind):
     coordinate=next((n for n in nodes if n.get("aurora_classic_uv")),None)
     if coordinate is None:
         coordinate=nodes.new("ShaderNodeTexCoord");coordinate.label="OpenSim UV Coordinates";coordinate["aurora_classic_uv"]=True
-    links.new(coordinate.outputs["UV"],texture.inputs["Vector"])
+    mapping=next((n for n in nodes if n.get("aurora_classic_mapping")==kind),None)
+    if mapping is None:
+        mapping=nodes.new("ShaderNodeMapping")
+        mapping.label="Classic Map Â· "+kind.title()+" UV Transform"
+        mapping["aurora_classic_mapping"]=kind
+    mapping.location=(texture.location.x-220,texture.location.y)
+    for link in list(links):
+        if link.to_node == texture and link.to_socket == texture.inputs["Vector"]:
+            if link.from_node.get("aurora_classic_mapping") != kind:
+                raise ValueError("The image map has a custom UV connection; it was preserved.")
+            links.remove(link)
+        elif link.to_node == mapping and link.to_socket == mapping.inputs["Vector"]:
+            if not link.from_node.get("aurora_classic_uv"):
+                raise ValueError("The map transform has a custom coordinate connection; it was preserved.")
+            links.remove(link)
+    links.new(coordinate.outputs["UV"],mapping.inputs["Vector"])
+    links.new(mapping.outputs["Vector"],texture.inputs["Vector"])
 
 
 class NODE_OT_aurora_classic_map(Operator):
@@ -164,8 +180,8 @@ class NODE_OT_aurora_classic_map(Operator):
         texture.image = image
         texture.label = {"DIFFUSE":"Diffuse Color", "BUMP":"Bump Height", "NORMAL":"Tangent Normal", "SPECULAR":"Specular"}[self.kind]
         texture["aurora_classic_map"] = self.kind
-        _connect_uv(nodes,links,texture)
         texture.location = (shader.location.x - 420, shader.location.y - 160 * len(nodes))
+        _connect_uv(nodes,links,texture,self.kind)
         if self.kind == "DIFFUSE":
             links.new(texture.outputs["Color"], shader.inputs["Base Color"])
         elif self.kind == "SPECULAR":
@@ -246,7 +262,7 @@ class IMAGE_OT_aurora_height_to_normal(Operator):
             if shader is None:raise ValueError("Active material has no Principled shader.")
             for old in [n for n in nodes if n.get("aurora_classic_map")=="NORMAL"]:nodes.remove(old)
             tex=nodes.new("ShaderNodeTexImage");tex.image=normal;tex.label="Converted Tangent Normal";tex["aurora_classic_map"]="NORMAL"
-            _connect_uv(nodes,links,tex)
+            _connect_uv(nodes,links,tex,"NORMAL")
             normal_node=nodes.new("ShaderNodeNormalMap");normal_node.label="Classic Tangent Normal"
             links.new(tex.outputs["Color"],normal_node.inputs["Color"])
             bump_node=next((n for n in nodes if n.get("aurora_classic_map")=="BUMP" and n.type=='BUMP'),None)
@@ -382,7 +398,7 @@ class WM_OT_aurora_classic_package_import(Operator):
                     image.colorspace_settings.name='sRGB' if role=='DIFFUSE' else 'Non-Color'
                     for old in [n for n in nodes if n.type=='TEX_IMAGE' and n.get("aurora_classic_map")==role]:nodes.remove(old)
                     tex=nodes.new("ShaderNodeTexImage");tex.image=image;tex.label="Classic "+role.title();tex["aurora_classic_map"]=role
-                    _connect_uv(nodes,links,tex)
+                    _connect_uv(nodes,links,tex,role)
                     if role=="DIFFUSE":links.new(tex.outputs["Color"],shader.inputs["Base Color"])
                     elif role=="SPECULAR":
                         socket=shader.inputs.get("Specular IOR Level") or shader.inputs.get("Specular")
@@ -491,6 +507,28 @@ class NODE_PT_aurora_texture_adjust(Panel):
         layout.operator("node.aurora_texture_adjust",text="Remove Color Controls").remove=True
 
 
+class NODE_PT_aurora_classic_map_transforms(Panel):
+    bl_space_type='NODE_EDITOR';bl_region_type='UI';bl_category="Texture Studio"
+    bl_label="Classic Map UV Transforms"
+    @classmethod
+    def poll(cls,context):return modules.enabled("texture") and context.space_data.tree_type=='ShaderNodeTree'
+    def draw(self,context):
+        layout=self.layout;mat=context.material
+        if not mat or not mat.use_nodes:
+            layout.label(text="Select a material using nodes.")
+            return
+        for kind,label in (("DIFFUSE","Diffuse"),("BUMP","Bump"),("NORMAL","Normal"),("SPECULAR","Specular")):
+            mapping=next((n for n in mat.node_tree.nodes if n.get("aurora_classic_mapping")==kind),None)
+            if mapping is None:
+                continue
+            box=layout.box();box.label(text=label+" map")
+            box.prop(mapping.inputs["Scale"],"default_value",text="Repeat")
+            box.prop(mapping.inputs["Rotation"],"default_value",text="Rotation")
+            box.prop(mapping.inputs["Location"],"default_value",text="Offset")
+        if not any(n.get("aurora_classic_mapping") for n in mat.node_tree.nodes):
+            layout.label(text="Assign a classic map to edit its UV transform.")
+
+
 class VIEW3D_PT_aurora_texture_studio(Panel):
     bl_space_type='VIEW_3D'; bl_region_type='UI'; bl_category="OpenSim Studio"
     bl_label="Texture Studio · Baking"; bl_options={'DEFAULT_CLOSED'}
@@ -517,6 +555,6 @@ class VIEW3D_PT_aurora_texture_studio(Panel):
         layout.label(text="High-poly to low-poly selected-to-active baking remains upcoming.")
 
 
-classes=(IMAGE_OT_aurora_offset_preview, IMAGE_PT_aurora_texture_studio, NODE_OT_aurora_texture_adjust, NODE_PT_aurora_texture_adjust, IMAGE_OT_aurora_height_to_normal, WM_OT_aurora_classic_package_export, WM_OT_aurora_classic_package_import,
+classes=(IMAGE_OT_aurora_offset_preview, IMAGE_PT_aurora_texture_studio, NODE_OT_aurora_texture_adjust, NODE_PT_aurora_texture_adjust, NODE_PT_aurora_classic_map_transforms, IMAGE_OT_aurora_height_to_normal, WM_OT_aurora_classic_package_export, WM_OT_aurora_classic_package_import,
          IMAGE_OT_aurora_bake_target, OBJECT_OT_aurora_texture_bake, NODE_OT_aurora_classic_map,
          IMAGE_OT_aurora_bake_save, VIEW3D_PT_aurora_texture_studio)

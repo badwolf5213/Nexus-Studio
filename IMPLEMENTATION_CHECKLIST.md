@@ -142,7 +142,7 @@ Architecture openings: P. Hinged door, hinge-side selection, frame, handle and s
 
 ## Classic map UV progress
 
-Classic map UV mapping: P. Material map texture nodes use the UV coordinate output. Independent per-map transforms and viewer repeat/offset/rotation sidecar settings remain outstanding.
+Classic map UV mapping: P. Diffuse, bump, normal and specular maps each use a separate Blender Mapping node with editable repeat, rotation and offset vectors. Viewer-side material assignments and transfer behavior remain explicit and are not inferred.
 
 ## Alice reference image progress
 

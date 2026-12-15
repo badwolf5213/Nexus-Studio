@@ -44,7 +44,7 @@ Asset Library importer operators depend on Blender version and installed format 
 
 ## Phase 2 implementation progress
 
-LSL diagnostics are lexical hints and do not compile LSL/OSSL or certify grid compatibility. The brace formatter creates a separate copy, but supports only basic braces, quotes and `//` comments. Multiple open text datablocks and `.txt` notecards use Blender's native text editor; formatting and selection behavior remain unverified. Texture Studio currently exposes a limited Cycles baking workflow; it does not implement image layers, painting, recoloring or automatic texture-map estimation.
+LSL diagnostics are lexical hints and do not compile LSL/OSSL or certify grid compatibility. The brace formatter creates a separate copy, but supports only basic braces, quotes and `//` comments. Multiple open text datablocks and `.txt` notecards use Blender's native text editor; formatting and selection behavior remain unverified. Texture Studio's classic maps now have separate Blender UV transform nodes, but their viewer appearance and package interoperability remain unverified. It does not implement image layers, painting, recoloring or automatic texture-map estimation.
 
 ## Expansion 10 progress
 

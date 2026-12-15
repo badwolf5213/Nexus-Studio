@@ -156,7 +156,7 @@ Continue architectural detailing and connected building assemblies, plus remaini
 
 ## Classic map UV progress
 
-Continue per-map transform controls and remaining roadmap feature depth before the requested test phase.
+Review independent map transform behavior and continue remaining roadmap source work; defer runtime and viewer validation until the requested testing phase.
 
 ## Alice reference image progress
 

@@ -143,6 +143,8 @@ Door and window generators added. No tests/builds started.
 
 UV coordinate wiring added to classic map assignment/import. No testing/builds started.
 
+Independent diffuse/bump/normal/specular map transform nodes and UI controls are now present in source. Runtime, undo and viewer appearance checks remain deferred.
+
 ## Alice reference image progress
 
 Single-image Alice vision input added. No builds or tests started.
