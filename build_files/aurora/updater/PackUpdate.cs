@@ -14,7 +14,7 @@ internal static class PackUpdate
     private const long MaxExpandedBytes = 12L * 1024 * 1024 * 1024;
     private const int MaxFiles = 100_000;
     private static readonly string[] ProtectedRoots = [
-        "config", "projects", "assets", "recovery", "alice", "credentials", "user-data"
+        "config", "projects", "assets", "recovery", "alice", "credentials", "user-data", "portable-user-resources", "AuroraNexus.portable-test"
     ];
 
     public static int Main(string[] args)
