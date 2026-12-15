@@ -6,7 +6,7 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 |---|---|---|---|
 | Module Manager | Partially implemented | Verification deferred | Shared services, dependency diagnostics beyond prerequisite status, full preference integration; lazy unloading is incompatible with current built-in class registration |
 | Modeling / OpenSim Studio | Partial | Not tested | Full Max-style workspace, protected components, expanded validated Alice operations |
-| Alice Assistant | Partial | Not tested | Async requests, multi-step modeling, reference images, visual inspection, project context assets |
+| Alice Assistant | Partially implemented | Verification deferred | Multi-step plans beyond bounded assemblies, broader native modeling operations, visual awareness, persistent references and expanded protection |
 | ChatGPT sign-in | Implemented in source | Live account test pending | Business workspace eligibility and Windows interactive verification |
 | Local AI | Partial | Not tested | Live Rain connection, capability discovery, streaming and local-only routing controls |
 | GitHub Workspace | Partially implemented | Live App authorization pending | Review/branch workflows, push and commit, progress/cancel, transfer limits and platform validation |
@@ -30,5 +30,6 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 - If the module settings JSON is unreadable, defaults are displayed and module toggles refuse to overwrite the file. Repair behavior still needs runtime review.
 - Normal/specular map node assignment exists, while viewer-specific OpenSim package transfer remains unresolved. No PBR workflow is planned.
 - Update Manager discovers stable/beta releases and reports the latest public `main` commit as source information for the development channel. It cannot compare the running build's source revision. Package installation, signatures, rollback and preference migration are not implemented.
+- Alice's current bounds and the continuation roadmap are tracked in ALICE_LIVE_CREATION_ENGINE.md.
 - OAR/IAR tooling currently inspects and safely extracts archives without reconstructing region objects.
 - No installer or build has been started during the packaging hold.

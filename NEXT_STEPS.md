@@ -1,10 +1,12 @@
 # Next steps
 1. Continue remaining roadmap source implementation; defer consolidated runtime/UI verification until the owner ends the testing hold.
-2. Extend workspace layout and command panels, profile/keymap settings, alignment/pivot tools, user-customizable favorites.
-3. Add local preflight inspection, materials/UV workflow, reference and component protection.
-4. Implement controlled AI operations with undo/checkpoints and nonblocking network transport.
-5. Inspect approved native package installer source and asset serializers before integrating native package builder. Preserve Recovery First; no remote commands or region writes without authorization.
-6. Package milestone preview only after tests; maintain full source release verification.
+2. Continue [Alice Live Creation Engine](ALICE_LIVE_CREATION_ENGINE.md): expand typed mesh operations and dependent multi-step plans, persist construction/reference state, add visual inspection and extend protection/recovery. Keep provider I/O off the UI thread and scene changes on Blender's main thread.
+3. Extend workspace layout and command panels, profile/keymap settings, alignment/pivot tools, user-customizable favorites.
+4. Add local preflight inspection, remaining materials/UV workflow and component protection depth.
+5. Inspect approved serializer sources before any native package builder work. Preserve Recovery First; no remote commands or region writes without authorization.
+6. After feature completion and Nikki's authorization, run deferred verification and prepare the Windows build/package plan.
+
+The undated notes below and dated entries later in this file are historical progress context. `MODULE_STATUS.md` and the current prioritized list above are authoritative for present status.
 
 Preflight source implementation and a workspace duplication control are now included. Verify runtime regression and actual GUI layout before expanding automatic fixes or generating a new release.
 
@@ -20,7 +22,9 @@ Finish 1.0.3 CI and verify published installer, then user signs in to intended B
 
 GitHub App registration and live authorization require the account owner. Source supports exact-path retrieval and Git LFS object verification; complete progress/cancellation and review workflows before live authorization testing.
 
-**Packaging hold (2026-12-14):** Per Nikki, no installer, portable release, or full release build may be started during feature development. Packaging workflows on this branch are manual-only. Keep lightweight source and regression tests enabled. Resume packaging only on explicit approval after feature completion. Do not interrupt existing runs without separate authorization or claim cancellation without evidence.
+**Packaging and verification hold:** Do not build installers, portable releases, or the full application. Keep release workflows dormant. Runtime and regression verification are deferred until feature work is complete and Nikki authorizes the testing phase.
+
+The dated progress entries below record historical development context. Use the prioritized current steps at the top of this file and `MODULE_STATUS.md` for current work. Do not infer test authorization from older entries.
 
 ## Development update · 2026-12-14
 

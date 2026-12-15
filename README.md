@@ -43,6 +43,7 @@ Installer and release builds are deferred until feature development is complete.
 
 ## Development resources
 
+- [Alice Live Creation Engine roadmap](ALICE_LIVE_CREATION_ENGINE.md)
 - [Aurora Nexus repository](https://github.com/badwolf5213/Aurora-Nexus)
 - [Aurora Nexus issue tracker](https://github.com/badwolf5213/Aurora-Nexus/issues)
 - [Aurora Systems](https://github.com/badwolf5213/Aurora_Systems)

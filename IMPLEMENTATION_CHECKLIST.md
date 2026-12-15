@@ -5,7 +5,7 @@ Status key: I = implemented in source; T = tested; P = partial; N = not started;
 3. Editable Poly/transform: P five selection controls, native operations and modifier equivalents; full modifier management, true border/element modes, alignment, pivot tools, advanced operations pending.
 4. Keymap/quad menus/favorites/learning: N. Native shortcuts unchanged.
 5. Materials/UV: N.
-6. AI scene control and recovery: P existing chat and read-only metadata; controlled actions, responsive transport, reference images, history and checkpointing pending.
+6. AI scene control and recovery: P. Background provider calls, ChatGPT text deltas, four selectable modes, bounded native actions, progressive assemblies, pause/stop, scene-change checks and recovery copies are in source. Multi-step operation plans, general mesh editing, visual awareness and runtime verification remain outstanding.
 7. Source of Truth/protection: N.
 8. Preflight: P read-only source geometry/material/UV/weight inspector, report export and object focus tested on Windows/Linux; evaluated mesh, full visual/physics/LOD checks and safe fix operations pending.
 9. LOD/physics/rig inspector: P rigged/fitted exporter; LOD/physics and inspector pending.
@@ -22,7 +22,7 @@ Status key: I = implemented in source; T = tested; P = partial; N = not started;
 
 Branding directive: P centralized identity, artwork, Alice labels/local settings, about, theme preset, launcher/installer sources; native compiled icon/title, full theme, startup experience, migration, project memory and remaining UI require verification/implementation.
 
-Controlled Alice action execution: P first bounded modeling operation set and recovery copy, no unrestricted execution; tests pending. Existing protection is conservative and not a complete component protection system.
+Controlled Alice action execution: P. Strict structured action validation; no unrestricted execution. Live Creator applies eligible single actions after a recovery copy; Autonomous currently handles a single bounded assembly of up to 32 parts. Runtime verification pending. Existing protection is conservative and not a complete component protection system.
 
 1.0.3 authentication: P implemented public OAuth and direct plan inference, opt-in local memory, no API fallback, account selection, DPAPI. Pending live Business entitlement verification and Windows interactive acceptance. No private account APIs.
 

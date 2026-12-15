@@ -95,6 +95,7 @@ def fingerprint(context):
         tuple(sorted((o.name, o.as_pointer(), o.data.as_pointer() if o.data else 0,
                       tuple(float(v) for row in o.matrix_world for v in row),
                       len(o.modifiers), _protected(o)) for o in context.selected_objects)),
+        _assembly_scene_signature(context),
     )
 
 
@@ -242,6 +243,112 @@ def _assembly(context, parts, path):
             if not mesh.users:
                 bpy.data.meshes.remove(mesh)
         raise RuntimeError(f"Assembly rolled back. {exc} Recovery copy at {path}") from exc
+
+
+def _assembly_scene_signature(context, ignored_names=()):
+    ignored_names = set(ignored_names)
+    rows = []
+    for obj in context.scene.objects:
+        if obj.name in ignored_names:
+            continue
+        rows.append(_assembly_object_signature(obj))
+    return tuple(sorted(rows))
+
+
+def _assembly_object_signature(obj):
+    mesh_data = obj.data if obj.type == 'MESH' else None
+    return (
+        obj.name, obj.as_pointer(), obj.data.as_pointer() if obj.data else 0,
+        tuple(float(value) for row in obj.matrix_world for value in row),
+        len(mesh_data.vertices) if mesh_data else 0,
+        len(mesh_data.edges) if mesh_data else 0,
+        len(mesh_data.polygons) if mesh_data else 0,
+        tuple(sorted(collection.name for collection in obj.users_collection)),
+        tuple((modifier.name, modifier.type) for modifier in obj.modifiers),
+        tuple(material.name if material else "" for material in obj.data.materials)
+        if mesh_data else (),
+        _protected(obj),
+    )
+
+
+def start_assembly(context, action, allowed_names, expected):
+    if fingerprint(context) != expected:
+        raise ValueError("Scene or selection changed since the proposal. Ask Alice again.")
+    validate(action, context, allowed_names)
+    if action.get("op") != "assembly":
+        raise ValueError("A progressive creation session requires an assembly action.")
+    path = checkpoint()
+    return {
+        "parts": list(action["parts"]), "index": 0, "path": str(path),
+        "collection": context.collection, "objects": [], "meshes": [], "created_names": [],
+        "scene_pointer": context.scene.as_pointer(),
+        "collection_pointer": context.collection.as_pointer(),
+        "original_names": {obj.name for obj in context.scene.objects},
+        "signature": _assembly_scene_signature(context),
+        "generated_signature": (),
+        "generated_objects": {},
+    }
+
+
+def rollback_assembly(session, preserve_modified=False):
+    for obj in reversed(session["objects"]):
+        try:
+            if preserve_modified and session["generated_objects"].get(obj.as_pointer()) != _assembly_object_signature(obj):
+                continue
+            if obj.name in bpy.data.objects:
+                bpy.data.objects.remove(obj, do_unlink=True)
+        except (ReferenceError, RuntimeError):
+            pass
+    for mesh in reversed(session["meshes"]):
+        try:
+            if mesh.users == 0:
+                bpy.data.meshes.remove(mesh)
+        except (ReferenceError, RuntimeError):
+            pass
+
+
+def assembly_step(context, session):
+    ignored = session["created_names"]
+    changed_context = (context.scene.as_pointer() != session["scene_pointer"] or
+                       context.collection.as_pointer() != session["collection_pointer"])
+    changed_original = _assembly_scene_signature(context, ignored) != session["signature"]
+    changed_generated = _assembly_scene_signature(context, session["original_names"]) != session["generated_signature"]
+    if changed_context or changed_original or changed_generated:
+        rollback_assembly(session, preserve_modified=True)
+        raise RuntimeError("The scene changed during Alice's build. Unmodified generated parts were rolled back; your edits and modified Alice parts were kept. Recovery copy: " + session["path"])
+    index = session["index"]
+    if index >= len(session["parts"]):
+        return None
+    part = session["parts"][index]
+    mesh = bpy.data.meshes.new(part["name"])
+    session["meshes"].append(mesh)
+    try:
+        _build_part(mesh, part)
+        obj = bpy.data.objects.new(part["name"], mesh)
+        session["objects"].append(obj)
+        session["created_names"].append(obj.name)
+        obj.location = part["location"]
+        session["collection"].objects.link(obj)
+        context.view_layer.update()
+        if obj.name != part["name"] or not obj.data.uv_layers.active:
+            raise ValueError("Part name or UV verification failed.")
+        if part["op"] == "create_box":
+            expected = part["dimensions"]
+            actual = obj.dimensions
+        else:
+            sphere = part["op"] == "create_sphere"
+            actual = (max((v.co.length if sphere else v.co.xy.length) for v in obj.data.vertices),
+                      obj.dimensions.z)
+            expected = (part["radius"], part.get("height", 2 * part["radius"]))
+        if not all(math.isclose(a, b, rel_tol=1e-5) for a, b in zip(actual, expected)):
+            raise ValueError("Size verification failed for " + obj.name)
+    except Exception as exc:
+        rollback_assembly(session)
+        raise RuntimeError(f"Alice's assembly was rolled back. {exc} Recovery copy: {session['path']}") from exc
+    session["index"] += 1
+    session["generated_signature"] = _assembly_scene_signature(context, session["original_names"])
+    session["generated_objects"][obj.as_pointer()] = _assembly_object_signature(obj)
+    return obj.name
 
 
 def apply(action, context, allowed_names, expected):

@@ -68,14 +68,15 @@ def model_ids():
         raise RuntimeError("Model discovery failed. Check the endpoint and local service.") from None
 
 
-def request(messages, model="", instructions=""):
+def request(messages, model="", instructions="", endpoint=None, token=None):
 
-    data=config();endpoint=data["endpoint"]
+    data=config() if endpoint is None else {"endpoint": endpoint, "model": ""}
+    endpoint=data["endpoint"]
     selected=(model or data["model"]).strip()
     if not selected:raise RuntimeError("Configure a local model first.")
     payload={"model":selected,"messages":([{"role":"system","content":instructions}] if instructions else [])+messages,"stream":False}
     headers={"Content-Type":"application/json"}
-    key=_api_key()
+    key=_api_key() if token is None else token
     if key:headers["Authorization"]="Bearer "+key
     req=urllib.request.Request(endpoint,data=json.dumps(payload).encode(),headers=headers,method="POST")
     opener=urllib.request.build_opener(urllib.request.HTTPHandler(),urllib.request.HTTPSHandler(),_NoRedirect())

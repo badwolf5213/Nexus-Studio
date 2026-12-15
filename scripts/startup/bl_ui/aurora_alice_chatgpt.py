@@ -299,7 +299,7 @@ def _session(root):
             raise AuthError("ChatGPT plan permission was removed.")
     return db,p
 
-def _stream(response):
+def _stream(response, on_delta=None):
     chunks=[];complete=False;size=0;event=[]
     while True:
         line=response.readline(262145)
@@ -315,7 +315,12 @@ def _stream(response):
             try: item=json.loads(raw)
             except ValueError: raise AuthError("Invalid ChatGPT response stream.") from None
             kind=item.get("type")
-            if kind=="response.output_text.delta": chunks.append(item.get("delta",""))
+            if kind=="response.output_text.delta":
+                delta = item.get("delta", "")
+                if isinstance(delta, str):
+                    chunks.append(delta)
+                    if on_delta is not None:
+                        on_delta(delta)
             elif kind in {"response.failed","response.incomplete","error"}:
                 raise AuthError("ChatGPT request did not complete. Check usage, permissions and model. No API fallback.")
             elif kind=="response.completed":
@@ -330,7 +335,7 @@ def models(root):
         catalog=_json(RESOURCE+"/models",token=p["access_token"])
         return [(m["slug"],m.get("display_name",m["slug"])) for m in catalog.get("models",[]) if m.get("visibility")=="list" and m.get("slug")]
 
-def request(root,messages,model,instructions):
+def request(root,messages,model,instructions,on_delta=None):
     with _locked(root):
         db,p=_session(root)
         catalog=_json(RESOURCE+"/models",token=p["access_token"])
@@ -341,7 +346,7 @@ def request(root,messages,model,instructions):
         req=urllib.request.Request(RESOURCE+"/responses",data=json.dumps(payload).encode(),
               headers={"Authorization":"Bearer "+p["access_token"],"Content-Type":"application/json","Accept":"text/event-stream"})
         with _open(req,timeout=90) as response:
-            text=_stream(response)
+            text=_stream(response,on_delta=on_delta)
         p["verified"]=True
         _save(root,db)
         return text

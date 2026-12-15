@@ -37,6 +37,8 @@ Recovery correction: unreadable module settings now display defaults but refuse 
 
 Update Manager source correction: the Development channel now displays the latest public `main` commit and labels it as source-only. No download/install behavior was added. Source inspection only; runtime network behavior remains unverified.
 
+Alice Live Creation Engine source increment: provider calls moved off Blender's UI thread; ChatGPT deltas are forwarded to the main-thread UI; Advisor/Review/Live Creator/bounded Autonomous modes are selectable; bounded assemblies execute one part per main-thread timer with pause, stop, conflict checks and rollback. Runtime and GUI testing remains deferred. No build or package was started.
+
 ## Phase 2 update
 
 Recovery Manager source development committed. No build or packaging workflow started. Testing is intentionally deferred until the implementation work is complete.

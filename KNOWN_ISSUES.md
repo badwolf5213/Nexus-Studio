@@ -5,7 +5,7 @@
 - Modifier equivalents are not identical to Max; settings and destructive operations use native Blender Properties.
 - Tube dimensions and UVs tested by planned runtime suite; no in-world verification yet.
 - Native exporter lacks full texture, LOD/physics packaging and round-trip verification.
-- Alice requests remain synchronous. ChatGPT is preferred and manual API billing requires consent.
+- Alice provider calls now run in a background worker; ChatGPT deltas reach the UI through a main-thread timer. Local/manual API providers currently return one complete response. Provider streaming and UI behavior remain unverified.
 - No native package generation or Rain access implemented. Actual serializer/helper interface must be reviewed first.
 
 - Preflight examines source geometry and flags unverified evaluated modifiers, LOD, physics and visual quality. Open boundaries and coincident vertices are warnings, not automatic corrections. Report is a snapshot; reinspect after edits. No destructive fixes.
@@ -14,7 +14,7 @@
 
 - First Nexus launcher-specific configuration/theme/BLEND compatibility test failed with no captured Python error; diagnostic capture added for subsequent run. Installer publication is blocked until this test and install/uninstall tests pass.
 
-Alice edit mode handles one bounded operation per prompt; requires explicit apply. No live account/project sync, reference image support, freeform mesh generation, asynchronous network or comprehensive indirect dependency tracking. Recovery copies consume local disk; no automatic deletion.
+Alice supports Advisor, Review, Live Creator and a bounded Autonomous assembly mode. Current direct editing is limited to typed actions (primitives/assemblies, selected-mesh transforms and modifiers); general topology editing and multi-step dependent plans are outstanding. Autonomous assembly advances one part per main-thread timer and can pause or roll back unmodified generated parts; changed Alice-created objects are preserved when a conflict or stop is detected. Scene conflict checks do not yet hash same-count vertex/UV edits. Reference support is one explicitly selected local image per request; there is no viewport capture or persistent multi-reference comparison. Recovery copies consume local disk; no automatic deletion.
 
 1.0.2: credential entry is an installer-launched original-user dialog (not a password command-line option); silent installs skip it. Manual GUI setup and live account/API authentication still need verification. Vault entry persists across uninstall unless explicitly removed. An existing environment key remains a fallback; remove it separately if no longer wanted.
 
@@ -136,7 +136,7 @@ Door swing is controlled by rotating the hinge Empty around its local Z axis. Do
 
 ## Classic map UV progress
 
-Classic map assignments currently share the active mesh UV output with default transforms. Per-map offset, repeat and rotation controls are not implemented.
+Independent per-map offsets, repeats and rotations are now present in source. Blender runtime behavior and OpenSim viewer transfer remain unverified.
 
 ## Alice reference image progress
 
