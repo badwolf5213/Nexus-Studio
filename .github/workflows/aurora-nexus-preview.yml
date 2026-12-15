@@ -122,7 +122,7 @@ jobs:
           if ($credTest.ExitCode -ne 0) { throw "Windows credential vault round-trip failed" }
           $metadata = (Get-Item "$stage/AuroraNexus.exe").VersionInfo
           if ($metadata.ProductName -ne 'Aurora Nexus' -or $metadata.CompanyName -ne 'Aurora Systems') { throw "Product metadata differs" }
-      - name: Test bundled app through branded launcher (version-aware verification)
+      - name: Test bundled app through branded launcher (Alpha 1.0.7 version-aware verification)
         shell: pwsh
         run: |
           $exe = "$env:AURORA_STAGE/AuroraNexus.exe"
