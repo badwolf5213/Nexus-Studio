@@ -2,19 +2,19 @@
 
 ## Current final-development gate - 2026-12-15
 
-The owner authorized compiling after Universal Import and updater implementation plus integration review are complete. That source gate remains open. No native compile, updater compile, installer build, release workflow, Aurora Nexus installation or GUI test has been started.
+Nikki requested a manual GitHub Actions build artifact so she can test it herself. `.github/workflows/aurora-windows-test-build.yml` is a manual-only workflow that compiles the native Windows source and uploads a portable runtime ZIP plus SHA-256 manifest. It does not run application tests, build an installer, install Aurora Nexus on the runner, or publish a release. It has not been triggered.
 
 ### Exact Windows toolchain
 
 | Tool | Required/current selection | State |
 | --- | --- | --- |
-| Visual Studio Build Tools | 2022 17.14.47; MSVC toolset at least 19.44.35216; MSBuild; repo `build_files/build_environment/windows/vsconfig` | Not installed; machine-wide admin action required |
+| Visual Studio Build Tools | GitHub `windows-2022` image for the artifact workflow; local pinned selection 2022 17.14.47, MSVC >=19.44.35216, MSBuild and repo `vsconfig` | Hosted workflow uses its preinstalled toolchain; no local admin install is needed for this artifact |
 | Windows SDK | 10.0.26100 (serviced package 10.0.26100.9457) | Included in requested Build Tools workload; `.vsconfig` corrected from stale 22621 to 26100 |
 | CMake | 3.31.7 (Blender Windows dependency setup pin) | Installed per-user under `%LOCALAPPDATA%\Aurora-Nexus\BuildTools\cmake` and version checked |
 | .NET SDK | 10.0.405, pinned by updater `global.json` | Installed per-user under `%LOCALAPPDATA%\Aurora-Nexus\BuildTools\dotnet` and version checked |
 | Inno Setup | 7.1.1 | Installed per-user. Commercial use requires a commercial license; obtain it before compiling the Aurora Nexus installer |
-| Python | Bundled Python 3.13.13 from `lib/windows_x64`; CMake requires >=3.13 | Library checkout still in progress. System Python 3.11.9 is not the target build Python |
-| Native dependencies | Blender's pinned Windows x64 library submodule plus compiler/SDK components selected by repo configuration | Checkout still in progress; do not build until complete |
+| Python | Bundled Python 3.13.13 from `lib/windows_x64`; CMake requires >=3.13 | Hosted workflow retrieves the pinned library submodule; local Windows library checkout is incomplete |
+| Native dependencies | Blender's pinned Windows x64 library submodule plus compiler/SDK components selected by repo configuration | Hosted workflow retrieves the exact submodule and validates its LFS objects |
 
 Visual Studio installation command (run in an **Administrator PowerShell** opened by Nikki):
 
@@ -22,7 +22,7 @@ Visual Studio installation command (run in an **Administrator PowerShell** opene
 winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --version 17.14.47 --scope machine --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity --override '--wait --quiet --norestart --installPath "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools" --config "C:\src\Aurora-Nexus\build_files\build_environment\windows\vsconfig"'
 ```
 
-Nikki authorized this installation, but the session's execution policy rejected the elevated request before the installer ran. Do not use an alternate privilege mechanism.
+Nikki previously authorized a local installation, but the session's execution policy rejected the elevated request before the installer ran. This local install is unnecessary for the hosted artifact workflow; do not use an alternate privilege mechanism.
 
 The already installed user-scope tools were installed without changing the machine PATH. Inno Setup reinstall command, if needed:
 
@@ -36,7 +36,11 @@ CMake 3.31.7 came from Kitware's official Windows x64 portable ZIP and was check
 
 Windows 11 Home x64; MSI Cyborg A17 AI B2HWEKG; Ryzen 7 260 (8 cores/16 threads); 16 GB RAM; Radeon 780M plus NVIDIA RTX 5050 Laptop GPU (4 GB); 1 TB NVMe with approximately 468 GB free at inspection. No existing VM, Windows Sandbox, VMware/VirtualBox install or WSL GUI distribution was found. The hypervisor-present flag is inconclusive; no BIOS or Windows virtualization settings were changed. The host is not an approved GUI test target. If no authorized remote GUI environment becomes available, Nikki must approve a dedicated local test install using separate app/config paths, temporary project data and synthetic user data before installation.
 
-Five platform-library submodules point to Blender's official upstream project and pinned commits. During this work, GitHub Desktop fast-forwarded local `main` from requested base `fed71c29` to merge commit `8daf2196` and started a recursive submodule checkout. That user-initiated operation is still active; do not start another submodule command. Exact revisions are recorded in the parent gitlinks, but populated contents and LFS integrity remain **Verification deferred** until GitHub Desktop finishes. No build or consolidated test was run. No paid cloud resources, normal-user install, live grid or Rain operation occurred.
+Five platform-library submodules point to Blender's official upstream project and pinned commits. GitHub Desktop advanced local `main` from `fed71c29` to merge commit `8daf2196`. The interrupted local recursive checkout left three dependency worktrees incomplete; the Windows x64 LFS endpoint returned HTTP 502, and the official staging mirror did not complete its reference fetch. No pin was changed. The new workflow checks out only the required Windows x64 submodule on the GitHub runner and verifies its LFS objects. No build or test workflow has been triggered; no installer, release, normal-user install, live grid or Rain operation occurred.
+
+### Run the owner-controlled artifact workflow
+
+After pushing the prepared commit to `main` through GitHub Desktop, open **Actions → Aurora Nexus Windows native test build → Run workflow**. When it succeeds, download the `AuroraNexus-Windows-x64-Testing-<commit>` artifact, verify `SHA256SUMS.txt`, extract the portable ZIP to a separate test folder, and launch `AuroraNexus.exe`. That launcher selects isolated `portable-user-resources` beside the extracted application. The workflow does not install or runtime-test the app; the native engine executable is `blender.exe` in the same folder.
 
 The complete native library version table is `lib/windows_x64/deps.md`, pinned with that submodule revision. The clean-VM helper `build_files/build_environment/windows/vmprep.cmd.txt` also lists Meson 1.9.1, CUDA 12.8.0, HIP SDK 7.1.51803 and a legacy VS 2010 redistributable for dependency-building scenarios. It explicitly targets a clean VM and must not be run on this laptop. Do not install these optional dependency-build tools unless source configuration proves they are needed for the selected application build.
 

@@ -1,0 +1,109 @@
+name: Aurora Nexus Windows native test build
+
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: aurora-windows-test-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out Aurora Nexus source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+          persist-credentials: false
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+
+      - name: Retrieve the pinned Windows x64 build libraries
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: |
+          git config --local submodule.lib/windows_x64.update checkout
+          git lfs install --local
+          git submodule update --init --progress lib/windows_x64
+          if ($LASTEXITCODE) { throw "Pinned Windows x64 dependency checkout failed" }
+          git -C lib/windows_x64 lfs pull origin
+          if ($LASTEXITCODE) { throw "Windows x64 dependency LFS retrieval failed" }
+          $expected = (git ls-tree HEAD lib/windows_x64) -split '\s+' | Select-Object -Index 2
+          $actual = git -C lib/windows_x64 rev-parse HEAD
+          if ($actual -ne $expected) { throw "Windows library checkout does not match the source pin" }
+          git -C lib/windows_x64 lfs fsck
+          if ($LASTEXITCODE) { throw "Windows x64 LFS integrity check failed" }
+          Write-Output "Pinned libraries: $actual"
+          Get-PSDrive -PSProvider FileSystem
+
+      - name: Configure and compile the native Windows application
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP 'aurora-native-build'
+          $stage = Join-Path $env:RUNNER_TEMP 'aurora-native-stage'
+          cmake -S . -B "$build" -G "Visual Studio 17 2022" -A x64 `
+            "-DCMAKE_INSTALL_PREFIX=$stage" `
+            -DWITH_PYTHON=ON `
+            -DWITH_PYTHON_INSTALL=ON `
+            -DWITH_CYCLES_CUDA_BINARIES=OFF `
+            -DWITH_CYCLES_HIP_BINARIES=OFF `
+            -DWITH_CYCLES_ONEAPI_BINARIES=OFF `
+            -DWITH_GTESTS=OFF
+          if ($LASTEXITCODE) { throw "CMake configuration failed" }
+          cmake --build "$build" --config Release --target INSTALL --parallel 2
+          if ($LASTEXITCODE) { throw "Native application compilation or staging failed" }
+          if (!(Test-Path "$stage/blender.exe")) { throw "Native application executable was not produced" }
+          New-Item -ItemType Directory -Force (Join-Path $stage 'nexus-art') | Out-Null
+          Copy-Item build_files/aurora/branding/first-run.py,build_files/aurora/branding/Aurora_Midnight.xml (Join-Path $stage 'nexus-art')
+          New-Item -ItemType File (Join-Path $stage 'AuroraNexus.portable-test') | Out-Null
+          $version = python -c "import runpy; print(runpy.run_path('scripts/startup/bl_ui/aurora_nexus_identity.py')['VERSION'])"
+          if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid Aurora Nexus product version" }
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          if (!(Test-Path $csc)) { throw "Windows C# compiler is missing from the runner" }
+          $launcherSource = Join-Path $env:RUNNER_TEMP 'NexusLauncher.cs'
+          (Get-Content build_files/aurora/branding/NexusLauncher.cs -Raw).Replace('1.0.0.0',"$version.0") | Set-Content -Encoding UTF8 $launcherSource
+          & $csc /nologo /target:winexe /platform:x64 "/out:$stage/AuroraNexus.exe" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "$launcherSource" build_files/aurora/branding/AliceCredentials.cs
+          if ($LASTEXITCODE) { throw "Aurora Nexus portable test launcher compilation failed" }
+          "AURORA_BUILD_STAGE=$stage" >> $env:GITHUB_ENV
+
+      - name: Assemble the downloadable portable test artifact
+        run: |
+          $stage = $env:AURORA_BUILD_STAGE
+          $out = Join-Path $env:GITHUB_WORKSPACE 'aurora-test-dist'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item AURORA_NEXUS.md,AURORA_AI_NATIVE.md,AURORA_OPENSIM_COLLADA.md,COPYING $stage
+          @"
+          Aurora Nexus native Windows test build
+          Source commit: $env:GITHUB_SHA
+          Source: https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
+          This artifact contains a native source build and its portable runtime files.
+          It has not been installed or runtime-tested by this workflow.
+          No installer or release was created. This build is unsigned and experimental.
+          Launch AuroraNexus.exe to use isolated settings in portable-user-resources.
+          Keep it separate from existing installations and use test projects and credentials.
+          GPU-specific Cycles kernels are not precompiled in this build.
+          "@ | Set-Content -Encoding UTF8 (Join-Path $stage 'AURORA-BUILD.txt')
+          $short = $env:GITHUB_SHA.Substring(0,12)
+          $zip = Join-Path $out "AuroraNexus-Windows-x64-Testing-$short.zip"
+          tar.exe -a -cf "$zip" -C "$stage" .
+          if ($LASTEXITCODE) { throw "Portable test archive creation failed" }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $([IO.Path]::GetFileName($zip))" | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
+          Get-ChildItem $out | Select-Object Name,Length
+
+      - name: Upload portable test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuroraNexus-Windows-x64-Testing-${{ github.sha }}
+          path: aurora-test-dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

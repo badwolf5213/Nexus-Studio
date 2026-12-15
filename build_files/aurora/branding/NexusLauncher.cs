@@ -27,7 +27,11 @@ internal static class NexusLauncher {
         if(args.Length==1 && args[0]=="--configure-alice") return AliceCredentials.Configure();
         if(args.Length==1 && args[0]=="--test-alice-credentials") return AliceCredentials.SelfTest();
         string root = AppDomain.CurrentDomain.BaseDirectory;
-        string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Aurora Systems", "Aurora Nexus", "5.3");
+        string config;
+        if(File.Exists(Path.Combine(root,"AuroraNexus.portable-test")))
+            config = Path.Combine(root,"portable-user-resources");
+        else
+            config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Aurora Systems", "Aurora Nexus", "5.3");
         Directory.CreateDirectory(config);
         var info = new ProcessStartInfo(Path.Combine(root, "blender.exe"));
         info.UseShellExecute = false;
@@ -35,7 +39,9 @@ internal static class NexusLauncher {
         foreach(string name in new[]{"BLENDER_USER_CONFIG","BLENDER_USER_SCRIPTS","BLENDER_USER_EXTENSIONS","BLENDER_USER_DATAFILES"})
             info.EnvironmentVariables.Remove(name);
         info.EnvironmentVariables["BLENDER_USER_RESOURCES"] = config;
-        info.EnvironmentVariables["BLENDER_CUSTOM_SPLASH"] = Path.Combine(root, "nexus-art", "splash.png");
+        string splash = Path.Combine(root, "nexus-art", "splash.png");
+        if(File.Exists(splash)) info.EnvironmentVariables["BLENDER_CUSTOM_SPLASH"] = splash;
+        else info.EnvironmentVariables.Remove("BLENDER_CUSTOM_SPLASH");
         info.EnvironmentVariables["AURORA_NEXUS_LAUNCHER"] = "1";
         var cmd = new StringBuilder();
         foreach(string arg in args) { if(cmd.Length>0) cmd.Append(' '); cmd.Append(Quote(arg)); }

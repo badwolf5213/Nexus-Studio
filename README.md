@@ -40,6 +40,8 @@ Aurora Nexus development has moved from the original Blender fork's development 
 - **Current phase:** Universal Model Import and Update Manager implementation; Windows compilation and verification follow only after source integration review
 - **Release status:** pre-release; no production-ready installer is claimed
 
+A manual **Aurora Nexus Windows native test build** workflow is prepared under GitHub Actions. After it is committed and pushed, Nikki can run it to create a portable native Windows artifact for her own testing. The workflow does not run tests, build an installer, install Aurora Nexus or publish a release.
+
 Universal Model Import uses Blender-native operators where available and bundles upstream implementations for Autodesk `.max`, `.3ds` and Maya ASCII `.ma`. STEP import remains blocked on a verified redistributable runtime. The Update Manager discovers releases asynchronously; installation stays locked until production signing and the update lifecycle are ready. See the [Universal Import status](AURORA_UNIVERSAL_IMPORT.md) and [Updater status](AURORA_UPDATER.md).
 
 The native Windows application build, independent updater build, installer, isolated installation and interactive acceptance checks have not been completed for this source state. Build and GUI verification depend on Windows build tools and an isolated test environment. No production-ready installer or verified updater is claimed.

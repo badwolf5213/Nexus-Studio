@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Aurora Nexus update discovery and fail-closed package staging."""
 import json
+import hashlib
+import os
+from pathlib import Path
 from queue import Queue
 import re
 import threading
 import time
+from urllib.parse import unquote, urlparse
 import urllib.error
 import urllib.request
 
@@ -19,6 +23,10 @@ DEVELOPMENT_COMMITS = "https://api.github.com/repos/badwolf5213/Aurora-Nexus/com
 MAX_RESPONSE = 1_000_000
 _worker = None
 _worker_lock = threading.Lock()
+_download_worker = None
+_download_cancel = None
+_download_lock = threading.Lock()
+MAX_UPDATE_BYTES = 4 * 1024 * 1024 * 1024
 
 
 def _request(url):
@@ -64,6 +72,17 @@ def _version(tag):
     return tuple(map(int, (major, minor, patch))) + ((channel or "stable").lower(), int(serial or 0))
 
 
+def _package_version_text(version):
+    if not isinstance(version, (tuple, list)) or len(version) < 5:
+        return ""
+    base = ".".join(str(part) for part in version[:3])
+    if version[3] == "stable":
+        return base
+    if version[3] == "alpha":
+        return base + "-alpha." + str(version[4])
+    return ""
+
+
 def releases(channel="stable"):
     data = _request(RELEASES)
     if not isinstance(data, list):
@@ -88,7 +107,8 @@ def releases(channel="stable"):
             url = asset.get("browser_download_url", "")
             if url.startswith("https://github.com/badwolf5213/Aurora-Nexus/releases/download/"):
                 assets.append({"name": str(asset.get("name", ""))[:240],
-                               "size": int(asset.get("size", 0)), "url": url})
+                               "size": int(asset.get("size", 0)), "url": url,
+                               "digest": str(asset.get("digest", ""))[:80]})
         result.append({
             "version": version, "tag": tag, "name": str(item.get("name") or tag)[:240],
             "url": str(item.get("html_url", "")), "published": str(item.get("published_at", "")),
@@ -109,6 +129,179 @@ def _check_worker(channel, result):
             result.put(("ok", candidate))
     except (RuntimeError, ValueError, TypeError) as exc:
         result.put(("error", str(exc)[:180]))
+
+
+def _download_file(url, name, expected_size, digest, version, directory, cancel, result):
+    """Download one explicitly selected release package with local resume support."""
+    part = Path(directory) / (version + "-" + name + ".part")
+    final = Path(directory) / (version + "-" + name)
+    try:
+        offset = part.stat().st_size if part.is_file() else 0
+        if offset > expected_size:
+            raise RuntimeError("Partial download is larger than the published package size.")
+        expected_digest = digest.removeprefix("sha256:").lower()
+        if offset == expected_size:
+            hasher = hashlib.sha256()
+            with part.open("rb") as existing:
+                while True:
+                    chunk = existing.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    hasher.update(chunk)
+            if expected_digest and hasher.hexdigest() != expected_digest:
+                raise RuntimeError("Resumed package does not match the published digest.")
+            os.replace(part, final)
+            result.put(("complete", str(final), expected_size, bool(expected_digest)))
+            return
+        headers = {"User-Agent": "Aurora-Nexus", "Accept": "application/octet-stream"}
+        if offset:
+            headers["Range"] = "bytes=%d-" % offset
+        request = urllib.request.Request(url, headers=headers)
+        try:
+            response = urllib.request.urlopen(request, timeout=20)
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError("Package host returned HTTP %d." % exc.code) from None
+        with response:
+            status = getattr(response, "status", response.getcode())
+            if offset and status == 206:
+                content_range = response.headers.get("Content-Range", "")
+                if not re.fullmatch(r"bytes %d-\d+/%d" % (offset, expected_size), content_range):
+                    raise RuntimeError("Package host returned an invalid resume range.")
+                mode = "ab"
+            elif status == 200:
+                offset = 0
+                mode = "wb"
+            else:
+                raise RuntimeError("Package host does not support a safe download response.")
+            hasher = hashlib.sha256()
+            if offset:
+                with part.open("rb") as existing:
+                    while True:
+                        chunk = existing.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        hasher.update(chunk)
+            received = offset
+            result.put(("progress", received, expected_size))
+            with part.open(mode) as output:
+                while True:
+                    if cancel.is_set():
+                        result.put(("cancelled", str(part)))
+                        return
+                    chunk = response.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    received += len(chunk)
+                    if received > expected_size or received > MAX_UPDATE_BYTES:
+                        raise RuntimeError("Package download exceeded the published size limit.")
+                    output.write(chunk)
+                    hasher.update(chunk)
+                    result.put(("progress", received, expected_size))
+                output.flush()
+                os.fsync(output.fileno())
+        if received != expected_size:
+            raise RuntimeError("Download ended early; the partial file is preserved for resume.")
+        if expected_digest and (not re.fullmatch(r"[0-9a-f]{64}", expected_digest) or
+                                hasher.hexdigest() != expected_digest):
+            raise RuntimeError("Published package digest does not match the downloaded bytes.")
+        os.replace(part, final)
+        result.put(("complete", str(final), expected_size, bool(expected_digest)))
+    except (OSError, RuntimeError, urllib.error.URLError, ValueError) as exc:
+        result.put(("error", str(exc)[:180]))
+
+
+class WM_OT_aurora_update_download(Operator):
+    bl_idname = "wm.aurora_update_download"
+    bl_label = "Download Signed Update Package"
+    bl_description = "Download a published Aurora Nexus update package; installation remains signature-gated"
+    url: bpy.props.StringProperty(options={'HIDDEN'})
+    asset_name: bpy.props.StringProperty(options={'HIDDEN'})
+    expected_size: bpy.props.StringProperty(options={'HIDDEN'})
+    digest: bpy.props.StringProperty(options={'HIDDEN'})
+    version: bpy.props.StringProperty(options={'HIDDEN'})
+
+    def execute(self, context):
+        global _download_worker, _download_cancel
+        parsed = urlparse(self.url)
+        try:
+            expected_size = int(self.expected_size)
+        except (TypeError, ValueError):
+            expected_size = 0
+        if (parsed.scheme != "https" or parsed.netloc != "github.com" or parsed.query or parsed.fragment or
+                not parsed.path.startswith("/badwolf5213/Aurora-Nexus/releases/download/") or
+                unquote(parsed.path.rsplit("/", 1)[-1]) != self.asset_name or
+                not self.asset_name.endswith(".aurora-update.zip") or
+                Path(self.asset_name).name != self.asset_name or "/" in self.asset_name or "\\" in self.asset_name or
+                expected_size <= 0 or expected_size > MAX_UPDATE_BYTES or
+                not re.fullmatch(r"\d+\.\d+\.\d+(?:-alpha\.\d+)?", self.version)):
+            self.report({'ERROR'}, "Only bounded Aurora Nexus signed update packages can be downloaded.")
+            return {'CANCELLED'}
+        directory = bpy.utils.user_resource('CONFIG', path="aurora_nexus/updates", create=True)
+        if not directory:
+            self.report({'ERROR'}, "Could not create the Aurora Nexus update cache.")
+            return {'CANCELLED'}
+        with _download_lock:
+            if _download_worker is not None and _download_worker.is_alive():
+                self.report({'INFO'}, "An update download is already running.")
+                return {'CANCELLED'}
+            result = Queue()
+            cancel = threading.Event()
+            _download_cancel = cancel
+            _download_worker = threading.Thread(
+                target=_download_file,
+                args=(self.url, self.asset_name, expected_size, self.digest, self.version,
+                      directory, cancel, result), daemon=True)
+            _download_worker.start()
+        scene = context.scene
+        scene["aurora_update_download_status"] = "Starting download..."
+        scene["aurora_update_download_progress"] = 0.0
+        scene_pointer = scene.as_pointer()
+
+        def poll_download():
+            try:
+                current_scene = next((item for item in bpy.data.scenes if item.as_pointer() == scene_pointer), None)
+            except ReferenceError:
+                current_scene = None
+            if current_scene is None:
+                return None
+            latest = None
+            while not result.empty():
+                latest = result.get()
+            if latest is None:
+                return 0.25
+            if latest[0] == "progress":
+                _, received, total = latest
+                current_scene["aurora_update_download_progress"] = received / max(total, 1)
+                current_scene["aurora_update_download_status"] = "Downloading: %.1f / %.1f MiB" % (
+                    received / (1024 * 1024), total / (1024 * 1024))
+                return 0.25
+            if latest[0] == "complete":
+                _, package, size, checked_digest = latest
+                current_scene["aurora_update_download_progress"] = 1.0
+                current_scene["aurora_update_download_status"] = (
+                    "Downloaded %s (%s digest checked). Install remains signature-gated." %
+                    (Path(package).name, "release" if checked_digest else "updater"))
+            elif latest[0] == "cancelled":
+                current_scene["aurora_update_download_status"] = "Download paused; partial data is retained for resume."
+            else:
+                current_scene["aurora_update_download_status"] = "Download failed: " + latest[1]
+            return None
+
+        bpy.app.timers.register(poll_download, first_interval=0.25)
+        return {'FINISHED'}
+
+
+class WM_OT_aurora_update_cancel_download(Operator):
+    bl_idname = "wm.aurora_update_cancel_download"
+    bl_label = "Pause Update Download"
+
+    def execute(self, context):
+        if _download_cancel is None or _download_worker is None or not _download_worker.is_alive():
+            self.report({'INFO'}, "No update download is active.")
+            return {'CANCELLED'}
+        _download_cancel.set()
+        context.scene["aurora_update_download_status"] = "Pausing after the current network read..."
+        return {'FINISHED'}
 
 
 class WM_OT_aurora_update_check(Operator):
@@ -204,12 +397,30 @@ class VIEW3D_PT_aurora_updates(Panel):
                 size = sum(max(0, int(asset.get("size", 0))) for asset in info.get("assets", []))
                 layout.label(text="Published release assets: %s" % ("%.1f MiB" % (size / (1024 * 1024)) if size else "none"))
                 layout.label(text="Published: " + str(info.get("published", "Unknown"))[:40])
+                for asset in info.get("assets", []):
+                    package_version = _package_version_text(info.get("version", ()))
+                    if package_version and str(asset.get("name", "")).endswith(".aurora-update.zip"):
+                        row = layout.row()
+                        operator = row.operator("wm.aurora_update_download", text="Download " + asset["name"][:48], icon='IMPORT')
+                        operator.url = asset["url"]
+                        operator.asset_name = asset["name"]
+                        operator.expected_size = str(int(asset.get("size", 0)))
+                        operator.digest = asset.get("digest", "")
+                        operator.version = package_version
                 row = layout.row()
                 row.enabled = False
                 row.operator("wm.aurora_update_install", text="Update", icon='IMPORT')
             except (ValueError, TypeError):
                 layout.label(text="Release metadata is invalid.", icon='ERROR')
         url = context.scene.get("aurora_update_url", "")
+        download_status = context.scene.get("aurora_update_download_status", "")
+        if download_status:
+            layout.label(text=download_status[:120])
+            progress = context.scene.get("aurora_update_download_progress", 0.0)
+            if 0.0 < progress < 1.0:
+                layout.progress(factor=progress, type='BAR', text="Download")
+            if _download_worker is not None and _download_worker.is_alive():
+                layout.operator("wm.aurora_update_cancel_download", text="Pause Download", icon='PAUSE')
         if url.startswith("https://github.com/badwolf5213/Aurora-Nexus/releases/"):
             layout.operator("wm.url_open", text="View Release Notes").url = url
         for line in context.scene.get("aurora_update_notes", "").splitlines()[:18]:
@@ -218,4 +429,5 @@ class VIEW3D_PT_aurora_updates(Panel):
         layout.label(text="Installs require trusted signatures; no production signing identity is configured.", icon='ERROR')
 
 
-classes = (WM_OT_aurora_update_check, WM_OT_aurora_update_install, VIEW3D_PT_aurora_updates)
+classes = (WM_OT_aurora_update_check, WM_OT_aurora_update_download,
+           WM_OT_aurora_update_cancel_download, WM_OT_aurora_update_install, VIEW3D_PT_aurora_updates)

@@ -1,11 +1,9 @@
 # Next steps
-1. Review Maya ASCII hardening and STEP dependency licensing; MAX/3DS/Maya ASCII are in source, but their runtime support remains **Verification deferred**.
-2. Continue updater integration: download/resume and progress, app handoff, save/close coordination, startup health rollback and verified user-data layout. Full/incremental signed package source now exists but remains uncompiled and unverified.
-3. Complete the pinned `lib/windows_x64` LFS checkout and verify all five upstream submodule revisions. Do not change pins or push.
-4. Have an administrator run the Visual Studio command in `BUILD_STATUS.md`; this session cannot launch an elevated installer despite Nikki's authorization.
-5. Obtain an Inno Setup 7 commercial license before compiling the commercial Aurora Nexus installer. No purchase has been made or authorized.
-6. Select an authorized isolated Windows GUI environment. If none is available, Nikki must approve a dedicated local test install with separate app/config paths and synthetic project/user data before installation.
-7. Once source and environment gates are satisfied, follow the final development directive. No push, live grid operation, live Rain operation or public release is authorized.
+1. Review and commit the manual artifact-only workflow; use GitHub Desktop to push it to `main`, then manually dispatch the workflow and download the portable artifact. Do not use the full release workflow for this test build.
+2. Nikki will verify the downloaded artifact checksum, extract it separately, and run the bundled native `blender.exe` herself. This is not an installer or production release.
+3. The Windows x64 submodule checkout returned HTTP 502 from Blender's LFS endpoint; the Actions job must confirm the pinned library retrieval and LFS integrity.
+4. Importer runtime coverage and updater handoff/startup health rollback remain unfinished. STEP remains blocked on a redistributable CAD dependency.
+5. A commercial Inno Setup license is still required before compiling an installer. No push, live grid operation, live Rain operation or public release is authorized by this workflow.
 
 The undated notes below and dated entries later in this file are historical progress context. `MODULE_STATUS.md` and the current prioritized list above are authoritative for present status.
 
