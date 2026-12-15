@@ -83,13 +83,19 @@ def _restore_preview(preserve_user_action=False):
                     animation_data.action_slot = state["old_slot"]
                 except (TypeError, ValueError, RuntimeError):
                     pass
-        for track, muted in state["tracks"]:
-            try:
-                track.mute = muted
-            except (ReferenceError, RuntimeError):
-                pass
-        if not state["had_animation_data"]:
+    except (ReferenceError, RuntimeError, AttributeError):
+        pass
+    for track, muted in state["tracks"]:
+        try:
+            track.mute = muted
+        except (ReferenceError, RuntimeError):
+            pass
+    if not state["had_animation_data"] and not preserve_user_action:
+        try:
             armature.animation_data_clear()
+        except (ReferenceError, RuntimeError, AttributeError):
+            pass
+    try:
         state["scene"].frame_set(state["old_frame"])
     except (ReferenceError, RuntimeError, AttributeError):
         pass
@@ -155,6 +161,9 @@ class VIEW3D_OT_aurora_avatar_import_bvh(Operator, ImportHelper):
     use_cyclic: BoolProperty(name="Loop", default=False)
 
     def execute(self, context):
+        if context.mode != 'OBJECT':
+            self.report({'ERROR'}, "Switch to Object Mode before importing BVH motion.")
+            return {'CANCELLED'}
         try:
             filepath = bpy.path.abspath(self.filepath)
             size = os.path.getsize(filepath) if os.path.isfile(filepath) else 0
@@ -267,14 +276,20 @@ class VIEW3D_OT_aurora_avatar_play(Operator):
         if event.type != 'TIMER' or getattr(event, "timer", None) != self._timer:
             return {'PASS_THROUGH'}
         state = _PREVIEW
-        if context.scene.as_pointer() != state["scene"].as_pointer():
+        try:
+            scene_changed = context.scene.as_pointer() != state["scene"].as_pointer()
+            animation_data = state["armature"].animation_data
+            current_action = animation_data.action if animation_data else None
+            current_slot = getattr(animation_data, "action_slot", None) if animation_data else None
+        except ReferenceError:
+            context.window_manager.event_timer_remove(self._timer)
+            _restore_preview()
+            return {'FINISHED'}
+        if scene_changed:
             context.window_manager.event_timer_remove(self._timer)
             _restore_preview()
             self.report({'WARNING'}, "Scene changed; animation preview was stopped and restored.")
             return {'FINISHED'}
-        animation_data = state["armature"].animation_data
-        current_action = animation_data.action if animation_data else None
-        current_slot = getattr(animation_data, "action_slot", None) if animation_data else None
         if current_action != state["action"] or current_slot != state["preview_slot"]:
             context.window_manager.event_timer_remove(self._timer)
             _restore_preview(preserve_user_action=True)
