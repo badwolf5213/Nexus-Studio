@@ -21,10 +21,12 @@ Use assembly for 1-32 new independent parts with unique names and absolute cente
 {"op":"move_by","target":"exact selected name","delta":[x,y,z]}
 {"op":"set_dimensions","target":"exact selected name","dimensions":[width,depth,height]}
 {"op":"rotate_by","target":"exact selected name","degrees":[x,y,z]}
+{"op":"assign_diffuse_material","target":"exact selected name","name":"material name","color":[red,green,blue,alpha]}
 {"op":"bevel","target":"exact selected name","width":0.05,"segments":3}
 {"op":"solidify","target":"exact selected name","thickness":0.1}
 {"op":"subdivide","target":"exact selected name","levels":2}
 Dimensions and locations are Blender units; rotation is local Euler degrees.
+assign_diffuse_material creates a new traditional diffuse material and assigns it to every face of the selected mesh; color is RGBA from 0 to 1.
 Only use existing objects named in the supplied selected-object metadata.
 If a request is ambiguous, unsupported, or requires multiple existing-object edits, choose
 one clearly requested safe operation or return action:null and explain.
@@ -40,6 +42,7 @@ FIELDS = {
     "move_by": {"op","target","delta"},
     "set_dimensions": {"op","target","dimensions"},
     "rotate_by": {"op","target","degrees"},
+    "assign_diffuse_material": {"op","target","name","color"},
     "bevel": {"op","target","width","segments"},
     "solidify": {"op","target","thickness"},
     "subdivide": {"op","target","levels"},
@@ -167,6 +170,17 @@ def validate(action, context, allowed_names):
         if obj.rotation_mode not in {'XYZ','XZY','YXZ','YZX','ZXY','ZYX'}:
             raise ValueError("Euler rotation mode is required.")
         _vec(action["degrees"],-3600,3600)
+    elif op=="assign_diffuse_material":
+        _name(action["name"])
+        color = action["color"]
+        if (not isinstance(color, list) or len(color) != 4 or
+                any(type(value) not in (int, float) or not math.isfinite(value) or not 0 <= value <= 1
+                    for value in color)):
+            raise ValueError("Material color must contain four values from zero to one.")
+        if action["name"] in bpy.data.materials:
+            raise ValueError("Choose a new material name; existing materials are not replaced.")
+        if obj.data.users != 1:
+            raise ValueError("Shared mesh data must be made single-user before material assignment.")
     elif op=="bevel":
         _number(action["width"],0.0001,100)
         _integer(action["segments"],1,16)
@@ -277,6 +291,47 @@ def _assembly_object_signature(obj):
     )
 
 
+def _assign_diffuse_material(obj, name, color, context, recovery_path):
+    mesh = obj.data
+    old_indices = [polygon.material_index for polygon in mesh.polygons]
+    material = bpy.data.materials.new(name)
+    slot_added = False
+    try:
+        material.diffuse_color = color
+        material.use_nodes = True
+        tree = material.node_tree
+        output = next((node for node in tree.nodes if node.type == 'OUTPUT_MATERIAL'), None)
+        if output is None:
+            output = tree.nodes.new("ShaderNodeOutputMaterial")
+        for link in list(tree.links):
+            if link.to_node == output and link.to_socket.name == "Surface":
+                tree.links.remove(link)
+        diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
+        diffuse.inputs["Color"].default_value = color
+        diffuse.location = (output.location.x - 220, output.location.y)
+        tree.links.new(diffuse.outputs["BSDF"], output.inputs["Surface"])
+        mesh.materials.append(material)
+        slot_added = True
+        index = len(mesh.materials) - 1
+        for polygon in mesh.polygons:
+            polygon.material_index = index
+        mesh.update()
+        context.view_layer.update()
+        if (not obj.data.materials or obj.data.materials[index] != material or
+                any(polygon.material_index != index for polygon in mesh.polygons)):
+            raise RuntimeError("Material assignment verification failed.")
+    except Exception as exc:
+        for polygon, old_index in zip(mesh.polygons, old_indices):
+            polygon.material_index = old_index
+        if slot_added:
+            mesh.materials.pop(index=len(mesh.materials) - 1)
+        mesh.update()
+        if material.users == 0:
+            bpy.data.materials.remove(material)
+        context.view_layer.update()
+        raise RuntimeError(f"Material assignment rolled back. {exc} Recovery copy: {recovery_path}") from exc
+
+
 def start_assembly(context, action, allowed_names, expected):
     if fingerprint(context) != expected:
         raise ValueError("Scene or selection changed since the proposal. Ask Alice again.")
@@ -366,6 +421,7 @@ def apply(action, context, allowed_names, expected):
         validate(action, context, allowed_names)
         return _assembly(context, action["parts"], path)
     op=action["op"]
+    result_name = action.get("target", action.get("name", ""))
     if op=="create_box":
         result=bpy.ops.mesh.aurora_studio_primitive(kind='BOX',dimensions=action["dimensions"])
         if result!={'FINISHED'}:
@@ -395,6 +451,9 @@ def apply(action, context, allowed_names, expected):
             obj.scale = original_scale
             context.view_layer.update()
             raise
+    elif op=="assign_diffuse_material":
+        _assign_diffuse_material(obj, action["name"], tuple(action["color"]), context, path)
+        result_name += " using " + action["name"]
     elif op=="rotate_by":
         for i,angle in enumerate(action["degrees"]):
             obj.rotation_euler[i]+=math.radians(angle)
@@ -410,4 +469,4 @@ def apply(action, context, allowed_names, expected):
         mod.levels=action["levels"]
         mod.render_levels=action["levels"]
     context.view_layer.update()
-    return obj.name,str(path)
+    return result_name,str(path)

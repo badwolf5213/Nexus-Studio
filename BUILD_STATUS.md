@@ -43,6 +43,8 @@ Alice typed actions now include selected-mesh dimension edits with bounded input
 
 Alice has a project-local external reference catalog with optional dimensions and Source of Truth metadata; a single image is attached only after request-level selection. No images are embedded into the .blend or automatically transmitted. Runtime verification remains deferred.
 
+Alice's typed action registry now creates and assigns a new traditional diffuse-color material to a selected mesh after a recovery copy; shared mesh data and material-name replacement are rejected. Runtime verification remains deferred.
+
 ## Phase 2 update
 
 Recovery Manager source development committed. No build or packaging workflow started. Testing is intentionally deferred until the implementation work is complete.
