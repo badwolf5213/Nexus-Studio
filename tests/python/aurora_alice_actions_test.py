@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 import json
 import tempfile
+
 from pathlib import Path
 from unittest.mock import patch
 import bpy
@@ -10,10 +11,29 @@ from bl_ui import aurora_alice_actions as actions
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete(use_global=False)
 create={"op":"create_box","name":"Alice fixture","dimensions":[2,3,4],"location":[1,2,3]}
+def ask_and_drain(**kwargs):
+    result = bpy.ops.view3d.aurora_ai_ask(**kwargs)
+    if result == {'FINISHED'}:
+        job = ai._job
+        assert job is not None, "Alice did not start an asynchronous request"
+        job["worker"].join(timeout=10)
+        assert not job["worker"].is_alive(), "Mock provider worker timed out"
+        # Background Blender does not pump interactive application timers.
+        # Drive the real main-thread completion callback with the fixture response.
+        for _ in range(100):
+            if ai._job is None:
+                break
+            ai._poll_job(job["id"])
+        assert ai._job is None, "Alice did not finish processing the mock response"
+    return result
+
+
 def propose(action, selection=False):
     answer=json.dumps({"message":"Proposed fixture edit","action":action})
     with patch.object(ai,"_request",return_value=answer), patch.object(ai,"_online_access",return_value=True):
-        return bpy.ops.view3d.aurora_ai_ask(prompt="fixture",model="fixture",edit_mode=True,include_selection=selection)
+        result = ask_and_drain(prompt="fixture", model="fixture", mode="REVIEW", include_selection=selection)
+        assert ai._pending is not None, ai._answer
+        return result
 
 with tempfile.TemporaryDirectory() as folder:
     path=Path(folder)/"recovery.blend"
@@ -117,7 +137,7 @@ with tempfile.TemporaryDirectory() as folder, patch.object(ai, "_root", return_v
     assert bpy.ops.wm.save_as_mainfile(filepath=str(Path(folder)/"scope.blend")) == {'FINISHED'}
     memory.write(folder, bpy.data.filepath, "fixture", data)
     for enabled in (False, True):
-        assert bpy.ops.view3d.aurora_ai_ask(prompt="question", use_memory=enabled) == {'FINISHED'}
+        assert ask_and_drain(prompt="question", mode="ADVISOR", use_memory=enabled) == {'FINISHED'}
         payload = json.dumps(request.call_args.args[0])
         assert ("retain roof" in payload) == enabled and ("meters" in payload) == enabled
 with patch.object(ai.credentials, "api_key", side_effect=["fixture-a", "fixture-b"]):
