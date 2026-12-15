@@ -60,7 +60,7 @@ jobs:
         with:
           name: nexus-artwork
           path: nexus-art
-      - name: Validate Aurora Python sources before runtime download
+      - name: Validate Aurora Python sources before runtime download and launcher testing
         shell: pwsh
         run: |
           python -m compileall -q scripts/startup/bl_ui scripts/addons_core build_files/aurora/bundle-runtime-preview.py
