@@ -19,13 +19,13 @@ MODULES = {
     "performance": {"label": "Performance Analyzer", "version": "0.1.0", "dependencies": ()},
     "archive": {"label": "OAR / IAR Archive Manager", "version": "0.1.0", "dependencies": ()},
     "architecture": {"label": "Architectural Building Tools", "version": "0.1.0", "dependencies": ()},
-    "rain_ai": {"label": "Local AI Provider", "version": "0.1.0", "dependencies": ()},
+    "local_ai": {"label": "Local AI Provider", "version": "0.1.0", "dependencies": ()},
     "migration": {"label": "Universal Model Import and Migration", "version": "0.2.0", "dependencies": ()},
     "updates": {"label": "Update Manager", "version": "0.1.0", "dependencies": ()},
     "protection": {"label": "Component Protection", "version": "0.1.0", "dependencies": ("alice",)},
     "avatar": {"label": "Avatar, Clothing and Animation Studio", "version": "0.1.0", "dependencies": ("modeling",)},
 }
-DEFAULTS = {"modeling": True, "alice": True, "github": True, "recovery": True, "assets": True, "lsl": True, "texture": True, "performance": True, "archive": True, "architecture": True, "rain_ai": True, "migration": True, "updates": True, "protection": True, "avatar": True}
+DEFAULTS = {"modeling": True, "alice": True, "github": True, "recovery": True, "assets": True, "lsl": True, "texture": True, "performance": True, "archive": True, "architecture": True, "local_ai": True, "migration": True, "updates": True, "protection": True, "avatar": True}
 
 
 def _path():
@@ -40,6 +40,9 @@ def _stored_settings():
         raise RuntimeError(f"Module settings could not be read; the file was preserved: {exc}") from None
     if not isinstance(values, dict):
         raise RuntimeError("Module settings are not a JSON object; the file was preserved.")
+    # Preserve preferences saved by versions using the former internal key.
+    if "local_ai" not in values and "rain_ai" in values:
+        values["local_ai"] = values["rain_ai"]
     return {key: bool(values.get(key, default)) for key, default in DEFAULTS.items()}
 
 
@@ -61,6 +64,8 @@ def settings_problem():
 
 
 def enabled(module):
+    if module == "rain_ai":  # Compatibility for older callers.
+        module = "local_ai"
     values = settings()
     if module not in MODULES or not values.get(module, False):
         return False
