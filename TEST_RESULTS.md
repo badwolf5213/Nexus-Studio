@@ -168,3 +168,11 @@ GitHub Asset Library registration is untested.
 - Python AST parsing passed for 13 changed Python files. Source integration assertions passed for Alice send/settings registration, identity version, import recovery routing, preview bundler integration and statusbar branding. `git diff --check` passed; only line-ending normalization notices were emitted.
 - Added deferred runtime regression coverage for session chat/modeling operators, default/unsaved import recovery, a UV-mapped manifold capsule, and the delegated-access denial explanation. These have not been run and are not claimed as passed.
 - Nikki must visually inspect the Alice sidebar, persistent Modeling menu, startup workspace, recovery message and branding in the eventual 1.0.8 preview. No visual or interactive validation is claimed.
+
+## Alpha 1.0.8 interface reconstruction second pass · 2026-12-15
+
+- Source now creates four independent View3D areas in Modeling, uses Layout as the single-view workspace, converts the right Properties area to the Aurora command host, and retains the Outliner as Scene Explorer. Horizontal command controls and the Alice conversation are drawn in the converted area.
+- Topbar switching/maximize/restore controls and per-viewport maximize controls are added to the runtime overlay. The command area still uses Blender's View3D UI region and single vertical Command strip; a native editor type was not added.
+- Source changes rename Info Log/File View captions in C++ and update the launcher to brand every top-level engine window and icon. Existing Alpha executables do not include these changes.
+- Python AST syntax passed for the changed Python integration files. Workspace/operator/registration/branding source assertions and an in-memory preview-topbar insertion check passed. `git diff --check` passed with only line-ending normalization notices. The successful preview workflow remains unchanged.
+- No runtime, GUI or visual tests were run. No Blender runtime was available in the checked locations. Native compilation, preview packaging and installer work remain prohibited for this pass.

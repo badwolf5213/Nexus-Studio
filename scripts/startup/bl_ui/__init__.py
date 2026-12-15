@@ -130,6 +130,10 @@ def register():
         for cls in mod.classes:
             register_class(cls)
 
+    # Small runtime hooks add controls to Blender's existing headers without
+    # replacing native editors or their default draw callbacks.
+    space_aurora_modeling.register()
+
     space_filebrowser.register_props()
     properties_paint_common.register()
 
@@ -190,6 +194,8 @@ def unregister():
     from bpy.utils import unregister_class
 
     properties_paint_common.unregister()
+
+    space_aurora_modeling.unregister()
 
     for mod in reversed(_modules_loaded):
         for cls in reversed(mod.classes):

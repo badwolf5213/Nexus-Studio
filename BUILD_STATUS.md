@@ -1,5 +1,9 @@
 # Build status
 
+## Alpha 1.0.8 interface reconstruction — 2026-12-15
+
+The documented upstream-runtime preview packaging workflow remains unchanged. The second-pass source now prepares independent four-area Modeling and single-view Layout workspaces, replaces the new-project right Properties area with a horizontal-tab command host, and updates both C++ window captions and Windows launcher branding logic. Python syntax, source integration assertions, bundler insertion checks and whitespace checks passed. No package, installer, release, preview workflow, or native compile was run. The launcher changes apply only when a later authorized preview recompiles `NexusLauncher.cs`; C++ title edits require native engine compilation to take effect. Runtime and visual validation are deferred because no compatible local Blender runtime was available.
+
 ## Alpha 1.0.8 Test 3 corrections · 2026-12-15
 
 The 1.0.7 interactive corrections are being implemented against source. Preserve the proven 1.0.7 Alpha preview workflow described in [ALPHA_BUILD_HOWTO.md](ALPHA_BUILD_HOWTO.md); do not use the native Windows compile workflow for the 1.0.8 test artifact. **No Actions workflow was triggered and no package, installer or release was created.** The bundler source now overlays the changed statusbar module and exposes a persistent Modeling menu in the topbar. The preview workflow itself and its trigger conditions were not modified. Run the established preview workflow only after Nikki authorizes 1.0.8 packaging.

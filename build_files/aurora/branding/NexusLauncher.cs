@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Text;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Collections.Generic;
 [assembly: AssemblyTitle("Aurora Nexus")]
 [assembly: AssemblyProduct("Aurora Nexus")]
 [assembly: AssemblyDescription("AI-Powered 3D Creation Studio")]
@@ -18,35 +19,53 @@ internal static class NexusLauncher {
     static extern bool SetWindowText(IntPtr hwnd, string text);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+    delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+    [DllImport("user32.dll")]
+    static extern bool EnumWindows(EnumWindowsProc callback, IntPtr lParam);
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     static extern IntPtr LoadImage(IntPtr instance, string name, uint type, int width, int height, uint flags);
     [DllImport("user32.dll")]
     static extern IntPtr SendMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
     static extern bool DestroyIcon(IntPtr icon);
+    static void BrandWindow(IntPtr hwnd, IntPtr big, IntPtr small, string version, bool applyIcon) {
+        var title = new StringBuilder(2048);
+        GetWindowText(hwnd,title,title.Capacity);
+        string value = title.ToString();
+        string branded = value.Replace("Blender Info Log", "Aurora Nexus Info Log")
+                              .Replace("Blender File View", "Aurora Nexus File View");
+        int engine = branded.LastIndexOf("Blender ", StringComparison.Ordinal);
+        if(engine >= 0 && engine + 8 < branded.Length && Char.IsDigit(branded[engine+8]))
+            branded = branded.Substring(0,engine) + "Aurora Nexus " + version;
+        if(branded != value) SetWindowText(hwnd,branded);
+        if(applyIcon) {
+            if(small != IntPtr.Zero) SendMessage(hwnd,0x80,IntPtr.Zero,small);
+            if(big != IntPtr.Zero) SendMessage(hwnd,0x80,new IntPtr(1),big);
+        }
+    }
     static void WatchWindow(Process child, string root) {
         IntPtr big = LoadImage(IntPtr.Zero, Path.Combine(root,"nexus-art","AuroraNexus.ico"), 1, 32, 32, 0x10);
         IntPtr small = LoadImage(IntPtr.Zero, Path.Combine(root,"nexus-art","AuroraNexus.ico"), 1, 16, 16, 0x10);
-        IntPtr last = IntPtr.Zero;
+        string version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+        var brandedWindows = new HashSet<IntPtr>();
         try {
             while(!child.HasExited) {
-                child.Refresh();
-                IntPtr hwnd = child.MainWindowHandle;
-                if(hwnd != IntPtr.Zero) {
-                    var title = new StringBuilder(2048);
-                    GetWindowText(hwnd,title,title.Capacity);
-                    string value = title.ToString();
-                    int engine = value.LastIndexOf("Blender ", StringComparison.Ordinal);
-                    if(engine >= 0 && engine + 8 < value.Length && Char.IsDigit(value[engine+8])) {
-                        SetWindowText(hwnd, value.Substring(0,engine) + "Aurora Nexus " + Assembly.GetExecutingAssembly().GetName().Version.ToString(3));
+                var currentWindows = new HashSet<IntPtr>();
+                uint processId = (uint)child.Id;
+                EnumWindows(delegate(IntPtr hwnd, IntPtr _unused) {
+                    uint owner;
+                    GetWindowThreadProcessId(hwnd, out owner);
+                    if(owner == processId) {
+                        currentWindows.Add(hwnd);
+                        BrandWindow(hwnd, big, small, version, !brandedWindows.Contains(hwnd));
                     }
-                    if(hwnd != last) {
-                        if(small != IntPtr.Zero) SendMessage(hwnd,0x80,IntPtr.Zero,small);
-                        if(big != IntPtr.Zero) SendMessage(hwnd,0x80,new IntPtr(1),big);
-                        last = hwnd;
-                    }
-                }
-                Thread.Sleep(750);
+                    return true;
+                }, IntPtr.Zero);
+                brandedWindows.IntersectWith(currentWindows);
+                brandedWindows.UnionWith(currentWindows);
+                Thread.Sleep(250);
             }
         } catch(InvalidOperationException) {} finally {
             if(big != IntPtr.Zero) DestroyIcon(big);

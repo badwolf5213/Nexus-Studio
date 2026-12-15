@@ -47,7 +47,11 @@ try:
     assert bpy.ops.wm.aurora_ai_send.get_rna_type()
     assert bpy.ops.wm.aurora_modeling_layout.get_rna_type()
     assert bpy.ops.wm.aurora_modeling_maximize.get_rna_type()
+    assert bpy.ops.wm.aurora_modeling_restore.get_rna_type()
+    assert bpy.ops.wm.aurora_command_tab.get_rna_type()
     assert bpy.ops.view3d.aurora_modeling_view_layout.get_rna_type()
+    assert modeling.VIEW3D_PT_aurora_command.bl_category == "Command"
+    assert len(modeling._COMMAND_TABS) == 6
     modes = {item.identifier for item in bpy.ops.wm.aurora_opensim_export.get_rna_type().properties["mode"].enum_items}
     assert modes == {"STATIC", "RIGGED", "FITTED"}, modes
     print("PASS: native operator registration and three export modes")

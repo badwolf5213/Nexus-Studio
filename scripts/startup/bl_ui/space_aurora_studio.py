@@ -88,17 +88,19 @@ class VIEW3D_OT_aurora_studio_profile(Operator):
         except (OSError, ValueError) as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
-        for window in context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type == 'VIEW_3D':
-                    space = area.spaces.active
-                    if self.profile in {"MAX", "MAX_OPENSIM", "STANDARD"}:
-                        want_quad = self.profile != "STANDARD"
-                        modeling_ui.configure_modeling_area(area)
-                        if bool(space.region_quadviews) != want_quad:
-                            modeling_ui.set_quad_view(window, area, want_quad)
-                        space.show_region_ui = self.profile != "STANDARD"
-                    area.tag_redraw()
+        if self.profile in {"MAX", "MAX_OPENSIM"}:
+            target_name = "Modeling"
+        elif self.profile == "STANDARD":
+            target_name = "Layout"
+        else:
+            target_name = ""
+        if target_name:
+            target = bpy.data.workspaces.get(target_name)
+            if target is None:
+                self.report({'ERROR'}, "%s workspace is unavailable." % target_name)
+                return {'CANCELLED'}
+            for window in context.window_manager.windows:
+                window.workspace = target
         return {'FINISHED'}
 
 
@@ -116,8 +118,6 @@ class VIEW3D_OT_aurora_studio_workspace(Operator):
         if target is None:
             self.report({'ERROR'}, "The Modeling workspace is unavailable.")
             return {'CANCELLED'}
-        for area in context.window.screen.areas:
-            modeling_ui.configure_modeling_area(area)
         return {'FINISHED'}
 
 
@@ -381,14 +381,14 @@ class VIEW3D_PT_aurora_studio(Panel):
         l.label(text=next(p[1] for p in PROFILES if p[0] == current))
         for key, label, _ in PROFILES:
             l.operator("view3d.aurora_studio_profile", text=label, depress=key == current).profile = key
-        l.label(text="Select Standard Blender to restore single-view modeling.")
+        l.label(text="Single View and Quad View switch between the Layout and Modeling workspaces.")
         if current != 'STANDARD':
             l.operator("view3d.aurora_studio_workspace", icon='WORKSPACE')
         if current != 'STANDARD':
             row = l.row(align=True)
             row.operator("view3d.aurora_ai_ask", text="Alice")
             row.operator("wm.aurora_import_models", text="Import")
-            l.label(text="Create / Modify / Editable Poly / Transform")
+        l.label(text="Create / Modify / Editable Poly / Transform")
 
 
 class _StudioPanel:
