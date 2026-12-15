@@ -1,5 +1,9 @@
 name: Aurora Nexus Windows preview
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/aurora-nexus-preview.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -36,6 +40,15 @@ jobs:
         with:
           sparse-checkout: |
             scripts/startup/bl_ui
+            scripts/addons_core/io_scene_max
+            scripts/addons_core/io_scene_3ds
+            scripts/addons_core/io_scene_maya_ascii
+            AURORA_NEXUS.md
+            AURORA_CHATGPT.md
+            AURORA_GITHUB.md
+            DEVELOPMENT_STATUS.md
+            KNOWN_ISSUES.md
+            TEST_RESULTS.md
             scripts/presets/interface_theme
             tests/python
             build_files/aurora
@@ -134,12 +147,16 @@ jobs:
           Upstream corresponding source: https://github.com/blender/blender/tree/v5.3.0
           Aurora corresponding modifications: https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
           Unsigned experimental build; OpenSim live testing and AI live authentication not certified.
+          STEP requires a separately reviewed CAD runtime; production automatic updates are disabled.
           Launch AuroraNexus.exe, not internal blender.exe, for independent settings.
           "@ | Set-Content -Encoding UTF8 "$stage/AURORA-BUILD.txt"
+          Copy-Item scripts/addons_core/io_scene_max,scripts/addons_core/io_scene_3ds,scripts/addons_core/io_scene_maya_ascii $source -Recurse
+          New-Item -ItemType File (Join-Path $stage 'AuroraNexus.portable-test') | Out-Null
           tar.exe -a -cf "$out/AuroraNexus-$version-Windows-x64-Portable.zip" -C "$stage" .
           if ($LASTEXITCODE) { throw "Portable ZIP failed" }
+          Remove-Item (Join-Path $stage 'AuroraNexus.portable-test')
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
-          if (!(Test-Path $iscc)) { choco install innosetup --yes --no-progress; if ($LASTEXITCODE) { throw "Inno Setup failed" } }
+          if (!(Test-Path $iscc)) { throw "Inno Setup 6 is not installed on runner" }
           & $iscc "/DAppVersion=$version" "/DStagePath=$stage" "/DOutputPath=$out" build_files/aurora/branding/nexus-installer.iss
           if ($LASTEXITCODE) { throw "Installer compilation failed" }
       - name: Verify installed executable, tests and uninstall
@@ -166,28 +183,9 @@ jobs:
           if ($proc.ExitCode -ne 0 -or (Test-Path $exe)) { throw "Uninstall failed" }
           Get-ChildItem "$out/*.exe","$out/*.zip" | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content -Encoding ascii "$out/SHA256SUMS.txt"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: nexus-windows-preview
           path: preview-dist/*
           if-no-files-found: error
           compression-level: 0
-  publish:
-    needs: preview
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: nexus-windows-preview
-          path: dist
-      - name: Publish tested preview
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd dist
-          sha256sum -c SHA256SUMS.txt
-          version=$(ls AuroraNexus-*-Windows-x64-Setup.exe | sed 's/^AuroraNexus-//;s/-Windows-x64-Setup.exe$//')
-          tag="aurora-nexus-preview-$version-${GITHUB_SHA:0:12}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Aurora Nexus $version Windows Runtime Preview" --notes "AI-Powered 3D Creation Studio by Aurora Systems. Official Blender 5.3.0 engine with bundled native Aurora modules and AuroraNexus.exe launcher. Not a compiled custom engine. Corresponding upstream source: https://github.com/blender/blender/tree/v5.3.0. Aurora source in this tagged revision. Unsigned experimental release. Live OpenSim and AI API not certified." ./*.exe ./*.zip SHA256SUMS.txt
