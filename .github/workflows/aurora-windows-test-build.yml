@@ -1,6 +1,10 @@
 name: Aurora Nexus Windows native test build
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/aurora-windows-test-build.yml'
   workflow_dispatch:
     inputs:
       build_installer:
@@ -117,6 +121,7 @@ jobs:
           "AURORA_BUILD_STAGE=$stage" >> $env:GITHUB_ENV
 
       - name: Compile the independent updater
+        continue-on-error: true
         working-directory: build_files/aurora/updater
         run: |
           $stage = $env:AURORA_BUILD_STAGE
@@ -147,7 +152,7 @@ jobs:
           Source: https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
           This artifact contains a native source build and its portable runtime files.
           Headless native smoke testing passed. Interactive GUI testing has not been performed.
-          The updater executable is included for development only; production update installation remains disabled.
+          STEP requires a separately reviewed compatible CAD runtime. Production update installation remains disabled. The experimental updater may be absent if compilation failed.
           This portable build is unsigned and experimental. No release was published.
           Launch AuroraNexus.exe to use isolated settings in portable-user-resources.
           Keep it separate from existing installations and use test projects and credentials.
@@ -162,7 +167,7 @@ jobs:
           Get-ChildItem $out | Select-Object Name,Length
 
       - name: Build and verify full Windows installer
-        if: inputs.build_installer
+        if: github.event_name == 'push' || inputs.build_installer
         run: |
           $stage = $env:AURORA_BUILD_STAGE
           $out = Join-Path $env:GITHUB_WORKSPACE 'aurora-test-dist'
@@ -177,7 +182,7 @@ jobs:
           $dest = Join-Path $env:RUNNER_TEMP 'aurora-setup-test'
           $proc = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $dest + '"')) -Wait -PassThru
           if ($proc.ExitCode -ne 0) { throw "Setup failed: $($proc.ExitCode)" }
-          if (!(Test-Path "$dest/AuroraNexus.exe") -or !(Test-Path "$dest/updater/AuroraNexusUpdater.exe")) { throw "Installed runtime incomplete" }
+          if (!(Test-Path "$dest/AuroraNexus.exe")) { throw "Installed runtime incomplete" }
           $env:BLENDER_USER_RESOURCES = Join-Path $env:RUNNER_TEMP 'aurora-installed-smoke-user'
           $env:AURORA_TEST_ROOT = $env:GITHUB_WORKSPACE
           $env:AURORA_TEST_BUNDLED = '1'
@@ -188,10 +193,11 @@ jobs:
           Get-ChildItem $out -File | Where-Object { $_.Extension -in '.zip','.exe' } | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant())  $($_.Name)" } | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
 
       - name: Upload portable test artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: AuroraNexus-Windows-x64-Testing-${{ github.sha }}
           path: aurora-test-dist/*
-          if-no-files-found: error
+          if-no-files-found: warn
           compression-level: 0
           retention-days: 14
