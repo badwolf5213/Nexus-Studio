@@ -1,0 +1,138 @@
+{
+  "asset": {
+    "version": "2.0"
+  },
+  "extensionsUsed": [
+    "EXT_meshopt_compression"
+  ],
+  "buffers": [
+    {
+      "byteLength": 37,
+      "uri": "data:application/octet-stream;base64,ofrqqgAA/wB/fgAAfwAAAAAAAAAAAAAAAAAAAAAAAAAAAAEBAA=="
+    },
+    {
+      "byteLength": 36
+    },
+    {
+      "byteLength": 16,
+      "uri": "data:application/octet-stream;base64,AQAAAAAAoEAAAKBAAACgQA=="
+    }
+  ],
+  "bufferViews": [
+    {
+      "buffer": 1,
+      "byteLength": 36,
+      "extensions": {
+        "EXT_meshopt_compression": {
+          "buffer": 0,
+          "byteLength": 37,
+          "byteStride": 12,
+          "count": 3,
+          "mode": "ATTRIBUTES"
+        }
+      },
+      "byteStride": 12
+    },
+    {
+      "buffer": 2,
+      "byteOffset": 0,
+      "byteLength": 4
+    },
+    {
+      "buffer": 2,
+      "byteOffset": 4,
+      "byteLength": 12
+    }
+  ],
+  "accessors": [
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3",
+      "min": [
+        0,
+        0,
+        0
+      ],
+      "max": [
+        5,
+        5,
+        5
+      ],
+      "sparse": {
+        "count": 1,
+        "indices": {
+          "bufferView": 1,
+          "componentType": 5125
+        },
+        "values": {
+          "bufferView": 2
+        }
+      }
+    },
+    {
+      "bufferView": 0,
+      "componentType": 5126,
+      "count": 3,
+      "type": "VEC3",
+      "min": [
+        0,
+        0,
+        0
+      ],
+      "max": [
+        1,
+        1,
+        0
+      ]
+    }
+  ],
+  "meshes": [
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 0
+          }
+        }
+      ]
+    },
+    {
+      "primitives": [
+        {
+          "attributes": {
+            "POSITION": 1
+          }
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "mesh": 0,
+      "translation": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "mesh": 1,
+      "translation": [
+        2,
+        0,
+        0
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "nodes": [
+        0,
+        1
+      ]
+    }
+  ],
+  "scene": 0
+}

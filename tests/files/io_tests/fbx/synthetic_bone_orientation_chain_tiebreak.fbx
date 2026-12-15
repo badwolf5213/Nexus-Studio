@@ -1,0 +1,96 @@
+; FBX 7.4.0 project file
+; X-axis chain where Clavicle has two children in nearly the same direction (within the
+; same-direction tolerance): UpperArm at 20 degrees and distance 10, which continues the
+; joint chain (UpperArm -> LowerArm -> Hand), and a ClavicleHelper leaf bone at 21 degrees
+; and distance 12. Clavicle must point exactly at UpperArm, not at the farther helper.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1, "Model::Armature", "Null" {
+        Version: 232
+    }
+    Model: 2, "Model::Spine", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 1002, "NodeAttribute::Spine", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 3, "Model::Clavicle", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+        }
+    }
+    NodeAttribute: 1003, "NodeAttribute::Clavicle", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 4, "Model::UpperArm", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",9.396926208,3.420201433,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,20
+        }
+    }
+    NodeAttribute: 1004, "NodeAttribute::UpperArm", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 5, "Model::LowerArm", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+        }
+    }
+    NodeAttribute: 1005, "NodeAttribute::LowerArm", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 6, "Model::Hand", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+        }
+    }
+    NodeAttribute: 1006, "NodeAttribute::Hand", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 7, "Model::ClavicleHelper", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",11.20296512,4.300415395,0
+        }
+    }
+    NodeAttribute: 1007, "NodeAttribute::ClavicleHelper", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",1002,2
+    C: "OO",3,2
+    C: "OO",1003,3
+    C: "OO",4,3
+    C: "OO",1004,4
+    C: "OO",5,4
+    C: "OO",1005,5
+    C: "OO",6,5
+    C: "OO",1006,6
+    C: "OO",7,3
+    C: "OO",1007,7
+}

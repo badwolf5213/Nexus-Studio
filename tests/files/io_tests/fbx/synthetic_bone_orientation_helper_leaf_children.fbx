@@ -1,0 +1,106 @@
+; FBX 7.4.0 project file
+; X-axis arm chain UpperArm -> LowerArm -> Hand -> Finger, where UpperArm also has a
+; CorrectiveRoot child half way to LowerArm. CorrectiveRoot only has helper leaf children
+; at 30 and -60 degrees off the X axis, so it must keep the axis aligned orientation
+; instead of pointing exactly at the better aligned (30 degree) helper.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1, "Model::Armature", "Null" {
+        Version: 232
+    }
+    Model: 2, "Model::UpperArm", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 1002, "NodeAttribute::UpperArm", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 3, "Model::LowerArm", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+        }
+    }
+    NodeAttribute: 1003, "NodeAttribute::LowerArm", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 4, "Model::Hand", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+        }
+    }
+    NodeAttribute: 1004, "NodeAttribute::Hand", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 5, "Model::Finger", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",5,0,0
+        }
+    }
+    NodeAttribute: 1005, "NodeAttribute::Finger", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 6, "Model::CorrectiveRoot", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",5,0,0
+        }
+    }
+    NodeAttribute: 1006, "NodeAttribute::CorrectiveRoot", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 7, "Model::CorrectiveFwd", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",2.598076211,1.5,0
+        }
+    }
+    NodeAttribute: 1007, "NodeAttribute::CorrectiveFwd", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 8, "Model::CorrectiveBck", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",1.5,-2.598076211,0
+        }
+    }
+    NodeAttribute: 1008, "NodeAttribute::CorrectiveBck", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",1002,2
+    C: "OO",3,2
+    C: "OO",1003,3
+    C: "OO",4,3
+    C: "OO",1004,4
+    C: "OO",5,4
+    C: "OO",1005,5
+    C: "OO",6,2
+    C: "OO",1006,6
+    C: "OO",7,6
+    C: "OO",1007,7
+    C: "OO",8,6
+    C: "OO",1008,8
+}

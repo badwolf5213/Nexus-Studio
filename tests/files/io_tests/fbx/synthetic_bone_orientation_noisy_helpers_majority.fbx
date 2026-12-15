@@ -1,0 +1,102 @@
+; FBX 7.4.0 project file
+; X-axis chain where Thigh has three twist children 0.001 units from its head (floating
+; point noise), and a Calf child 40 units away, slightly off the incoming direction. The
+; noisy offsets outnumber the real joint distances (10 and 40), but must not dominate the
+; typical joint distance estimate: the twist children must still be treated as coincident,
+; so Thigh points to and reaches the Calf.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1, "Model::Armature", "Null" {
+        Version: 232
+    }
+    Model: 2, "Model::Hip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 102, "NodeAttribute::Hip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 3, "Model::Thigh", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 103, "NodeAttribute::Thigh", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 4, "Model::ThighTwist1", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0.001,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 104, "NodeAttribute::ThighTwist1", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 5, "Model::ThighTwist2", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0.001,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 105, "NodeAttribute::ThighTwist2", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 6, "Model::ThighTwist3", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0.001,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 106, "NodeAttribute::ThighTwist3", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 7, "Model::Calf", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",40,5,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 107, "NodeAttribute::Calf", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",102,2
+    C: "OO",3,2
+    C: "OO",103,3
+    C: "OO",4,3
+    C: "OO",104,4
+    C: "OO",5,3
+    C: "OO",105,5
+    C: "OO",6,3
+    C: "OO",106,6
+    C: "OO",7,3
+    C: "OO",107,7
+}

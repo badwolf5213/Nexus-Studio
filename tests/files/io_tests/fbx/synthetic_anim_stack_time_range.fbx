@@ -1,0 +1,163 @@
+; FBX 7.4.0 project file
+; Animation stack time ranges (LocalStart/LocalStop) that differ from keyframe ranges, at 30 FPS.
+; Each empty is animated in its own stack, with X translation keys at frames 0..4.
+; ExtraKeyPastStop: stack range 0..3, extra key at frame 4 duplicating frame 3 (like Unreal exports).
+; RangeLongerThanKeys: stack range 0..10. RangeSameAsKeys: stack range 0..4.
+; RangeNotOverlappingKeys: stack range 100..200, does not overlap keys (ignored).
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "", 2
+        P: "UpAxisSign", "int", "Integer", "", 1
+        P: "FrontAxis", "int", "Integer", "", 1
+        P: "FrontAxisSign", "int", "Integer", "", -1
+        P: "CoordAxis", "int", "Integer", "", 0
+        P: "CoordAxisSign", "int", "Integer", "", 1
+        P: "UnitScaleFactor", "double", "Number", "", 100
+        P: "TimeMode", "enum", "", "", 6
+    }
+}
+Objects: {
+    AnimationStack: 10, "AnimStack::ExtraKeyPastStop", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "", 0
+            P: "LocalStop", "KTime", "Time", "", 4618615800
+        }
+    }
+    AnimationLayer: 11, "AnimLayer::BaseLayer", "" { }
+    Model: 12, "Model::ExtraKeyPastStop", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A", 0,0,0
+        }
+    }
+    AnimationCurveNode: 13, "AnimCurveNode::T", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A", 0
+            P: "d|Y", "Number", "", "A", 0
+            P: "d|Z", "Number", "", "A", 0
+        }
+    }
+    AnimationCurve: 14, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *5 { a: 0,1539538600,3079077200,4618615800,6158154400 }
+        KeyValueFloat: *5 { a: 0,1,2,0,0 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 5 }
+    }
+    AnimationStack: 20, "AnimStack::RangeLongerThanKeys", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "", 0
+            P: "LocalStop", "KTime", "Time", "", 15395386000
+        }
+    }
+    AnimationLayer: 21, "AnimLayer::BaseLayer", "" { }
+    Model: 22, "Model::RangeLongerThanKeys", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A", 0,0,0
+        }
+    }
+    AnimationCurveNode: 23, "AnimCurveNode::T", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A", 0
+            P: "d|Y", "Number", "", "A", 0
+            P: "d|Z", "Number", "", "A", 0
+        }
+    }
+    AnimationCurve: 24, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *5 { a: 0,1539538600,3079077200,4618615800,6158154400 }
+        KeyValueFloat: *5 { a: 0,1,2,3,4 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 5 }
+    }
+    AnimationStack: 30, "AnimStack::RangeSameAsKeys", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "", 0
+            P: "LocalStop", "KTime", "Time", "", 6158154400
+        }
+    }
+    AnimationLayer: 31, "AnimLayer::BaseLayer", "" { }
+    Model: 32, "Model::RangeSameAsKeys", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A", 0,0,0
+        }
+    }
+    AnimationCurveNode: 33, "AnimCurveNode::T", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A", 0
+            P: "d|Y", "Number", "", "A", 0
+            P: "d|Z", "Number", "", "A", 0
+        }
+    }
+    AnimationCurve: 34, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *5 { a: 0,1539538600,3079077200,4618615800,6158154400 }
+        KeyValueFloat: *5 { a: 0,1,2,3,4 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 5 }
+    }
+    AnimationStack: 40, "AnimStack::RangeNotOverlappingKeys", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "", 153953860000
+            P: "LocalStop", "KTime", "Time", "", 307907720000
+        }
+    }
+    AnimationLayer: 41, "AnimLayer::BaseLayer", "" { }
+    Model: 42, "Model::RangeNotOverlappingKeys", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A", 0,0,0
+        }
+    }
+    AnimationCurveNode: 43, "AnimCurveNode::T", "" {
+        Properties70: {
+            P: "d|X", "Number", "", "A", 0
+            P: "d|Y", "Number", "", "A", 0
+            P: "d|Z", "Number", "", "A", 0
+        }
+    }
+    AnimationCurve: 44, "AnimCurve::", "" {
+        Default: 0
+        KeyVer: 4008
+        KeyTime: *5 { a: 0,1539538600,3079077200,4618615800,6158154400 }
+        KeyValueFloat: *5 { a: 0,1,2,3,4 }
+        KeyAttrFlags: *1 { a: 4 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 5 }
+    }
+}
+Connections: {
+    C: "OO",11,10
+    C: "OO",12,0
+    C: "OO",13,11
+    C: "OP",13,12,"Lcl Translation"
+    C: "OP",14,13,"d|X"
+    C: "OO",21,20
+    C: "OO",22,0
+    C: "OO",23,21
+    C: "OP",23,22,"Lcl Translation"
+    C: "OP",24,23,"d|X"
+    C: "OO",31,30
+    C: "OO",32,0
+    C: "OO",33,31
+    C: "OP",33,32,"Lcl Translation"
+    C: "OP",34,33,"d|X"
+    C: "OO",41,40
+    C: "OO",42,0
+    C: "OO",43,41
+    C: "OP",43,42,"Lcl Translation"
+    C: "OP",44,43,"d|X"
+}

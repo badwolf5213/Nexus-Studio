@@ -1,0 +1,108 @@
+; FBX 7.4.0 project file
+; Tiny X-axis chain Root -> Bone1 -> Bone2 -> Bone3 (0.0004 units apart), where Root also
+; has a Control child at its head, so Control has no incoming direction and its children
+; are compared by distance. ControlA (+X, distance 0.0002) is farther than ControlB
+; (distance ~0.0001985) by 0.75%, so Control must point along X towards ControlA; it must
+; not consider them equal (which would point it towards their midpoint, mostly along Y)
+; just because the absolute distance difference is tiny.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1, "Model::Armature", "Null" {
+        Version: 232
+    }
+    Model: 2, "Model::Root", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 1002, "NodeAttribute::Root", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 3, "Model::Bone1", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0.0004,0,0
+        }
+    }
+    NodeAttribute: 1003, "NodeAttribute::Bone1", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 4, "Model::Bone2", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0.0004,0,0
+        }
+    }
+    NodeAttribute: 1004, "NodeAttribute::Bone2", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 5, "Model::Bone3", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0.0004,0,0
+        }
+    }
+    NodeAttribute: 1005, "NodeAttribute::Bone3", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 6, "Model::Control", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 1006, "NodeAttribute::Control", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 7, "Model::ControlA", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0.0002,0,0
+        }
+    }
+    NodeAttribute: 1007, "NodeAttribute::ControlA", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 8, "Model::ControlB", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",-0.00015,0.00013,0
+        }
+    }
+    NodeAttribute: 1008, "NodeAttribute::ControlB", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",1002,2
+    C: "OO",3,2
+    C: "OO",1003,3
+    C: "OO",4,3
+    C: "OO",1004,4
+    C: "OO",5,4
+    C: "OO",1005,5
+    C: "OO",6,2
+    C: "OO",1006,6
+    C: "OO",7,6
+    C: "OO",1007,7
+    C: "OO",8,6
+    C: "OO",1008,8
+}

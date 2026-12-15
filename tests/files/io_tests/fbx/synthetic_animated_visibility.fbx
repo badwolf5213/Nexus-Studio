@@ -1,0 +1,128 @@
+; FBX 7.4.0 project file
+; Empties with animated visibility, all statically visible.
+; Blinking: hidden from 0.5s to 1s. AlwaysVisible: constant visible curve (ignored).
+; HiddenControl: constant hidden curve. FractionalHalf: 0.5 counts as hidden.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "", 2
+        P: "UpAxisSign", "int", "Integer", "", 1
+        P: "FrontAxis", "int", "Integer", "", 1
+        P: "FrontAxisSign", "int", "Integer", "", -1
+        P: "CoordAxis", "int", "Integer", "", 0
+        P: "CoordAxisSign", "int", "Integer", "", 1
+        P: "UnitScaleFactor", "double", "Number", "", 100
+    }
+}
+Objects: {
+    AnimationStack: 1, "AnimStack::Visibility", "" {
+        Properties70: {
+            P: "LocalStart", "KTime", "Time", "", 0
+            P: "LocalStop", "KTime", "Time", "", 46186158000
+        }
+    }
+    AnimationLayer: 2, "AnimLayer::BaseLayer", "" { }
+    Model: 10, "Model::Blinking", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Visibility", "Visibility", "", "A", 1
+        }
+    }
+    AnimationCurveNode: 11, "AnimCurveNode::Visibility", "" {
+        Properties70: {
+            P: "d|Visibility", "Visibility", "", "A", 1
+        }
+    }
+    AnimationCurve: 12, "AnimCurve::", "" {
+        Default: 1
+        KeyVer: 4008
+        KeyTime: *3 { a: 0,23093079000,46186158000 }
+        KeyValueFloat: *3 { a: 1,0,1 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 3 }
+    }
+    Model: 13, "Model::AlwaysVisible", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Visibility", "Visibility", "", "A", 1
+        }
+    }
+    AnimationCurveNode: 14, "AnimCurveNode::Visibility", "" {
+        Properties70: {
+            P: "d|Visibility", "Visibility", "", "A", 1
+        }
+    }
+    AnimationCurve: 15, "AnimCurve::", "" {
+        Default: 1
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,1 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    Model: 16, "Model::HiddenControl", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Visibility", "Visibility", "", "A", 1
+        }
+    }
+    AnimationCurveNode: 17, "AnimCurveNode::Visibility", "" {
+        Properties70: {
+            P: "d|Visibility", "Visibility", "", "A", 1
+        }
+    }
+    AnimationCurve: 18, "AnimCurve::", "" {
+        Default: 1
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 0,0 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+    Model: 19, "Model::FractionalHalf", "Null" {
+        Version: 232
+        Properties70: {
+            P: "Visibility", "Visibility", "", "A", 1
+        }
+    }
+    AnimationCurveNode: 20, "AnimCurveNode::Visibility", "" {
+        Properties70: {
+            P: "d|Visibility", "Visibility", "", "A", 1
+        }
+    }
+    AnimationCurve: 21, "AnimCurve::", "" {
+        Default: 1
+        KeyVer: 4008
+        KeyTime: *2 { a: 0,46186158000 }
+        KeyValueFloat: *2 { a: 1,0.5 }
+        KeyAttrFlags: *1 { a: 2 }
+        KeyAttrDataFloat: *4 { a: 0,0,0,0 }
+        KeyAttrRefCount: *1 { a: 2 }
+    }
+}
+Connections: {
+    C: "OO",2,1
+    C: "OO",10,0
+    C: "OO",11,2
+    C: "OP",11,10,"Visibility"
+    C: "OP",12,11,"d|Visibility"
+    C: "OO",13,0
+    C: "OO",14,2
+    C: "OP",14,13,"Visibility"
+    C: "OP",15,14,"d|Visibility"
+    C: "OO",16,0
+    C: "OO",17,2
+    C: "OP",17,16,"Visibility"
+    C: "OP",18,17,"d|Visibility"
+    C: "OO",19,0
+    C: "OO",20,2
+    C: "OP",20,19,"Visibility"
+    C: "OP",21,20,"d|Visibility"
+}

@@ -1,0 +1,89 @@
+; FBX 7.4.0 project file
+; X-axis chain where Thigh has a helper child 1000 units away (perpendicular to the
+; incoming direction), and a real Knee joint 0.5 units away continuing the incoming
+; direction. The far away helper must not make the Knee be treated as coincident with
+; the Thigh head: Thigh must point to the Knee, with length 0.5.
+FBXHeaderExtension: {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+GlobalSettings: {
+    Version: 1000
+    Properties70: {
+        P: "UpAxis", "int", "Integer", "",2
+        P: "UpAxisSign", "int", "Integer", "",1
+        P: "FrontAxis", "int", "Integer", "",1
+        P: "FrontAxisSign", "int", "Integer", "",-1
+        P: "CoordAxis", "int", "Integer", "",0
+        P: "CoordAxisSign", "int", "Integer", "",1
+        P: "UnitScaleFactor", "double", "Number", "",100
+    }
+}
+Objects: {
+    Model: 1, "Model::Armature", "Null" {
+        Version: 232
+    }
+    Model: 2, "Model::Hip", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 102, "NodeAttribute::Hip", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 3, "Model::Thigh", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 103, "NodeAttribute::Thigh", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 4, "Model::Helper", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0,1000,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 104, "NodeAttribute::Helper", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 5, "Model::Knee", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",0.5,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 105, "NodeAttribute::Knee", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+    Model: 6, "Model::Foot", "LimbNode" {
+        Version: 232
+        Properties70: {
+            P: "Lcl Translation", "Lcl Translation", "", "A",10,0,0
+            P: "Lcl Rotation", "Lcl Rotation", "", "A",0,0,0
+        }
+    }
+    NodeAttribute: 106, "NodeAttribute::Foot", "LimbNode" {
+        TypeFlags: "Skeleton"
+    }
+}
+Connections: {
+    C: "OO",1,0
+    C: "OO",2,1
+    C: "OO",102,2
+    C: "OO",3,2
+    C: "OO",103,3
+    C: "OO",4,3
+    C: "OO",104,4
+    C: "OO",5,3
+    C: "OO",105,5
+    C: "OO",6,5
+    C: "OO",106,6
+}

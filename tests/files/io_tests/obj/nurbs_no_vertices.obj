@@ -1,0 +1,7 @@
+# NURBS curve without any vertices.
+o NoVertices
+cstype bspline
+deg 3
+curv 0.000000 1.000000 1 2 3
+parm u 0.000000 0.000000 0.000000 0.000000 1.000000 1.000000 1.000000 1.000000
+end
