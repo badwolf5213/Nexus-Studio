@@ -37,15 +37,19 @@ The preferred authentication design is official Sign in with ChatGPT where suppo
 Aurora Nexus development has moved from the original Blender fork's development branch into this dedicated repository.
 
 - **Development branch:** `main`
-- **Current phase:** source consolidation and feature development, followed by integrated testing
+- **Current phase:** Universal Model Import and Update Manager implementation; Windows compilation and verification follow only after source integration review
 - **Release status:** pre-release; no production-ready installer is claimed
 
-Installer and release builds are deferred until feature development is complete. Migrated source, assets, integrations and platform-specific behavior must be validated before public release.
+Universal Model Import currently uses Blender-native import operators where available; native MAX, safe Maya ASCII and STEP import dependencies are not integrated. The Update Manager discovers releases asynchronously, while applying updates is locked until a production signing identity and signed packages exist. See the [Universal Import status](../AURORA_UNIVERSAL_IMPORT.md) and [Updater status](../AURORA_UPDATER.md).
+
+The native Windows application build, independent updater build, installer, isolated installation and interactive acceptance checks have not been completed for this source state. Build and GUI verification depend on Windows build tools and an isolated test environment. No production-ready installer or verified updater is claimed.
 
 ## Development resources
 
 - [Alice Live Creation Engine roadmap](../ALICE_LIVE_CREATION_ENGINE.md)
 - [Avatar, Clothing and Animation Studio roadmap](../AURORA_AVATAR_STUDIO.md)
+- [Universal Model Import and Migration](../AURORA_UNIVERSAL_IMPORT.md)
+- [Update Manager and Updater](../AURORA_UPDATER.md)
 - [Aurora Nexus repository](https://github.com/badwolf5213/Aurora-Nexus)
 - [Aurora Nexus issue tracker](https://github.com/badwolf5213/Aurora-Nexus/issues)
 - [Aurora Systems](https://github.com/badwolf5213/Aurora_Systems)

@@ -163,3 +163,11 @@ Local endpoint test sends a brief request only when the user checks the test opt
 ## GitHub Asset Library integration progress
 
 GitHub-fetched assets are marked Draft and stored in the local cache. Refreshing the index scans the cache root as well as configured roots.
+
+## Current release-preparation issues · 2026-12-15
+
+- Universal Import coverage is incomplete. `.max`, `.ma` and STEP are not implemented; `.3ds` and several native Blender operators depend on the engine build or an absent bundled extension. OBJ MTL behavior, STL variants, texture fidelity, units, hierarchy and materials need controlled fixtures.
+- Import operations use Blender-native parsers and are not sandboxed. Recovery snapshots and failed-import cleanup reduce risk but do not prove parser isolation. Batch work has progress between files but no cancellation.
+- The independent updater is source-only and not compiled or wired into an installer. No production signing public key or signed release package exists, so production package installation is deliberately disabled. Startup health rollback, update history/preferences and progress/cancel/resume are incomplete.
+- Host discovery found no Visual Studio/MSBuild, .NET SDK, Inno Setup compiler, Blender binary, Windows Sandbox/VM/WSL GUI environment. `dotnet` is present but reports no installed SDK. The native build and isolated interactive verification remain blocked on tools/environment.
+- The attached directive allows a dedicated local install with synthetic data only with Nikki's explicit approval if stronger isolation is unavailable. A stronger isolated Windows GUI environment has not been established.

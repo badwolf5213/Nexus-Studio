@@ -21,6 +21,15 @@ Status key: I = implemented in source; T = tested; P = partial; N = not started;
 19. Distribution: P baseline runtime preview published, new milestone not yet packaged.
 20. Avatar, Clothing and Animation Studio: P dedicated module/workspace, structural armature review, guarded BVH path, three project Action previews, local versioned skeleton packages and a confirmed checkpointed new-avatar armature setup with project skeleton record are in source. Body templates, rig migration, rigging/clothing, deformation inspection, cross-project animation defaults, Alice integration and verification remain outstanding. See AURORA_AVATAR_STUDIO.md.
 
+## Final development expansion · Universal Import and Updater
+
+Status key for this expansion: **Implemented in source** means code is present; **Verification deferred** means no acceptance claim is made.
+
+- Universal Model Import: **Partially implemented**. File > Import, current-scene multi-file import, folder migration, Asset Library routing, Recovery snapshots, failed-import rollback, root transform scale/axis conversion, bounded BLEND append and per-file reports are in source. Blender-native import availability depends on the engine build. `.max`, safe `.ma`, bundled `.3ds` and STEP are **Blocked** on reviewed/pinned dependencies; drag/drop, cancellation/resume, broad unit/material conversion and Alice registry integration remain incomplete. See `AURORA_UNIVERSAL_IMPORT.md`.
+- Update Manager: **Partially implemented**. Asynchronous stable/preview release discovery, source-only development discovery, version comparison, release notes and Help access are in source. The independent Windows updater has source for detached signature verification, path/size/checksum validation, staging, replacement backup, rollback and restart. Its public key is intentionally unset; production installs reject all packages. Signed production releases, app download/close integration, startup health checks, restore UI, preferences/history, and updater compilation are blocked or incomplete. See `AURORA_UPDATER.md`.
+- Integration review: **Verification deferred** until source inspection is complete; no runtime, GUI or build claims are made.
+- Native application build, independent updater build, installer and isolated installation: **Verification deferred**. The present host lacks detected Visual Studio/MSBuild and .NET SDK, and no isolated Windows GUI environment was found. See `BUILD_STATUS.md`.
+
 Branding directive: P centralized identity, artwork, Alice labels/local settings, about, theme preset, launcher/installer sources; native compiled icon/title, full theme, startup experience, migration, project memory and remaining UI require verification/implementation.
 
 Controlled Alice action execution: P. Strict structured action validation; no unrestricted execution. Live Creator applies eligible single actions after a recovery copy; Autonomous currently handles a single bounded assembly of up to 32 parts. Runtime verification pending. Existing protection is conservative and not a complete component protection system.

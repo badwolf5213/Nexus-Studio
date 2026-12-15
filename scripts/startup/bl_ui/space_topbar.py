@@ -451,6 +451,8 @@ class TOPBAR_MT_file_import(Menu):
                 text=FileHandler.label_with_extensions("IO_FH_otio"),
                 translate=False,
             )
+        self.layout.separator()
+        self.layout.operator("wm.aurora_import_models", text="Universal Model Import...")
 
 
 class TOPBAR_MT_file_export(Menu):
@@ -716,6 +718,9 @@ class TOPBAR_MT_help(Menu):
         show_developer = context.preferences.view.show_developer_ui
 
         layout.operator("wm.url_open_preset", text="Manual", icon='URL').type = 'MANUAL'
+        layout.operator("wm.aurora_update_check", text="Check for Aurora Nexus Updates", icon='FILE_REFRESH').channel = 'stable'
+        layout.operator("screen.userpref_show", text="Aurora Nexus Preferences...", icon='PREFERENCES')
+        layout.separator()
         layout.operator("wm.url_open", text="Support").url = "https://www.blender.org/support"
         layout.operator("wm.url_open", text="User Communities").url = "https://www.blender.org/community/"
         layout.operator("wm.url_open", text="Get Involved").url = "https://www.blender.org/get-involved/"

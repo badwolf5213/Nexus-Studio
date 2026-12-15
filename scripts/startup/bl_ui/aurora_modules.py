@@ -20,7 +20,7 @@ MODULES = {
     "archive": {"label": "OAR / IAR Archive Manager", "version": "0.1.0", "dependencies": ()},
     "architecture": {"label": "Architectural Building Tools", "version": "0.1.0", "dependencies": ()},
     "rain_ai": {"label": "Local AI Provider", "version": "0.1.0", "dependencies": ()},
-    "migration": {"label": "3ds Max Migration Assistant", "version": "0.1.0", "dependencies": ()},
+    "migration": {"label": "Universal Model Import and Migration", "version": "0.2.0", "dependencies": ()},
     "updates": {"label": "Update Manager", "version": "0.1.0", "dependencies": ()},
     "protection": {"label": "Component Protection", "version": "0.1.0", "dependencies": ("alice",)},
     "avatar": {"label": "Avatar, Clothing and Animation Studio", "version": "0.1.0", "dependencies": ("modeling",)},

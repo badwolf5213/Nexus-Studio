@@ -1,10 +1,10 @@
 # Next steps
-1. Continue [Avatar Studio](AURORA_AVATAR_STUDIO.md): extend checkpointed skeleton setup with body templates, then add safe rig migration and clothing/weight workflows. Local versioned skeleton packages, default selection, structural comparison and project-recorded new-avatar armature setup are in source.
-2. Continue [Alice Live Creation Engine](ALICE_LIVE_CREATION_ENGINE.md): expand typed mesh operations and dependent multi-step plans, persistent project/reference state, visual inspection and enforced protection. Keep provider I/O off the UI thread and scene changes on Blender's main thread.
-3. Extend workspace layout and command panels, profile/keymap settings, alignment/pivot tools, user-customizable favorites.
-4. Add local preflight inspection, remaining materials/UV workflow and component protection depth.
-5. Inspect approved serializer sources before any native package builder work. Preserve Recovery First; no remote commands or region writes without authorization.
-6. After feature completion and Nikki's authorization, run deferred verification and prepare the Windows build/package plan.
+1. Complete source integration review for [Universal Model Import](AURORA_UNIVERSAL_IMPORT.md) and correct source defects found; keep unsupported MAX/Maya/STEP dependencies explicit.
+2. Complete [Updater](AURORA_UPDATER.md) integration that is independently implementable. Production install remains blocked until a trusted signing identity and signed release packages are provisioned.
+3. Perform the requested source/regression verification after integration review; do not start runtime GUI testing before an isolated Windows environment is available.
+4. Establish isolated Windows x64 testing. If no stronger isolation is available, ask Nikki whether a dedicated local installation with synthetic data is approved before installing.
+5. Obtain Visual Studio/MSBuild, a .NET 8 SDK, Inno Setup and required initialized source submodules before native/updater/installer builds. Do not use paid cloud resources without authorization.
+6. After environment blockers are resolved, follow the acceptance sequence in the attached final development directive. No push or public release is authorized.
 
 The undated notes below and dated entries later in this file are historical progress context. `MODULE_STATUS.md` and the current prioritized list above are authoritative for present status.
 

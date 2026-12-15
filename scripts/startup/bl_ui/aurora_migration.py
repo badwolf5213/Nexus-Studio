@@ -1,91 +1,420 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Batch interchange importer that preserves source files and writes a new .blend."""
+"""Recovery-first model import and batch migration using Blender-native operators."""
+
 import json
 import os
 from pathlib import Path
 import time
 
 import bpy
-from bpy.props import StringProperty, BoolProperty
-from bpy.types import Operator, Panel
+from bpy.props import BoolProperty, CollectionProperty, EnumProperty, FloatProperty, StringProperty
+from bpy.types import Operator, OperatorFileListElement, Panel
+from bpy_extras.io_utils import ImportHelper
+
 from . import aurora_modules as modules
 from . import aurora_recovery as recovery
 
-SUPPORTED={".fbx",".obj",".dae",".gltf",".glb",".stl",".3ds",".abc",".usd",".usda",".usdc"}
+
+SUPPORTED = {
+    ".blend", ".dae", ".fbx", ".max", ".ma", ".3ds", ".obj",
+    ".stl", ".step", ".stp", ".gltf", ".glb", ".abc", ".usd",
+    ".usda", ".usdc",
+}
+_MAX_BLEND_BYTES = 2 * 1024 * 1024 * 1024
+_MAX_SOURCE_BYTES = 4 * 1024 * 1024 * 1024
+_AXES = tuple((axis, axis, "Source coordinate axis") for axis in ("X", "-X", "Y", "-Y", "Z", "-Z"))
+_DATA_COLLECTIONS = (
+    "objects", "collections", "actions", "materials", "meshes", "curves",
+    "armatures", "cameras", "lights", "textures", "images", "texts",
+)
+
+
+def _data_snapshot():
+    return {
+        name: {item.as_pointer() for item in getattr(bpy.data, name)}
+        for name in _DATA_COLLECTIONS
+    }
+
+
+def _rollback_new_data(baseline):
+    for item in list(bpy.data.objects):
+        if item.as_pointer() not in baseline["objects"]:
+            try:
+                bpy.data.objects.remove(item, do_unlink=True)
+            except (ReferenceError, RuntimeError):
+                pass
+    for name in reversed(_DATA_COLLECTIONS[1:]):
+        collection = getattr(bpy.data, name)
+        for item in list(collection):
+            if item.as_pointer() not in baseline[name] and (item.users == 0 or name in {"collections", "texts"}):
+                try:
+                    if name == "collections":
+                        collection.remove(item, do_unlink=True)
+                    elif name == "texts":
+                        collection.remove(item, do_unlink=True)
+                    else:
+                        collection.remove(item)
+                except (ReferenceError, RuntimeError):
+                    pass
+
+
+def _ensure_addon(module_name):
+    import addon_utils
+
+    try:
+        if not addon_utils.check(module_name)[0]:
+            addon_utils.enable(module_name, default_set=False, persistent=False)
+    except (ImportError, RuntimeError, ValueError) as exc:
+        raise RuntimeError("Bundled importer %s is unavailable: %s" % (module_name, str(exc)[:160])) from None
+
+
+def _append_blend(path):
+    if path.stat().st_size > _MAX_BLEND_BYTES:
+        raise RuntimeError("BLEND source exceeds the 2 GiB import limit.")
+    with bpy.data.libraries.load(str(path), link=False) as (data_from, data_to):
+        object_names = list(data_from.objects)
+        if len(object_names) > 50000:
+            raise RuntimeError("BLEND source exceeds the 50,000-object import limit.")
+        if not object_names:
+            raise RuntimeError("BLEND source contains no appendable objects.")
+        data_to.objects = object_names
+    imported = [obj for obj in data_to.objects if obj is not None]
+    if not imported:
+        raise RuntimeError("No objects could be appended from the BLEND source.")
+    collection = bpy.data.collections.new("Imported BLEND - " + path.stem[:48])
+    bpy.context.scene.collection.children.link(collection)
+    for obj in imported:
+        collection.objects.link(obj)
+    return {'FINISHED'}
 
 
 def _import(path):
-    ext=path.suffix.lower()
-    calls={".fbx":lambda:bpy.ops.import_scene.fbx(filepath=str(path)),
-           ".obj":lambda:bpy.ops.wm.obj_import(filepath=str(path)),
-           ".dae":lambda:bpy.ops.wm.collada_import(filepath=str(path)),
-           ".gltf":lambda:bpy.ops.import_scene.gltf(filepath=str(path)),
-           ".glb":lambda:bpy.ops.import_scene.gltf(filepath=str(path)),
-           ".stl":lambda:bpy.ops.wm.stl_import(filepath=str(path)),
-           ".3ds":lambda:bpy.ops.import_scene.max3ds(filepath=str(path)),
-           ".abc":lambda:bpy.ops.wm.alembic_import(filepath=str(path)),
-           ".usd":lambda:bpy.ops.wm.usd_import(filepath=str(path)),
-           ".usda":lambda:bpy.ops.wm.usd_import(filepath=str(path)),
-           ".usdc":lambda:bpy.ops.wm.usd_import(filepath=str(path))}
-    if ext not in calls:raise RuntimeError("Unsupported interchange extension")
-    return calls[ext]()
+    ext = path.suffix.lower()
+    if ext == ".blend":
+        return _append_blend(path)
+    if ext in {".max", ".ma", ".step", ".stp"}:
+        reasons = {
+            ".max": "The candidate MAX parser and its olefile dependency are not yet pinned, packaged or reviewed against test fixtures.",
+            ".ma": "A non-executing Maya ASCII parser is not yet bundled; MEL and embedded script nodes must remain inert.",
+            ".step": "STEP conversion requires a pinned, redistributable CAD wheel and verified tessellation/runtime integration.",
+            ".stp": "STEP conversion requires a pinned, redistributable CAD wheel and verified tessellation/runtime integration.",
+        }
+        raise RuntimeError(ext.upper() + " import is not available: " + reasons[ext])
+    if ext == ".dae":
+        operator = getattr(bpy.ops.wm, "collada_import", None)
+        if operator is None:
+            raise RuntimeError("COLLADA import is not enabled in this engine build; OpenSim COLLADA export remains available.")
+        return operator(filepath=str(path))
+    if ext in {".gltf", ".glb"}:
+        _ensure_addon("io_scene_gltf2")
+        operator = getattr(bpy.ops.import_scene, "gltf", None)
+        if operator is None:
+            raise RuntimeError("The bundled glTF importer did not register its import operator.")
+        return operator(filepath=str(path))
+    if ext == ".3ds":
+        _ensure_addon("io_scene_3ds")
+        operator = getattr(bpy.ops.import_scene, "max3ds", None)
+        if operator is None:
+            raise RuntimeError("The Autodesk 3DS importer is not bundled in this checkout.")
+        return operator(filepath=str(path))
+
+    operators = {
+        ".fbx": (bpy.ops.wm, "fbx_import"),
+        ".obj": (bpy.ops.wm, "obj_import"),
+        ".stl": (bpy.ops.wm, "stl_import"),
+        ".abc": (bpy.ops.wm, "alembic_import"),
+        ".usd": (bpy.ops.wm, "usd_import"),
+        ".usda": (bpy.ops.wm, "usd_import"),
+        ".usdc": (bpy.ops.wm, "usd_import"),
+    }
+    target = operators.get(ext)
+    operator = getattr(target[0], target[1], None) if target else None
+    if operator is None:
+        raise RuntimeError("No enabled Blender-native importer is available for %s." % ext)
+    result = operator(filepath=str(path))
+    if result != {'FINISHED'}:
+        raise RuntimeError("The %s importer did not finish." % ext)
+    return result
+
+
+def _new_objects(baseline):
+    return [obj for obj in bpy.data.objects if obj.as_pointer() not in baseline["objects"]]
+
+
+def _apply_import_transform(objects, scale, forward, up):
+    if forward[-1:] == up[-1:]:
+        raise ValueError("Forward and up axes must use different coordinate axes.")
+    if scale <= 0:
+        raise ValueError("Import scale must be positive.")
+    from bpy_extras.io_utils import axis_conversion
+    from mathutils import Matrix
+
+    conversion = axis_conversion(
+        from_forward=forward, from_up=up, to_forward="-Y", to_up="Z",
+    ).to_4x4()
+    transform = Matrix.Scale(scale, 4) @ conversion
+    created = {obj.as_pointer() for obj in objects}
+    roots = [obj for obj in objects if obj.parent is None or obj.parent.as_pointer() not in created]
+    for obj in roots:
+        obj.matrix_world = transform @ obj.matrix_world
+
+
+def _relink_exact_textures(objects, source_path):
+    source_root = source_path.parent.resolve()
+    missing = set()
+    for obj in objects:
+        materials = getattr(getattr(obj, "data", None), "materials", ())
+        for material in materials:
+            if not material or not material.use_nodes or not material.node_tree:
+                continue
+            for node in material.node_tree.nodes:
+                image = getattr(node, "image", None)
+                if image is None or image.packed_file or not image.filepath:
+                    continue
+                current = Path(bpy.path.abspath(image.filepath, library=image.library))
+                if current.is_file():
+                    continue
+                relative = image.filepath[2:] if image.filepath.startswith("//") else image.filepath
+                candidate = (source_root / relative).resolve()
+                try:
+                    within_source = candidate.is_relative_to(source_root)
+                except AttributeError:
+                    within_source = os.path.commonpath((str(source_root), str(candidate))) == str(source_root)
+                if within_source and candidate.is_file():
+                    image.filepath = str(candidate)
+                    try:
+                        image.reload()
+                    except (RuntimeError, OSError):
+                        missing.add(image.filepath)
+                else:
+                    missing.add(image.filepath)
+    return sorted(missing)
+
+
+def _migration_report(source_root, records):
+    report = {
+        "format": "aurora-universal-import-report-v1",
+        "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "source_directory": str(source_root),
+        "files": records,
+        "scope": "Blender-native conversion; source files are preserved.",
+    }
+    text = bpy.data.texts.new("Aurora Universal Import Report")
+    text.write(json.dumps(report, ensure_ascii=False, indent=2))
+    return report
+
+
+def _run_import(path, scale=1.0, forward="-Y", up="Z"):
+    if path.stat().st_size > _MAX_SOURCE_BYTES:
+        raise RuntimeError("Source file exceeds the 4 GiB import limit.")
+    baseline = _data_snapshot()
+    try:
+        result = _import(path)
+        if result != {'FINISHED'}:
+            raise RuntimeError("Importer did not finish.")
+        objects = _new_objects(baseline)
+        if not objects:
+            raise RuntimeError("Import completed without creating scene objects.")
+        _apply_import_transform(objects, scale, forward, up)
+        missing = _relink_exact_textures(objects, path)
+        return {
+            "source": str(path),
+            "status": "imported",
+            "objects": len(objects),
+            "meshes": sum(obj.type == 'MESH' for obj in objects),
+            "missing_textures": missing,
+            "scale": scale,
+            "source_forward": forward,
+            "source_up": up,
+        }
+    except Exception:
+        _rollback_new_data(baseline)
+        raise
+
+
+class WM_OT_aurora_import_models(Operator, ImportHelper):
+    bl_idname = "wm.aurora_import_models"
+    bl_label = "Universal Model Import"
+    bl_description = "Append models to the current scene without opening over the active project"
+    bl_options = {'REGISTER', 'UNDO'}
+    filename_ext = ".obj"
+    filter_glob: StringProperty(
+        default="*.blend;*.dae;*.fbx;*.max;*.ma;*.3ds;*.obj;*.stl;*.step;*.stp;*.gltf;*.glb;*.abc;*.usd;*.usda;*.usdc",
+        options={'HIDDEN'},
+    )
+    files: CollectionProperty(type=OperatorFileListElement)
+    directory: StringProperty(subtype='DIR_PATH')
+    import_scale: FloatProperty(name="Import Scale", default=1.0, min=0.000001, max=1000000.0)
+    source_forward: EnumProperty(name="Source Forward Axis", items=_AXES, default="-Y")
+    source_up: EnumProperty(name="Source Up Axis", items=_AXES, default="Z")
+
+    @classmethod
+    def poll(cls, _context):
+        return modules.enabled("migration")
+
+    def invoke(self, context, _event):
+        self.filepath = ""
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def draw(self, _context):
+        layout = self.layout
+        layout.prop(self, "import_scale")
+        row = layout.row(align=True)
+        row.prop(self, "source_forward")
+        row.prop(self, "source_up")
+        layout.label(text="Exact-path texture relinking only; ambiguous matches are reported.")
+
+    def execute(self, context):
+        selected_directory = bpy.path.abspath(self.directory) if self.directory else ""
+        filepath = Path(bpy.path.abspath(self.filepath)).resolve() if self.filepath else None
+        root = Path(selected_directory).resolve() if selected_directory else (filepath.parent if filepath else Path.cwd())
+        paths = [root / item.name for item in self.files] if self.files else [
+            filepath
+        ]
+        paths = sorted({path.resolve() for path in paths if path is not None}, key=lambda item: str(item).casefold())
+        if not paths or any(not path.is_file() or path.suffix.lower() not in SUPPORTED for path in paths):
+            self.report({'ERROR'}, "Select existing supported model files.")
+            return {'CANCELLED'}
+        if not bpy.data.filepath:
+            self.report({'ERROR'}, "Save the current project first so Recovery can protect this import.")
+            return {'CANCELLED'}
+        try:
+            recovery.snapshot(
+                "Before Universal Import",
+                "Recovery checkpoint before importing %d model file(s)." % len(paths),
+                protect=True,
+            )
+        except (RuntimeError, ValueError, OSError) as exc:
+            self.report({'ERROR'}, "Import stopped before scene changes: " + str(exc)[:180])
+            return {'CANCELLED'}
+
+        records = []
+        context.window_manager.progress_begin(0, len(paths))
+        try:
+            for index, path in enumerate(paths, 1):
+                context.window_manager.progress_update(index - 1)
+                try:
+                    records.append(_run_import(
+                        path, self.import_scale, self.source_forward, self.source_up,
+                    ))
+                except (OSError, RuntimeError, ValueError, TypeError) as exc:
+                    records.append({"source": str(path), "status": "failed", "error": str(exc)[:500]})
+        finally:
+            context.window_manager.progress_end()
+        report = _migration_report(root, records)
+        imported = sum(item["status"] == "imported" for item in records)
+        failed = len(records) - imported
+        self.report({'INFO' if imported else 'WARNING'},
+                    "Imported %d of %d files; %d require attention. See Aurora Universal Import Report." %
+                    (imported, len(records), failed))
+        return {'FINISHED' if imported else 'CANCELLED'}
 
 
 class WM_OT_aurora_migrate_folder(Operator):
-    bl_idname="wm.aurora_migrate_folder";bl_label="Batch Import and Save as New Project"
-    directory:StringProperty(name="Source Folder",subtype='DIR_PATH')
-    output:StringProperty(name="New Project File",subtype='FILE_PATH')
-    recursive:BoolProperty(name="Include Subfolders",default=False)
-    def invoke(self,context,event):
-        context.window_manager.fileselect_add(self);return {'RUNNING_MODAL'}
-    def draw(self,context):
-        self.layout.prop(self,"recursive")
-        self.layout.label(text="Select a destination .blend. Source interchange files remain untouched.")
-    def execute(self,context):
-        root=Path(bpy.path.abspath(self.directory)).resolve();dest=Path(bpy.path.abspath(self.output)).resolve()
-        if not root.is_dir() or dest.suffix.lower()!=".blend":
-            self.report({'ERROR'},"Choose a source folder and a new .blend destination.");return {'CANCELLED'}
-        if dest.exists():self.report({'ERROR'},"Destination already exists. Choose a new filename.");return {'CANCELLED'}
-        paths=sorted((p for p in (root.rglob("*") if self.recursive else root.iterdir()) if p.is_file() and p.suffix.lower() in SUPPORTED),key=lambda p:str(p).casefold())
-        if not paths:self.report({'ERROR'},"No supported interchange files found.");return {'CANCELLED'}
+    bl_idname = "wm.aurora_migrate_folder"
+    bl_label = "Batch Import Folder to a New Project"
+    directory: StringProperty(name="Source Folder", subtype='DIR_PATH')
+    output: StringProperty(name="New Project File", subtype='FILE_PATH')
+    recursive: BoolProperty(name="Include Subfolders", default=False)
+    import_scale: FloatProperty(name="Import Scale", default=1.0, min=0.000001, max=1000000.0)
+    source_forward: EnumProperty(name="Source Forward Axis", items=_AXES, default="-Y")
+    source_up: EnumProperty(name="Source Up Axis", items=_AXES, default="Z")
+
+    def invoke(self, context, _event):
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def draw(self, _context):
+        self.layout.prop(self, "recursive")
+        self.layout.prop(self, "import_scale")
+        row = self.layout.row(align=True)
+        row.prop(self, "source_forward")
+        row.prop(self, "source_up")
+        self.layout.label(text="Select a new destination .blend. Source files are preserved.")
+
+    def execute(self, context):
+        root = Path(bpy.path.abspath(self.directory)).resolve()
+        dest = Path(bpy.path.abspath(self.output)).resolve()
+        if not root.is_dir() or dest.suffix.lower() != ".blend":
+            self.report({'ERROR'}, "Choose a source folder and a destination .blend file.")
+            return {'CANCELLED'}
+        if dest.exists():
+            self.report({'ERROR'}, "Destination already exists. Choose a new filename.")
+            return {'CANCELLED'}
+        candidates = root.rglob("*") if self.recursive else root.iterdir()
+        paths = sorted(
+            (path.resolve() for path in candidates
+             if not path.is_symlink() and path.is_file() and path.suffix.lower() in SUPPORTED),
+            key=lambda item: str(item).casefold(),
+        )
+        if not paths:
+            self.report({'ERROR'}, "No supported model files found.")
+            return {'CANCELLED'}
         if not bpy.data.filepath:
-            self.report({'ERROR'},"Save the current project first so migration can create a recovery snapshot.");return {'CANCELLED'}
-        try:recovery.snapshot("Before 3ds Max Migration",f"Before importing {len(paths)} source files.",True)
-        except (RuntimeError,ValueError,OSError) as exc:self.report({'ERROR'},str(exc));return {'CANCELLED'}
-        before={obj.as_pointer() for obj in bpy.data.objects};report=[]
-        for path in paths:
-            file_baseline={obj.as_pointer() for obj in bpy.data.objects}
-            try:
-                result=_import(path)
-                if result!={'FINISHED'}:raise RuntimeError("Importer did not finish")
-                new=[obj for obj in bpy.data.objects if obj.as_pointer() not in before]
-                report.append({"source":str(path),"status":"imported","objects":len(new),"meshes":sum(o.type=='MESH' for o in new)})
-                before.update(obj.as_pointer() for obj in new)
-            except Exception as exc:
-                partial=[obj for obj in bpy.data.objects if obj.as_pointer() not in file_baseline]
-                for obj in partial:
-                    bpy.data.objects.remove(obj, do_unlink=True)
-                report.append({"source":str(path),"status":"failed","error":str(exc)[:300]})
-        text=bpy.data.texts.new("Aurora Migration Report")
-        text.write(json.dumps({"created":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"source":str(root),"files":report},indent=2))
+            self.report({'ERROR'}, "Save the current project first so Recovery can protect this migration.")
+            return {'CANCELLED'}
         try:
-            result=bpy.ops.wm.save_as_mainfile(filepath=str(dest),check_existing=True)
-            if result!={'FINISHED'}:raise RuntimeError("Blender could not save migrated project")
-        except (RuntimeError,OSError) as exc:
-            self.report({'ERROR'},f"Imported data remains in the open scene, but destination save failed: {exc}");return {'CANCELLED'}
-        self.report({'INFO'},f"Saved new project with {sum(r['status']=='imported' for r in report)} imported files and a migration report.")
+            recovery.snapshot(
+                "Before Universal Migration",
+                "Recovery checkpoint before importing %d model file(s)." % len(paths),
+                protect=True,
+            )
+        except (RuntimeError, ValueError, OSError) as exc:
+            self.report({'ERROR'}, "Migration stopped before scene changes: " + str(exc)[:180])
+            return {'CANCELLED'}
+
+        records = []
+        context.window_manager.progress_begin(0, len(paths))
+        try:
+            for index, path in enumerate(paths, 1):
+                context.window_manager.progress_update(index - 1)
+                try:
+                    records.append(_run_import(
+                        path, self.import_scale, self.source_forward, self.source_up,
+                    ))
+                except (OSError, RuntimeError, ValueError, TypeError) as exc:
+                    records.append({"source": str(path), "status": "failed", "error": str(exc)[:500]})
+        finally:
+            context.window_manager.progress_end()
+        _migration_report(root, records)
+        if dest.exists():
+            self.report({'ERROR'}, "Destination appeared during migration; imported scene is still open and source files are unchanged.")
+            return {'CANCELLED'}
+        try:
+            result = bpy.ops.wm.save_as_mainfile(filepath=str(dest), check_existing=False)
+            if result != {'FINISHED'}:
+                raise RuntimeError("Blender did not save the migrated project.")
+        except (RuntimeError, OSError) as exc:
+            self.report({'ERROR'}, "Imported data remains in the open scene, but destination save failed: " + str(exc)[:180])
+            return {'CANCELLED'}
+        imported = sum(item["status"] == "imported" for item in records)
+        failed = len(records) - imported
+        self.report({'INFO' if imported else 'WARNING'},
+                    "Saved the new project with %d imported files; %d require attention." % (imported, failed))
         return {'FINISHED'}
 
 
 class VIEW3D_PT_aurora_migration(Panel):
-    bl_space_type='VIEW_3D';bl_region_type='UI';bl_category="OpenSim Studio"
-    bl_label="3ds Max Migration Assistant";bl_options={'DEFAULT_CLOSED'}
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "OpenSim Studio"
+    bl_label = "Universal Model Import"
+    bl_options = {'DEFAULT_CLOSED'}
+
     @classmethod
-    def poll(cls,context):return modules.enabled("migration")
-    def draw(self,context):
-        self.layout.operator("wm.aurora_migrate_folder",text="Batch Import Interchange Folder")
-        self.layout.label(text="Supports installed Blender importers for FBX, OBJ, DAE, glTF, STL, 3DS, Alembic and USD.")
-        self.layout.label(text="Native .max parsing and material-loss analysis are not implemented.")
+    def poll(cls, context):
+        return modules.enabled("migration")
+
+    def draw(self, _context):
+        layout = self.layout
+        layout.operator("wm.aurora_import_models", text="Import Models into Current Scene", icon='IMPORT')
+        layout.operator("wm.aurora_migrate_folder", text="Batch Folder to New Project", icon='FILE_FOLDER')
+        layout.separator()
+        layout.label(text="Native: FBX, OBJ, STL and safe BLEND append.")
+        layout.label(text="glTF uses Blender's bundled importer; 3DS is not bundled here.")
+        layout.label(text="DAE import is build-dependent; OpenSim DAE export remains available.")
+        layout.label(text="MAX, MA and STEP import dependencies are not integrated.")
 
 
-classes=(WM_OT_aurora_migrate_folder,VIEW3D_PT_aurora_migration)
+classes = (WM_OT_aurora_import_models, WM_OT_aurora_migrate_folder, VIEW3D_PT_aurora_migration)

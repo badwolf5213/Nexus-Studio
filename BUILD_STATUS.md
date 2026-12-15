@@ -1,4 +1,13 @@
 # Build status
+
+## Current final-development gate - 2026-12-15
+
+The owner-authorized sequence permits compiling only after Universal Import and updater implementation plus integration review are complete. That gate is not yet cleared. No native compile, updater compile, installer build, release workflow, installation or GUI test has been started in this phase.
+
+Environment discovery: Windows 11 Home x64; no msbuild, iscc, Blender executable or .NET SDK was detected. dotnet is present but reports no installed SDK. Five required library submodules remain uninitialized and git lfs ls-files lists no tracked LFS objects. No dedicated VM, Windows Sandbox, WSL GUI or hypervisor environment was found; optional Windows feature discovery required elevation and was not changed. Do not populate submodules or install system-wide build tooling as part of source work.
+
+The host installation is not an approved test target. If stronger isolation remains unavailable after build tools are provisioned, request Nikki's explicit approval before any dedicated local install. No installer should be run on the ordinary Windows environment.
+
 - Baseline published runtime preview: https://github.com/badwolf5213/blender/releases/tag/aurora-runtime-preview-4f88a6bd9328-49431466693-1
 - Baseline runtime preview CI: https://github.com/badwolf5213/blender/actions/runs/49431466693 (build and publish succeeded).
 - Full source build: https://github.com/badwolf5213/blender/actions/runs/49429672283 (asset recovery and dependency stage completed; compiling at review time).
@@ -15,7 +24,7 @@ Prior Studio release remains available, unchanged. Branding source e44870c; pack
 
 1.0.4 Windows preview build requested after GitHub source commit. Prior 1.0.3 build left running; no cancellations.
 
-**Current development hold:** Do not build installers, portable releases, or the full application. Defer runtime, regression, integration and GUI verification until roadmap implementation is complete and Nikki explicitly authorizes the testing phase. Older test/build entries below are historical records, not current authorization.
+**Current development gate:** After the current feature implementation and integration review are complete, the attached directive authorizes source/regression verification, native Windows compilation, updater compilation and installer work, subject to available tools and isolated environment requirements. Older hold entries below are historical and superseded by this conditional directive.
 
 Checkout inspection: all five `lib/` platform-library submodules are declared but uninitialized in this clone. `git lfs ls-files` reports no tracked LFS objects. Populate only the required library submodule when full native build work is authorized.
 

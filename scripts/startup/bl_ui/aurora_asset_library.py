@@ -205,7 +205,19 @@ class WM_OT_aurora_asset_import(Operator):
             self.report({'ERROR'}, "Asset file is unavailable.")
             return {'CANCELLED'}
         suffix = path.suffix.lower()
+        migration = None
+        baseline = None
         try:
+            if not bpy.data.filepath:
+                raise ValueError("Save the current project first so Recovery can protect this import.")
+            from . import aurora_recovery as recovery
+            recovery.snapshot(
+                "Before Asset Import",
+                "Recovery checkpoint before importing %s." % path.name,
+                protect=True,
+            )
+            from . import aurora_migration as migration
+            baseline = migration._data_snapshot()
             if suffix == ".blend":
                 if not self.object_name:raise ValueError("Choose an object to append.")
                 with bpy.data.libraries.load(str(path),link=self.link_data) as (source,target):
@@ -214,28 +226,18 @@ class WM_OT_aurora_asset_import(Operator):
                 imported=next((obj for obj in target.objects if obj),None)
                 if imported is None:raise RuntimeError("Blender did not load the selected object.")
                 context.collection.objects.link(imported)
-            elif suffix == ".dae":
-                bpy.ops.wm.collada_import(filepath=str(path))
-            elif suffix == ".fbx":
-                bpy.ops.import_scene.fbx(filepath=str(path))
-            elif suffix == ".obj":
-                bpy.ops.wm.obj_import(filepath=str(path))
-            elif suffix in {".gltf", ".glb"}:
-                bpy.ops.import_scene.gltf(filepath=str(path))
-            elif suffix == ".stl":
-                bpy.ops.wm.stl_import(filepath=str(path))
-            elif suffix in {".usd", ".usda", ".usdc"}:
-                bpy.ops.wm.usd_import(filepath=str(path))
-            elif suffix == ".3ds":
-                bpy.ops.import_scene.max3ds(filepath=str(path))
-            elif suffix == ".abc":
-                bpy.ops.wm.alembic_import(filepath=str(path))
+            elif suffix in {".dae", ".fbx", ".obj", ".gltf", ".glb", ".stl",
+                            ".max", ".ma", ".3ds", ".step", ".stp",
+                            ".usd", ".usda", ".usdc", ".abc"}:
+                migration._run_import(path)
             elif suffix in {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp", ".tga", ".exr", ".hdr"}:
                 bpy.data.images.load(str(path), check_existing=True)
             else:
                 self.report({'WARNING'}, "This asset type is indexed but has no safe import operation yet.")
                 return {'CANCELLED'}
-        except (RuntimeError, OSError, ValueError) as exc:
+        except (RuntimeError, OSError, ValueError, TypeError) as exc:
+            if migration is not None and baseline is not None:
+                migration._rollback_new_data(baseline)
             self.report({'ERROR'}, str(exc)[:240])
             return {'CANCELLED'}
         data=_load();data.setdefault("metadata",{}).setdefault(str(path),{})["last_used"]=time.time();_save(data)

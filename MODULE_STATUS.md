@@ -17,8 +17,8 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 | Architecture Tools | Partial | Not tested | Modular buildings, detailed doors/windows/trim, collision, assemblies and alignment validation |
 | OAR/IAR Archive Manager | Partial | Not tested | Object/asset reconstruction, permissions, dependency resolution, round-trip validation |
 | Performance Analyzer | Partial | Not tested | Evaluated geometry, LOD, physics, texture-content deduplication, verified viewer data |
-| 3ds Max Migration | Partial | Not tested | Native .max support investigation, conversion assessment, textures/materials/rig validation |
-| Update Manager | Partially implemented | Verification deferred | Development commit discovery is informational only; signed package verification, secure download/install, rollback and preference migration |
+| Universal Model Import | Partially implemented | Verification deferred | Native `.blend`, FBX, OBJ, STL, Alembic, USD and conditional DAE/glTF routes; `.max`, safe `.ma`, `.3ds` bundling and STEP dependencies are not integrated; drag/drop, cancellation, detailed conversion reports and fidelity validation |
+| Update Manager / Updater | Partially implemented | Verification deferred | Async stable/preview/development discovery and a fail-closed signed-package updater source exist; trusted production key, signed package publishing, download/app integration, compilation, startup health rollback, preferences/history remain blocked or incomplete |
 | Avatar, Clothing and Animation Studio | Partially implemented | Verification deferred | Body templates, NAS/Asset Library/GitHub sources, safe migration, clothing/rigging workflows, reusable cross-project animation defaults, deformation inspection, Alice operations and verified animation export. Local armature-only packages, checksum/default/version comparison and confirmed checkpointed new-avatar armature setup with project assignment record are in source. |
 
 ## Current boundaries
