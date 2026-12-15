@@ -1,5 +1,8 @@
 # Aurora Nexus
 
+**For all routine Windows Alpha test builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Aurora-Nexus/blob/main/ALPHA_BUILD_HOWTO.md).** Use the successful preview packaging workflow, not the separate native engine compilation workflow.
+
+
 **Imagine it. Create it. Bring it to life.**
 
 Aurora Nexus is an independent, AI-powered 3D creation studio developed by **Aurora Systems**, built upon the open-source Blender codebase and designed especially for virtual-world creators, builders, merchants and artists.
