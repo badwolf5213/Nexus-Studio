@@ -1,5 +1,13 @@
 # Repository migration
 
+## Native Modeling interface and build preparation — 2026-12-15
+
+Continuing from `fe85756b7fa84eda94cc4003882411d80235ffdf`, the native `SPACE_AURORA` direction is retained. Source changes add View3D context routing for existing modeling-panel operations, explicit active-viewport selection, a Scene Explorer collapse/reopen mode, native Alice transcript autoscroll, and a multiline textbox submission option used by Alice (Enter sends; Shift+Enter inserts a newline). The unnamed-project startup initializer now schedules the native workspace builder. A native editor check was added, and existing smoke assertions now distinguish native and upstream-preview UI paths.
+
+Added `.github/workflows/aurora-native-validation.yml` as a manual-only, compile/stage/test workflow. It verifies the unchanged Windows dependency pin and LFS data, records runner compiler/SDK versions, and runs without creating or uploading packages. `build_files/aurora/prepare-native-runtime.ps1` prepares a temporary compiled runtime with Aurora modules, importers and branding resources for a later approved packaging step. The existing `aurora-nexus-preview.yml` workflow is unchanged. **No workflow was dispatched; native C++ compilation, runtime, GUI and save/reopen checks remain deferred.**
+
+Local blocker remains: `lib/windows_x64` is at its pinned revision but missing LFS objects; official Blender LFS hosts have previously returned HTTP 502. Local MSVC/CMake tools are unavailable. The hosted workflow retries the official endpoints but has not been run, so remote recovery is unverified. See `AURORA_MODELING_INTERFACE.md` and `BUILD_STATUS.md`.
+
 ## Native Modeling interface second pass
 
 Added a registered `SPACE_AURORA` editor with persistent command/chat mode and tab state, a native top header, and a panel-only content region. Native workspace initialization now uses separate command and Alice areas while preserving the Outliner as Scene Explorer, and creates four physical View3D areas in the Modeling workspace. See [AURORA_MODELING_INTERFACE.md](AURORA_MODELING_INTERFACE.md) for the acceptance matrix. **Implemented in source; native compile, runtime and visual verification are deferred.** The upstream-runtime preview cannot include this editor. The local Windows toolchain is absent and the pinned Windows LFS library set is incomplete, so no compile or package was attempted.

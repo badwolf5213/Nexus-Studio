@@ -1,5 +1,12 @@
 # Known issues
 
+## Native interface/build validation — 2026-12-15
+
+- **Verification deferred:** Native `SPACE_AURORA` code and its editor region have not been compiled or launched. Visual layout, splitter resizing/collapse, independent View3D navigation/shading, area-space preservation for Outliner collapse, Enter/Shift+Enter handling, stream autoscroll and operator routing still require execution on a native engine. The new GitHub workflow is manual-only and was not dispatched.
+- **Dependency blocker:** `lib/windows_x64` remains pinned to `877c39f494ea17402a1d9ce8cc078bddb754cc74`; local LFS integrity checks report missing objects. Earlier official Blender LFS requests returned HTTP 502. The new workflow retries both official endpoints with caching and integrity checks; availability is not yet verified.
+- **Local toolchain:** No local MSVC `cl`, CMake, Ninja or `vswhere` is available. Native compilation is prepared for a `windows-2022` hosted runner with Visual Studio 2022 C++ tools, Windows SDK 10.0.26100, Python 3.13 and CMake 3.31.7. A runner/version mismatch will fail early and print the detected toolchain.
+- **No packaging:** No Alpha ZIP, installer, release or GitHub Actions run was created. Existing upstream runtime preview remains unchanged and cannot contain native editor changes.
+
 ## Native interface verification blockers
 
 - The new `SPACE_AURORA` implementation is source-only until a native engine build succeeds. The existing upstream-runtime preview cannot load its C++ editor type.

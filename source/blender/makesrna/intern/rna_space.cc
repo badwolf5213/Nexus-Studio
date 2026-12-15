@@ -9626,6 +9626,7 @@ static void rna_def_space_aurora(BlenderRNA *brna)
   static const EnumPropertyItem editor_modes[] = {
       {0, "COMMAND", 0, "Command Panel", "Aurora Nexus modeling command panel"},
       {1, "ALICE", ICON_EVENT_A, "Alice", "Alice conversation and creation status"},
+      {2, "SCENE_EXPLORER", ICON_OUTLINER, "Scene Explorer", "Reopen the collapsed Scene Explorer"},
       {0, nullptr, 0, nullptr, nullptr},
   };
 
@@ -9642,7 +9643,12 @@ static void rna_def_space_aurora(BlenderRNA *brna)
       .sdna("editor_mode")
       .items(editor_modes)
       .label("Editor Mode")
-      .description("Show the command panel or Alice conversation")
+      .description("Show the command panel, Alice conversation or collapsed Scene Explorer control")
+      .update(NC_SPACE | ND_SPACE_PROPERTIES);
+  srna.add_boolean("scroll_to_bottom")
+      .sdna("scroll_to_bottom")
+      .label("Scroll Alice to Latest Message")
+      .description("Scroll the Alice conversation to the newest message after redraw")
       .update(NC_SPACE | ND_SPACE_PROPERTIES);
 }
 

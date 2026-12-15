@@ -1348,7 +1348,9 @@ struct SpaceAurora {
   char active_tab = 0;
   /** Command editor or Alice conversation view. */
   char editor_mode = 0;
-  char _pad1[6] = {};
+  /** Request the Alice transcript region to scroll to its newest message. */
+  char scroll_to_bottom = 0;
+  char _pad1[5] = {};
 };
 
 /** \} */

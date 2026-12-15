@@ -715,7 +715,8 @@ struct Layout : public Item, NonCopyable, NonMovable {
                StringRefNull propname,
                std::optional<StringRefNull> name_opt = std::nullopt,
                std::optional<StringRefNull> placeholder = std::nullopt,
-               const int initial_visible_lines = 3);
+               const int initial_visible_lines = 3,
+               const bool submit_on_enter = false);
   /**
    * Adds a string property item as textbox, this will let multi-line text editing.
    * \param textbox_state: custom allocation for persistent textbox state.

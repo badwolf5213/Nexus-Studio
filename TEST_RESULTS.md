@@ -1,5 +1,15 @@
 # Test results
 
+## Native interface implementation source review — 2026-12-15
+
+- Read `AURORA_MODELING_INTERFACE.md` and `ALPHA_BUILD_HOWTO.md`.
+- Confirmed `HEAD` was the requested `fe85756b7fa84eda94cc4003882411d80235ffdf` on `main`, tracking `origin/main`; existing unrelated `lib/macos_arm64` submodule modification was preserved.
+- Verified Windows library submodule `lib/windows_x64` is at its expected pinned SHA. `git lfs fsck` reports absent objects; no LFS download was attempted.
+- Added source changes for native operator context dispatch, active viewport targeting, Scene Explorer collapse/reopen, Alice scroll requests, and submit-on-Enter multiline text boxes. Added native runtime check and manual workflow source; no execution results are claimed.
+- Python syntax compilation passed for the edited Aurora modules, startup hook, and native smoke/interface checks. All eight PowerShell workflow blocks plus the runtime-integration helper parsed. `git diff --check` passed. Manual source inspection confirmed the native workflow only exposes `workflow_dispatch` and contains no packaging, release or artifact-upload action; a YAML parser is not installed in the host environment.
+- C++ compilation, native dependency retrieval, Blender runtime, editor/layout, save/reopen, keyboard, provider and visual validation remain deferred.
+- No workflow was dispatched. No Alpha package, installer, release or native build was generated.
+
 ## Native interface second pass
 
 Source review confirmed editor type, DNA/RNA state, native registration/CMake target, panel-only window region and Python workspace wiring. Python source compilation and `git diff --check` passed. No C++ compile was run because the Windows C++ toolchain is absent and required pinned LFS objects are missing. No Blender runtime or graphical inspection was available. Therefore native editor rendering, horizontal tab interaction, independent area initialization, Alice operation behavior and visual acceptance are **not verified**. No Actions workflow, package, installer or release was started.

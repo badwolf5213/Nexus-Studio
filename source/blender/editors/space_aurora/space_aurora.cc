@@ -14,6 +14,7 @@
 #include "BLI_string_utf8.hh"
 
 #include "BKE_screen.hh"
+#include "BKE_context.hh"
 
 #include "ED_screen.hh"
 #include "ED_space_api.hh"
@@ -49,6 +50,7 @@ static SpaceLink *aurora_create(const ScrArea * /*area*/, const Scene * /*scene*
   return reinterpret_cast<SpaceLink *>(space);
 }
 
+/* SpaceAurora stores value-only editor state, so no runtime allocations need cleanup. */
 static void aurora_free(SpaceLink * /*sl*/) {}
 static void aurora_init(wmWindowManager * /*wm*/, ScrArea * /*area*/) {}
 
@@ -82,6 +84,17 @@ static void aurora_region_init(wmWindowManager *wm, ARegion *region)
 static void aurora_region_layout(const bContext *C, ARegion *region)
 {
   ED_region_panels_layout(C, region);
+  const ScrArea *area = CTX_wm_area(C);
+  SpaceAurora *space = area ? area->spacedata.first_as<SpaceAurora>() : nullptr;
+  if (space && space->editor_mode == 1 && space->scroll_to_bottom &&
+      (region->v2d.flag & V2D_IS_INIT))
+  {
+    const float height = region->v2d.cur.ymax - region->v2d.cur.ymin;
+    region->v2d.cur.ymin = region->v2d.tot.ymin;
+    region->v2d.cur.ymax = region->v2d.cur.ymin + height;
+    ui::view2d_curRect_validate(&region->v2d);
+    space->scroll_to_bottom = 0;
+  }
 }
 
 static void aurora_region_draw(const bContext *C, ARegion *region)
@@ -89,7 +102,13 @@ static void aurora_region_draw(const bContext *C, ARegion *region)
   ED_region_panels(C, region);
 }
 
-static void aurora_region_listener(const wmRegionListenerParams * /*params*/) {}
+static void aurora_region_listener(const wmRegionListenerParams *params)
+{
+  /* The hosted panels read active object/selection state from the surrounding scene. */
+  if (params->region) {
+    ED_region_tag_redraw(params->region);
+  }
+}
 
 void ED_spacetype_aurora()
 {

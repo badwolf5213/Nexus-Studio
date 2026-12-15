@@ -1,6 +1,6 @@
 # Aurora Nexus
 
-**For all routine Windows Alpha test builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Aurora-Nexus/blob/main/ALPHA_BUILD_HOWTO.md).** Use the successful preview packaging workflow, not the separate native engine compilation workflow.
+**For approved routine Windows Alpha preview builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Aurora-Nexus/blob/main/ALPHA_BUILD_HOWTO.md).** The separate native engine validation workflow is manual-only and must not be dispatched without Nikki's authorization.
 
 
 **Imagine it. Create it. Bring it to life.**
@@ -41,10 +41,10 @@ The preferred authentication design is official Sign in with ChatGPT where suppo
 Aurora Nexus development has moved from the original Blender fork's development branch into this dedicated repository.
 
 - **Development branch:** `main`
-- **Current phase:** native interface reconstruction; compile and graphical verification are blocked on the Windows toolchain and complete pinned LFS dependencies
+- **Current phase:** native interface implementation and manual-only Windows native validation preparation; compile and graphical verification remain pending
 - **Release status:** pre-release; no production-ready installer is claimed
 
-Alpha 1.0.8 interface work now includes a native `SPACE_AURORA` editor. The established upstream-runtime preview workflow cannot include that C++ editor, so it is not evidence or a delivery path for this interface. No 1.0.8 package, installer or release has been generated. See [the interface status](AURORA_MODELING_INTERFACE.md) for exact limits and the separate native-build gate.
+Alpha 1.0.8 interface work now includes a native `SPACE_AURORA` editor, a routed modeling-operation path, Alice send/scroll behavior, and Scene Explorer collapse/reopen controls. These changes await native build and GUI verification. The established upstream-runtime preview workflow cannot include that C++ editor, so it is not evidence or a delivery path for this interface. No new package, installer or release has been generated. See [the interface status](AURORA_MODELING_INTERFACE.md) for exact limits and the separate native-build gate.
 
 Universal Model Import uses Blender-native operators where available and bundles upstream implementations for Autodesk `.max`, `.3ds` and Maya ASCII `.ma`. STEP import remains blocked on a verified redistributable runtime. The Update Manager discovers releases asynchronously; installation stays locked until production signing and the update lifecycle are ready. See the [Universal Import status](AURORA_UNIVERSAL_IMPORT.md) and [Updater status](AURORA_UPDATER.md).
 

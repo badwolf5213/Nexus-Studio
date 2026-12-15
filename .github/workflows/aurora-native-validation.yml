@@ -1,0 +1,199 @@
+name: Aurora Nexus native engine validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      configuration:
+        description: Native configuration to compile and validate
+        type: choice
+        options: [Release]
+        default: Release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurora-native-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-validation:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      AURORA_WINDOWS_LIB_REVISION: 877c39f494ea17402a1d9ce8cc078bddb754cc74
+      AURORA_LFS_CACHE: ${{ runner.temp }}\aurora-lfs-cache
+    steps:
+      - name: Check out source without automatic LFS downloads
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+          persist-credentials: false
+        env:
+          GIT_LFS_SKIP_SMUDGE: '1'
+
+      - name: Confirm pinned library revision and initialize LFS cache
+        run: |
+          $line = git ls-tree HEAD lib/windows_x64
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read the pinned Windows dependency gitlink.' }
+          $expected = ($line -split '\s+')[2]
+          if ($expected -ne $env:AURORA_WINDOWS_LIB_REVISION) {
+            throw "Windows dependency pin changed: expected $env:AURORA_WINDOWS_LIB_REVISION, found $expected. Review the new ABI pin before updating this workflow."
+          }
+          git lfs version
+          if ($LASTEXITCODE) { throw 'Git LFS is unavailable on the Windows runner.' }
+          git lfs install --local
+          git config --local submodule.lib/windows_x64.update checkout
+          git config --global lfs.storage $env:AURORA_LFS_CACHE
+          git config --global lfs.transfer.maxretries 8
+          git config --global lfs.transfer.maxretrydelay 20
+          New-Item -ItemType Directory -Force $env:AURORA_LFS_CACHE | Out-Null
+          Write-Output "Pinned dependency revision: $expected"
+
+      - name: Restore content-addressed Git LFS objects
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}\aurora-lfs-cache
+          key: aurora-win-lfs-877c39f494ea17402a1d9ce8cc078bddb754cc74
+
+      - name: Retrieve exact pinned Windows libraries from official Blender mirrors
+        env:
+          GIT_LFS_SKIP_SMUDGE: '1'
+        run: |
+          $mirrors = @(
+            'https://projects.blender.org/blender/lib-windows_x64.git',
+            'https://projects.staging.blender.org/blender/lib-windows_x64.git'
+          )
+          $ready = $false
+          foreach ($mirror in $mirrors) {
+            Write-Output "Retrieving pinned dependencies from $mirror"
+            git config --local submodule.lib/windows_x64.url $mirror
+            git submodule update --init --progress lib/windows_x64
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "Git submodule retrieval failed from $mirror"
+              continue
+            }
+            git -C lib/windows_x64 remote set-url origin $mirror
+            if ($LASTEXITCODE -ne 0) { continue }
+            $actual = git -C lib/windows_x64 rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $actual -ne $env:AURORA_WINDOWS_LIB_REVISION) {
+              Write-Warning "Refusing unexpected dependency revision: $actual"
+              continue
+            }
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              git -C lib/windows_x64 -c "lfs.url=$mirror/info/lfs" lfs pull origin
+              if ($LASTEXITCODE -eq 0) { break }
+              Write-Warning "LFS attempt $attempt/3 failed on $mirror; cached objects will be reused on retry."
+              Start-Sleep -Seconds ([Math]::Min(20 * $attempt, 60))
+            }
+            if ($LASTEXITCODE -ne 0) { continue }
+            git -C lib/windows_x64 lfs fsck
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "LFS integrity check failed at $mirror"
+              continue
+            }
+            $ready = $true
+            break
+          }
+          if (!$ready) {
+            throw 'Pinned Windows libraries are incomplete. Both official Blender LFS endpoints failed or returned missing/corrupt objects; no alternate binary dependency revision was substituted.'
+          }
+          Write-Output "Verified Windows libraries at $env:AURORA_WINDOWS_LIB_REVISION"
+
+      - name: Record Visual Studio, compiler and Windows SDK versions
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          if (!(Test-Path $vswhere)) { throw 'Visual Studio Installer vswhere.exe is missing on windows-2022.' }
+          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -or !$installation) { throw 'Visual Studio 2022 x64 C++ Build Tools were not found.' }
+          $version = & $vswhere -latest -products '*' -property installationVersion
+          Write-Output "Visual Studio installation: $installation ($version)"
+          if ($version -notmatch '^17\.') { throw "Visual Studio 2022 required; found $version" }
+          $toolset = Get-ChildItem (Join-Path $installation 'VC/Tools/MSVC') -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (!$toolset) { throw 'MSVC compiler toolset directory is missing.' }
+          $cl = Join-Path $toolset.FullName 'bin/Hostx64/x64/cl.exe'
+          $compilerInfo = & $cl /Bv 2>&1
+          $compilerInfo | ForEach-Object { Write-Output $_ }
+          if ($LASTEXITCODE -ne 0) { throw 'MSVC compiler version probe failed.' }
+          $compilerMatch = [regex]::Match(($compilerInfo -join "`n"), '19\.(\d+)\.(\d+)')
+          if (!$compilerMatch.Success) { throw 'Could not identify the MSVC compiler version from cl /Bv.' }
+          $compilerVersion = [version]::Parse("19.$($compilerMatch.Groups[1].Value).$($compilerMatch.Groups[2].Value)")
+          if ($compilerVersion -lt [version]'19.44.35216') { throw "MSVC 19.44.35216 or newer is required; found $compilerVersion" }
+          $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Include'
+          $sdk = Get-ChildItem $sdkRoot -Directory | Where-Object Name -Match '^10\.0\.26100' | Select-Object -First 1
+          if (!$sdk) { throw 'Windows SDK 10.0.26100 is missing; use a runner image with the documented pinned SDK.' }
+          Write-Output "Windows SDK: $($sdk.Name)"
+
+      - name: Install exact CMake and host Python used by build tools
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.13'
+
+      - name: Install CMake 3.31.7
+        run: |
+          python -m pip install --disable-pip-version-check cmake==3.31.7
+          $cmakeVersion = cmake --version
+          $cmakeVersion | ForEach-Object { Write-Output $_ }
+          if ($LASTEXITCODE -ne 0 -or $cmakeVersion[0] -notmatch '^cmake version 3\.31\.7$') {
+            throw "Required CMake 3.31.7 installation failed; received $($cmakeVersion[0])."
+          }
+
+      - name: Configure native Aurora engine
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP 'aurora-native-validation-build'
+          $stage = Join-Path $env:RUNNER_TEMP 'aurora-native-validation-runtime'
+          cmake -S . -B $build -G 'Visual Studio 17 2022' -A x64 `
+            "-DCMAKE_INSTALL_PREFIX=$stage" `
+            '-DCMAKE_SYSTEM_VERSION=10.0.26100.0' `
+            -DWITH_PYTHON=ON -DWITH_PYTHON_INSTALL=ON `
+            -DWITH_CYCLES_CUDA_BINARIES=OFF -DWITH_CYCLES_HIP_BINARIES=OFF `
+            -DWITH_CYCLES_ONEAPI_BINARIES=OFF -DWITH_GTESTS=OFF
+          if ($LASTEXITCODE -ne 0) { throw 'Native CMake configuration failed; see compiler, SDK, or dependency diagnostics above.' }
+          "AURORA_NATIVE_BUILD=$build" >> $env:GITHUB_ENV
+          "AURORA_NATIVE_STAGE=$stage" >> $env:GITHUB_ENV
+
+      - name: Compile and stage native engine for validation only
+        run: |
+          cmake --build $env:AURORA_NATIVE_BUILD --config Release --target INSTALL --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Native engine compilation or temporary runtime staging failed.' }
+          if (!(Test-Path (Join-Path $env:AURORA_NATIVE_STAGE 'blender.exe'))) {
+            throw 'CMake install completed without the expected native blender.exe.'
+          }
+
+      - name: Generate branding assets for temporary runtime integration
+        run: |
+          python -m pip install --disable-pip-version-check cairosvg==2.7.1 pillow==11.3.0
+          python build_files/aurora/branding/render-artwork.py build_files/aurora/branding "$env:RUNNER_TEMP/aurora-native-artwork"
+          if ($LASTEXITCODE -ne 0) { throw 'Aurora branding artwork generation failed.' }
+          pwsh -NoProfile -File build_files/aurora/prepare-native-runtime.ps1 `
+            -RuntimeRoot $env:AURORA_NATIVE_STAGE `
+            -ArtworkRoot "$env:RUNNER_TEMP/aurora-native-artwork"
+
+      - name: Verify native runtime integration and Python syntax
+        run: |
+          python -m py_compile scripts/startup/bl_ui/space_aurora_ai.py scripts/startup/bl_ui/space_aurora_modeling.py tests/python/aurora_native_smoke.py tests/python/aurora_interface_native_test.py
+          if ($LASTEXITCODE -ne 0) { throw 'Aurora Python syntax validation failed.' }
+          $env:BLENDER_USER_RESOURCES = Join-Path $env:RUNNER_TEMP 'aurora-native-validation-user'
+          $env:AURORA_TEST_ROOT = $env:GITHUB_WORKSPACE
+          $env:AURORA_TEST_BUNDLED = '1'
+          $env:AURORA_DAE_FIXTURES = Join-Path $env:RUNNER_TEMP 'aurora-native-validation-dae'
+          $env:OPENAI_API_KEY = ''
+          $engine = Join-Path $env:AURORA_NATIVE_STAGE 'blender.exe'
+          & $engine --background --factory-startup --python-exit-code 1 --python tests/python/aurora_native_smoke.py
+          if ($LASTEXITCODE -ne 0) { throw 'Existing Aurora native Python regression suite failed.' }
+          & $engine --background --factory-startup --python-exit-code 1 --python tests/python/aurora_interface_native_test.py
+          if ($LASTEXITCODE -ne 0) { throw 'Native Aurora editor registration/startup checks failed.' }
+
+      - name: Save verified LFS object cache
+        if: success()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}\aurora-lfs-cache
+          key: aurora-win-lfs-877c39f494ea17402a1d9ce8cc078bddb754cc74

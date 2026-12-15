@@ -47,3 +47,9 @@ It downloads the checksum-verified upstream Blender 5.3.0 Windows x64 runtime, i
 When Nikki asks for a new test build, do the work using this procedure. Do not ask her to reconstruct the build history, switch to Codex merely because workflow dispatch is unavailable, or substitute native compilation. Use the existing GitHub push trigger when necessary. Build only when requested. No public release, automatic deployment, or changes to unrelated repositories are implied.
 
 Aurora Nexus | Aurora Systems
+
+## Native Aurora editor validation (separate, manually authorized gate)
+
+`SPACE_AURORA` is C++ engine code and is absent from the precompiled Blender runtime used by the preview workflow above. The compile-only/development-validation workflow is `.github/workflows/aurora-native-validation.yml`. It is manually dispatched only, checks the pinned Windows libraries and LFS objects, builds/stages a temporary native runtime, runs source-integrated regression checks, and creates no Alpha ZIP, installer, public release or downloadable artifact. **Do not dispatch it without Nikki's explicit authorization.**
+
+If that validation succeeds and Nikki later approves an Alpha build, the native engine install stage is the required engine input. Run `build_files/aurora/prepare-native-runtime.ps1` with the native install root and generated Aurora artwork directory to integrate the existing launcher startup script, Aurora Midnight theme, artwork and verify the installed Aurora modules/importers. This is staging only. Keep the existing preview workflow unchanged for upstream-runtime preview requests; it cannot validate the native editor.

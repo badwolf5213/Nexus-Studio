@@ -133,7 +133,8 @@ static void rna_uiItemTextBox(Layout *layout,
                               const char *text_ctxt,
                               bool translate,
                               const int initial_visible_lines,
-                              const char *placeholder)
+                              const char *placeholder,
+                              const bool submit_on_enter)
 {
   PropertyRNA *prop = RNA_struct_find_property(ptr, propname);
 
@@ -151,7 +152,7 @@ static void rna_uiItemTextBox(Layout *layout,
   if (placeholder) {
     placeholder_opt = rna_translate_ui_text(placeholder, text_ctxt, nullptr, prop, translate);
   }
-  layout->textbox(C, ptr, propname, text, placeholder_opt, initial_visible_lines);
+  layout->textbox(C, ptr, propname, text, placeholder_opt, initial_visible_lines, submit_on_enter);
 }
 
 static void rna_uiItemTextBoxWithState(Layout *layout,
@@ -1710,6 +1711,10 @@ void RNA_api_ui_layout(rna::StructBuilder srna)
       .label("")
       .description("Hint describing the expected value when empty")
       .never_null(false);
+  func.add_boolean("submit_on_enter")
+      .label("Submit on Enter")
+      .description("Submit the text box on Enter while preserving Shift+Enter for a new line")
+      .default_value(false);
 
   func = srna.add_function("textbox_with_state", "rna_uiItemTextBoxWithState");
   func.description(

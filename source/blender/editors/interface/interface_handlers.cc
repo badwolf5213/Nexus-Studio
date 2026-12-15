@@ -72,6 +72,7 @@
 
 #include "buttons/interface_textbox.hh"
 #include "interface_intern.hh"
+#include "WM_api.hh"
 
 #include "RNA_access.hh"
 #include "RNA_prototypes.hh"
@@ -4384,6 +4385,14 @@ static int do_but_textedit(
           textedit_insert_buf(but, text_edit, utf8_buf, 1);
           but->selsta = but->selend = but->pos;
           changed = true;
+        }
+        else if (textbox && textbox->submit_on_enter) {
+          button_activate_state(C, but, BUTTON_STATE_EXIT);
+          WM_operator_name_call(C,
+                                "WM_OT_aurora_ai_send",
+                                wm::OpCallContext::ExecDefault,
+                                nullptr,
+                                event);
         }
         else {
           button_activate_state(C, but, BUTTON_STATE_EXIT);

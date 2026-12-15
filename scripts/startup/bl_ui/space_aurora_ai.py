@@ -126,6 +126,11 @@ def _redraw_alice():
         for window in bpy.context.window_manager.windows:
             for area in window.screen.areas:
                 if area.type in {'VIEW_3D', 'AURORA'}:
+                    if (area.type == 'AURORA' and
+                            getattr(area.spaces.active, "editor_mode", None) == 'ALICE'):
+                        # The native panel region consumes this after it has laid out the
+                        # updated transcript, so streaming deltas remain visible.
+                        area.spaces.active.scroll_to_bottom = True
                     area.tag_redraw()
     except (AttributeError, ReferenceError, RuntimeError):
         pass
@@ -991,7 +996,17 @@ class WM_OT_aurora_ai_send(Operator):
         if provider != "CHATGPT":
             kwargs["model"] = wm.aurora_alice_model.strip()
         try:
-            result = bpy.ops.view3d.aurora_ai_ask('EXEC_DEFAULT', **kwargs)
+            if context.area is not None and context.area.type == 'VIEW_3D':
+                result = bpy.ops.view3d.aurora_ai_ask('EXEC_DEFAULT', **kwargs)
+            else:
+                from . import space_aurora_modeling as modeling
+                target = modeling.active_modeling_view(context.window)
+                if target is None:
+                    self.report({'ERROR'}, "Open a modeling viewport before starting an Alice request.")
+                    return {'CANCELLED'}
+                region = next((item for item in target.regions if item.type == 'WINDOW'), None)
+                with bpy.context.temp_override(window=context.window, area=target, region=region):
+                    result = bpy.ops.view3d.aurora_ai_ask('EXEC_DEFAULT', **kwargs)
         finally:
             if provider == "API":
                 wm.aurora_alice_api_consent = False
@@ -1108,6 +1123,7 @@ class VIEW3D_PT_aurora_ai(Panel):
     def draw(self, context):
         layout = self.layout
         wm = context.window_manager
+        layout.operator_context = 'INVOKE_REGION_WIN'
         conversation = _active_chat()
         if wm.aurora_alice_conversation != conversation["id"]:
             wm.aurora_alice_conversation = conversation["id"]
@@ -1146,8 +1162,10 @@ class VIEW3D_PT_aurora_ai(Panel):
         if wm.aurora_alice_use_memory and not bpy.data.filepath:
             layout.label(text="Unsaved chats stay in this session; save the project to use project memory.", icon='INFO')
 
-        if context.area is not None and context.area.type == 'AURORA':
+        if (context.area is not None and context.area.type == 'AURORA') or getattr(
+                context, "aurora_native_host", False):
             layout.textbox(wm, "aurora_alice_draft", initial_visible_lines=3,
+                           submit_on_enter=True,
                            placeholder="Message Alice (Enter sends, Shift+Enter adds a line)")
         else:
             layout.prop(wm, "aurora_alice_draft", text="")

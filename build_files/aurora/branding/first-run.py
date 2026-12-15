@@ -24,6 +24,9 @@ def setup():
         return None
     for open_window in bpy.context.window_manager.windows:
         open_window.workspace = workspace
+    # Construct the default native command, Alice, Outliner, and four-view areas
+    # in this new unnamed session. Saved projects bypass first-run unchanged.
+    space_aurora_modeling.schedule_default_workspace(quad_view=True)
     # Do not save a startup .blend over an existing user startup file.
     # The launcher applies the default to unsaved sessions on each startup.
     return None

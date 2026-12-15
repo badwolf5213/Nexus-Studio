@@ -4,7 +4,7 @@ import json
 import math
 
 import bpy
-from bpy.props import EnumProperty
+from bpy.props import EnumProperty, StringProperty
 from bpy.types import Header, Menu, Operator, Panel
 from mathutils import Quaternion
 
@@ -15,6 +15,197 @@ _QUAD_VIEWS = {
     "LEFT": Quaternion((0.5, -0.5, 0.5, 0.5)),
     "PERSP": None,
 }
+_ACTIVE_VIEW_BY_WINDOW = {}
+_ROUTED_OPERATOR_PREFIXES = (
+    "view3d.", "mesh.", "object.", "uv.", "curve.", "armature.", "pose.",
+    "transform.", "lattice.", "curves.", "grease_pencil.", "image.", "node.", "anim.",
+)
+
+
+def active_modeling_view(window):
+    """Return the user's explicitly active 3D view, or a safe largest-view fallback."""
+    if window is None:
+        return None
+    candidates = [area for area in window.screen.areas if area.type == 'VIEW_3D']
+    pointer = _ACTIVE_VIEW_BY_WINDOW.get(window.as_pointer())
+    for area in candidates:
+        try:
+            if area.as_pointer() == pointer:
+                return area
+        except ReferenceError:
+            pass
+    return max(candidates, key=lambda area: area.width * area.height, default=None)
+
+
+class WM_OT_aurora_view3d_dispatch(Operator):
+    """Run a registered native modeling operator in the user's active View3D."""
+    bl_idname = "wm.aurora_view3d_dispatch"
+    bl_label = "Run Modeling Operation"
+    bl_options = {'INTERNAL'}
+    target_id: StringProperty(maxlen=128, options={'SKIP_SAVE'})
+    parameters: StringProperty(maxlen=8192, options={'SKIP_SAVE'})
+    call_context: StringProperty(maxlen=32, options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        if not any(self.target_id.startswith(prefix) for prefix in _ROUTED_OPERATOR_PREFIXES):
+            self.report({'ERROR'}, "This operation is not available through the modeling panel.")
+            return {'CANCELLED'}
+        try:
+            values = json.loads(self.parameters or "{}")
+            if not isinstance(values, dict) or len(self.parameters) > 8192:
+                raise ValueError
+            if any(not isinstance(key, str) for key in values):
+                raise ValueError
+        except (TypeError, ValueError, json.JSONDecodeError):
+            self.report({'ERROR'}, "The modeling operation parameters are invalid.")
+            return {'CANCELLED'}
+        target = active_modeling_view(context.window)
+        if target is None:
+            self.report({'ERROR'}, "No 3D viewport is available for this operation.")
+            return {'CANCELLED'}
+        region = next((item for item in target.regions if item.type == 'WINDOW'), None)
+        if region is None:
+            return {'CANCELLED'}
+        try:
+            namespace, name = self.target_id.split('.', 1)
+            operator = getattr(getattr(bpy.ops, namespace), name)
+            properties = operator.get_rna_type().properties
+            for key, value in list(values.items()):
+                prop = properties.get(key)
+                if isinstance(value, list) and prop and prop.type == 'ENUM' and prop.is_enum_flag:
+                    values[key] = set(value)
+            with bpy.context.temp_override(window=context.window, area=target, region=region):
+                if not operator.poll():
+                    self.report({'WARNING'}, "The operation is unavailable for the current selection or mode.")
+                    return {'CANCELLED'}
+                call_context = self.call_context
+                if call_context not in {'EXEC_DEFAULT', 'EXEC_REGION_WIN', 'INVOKE_DEFAULT',
+                                        'INVOKE_REGION_WIN', 'INVOKE_REGION_CHANNELS'}:
+                    call_context = 'EXEC_DEFAULT'
+                result = operator(call_context, **values)
+        except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+            self.report({'ERROR'}, "Modeling operation failed: " + str(exc)[:180])
+            return {'CANCELLED'}
+        return result
+
+
+class _RoutedOperator:
+    def __init__(self, button, identifier, call_context):
+        object.__setattr__(self, "_button", button)
+        object.__setattr__(self, "_identifier", identifier)
+        object.__setattr__(self, "_parameters", {})
+        button.call_context = call_context
+
+    def __setattr__(self, name, value):
+        if name.startswith('_'):
+            object.__setattr__(self, name, value)
+            return
+        if isinstance(value, set):
+            value = sorted(value)
+        self._parameters[name] = value
+        try:
+            encoded = json.dumps(self._parameters, separators=(",", ":"))
+            self._button.parameters = encoded if len(encoded) <= 8192 else "INVALID"
+        except (TypeError, ValueError):
+            self._button.parameters = "INVALID"
+
+
+class _RoutedLayout:
+    """Keep existing Aurora panels while routing their context-sensitive buttons."""
+    def __init__(self, layout):
+        object.__setattr__(self, "_layout", layout)
+
+    def __getattr__(self, name):
+        value = getattr(self._layout, name)
+        if callable(value) and name in {"row", "column", "column_flow", "grid_flow", "box", "split"}:
+            def nested(*args, **kwargs):
+                return _RoutedLayout(value(*args, **kwargs))
+            return nested
+        return value
+
+    def __setattr__(self, name, value):
+        setattr(self._layout, name, value)
+
+    def operator(self, identifier, **kwargs):
+        if not any(identifier.startswith(prefix) for prefix in _ROUTED_OPERATOR_PREFIXES):
+            return self._layout.operator(identifier, **kwargs)
+        button = self._layout.operator(
+            "wm.aurora_view3d_dispatch", text=kwargs.pop("text", ""),
+            text_ctxt=kwargs.pop("text_ctxt", "*"), icon=kwargs.pop("icon", 'NONE'),
+            icon_value=kwargs.pop("icon_value", 0), emboss=kwargs.pop("emboss", True),
+            depress=kwargs.pop("depress", False),
+        )
+        button.target_id = identifier
+        routed = _RoutedOperator(button, identifier, str(self._layout.operator_context))
+        for key, value in kwargs.items():
+            setattr(routed, key, value)
+        return routed
+
+
+class _PanelContext:
+    """Preserve View3D context values while marking a panel hosted by SPACE_AURORA."""
+    def __init__(self, context, target_area=None, target_region=None, native_host=False):
+        object.__setattr__(self, "_context", context)
+        object.__setattr__(self, "_target_area", target_area)
+        object.__setattr__(self, "_target_region", target_region)
+        object.__setattr__(self, "aurora_native_host", native_host)
+
+    def __getattr__(self, name):
+        if self._target_area is not None:
+            if name == "area":
+                return self._target_area
+            if name == "space_data":
+                return self._target_area.spaces.active
+            if name == "region":
+                return self._target_region
+        return getattr(self._context, name)
+
+
+class WM_OT_aurora_scene_explorer_toggle(Operator):
+    bl_idname = "wm.aurora_scene_explorer_toggle"
+    bl_label = "Toggle Scene Explorer"
+    action: EnumProperty(items=(
+        ('COLLAPSE', "Collapse", "Collapse the Scene Explorer while preserving its Outliner state"),
+        ('OPEN', "Open", "Reopen the preserved Scene Explorer"),
+    ), default='COLLAPSE')
+
+    def execute(self, context):
+        areas = list(context.screen.areas)
+        if self.action == 'COLLAPSE':
+            explorer = next((area for area in areas if area.type == 'OUTLINER'), None)
+            if explorer is None:
+                self.report({'INFO'}, "The Scene Explorer is already collapsed or unavailable.")
+                return {'CANCELLED'}
+            explorer.type = 'AURORA'
+            explorer.spaces.active.editor_mode = 'SCENE_EXPLORER'
+            explorer.tag_redraw()
+            return {'FINISHED'}
+        collapsed = next((area for area in areas if area.type == 'AURORA' and
+                          getattr(area.spaces.active, "editor_mode", None) == 'SCENE_EXPLORER'), None)
+        if collapsed is None:
+            self.report({'INFO'}, "No collapsed Scene Explorer is available to reopen.")
+            return {'CANCELLED'}
+        collapsed.type = 'OUTLINER'
+        collapsed.tag_redraw()
+        return {'FINISHED'}
+
+
+class WM_OT_aurora_editor_mode(Operator):
+    bl_idname = "wm.aurora_editor_mode"
+    bl_label = "Switch Aurora Editor"
+    mode: EnumProperty(items=(
+        ('COMMAND', "Command", "Show the six-tab modeling command panel"),
+        ('ALICE', "Alice", "Show the Alice conversation area"),
+    ), default='COMMAND')
+
+    @classmethod
+    def poll(cls, context):
+        return context.area is not None and context.area.type == 'AURORA'
+
+    def execute(self, context):
+        context.area.spaces.active.editor_mode = self.mode
+        context.area.tag_redraw()
+        return {'FINISHED'}
 
 
 def ensure_modeling_workspace(window=None, remove_duplicate=True):
@@ -365,14 +556,24 @@ class WM_OT_aurora_command_tab(Operator):
 def _embedded_panel(layout, panel_type, context, title=None):
     if panel_type is None:
         return
-    proxy = type("AuroraPanelLayout", (), {"layout": layout})()
+    routed = context.area is not None and context.area.type == 'AURORA'
+    proxy = type("AuroraPanelLayout", (), {
+        "layout": _RoutedLayout(layout) if routed else layout,
+    })()
     try:
+        target = active_modeling_view(context.window) if routed else context.area
+        if routed and target is None:
+            layout.label(text="Open a 3D viewport to use modeling tools.", icon='INFO')
+            return
+        region = next((item for item in target.regions if item.type == 'WINDOW'), None) if routed else context.region
+        draw_context = (_PanelContext(context, target, region, native_host=True)
+                        if routed else context)
         poll = getattr(panel_type, "poll", None)
-        if poll and not poll(context):
+        if poll and not poll(draw_context):
             return
         if title:
             layout.label(text=title, icon='DISCLOSURE_TRI_DOWN')
-        panel_type.draw(proxy, context)
+        panel_type.draw(proxy, draw_context)
     except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
         layout.label(text="This tool panel is unavailable: " + str(exc)[:90], icon='ERROR')
 
@@ -455,10 +656,18 @@ class AURORA_HT_header(Header):
         space = context.space_data
         if space.editor_mode == 'COMMAND':
             layout.prop(space, "active_tab", text="", expand=True)
-        else:
+        elif space.editor_mode == 'ALICE':
             layout.label(text="Alice", icon='EVENT_A')
-        layout.separator(factor=0.5)
-        layout.prop(space, "editor_mode", text="", expand=True)
+        else:
+            layout.label(text="Scene Explorer collapsed", icon='OUTLINER')
+            layout.operator("wm.aurora_scene_explorer_toggle", text="Show Scene Explorer", icon='DISCLOSURE_TRI_RIGHT').action = 'OPEN'
+        if space.editor_mode != 'SCENE_EXPLORER':
+            layout.separator(factor=0.5)
+            command = layout.operator("wm.aurora_editor_mode", text="Command", icon='MODIFIER', depress=space.editor_mode == 'COMMAND')
+            command.mode = 'COMMAND'
+            alice = layout.operator("wm.aurora_editor_mode", text="Alice", icon='EVENT_A', depress=space.editor_mode == 'ALICE')
+            alice.mode = 'ALICE'
+            layout.operator("wm.aurora_scene_explorer_toggle", text="", icon='X').action = 'COLLAPSE'
 
 
 class AURORA_PT_command(Panel):
@@ -525,9 +734,20 @@ class AURORA_PT_alice(Panel):
     def draw(self, context):
         from . import space_aurora_ai as alice
         _embedded_panel(self.layout, alice.VIEW3D_PT_aurora_ai, context)
-        row = self.layout.row(align=True)
-        row.enabled = alice._job is not None
-        row.operator("view3d.aurora_ai_cancel", text="Stop Generation", icon='CANCEL')
+
+
+class AURORA_PT_scene_explorer_collapsed(Panel):
+    bl_space_type = 'AURORA'
+    bl_region_type = 'WINDOW'
+    bl_label = "Scene Explorer"
+
+    @classmethod
+    def poll(cls, context):
+        return context.space_data.editor_mode == 'SCENE_EXPLORER'
+
+    def draw(self, context):
+        self.layout.label(text="The Outliner hierarchy and expansion state are preserved.", icon='INFO')
+        self.layout.operator("wm.aurora_scene_explorer_toggle", text="Reopen Scene Explorer", icon='OUTLINER').action = 'OPEN'
 
 
 def _draw_display_tools(layout, context):
@@ -775,7 +995,10 @@ classes = (
 
 _NATIVE_EDITOR = hasattr(bpy.types, "SpaceAurora")
 if _NATIVE_EDITOR:
-    classes = classes + (AURORA_HT_header, AURORA_PT_command, AURORA_PT_alice)
+    classes = (WM_OT_aurora_view3d_dispatch, WM_OT_aurora_scene_explorer_toggle,
+               WM_OT_aurora_editor_mode, WM_OT_aurora_set_active_view) + classes
+    classes = classes + (AURORA_HT_header, AURORA_PT_command, AURORA_PT_alice,
+                         AURORA_PT_scene_explorer_collapsed)
 else:
     # The checksum-verified 5.3 preview runtime predates the native editor type.
     # Retain its legacy controls until a native Aurora engine is explicitly built.
@@ -798,6 +1021,27 @@ def _draw_viewport_layout_controls(self, context):
     quad.mode = 'QUAD'
     row.operator("wm.aurora_modeling_maximize", text="Maximize", icon='FULLSCREEN_ENTER')
     row.operator("wm.aurora_modeling_restore", text="Restore", icon='SCREEN_BACK')
+    if _NATIVE_EDITOR and context.area and context.area.type == 'VIEW_3D':
+        key = context.window.as_pointer()
+        row.operator("wm.aurora_set_active_view", text="Use", icon='EYEDROPPER',
+                     depress=_ACTIVE_VIEW_BY_WINDOW.get(key) == context.area.as_pointer())
+
+
+class WM_OT_aurora_set_active_view(Operator):
+    bl_idname = "wm.aurora_set_active_view"
+    bl_label = "Use This Modeling View"
+    bl_description = "Route Aurora modeling commands to this viewport"
+
+    @classmethod
+    def poll(cls, context):
+        return context.area is not None and context.area.type == 'VIEW_3D'
+
+    def execute(self, context):
+        _ACTIVE_VIEW_BY_WINDOW[context.window.as_pointer()] = context.area.as_pointer()
+        for area in context.screen.areas:
+            if area.type == 'VIEW_3D':
+                area.tag_redraw()
+        return {'FINISHED'}
 
 
 def _draw_scene_explorer_label(self, context):
@@ -805,6 +1049,7 @@ def _draw_scene_explorer_label(self, context):
         return
     self.layout.separator(factor=0.5)
     self.layout.label(text="Scene Explorer", icon='OUTLINER')
+    self.layout.operator("wm.aurora_scene_explorer_toggle", text="", icon='X').action = 'COLLAPSE'
 
 
 def register():

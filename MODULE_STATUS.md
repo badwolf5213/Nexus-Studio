@@ -1,5 +1,11 @@
 # Aurora Nexus Module Status
 
+## Native Aurora Modeling editor — 2026-12-15
+
+**Partially implemented in source; native compilation and runtime verification deferred.** `SPACE_AURORA` has persistent tabs/modes and now consumes an Alice scroll-to-bottom request after panel layout. The Alice textbox API supports opt-in Enter submission while Shift+Enter remains multiline; the Aurora composer enables this behavior. The Scene Explorer can be collapsed into a native Aurora area and reopened while retaining the Outliner space. Existing command-panel tool buttons in supported modeling namespaces route to the marked active View3D via a bounded property dispatcher. The GUI-only first-run initializer now schedules the native workspace builder.
+
+Added native source-check coverage at `tests/python/aurora_interface_native_test.py` and a separate manual-only Windows compile/validation workflow at `.github/workflows/aurora-native-validation.yml`. No native build or GUI validation has run. The workflow has not been dispatched. Missing LFS objects at the pinned Windows dependency revision and the absent local MSVC toolchain remain unresolved externally.
+
 ## Modeling interface native editor update
 
 `SPACE_AURORA` and its RNA, region, CMake and editor registration are **Implemented in source**. The command panel has six horizontal tabs and no View3D canvas; Alice is a distinct editor area with a multiline textbox. The Scene Explorer is the native Outliner. Four separate View3D areas are arranged in Modeling, with Layout as the single-view workspace. **Verification deferred**: no native build or GUI was available. Whole Scene Explorer collapse/reopen, auto-scroll/stream behavior and View3D-context routing for all hosted tools remain incomplete. Detailed status: `AURORA_MODELING_INTERFACE.md`.

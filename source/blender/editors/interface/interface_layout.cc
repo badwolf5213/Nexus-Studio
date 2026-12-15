@@ -2456,6 +2456,7 @@ void Layout::prop_with_popover(PointerRNA *ptr,
                                const char *panel_type)
 {
   Block *block = this->block();
+  const int previous_button_count = block->buttons_ptrs.size();
   int i = block->buttons_ptrs.size();
   this->prop(ptr, prop, index, value, flag, name, icon);
   for (; i < block->buttons_ptrs.size(); i++) {
@@ -2777,13 +2778,22 @@ void Layout::textbox(const bContext *C,
                      StringRefNull propname,
                      std::optional<StringRefNull> name_opt,
                      std::optional<StringRefNull> placeholder,
-                     const int initial_visible_lines)
+                     const int initial_visible_lines,
+                     const bool submit_on_enter)
 {
+  Block *block = this->block();
   TextboxState *textbox_state = textbox_ensure_state(
       CTX_wm_region(C),
       fmt::format("{}.{}", RNA_struct_identifier(ptr->type), propname),
       initial_visible_lines);
   this->textbox_with_state(ptr, propname, textbox_state, name_opt, placeholder);
+  /* textbox_with_state creates the button in the same active layout block. */
+  if (submit_on_enter && block->buttons_ptrs.size() > previous_button_count) {
+    Button *button = block->buttons_ptrs.last().get();
+    if (button && button->type == ButtonType::TextBox) {
+      static_cast<ButtonTextBox *>(button)->submit_on_enter = true;
+    }
+  }
 }
 
 void Layout::textbox_with_state(PointerRNA *ptr,

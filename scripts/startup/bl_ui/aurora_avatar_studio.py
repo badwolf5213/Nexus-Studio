@@ -478,14 +478,16 @@ class VIEW3D_PT_aurora_avatar_studio(Panel):
         skeleton_box.label(text="Skeleton Manager")
         default = skeletons.default_summary()
         skeleton_box.label(text="Preferred: " + default, icon='ARMATURE_DATA')
-        create_avatar = skeleton_box.operator("view3d.aurora_avatar_from_skeleton",
-                                              text="Create Avatar from Preferred Skeleton", icon='OUTLINER_OB_ARMATURE')
-        create_avatar.enabled = default != "No valid preferred skeleton is installed." and _PREVIEW is None
+        create_avatar_row = skeleton_box.row()
+        create_avatar_row.enabled = default != "No valid preferred skeleton is installed." and _PREVIEW is None
+        create_avatar_row.operator("view3d.aurora_avatar_from_skeleton",
+                                   text="Create Avatar from Preferred Skeleton", icon='OUTLINER_OB_ARMATURE')
         row = skeleton_box.row(align=True)
         row.operator("wm.aurora_skeleton_export", text="Install Selected Version", icon='EXPORT')
         row.operator("wm.aurora_skeleton_import", text="Append Version", icon='IMPORT')
-        compare = skeleton_box.operator("wm.aurora_skeleton_compare", text="Compare Installed Versions")
-        compare.enabled = skeletons.catalog_count() > 1
+        compare_row = skeleton_box.row()
+        compare_row.enabled = skeletons.catalog_count() > 1
+        compare_row.operator("wm.aurora_skeleton_compare", text="Compare Installed Versions")
         selected = context.object
         if selected and selected.type == 'ARMATURE' and selected.get("aurora_skeleton_id"):
             skeleton_box.operator("wm.aurora_skeleton_set_default", text="Make Selected the Preferred Default")

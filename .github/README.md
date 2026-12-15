@@ -1,8 +1,8 @@
 # Aurora Nexus
 
-The native Modeling interface and its compile/runtime verification status are documented in [AURORA_MODELING_INTERFACE.md](../AURORA_MODELING_INTERFACE.md). The upstream-runtime preview cannot demonstrate native editor changes; no package or installer has been generated for this pass.
+The native Modeling interface and its compile/runtime verification status are documented in [AURORA_MODELING_INTERFACE.md](../AURORA_MODELING_INTERFACE.md). The new native validation workflow is manual-only, was not dispatched, and does not package or publish. The upstream-runtime preview cannot demonstrate native editor changes; no package or installer has been generated for this pass.
 
-**For all routine Windows Alpha test builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Aurora-Nexus/blob/main/ALPHA_BUILD_HOWTO.md).** Use the successful preview packaging workflow, not the separate native engine compilation workflow.
+**For approved routine Windows Alpha preview builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Aurora-Nexus/blob/main/ALPHA_BUILD_HOWTO.md).** The separate native engine validation workflow is manual-only and requires Nikki's authorization before dispatch.
 
 
 **Imagine it. Create it. Bring it to life.**
@@ -43,7 +43,7 @@ The preferred authentication design is official Sign in with ChatGPT where suppo
 Aurora Nexus development has moved from the original Blender fork's development branch into this dedicated repository.
 
 - **Development branch:** `main`
-- **Current phase:** Universal Model Import and Update Manager implementation; Windows compilation and verification follow only after source integration review
+- **Current phase:** native interface completion and native Windows validation preparation; compilation and graphical verification remain pending
 - **Release status:** pre-release; no production-ready installer is claimed
 
 Alpha 1.0.8 interface corrections are implemented in source; source checks passed and runtime/visual verification awaits Nikki's next preview. No 1.0.8 package, installer or release has been generated. Routine Alpha packaging continues to use the documented successful preview workflow in `ALPHA_BUILD_HOWTO.md`; it is not triggered by this work.

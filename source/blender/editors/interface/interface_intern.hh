@@ -409,6 +409,9 @@ struct ButtonText : public Button {
 /** Derived struct for #ButtonType::TextBox */
 struct ButtonTextBox : public Button {
 
+  /** Invoke the owning application's submit action on Return; Shift+Return stays multiline. */
+  bool submit_on_enter = false;
+
   /** Total number of wrapped lines in the last text-box redraw/event handling. */
   int last_total_lines = 0;
 

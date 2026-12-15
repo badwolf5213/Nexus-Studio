@@ -1,5 +1,13 @@
 # Build status
 
+## Native editor compilation gate — 2026-12-15
+
+Added manual-only `.github/workflows/aurora-native-validation.yml`. It checks the exact `lib/windows_x64` pin, retries official Blender Git LFS sources, verifies object integrity, records Visual Studio/MSVC and Windows SDK versions, configures CMake 3.31.7 with the Visual Studio 2022 x64 generator, compiles and temporarily installs the engine, then runs existing Python regressions and native editor registration checks. It uploads no artifacts and contains no ZIP, installer or release step. **Not dispatched.**
+
+Pinned libraries: `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Local `git lfs fsck` finds absent objects; official sources previously returned HTTP 502. Local compiler/toolchain is absent. Thus actual dependency retrieval and native compilation remain blocked pending an authorized hosted run and availability of the pinned objects.
+
+The temporary runtime helper `build_files/aurora/prepare-native-runtime.ps1` verifies the installed Aurora modules and MAX/3DS/Maya ASCII importers and integrates existing theme/startup/artwork resources. It makes no archive or installer. The successful upstream preview workflow was not changed.
+
 ## Native interface build gate
 
 The native interface source adds a Blender editor type and therefore cannot be verified through the established precompiled-runtime preview alone. This checkout has no `cl`, CMake, Ninja or `vswhere`. The selected native Windows setup is Visual Studio 2022/MSBuild 17.14.47, MSVC 19.44.35216+, Windows SDK 10.0.26100, CMake 3.31.7 and the pinned embedded Python 3.13.13 in `lib/windows_x64` revision `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Local `git lfs fsck` found absent library objects. The existing `aurora-windows-test-build.yml` continues through staging/package steps and is not a compile-only verification workflow. Do not dispatch it for this source change under the current build hold. A compile-only isolated Windows workflow must first be prepared or the dependency and toolchain must be made available on a separately authorized runner. The known successful upstream-runtime preview remains preserved and unchanged, but it cannot contain `SPACE_AURORA`.
