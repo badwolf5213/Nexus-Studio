@@ -26,7 +26,7 @@ from . import aurora_alice_memory as memory
 from . import aurora_github as github
 from . import space_aurora_github as github_ui
 from bpy.props import BoolProperty, StringProperty, EnumProperty, FloatVectorProperty
-from bpy.types import Operator, Panel
+from bpy.types import Operator, Panel, Menu
 
 
 _history = []
@@ -854,7 +854,8 @@ class VIEW3D_PT_aurora_ai(Panel):
         profile = nexus.local_profile()
         if profile["greetings"] and profile["display_name"]:
             layout.label(text="Welcome back, " + profile["display_name"])
-        layout.label(text="Provider: OpenAI Responses API")
+        layout.label(text="Choose ChatGPT, Local AI or optional API")
+        layout.operator("wm.aurora_local_ai_config", text="Local AI Settings")
         layout.label(text=chatgpt.status(_root()))
         layout.operator("view3d.aurora_chatgpt",text="Continue with ChatGPT").command="LOGIN"
         layout.operator("view3d.aurora_chatgpt",text="Verify ChatGPT Plan").command="VERIFY"
@@ -922,8 +923,56 @@ class VIEW3D_PT_aurora_ai(Panel):
                 box.label(text="Copy Response for full text.")
 
 
+class WM_OT_aurora_alice_panel(Operator):
+    bl_idname = "wm.aurora_alice_panel"
+    bl_label = "Open Alice Assistant"
+    bl_description = "Open Alice controls in the modeling viewport"
+    def execute(self, context):
+        area = context.area if context.area and context.area.type == 'VIEW_3D' else next(
+            (a for a in context.screen.areas if a.type == 'VIEW_3D'), None)
+        if area is None:
+            self.report({'WARNING'}, "Open a modeling viewport first.")
+            return {'CANCELLED'}
+        area.spaces.active.show_region_ui = True
+        for region in area.regions:
+            if region.type == 'UI' and hasattr(region, "active_panel_category"):
+                try:
+                    region.active_panel_category = "Alice"
+                except (RuntimeError, TypeError):
+                    pass
+        area.tag_redraw()
+        return {'FINISHED'}
+
+
+class TOPBAR_MT_aurora_alice(Menu):
+    bl_label = "Alice"
+    def draw(self, context):
+        layout = self.layout
+        layout.operator_context = 'INVOKE_DEFAULT'
+        layout.operator("view3d.aurora_ai_ask", text="Ask Alice", icon='USER')
+        layout.operator("wm.aurora_alice_panel", text="Show Alice Panel")
+        layout.separator()
+        layout.operator("view3d.aurora_chatgpt", text="Sign in with ChatGPT").command = "LOGIN"
+        layout.operator("wm.aurora_local_ai_config", text="Local AI Settings")
+        layout.operator("wm.nexus_alice_settings", text="Alice Settings")
+        layout.operator("view3d.aurora_ai_copy", text="Copy Alice Response")
+        layout.operator("view3d.aurora_ai_apply", text="Apply Proposed Edit")
+        layout.operator("view3d.aurora_ai_cancel", text="Stop Alice")
+
+
+class PROPERTIES_PT_aurora_alice(Panel):
+    bl_space_type = 'PROPERTIES'
+    bl_region_type = 'WINDOW'
+    bl_context = "scene"
+    bl_label = "Alice Assistant"
+
+    def draw(self, context):
+        VIEW3D_PT_aurora_ai.draw(self, context)
+
+
 classes = (
     *local_ai.classes,
+    WM_OT_aurora_alice_panel, TOPBAR_MT_aurora_alice, PROPERTIES_PT_aurora_alice,
     VIEW3D_OT_aurora_chatgpt,
     VIEW3D_OT_aurora_chatgpt_select,
     VIEW3D_OT_aurora_alice_memory,
