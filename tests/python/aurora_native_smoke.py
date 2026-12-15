@@ -76,7 +76,7 @@ try:
             raise AssertionError("Missing API key accepted")
     with patch.dict(os.environ, {"OPENAI_API_KEY": "fixture-not-a-real-key"}), patch.object(ai.credentials, "_read", return_value=""):
         with patch.object(ai.urllib.request, "build_opener", return_value=Opener()):
-            assert ai._request([{"role": "user", "content": "test"}], "fixture-model", provider="API") == "Fixture response"
+            assert ai._request([{"role": "user", "content": "test"}], "fixture-model", provider="API", api_key_value=ai.credentials.api_key()) == "Fixture response"
     with patch.dict(os.environ, {"OPENAI_API_KEY": "fallback"}), patch.object(ai.credentials, "_read", return_value="vault-fixture"):
         assert ai.credentials.api_key() == "vault-fixture"
     print("PASS: credential vault priority, mocked OpenAI response, payload, missing credential; no network or API charges")
