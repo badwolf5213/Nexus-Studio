@@ -95,7 +95,7 @@ Expansion 11 initial implementation: batch interchange migration imports support
 
 ## Update Manager progress
 
-Expansion 12 initial implementation: read-only release discovery from the authorized Aurora Nexus repository, channel selection, version comparison and release notes. Download and installation remain disabled during feature development; cryptographic publisher verification and rollback are not implemented.
+Expansion 12 initial implementation: read-only release discovery from the authorized Aurora Nexus repository, channel selection, version comparison and release notes. Download and installation remain disabled during feature development; cryptographic publisher verification and rollback are not implemented. The Development channel reports the latest public `main` commit as source information only; matching the running build revision is unavailable.
 
 ## Recovery component progress
 

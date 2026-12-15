@@ -35,6 +35,8 @@ Module dependency correction: GitHub Workspace now declares its Modeling prerequ
 
 Recovery correction: unreadable module settings now display defaults but refuse writes, preserving the file until repaired. Runtime verification remains deferred.
 
+Update Manager source correction: the Development channel now displays the latest public `main` commit and labels it as source-only. No download/install behavior was added. Source inspection only; runtime network behavior remains unverified.
+
 ## Phase 2 update
 
 Recovery Manager source development committed. No build or packaging workflow started. Testing is intentionally deferred until the implementation work is complete.

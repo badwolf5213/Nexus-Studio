@@ -18,7 +18,7 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 | OAR/IAR Archive Manager | Partial | Not tested | Object/asset reconstruction, permissions, dependency resolution, round-trip validation |
 | Performance Analyzer | Partial | Not tested | Evaluated geometry, LOD, physics, texture-content deduplication, verified viewer data |
 | 3ds Max Migration | Partial | Not tested | Native .max support investigation, conversion assessment, textures/materials/rig validation |
-| Update Manager | Partial | Not tested | Signed package verification, secure download/install, rollback and preference migration |
+| Update Manager | Partially implemented | Verification deferred | Development commit discovery is informational only; signed package verification, secure download/install, rollback and preference migration |
 | Avatar and Clothing Studio | Not started | Not tested | Future module after high-priority work |
 
 ## Current boundaries
@@ -29,6 +29,6 @@ Implementation status describes current source additions. **All Phase 2 runtime 
 - The GitHub Workspace declares Modeling as a prerequisite. Enabling a dependent enables its prerequisites; disabling a prerequisite disables active dependents. Runtime persistence and visibility checks remain deferred.
 - If the module settings JSON is unreadable, defaults are displayed and module toggles refuse to overwrite the file. Repair behavior still needs runtime review.
 - Normal/specular map node assignment exists, while viewer-specific OpenSim package transfer remains unresolved. No PBR workflow is planned.
-- Update Manager currently discovers releases only. Package installation and signatures are not implemented.
+- Update Manager discovers stable/beta releases and reports the latest public `main` commit as source information for the development channel. It cannot compare the running build's source revision. Package installation, signatures, rollback and preference migration are not implemented.
 - OAR/IAR tooling currently inspects and safely extracts archives without reconstructing region objects.
 - No installer or build has been started during the packaging hold.

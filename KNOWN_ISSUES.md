@@ -72,7 +72,7 @@ Migration uses format importers available in the running Blender build. Native .
 
 ## Update Manager progress
 
-Release discovery relies on repository tag naming and currently labels channels using GitHub prerelease metadata. It does not verify package signatures or download/install builds.
+Release discovery relies on repository tag naming and labels stable/beta channels using GitHub prerelease metadata. The development channel reports the latest public `main` commit and cannot compare the running build's source revision. Package installation, signatures, rollback and preference migration are not implemented; checks use synchronous network requests.
 
 ## Recovery component progress
 

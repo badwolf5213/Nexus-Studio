@@ -11,10 +11,11 @@ from . import aurora_modules as modules
 from . import aurora_nexus_identity as identity
 
 RELEASES="https://api.github.com/repos/badwolf5213/Aurora-Nexus/releases?per_page=30"
+DEVELOPMENT_COMMITS="https://api.github.com/repos/badwolf5213/Aurora-Nexus/commits?sha=main&per_page=1"
 
 
-def _request():
-    request=urllib.request.Request(RELEASES,headers={"Accept":"application/vnd.github+json","User-Agent":"Aurora-Nexus"})
+def _request(url=RELEASES):
+    request=urllib.request.Request(url,headers={"Accept":"application/vnd.github+json","User-Agent":"Aurora-Nexus"})
     try:
         with urllib.request.urlopen(request,timeout=15) as response:raw=response.read(1_000_001)
     except urllib.error.HTTPError as exc:raise RuntimeError(f"GitHub returned HTTP {exc.code}.") from None
@@ -23,6 +24,23 @@ def _request():
     try:data=json.loads(raw)
     except ValueError:raise RuntimeError("Release service returned invalid data.") from None
     return data
+
+
+def development_revision():
+    """Return public source information; this is not a downloadable update."""
+    data = _request(DEVELOPMENT_COMMITS)
+    if not isinstance(data, list) or not data:
+        raise RuntimeError("GitHub returned no development commits.")
+    item = data[0]
+    if not isinstance(item, dict) or not isinstance(item.get("commit"), dict):
+        raise RuntimeError("GitHub returned invalid development revision data.")
+    sha = item.get("sha", "")
+    url = item.get("html_url", "")
+    message = item.get("commit", {}).get("message", "")
+    if (not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha) or
+            url != f"https://github.com/badwolf5213/Aurora-Nexus/commit/{sha}"):
+        raise RuntimeError("GitHub returned invalid development revision data.")
+    return {"sha": sha, "url": url, "message": str(message)[:2000]}
 
 
 def _version(tag):
@@ -50,9 +68,18 @@ def releases(channel="stable"):
 
 class WM_OT_aurora_update_check(Operator):
     bl_idname="wm.aurora_update_check";bl_label="Check for Aurora Nexus Updates"
-    channel:bpy.props.EnumProperty(items=[("stable","Stable",""),("beta","Beta",""),("development","Development","")],default="stable")
+    channel:bpy.props.EnumProperty(items=[("stable","Stable","Published stable releases"),("beta","Beta","Published prereleases"),("development","Development","Latest public main-branch source commit; no package" )],default="stable")
     def execute(self,context):
         try:
+            if self.channel == "development":
+                revision = development_revision()
+                context.scene["aurora_update_status"] = (
+                    "Latest main source: " + revision["sha"][:12] +
+                    " (source only; no installable update)"
+                )
+                context.scene["aurora_update_notes"] = revision["message"]
+                context.scene["aurora_update_url"] = revision["url"]
+                return {'FINISHED'}
             found=releases(self.channel)
             current=_version(identity.VERSION)
             candidate=next((r for r in found if current and r["version"]>current),None)
@@ -79,6 +106,7 @@ class VIEW3D_PT_aurora_updates(Panel):
         if context.scene.get("aurora_update_notes"):
             for line in context.scene["aurora_update_notes"].splitlines()[:18]:
                 layout.label(text=line[:90])
+        layout.label(text="Development checks show source commits only; they are not update packages.")
         layout.label(text="Package signatures and installer verification are not implemented.")
         layout.label(text="Downloads and installs are disabled during feature development.")
 
