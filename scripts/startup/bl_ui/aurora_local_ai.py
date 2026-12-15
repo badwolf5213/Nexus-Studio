@@ -12,7 +12,6 @@ import bpy
 from bpy.props import StringProperty
 from bpy.types import Operator
 from . import aurora_alice_credentials as credentials
-from . import aurora_alice_credentials as credentials
 
 TOKEN_TARGET = "Aurora Systems/Aurora Nexus/Alice/Local AI"
 
@@ -29,7 +28,7 @@ def config():
         return {"endpoint":"http://127.0.0.1:3000/v1/chat/completions","model":""}
 
 
-def save(endpoint,model):
+def _validate_endpoint(endpoint):
     parsed=urllib.parse.urlparse(endpoint.strip())
     if parsed.scheme not in {"http","https"} or not parsed.hostname or parsed.username or parsed.password:
         raise ValueError("Enter an HTTP(S) endpoint without embedded credentials.")
@@ -40,6 +39,13 @@ def save(endpoint,model):
             private = False
         if not private:
             raise ValueError("Use HTTPS for public endpoints. HTTP is limited to local/private network hosts.")
+    if parsed.query or parsed.fragment or not parsed.path.rstrip("/").endswith("/chat/completions"):
+        raise ValueError("Enter a chat completions endpoint without a query or fragment.")
+    return endpoint.strip()
+
+
+def save(endpoint,model):
+    endpoint = _validate_endpoint(endpoint)
     if not model.strip() or len(model)>128:
         raise ValueError("Enter the model name advertised by the local service.")
     data={"endpoint":endpoint.strip(),"model":model.strip()}
@@ -54,14 +60,13 @@ def _api_key():
 
 
 def model_ids():
-    endpoint=config()["endpoint"]
+    endpoint=_validate_endpoint(config()["endpoint"]).rstrip("/")
     base=endpoint.rsplit("/",2)[0]
     url=base+"/models"
-    if not url.startswith(("http://127.0.0.1", "http://localhost", "https://", "http://10.", "http://192.168.", "http://172.")):
-        raise RuntimeError("Local model endpoint is not allowed.")
     headers={"Authorization":"Bearer "+_api_key()} if _api_key() else {}
     try:
-        with urllib.request.build_opener(_NoRedirect()).open(urllib.request.Request(url,headers=headers),timeout=15) as response:raw=response.read(500_001)
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect()).open(urllib.request.Request(url,headers=headers),timeout=15) as response:raw=response.read(500_001)
+        if len(raw)>500_000: raise RuntimeError("Model discovery response exceeded size limit.")
         data=json.loads(raw)
         return sorted({item["id"] for item in data.get("data",[]) if isinstance(item.get("id"),str)})
     except (OSError,ValueError,KeyError,TypeError,urllib.error.URLError):
@@ -71,7 +76,7 @@ def model_ids():
 def request(messages, model="", instructions="", endpoint=None, token=None):
 
     data=config() if endpoint is None else {"endpoint": endpoint, "model": ""}
-    endpoint=data["endpoint"]
+    endpoint=_validate_endpoint(data["endpoint"])
     selected=(model or data["model"]).strip()
     if not selected:raise RuntimeError("Configure a local model first.")
     payload={"model":selected,"messages":([{"role":"system","content":instructions}] if instructions else [])+messages,"stream":False}
@@ -79,7 +84,7 @@ def request(messages, model="", instructions="", endpoint=None, token=None):
     key=_api_key() if token is None else token
     if key:headers["Authorization"]="Bearer "+key
     req=urllib.request.Request(endpoint,data=json.dumps(payload).encode(),headers=headers,method="POST")
-    opener=urllib.request.build_opener(urllib.request.HTTPHandler(),urllib.request.HTTPSHandler(),_NoRedirect())
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPHandler(),urllib.request.HTTPSHandler(),_NoRedirect())
     try:
         with opener.open(req,timeout=120) as response:raw=response.read(2_000_001)
     except urllib.error.HTTPError as exc:raise RuntimeError(f"Local AI request failed (HTTP {exc.code}).") from None
@@ -108,7 +113,8 @@ class WM_OT_aurora_local_ai_config(Operator):
         return context.window_manager.invoke_props_dialog(self,width=600)
     def draw(self,context):
         self.layout.prop(self,"endpoint");self.layout.prop(self,"model");self.layout.prop(self,"token");self.layout.prop(self,"clear_token");self.layout.prop(self,"discover");self.layout.prop(self,"test_connection")
-        self.layout.label(text="Connection is used only when Local AI is selected.")
+        self.layout.label(text="Use a compatible runtime on this computer (localhost).")
+        self.layout.label(text="A remote endpoint is optional; no developer server is required.")
         self.layout.label(text="No automatic switch to ChatGPT or paid API.")
     def execute(self,context):
         try:
@@ -124,10 +130,6 @@ class WM_OT_aurora_local_ai_config(Operator):
                 self.report({'INFO'},"Local provider connection and model response succeeded.")
         except (OSError,ValueError,RuntimeError) as exc:self.report({'ERROR'},str(exc));return {'CANCELLED'}
         return {'FINISHED'}
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self,*args,**kwargs):return None
 
 
 classes=(WM_OT_aurora_local_ai_config,)
