@@ -1,6 +1,6 @@
 # Next steps
-1. Continue remaining roadmap source implementation; defer consolidated runtime/UI verification until the owner ends the testing hold.
-2. Continue [Alice Live Creation Engine](ALICE_LIVE_CREATION_ENGINE.md): expand typed mesh operations and dependent multi-step plans, persist construction/reference state, add visual inspection and extend protection/recovery. Keep provider I/O off the UI thread and scene changes on Blender's main thread.
+1. Continue [Avatar Studio](AURORA_AVATAR_STUDIO.md): skeleton library/default confirmation, project skeleton records and safe migration. Reuse existing rigged/fitted COLLADA and recovery systems.
+2. Continue [Alice Live Creation Engine](ALICE_LIVE_CREATION_ENGINE.md): expand typed mesh operations and dependent multi-step plans, persistent project/reference state, visual inspection and enforced protection. Keep provider I/O off the UI thread and scene changes on Blender's main thread.
 3. Extend workspace layout and command panels, profile/keymap settings, alignment/pivot tools, user-customizable favorites.
 4. Add local preflight inspection, remaining materials/UV workflow and component protection depth.
 5. Inspect approved serializer sources before any native package builder work. Preserve Recovery First; no remote commands or region writes without authorization.

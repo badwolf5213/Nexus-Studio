@@ -23,8 +23,9 @@ MODULES = {
     "migration": {"label": "3ds Max Migration Assistant", "version": "0.1.0", "dependencies": ()},
     "updates": {"label": "Update Manager", "version": "0.1.0", "dependencies": ()},
     "protection": {"label": "Component Protection", "version": "0.1.0", "dependencies": ("alice",)},
+    "avatar": {"label": "Avatar, Clothing and Animation Studio", "version": "0.1.0", "dependencies": ("modeling",)},
 }
-DEFAULTS = {"modeling": True, "alice": True, "github": True, "recovery": True, "assets": True, "lsl": True, "texture": True, "performance": True, "archive": True, "architecture": True, "rain_ai": True, "migration": True, "updates": True, "protection": True}
+DEFAULTS = {"modeling": True, "alice": True, "github": True, "recovery": True, "assets": True, "lsl": True, "texture": True, "performance": True, "archive": True, "architecture": True, "rain_ai": True, "migration": True, "updates": True, "protection": True, "avatar": True}
 
 
 def _path():

@@ -15,7 +15,7 @@ Prior Studio release remains available, unchanged. Branding source e44870c; pack
 
 1.0.4 Windows preview build requested after GitHub source commit. Prior 1.0.3 build left running; no cancellations.
 
-**Packaging hold (2026-12-14):** Per Nikki, no installer, portable release, or full release build may be started during feature development. Packaging workflows on this branch are manual-only. Keep lightweight source and regression tests enabled. Resume packaging only on explicit approval after feature completion. Do not interrupt existing runs without separate authorization or claim cancellation without evidence.
+**Current development hold:** Do not build installers, portable releases, or the full application. Defer runtime, regression, integration and GUI verification until roadmap implementation is complete and Nikki explicitly authorizes the testing phase. Older test/build entries below are historical records, not current authorization.
 
 Checkout inspection: all five `lib/` platform-library submodules are declared but uninitialized in this clone. `git lfs ls-files` reports no tracked LFS objects. Populate only the required library submodule when full native build work is authorized.
 
@@ -44,6 +44,8 @@ Alice typed actions now include selected-mesh dimension edits with bounded input
 Alice has a project-local external reference catalog with optional dimensions and Source of Truth metadata; a single image is attached only after request-level selection. No images are embedded into the .blend or automatically transmitted. Runtime verification remains deferred.
 
 Alice's typed action registry now creates and assigns a new traditional diffuse-color material to a selected mesh after a recovery copy; shared mesh data and material-name replacement are rejected. Runtime verification remains deferred.
+
+Avatar Studio source increment: toggleable module, duplicated workspace, structural armature summary, guarded BVH import through Blender's bundled importer, and three persistent project Action slots with speed/loop controls and temporary preview/restore. No animation/runtime test, build or package was run.
 
 ## Phase 2 update
 

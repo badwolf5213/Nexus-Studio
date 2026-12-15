@@ -14,6 +14,7 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 | Modeling and architecture | Creative modeling controls, architectural building tools and reusable components |
 | Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
 | Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
+| Avatar Studio | Skeleton review, BVH import and project animation previews; broader avatar workflows are in development |
 | Asset Library | Reusable meshes, textures, sounds, animations and project assets |
 | Project recovery | Project versioning, backups and recovery-first workflows |
 | LSL Script Editor | Scripting tools for OpenSimulator and compatible virtual worlds |
@@ -23,7 +24,7 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 | GitHub integration | Repository access and project development workflows |
 | Aurora interface | Aurora Nexus branding, Aurora Midnight theme and integrated studio tools |
 
-These areas describe the development scope, not a certification that every feature is finished or production-ready. Avatar and clothing tools, automatic updates and further workflow refinements are also part of the project roadmap.
+These areas describe the development scope, not a certification that every feature is finished or production-ready. Avatar and clothing workflows remain partially implemented; see the Avatar Studio roadmap.
 
 ## Alice AI
 
@@ -44,6 +45,7 @@ Installer and release builds are deferred until feature development is complete.
 ## Development resources
 
 - [Alice Live Creation Engine roadmap](../ALICE_LIVE_CREATION_ENGINE.md)
+- [Avatar, Clothing and Animation Studio roadmap](../AURORA_AVATAR_STUDIO.md)
 - [Aurora Nexus repository](https://github.com/badwolf5213/Aurora-Nexus)
 - [Aurora Nexus issue tracker](https://github.com/badwolf5213/Aurora-Nexus/issues)
 - [Aurora Systems](https://github.com/badwolf5213/Aurora_Systems)

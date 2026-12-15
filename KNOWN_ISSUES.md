@@ -8,6 +8,8 @@
 - Alice provider calls now run in a background worker; ChatGPT deltas reach the UI through a main-thread timer. Local/manual API providers currently return one complete response. Provider streaming and UI behavior remain unverified.
 - No native package generation or Rain access implemented. Actual serializer/helper interface must be reviewed first.
 
+- Avatar Studio currently previews Blender Actions only on a selected project armature. Slot defaults do not carry across projects; Asset Library animation references, skeleton versioning/retargeting, weight transfer, fitted-mesh workflows, OpenSim animation export and deformation/clipping inspection remain unimplemented. BVH import creates a separate armature and does not certify compatibility. Playback behavior is unverified.
+
 - Preflight examines source geometry and flags unverified evaluated modifiers, LOD, physics and visual quality. Open boundaries and coincident vertices are warnings, not automatic corrections. Report is a snapshot; reinspect after edits. No destructive fixes.
 
 - Nexus preview executable is a branded launcher for modified upstream engine, not a compiled replacement engine. Native title/resource edits are not compiled yet. Original engine taskbar icon, upstream internal branding, startup interactivity, project memory and full theme verification pending.

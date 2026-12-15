@@ -20,6 +20,7 @@ from . import aurora_architecture as architecture
 from . import aurora_migration as migration
 from . import aurora_updates as updates
 from . import aurora_protection as protection
+from . import aurora_avatar_studio as avatar_studio
 
 PROFILES = (
     ('STANDARD', "Standard Blender", "Original Blender interface; hide Studio tool panels"),
@@ -573,11 +574,12 @@ class VIEW3D_PT_aurora_studio_opensim(_StudioPanel, Panel):
         l = self.layout
         _button(l,"wm.aurora_opensim_export","Export OpenSim COLLADA (.dae)")
         _button(l,"view3d.aurora_ai_ask","Ask Alice")
+        _button(l,"view3d.aurora_avatar_workspace","Avatar, Clothing and Animation Studio")
         l.label(text="Standard, rigged and fitted export modes.")
 
 
 classes = (
-    *modules.classes, *recovery.classes, *asset_library.classes, *lsl_studio.classes, *texture_studio.classes, *performance.classes, *archive_manager.classes, *architecture.classes, *migration.classes, *updates.classes, *protection.classes, VIEW3D_OT_aurora_studio_profile, VIEW3D_OT_aurora_studio_workspace, MESH_OT_aurora_studio_primitive,
+    *modules.classes, *recovery.classes, *asset_library.classes, *lsl_studio.classes, *texture_studio.classes, *performance.classes, *archive_manager.classes, *architecture.classes, *migration.classes, *updates.classes, *protection.classes, *avatar_studio.classes, VIEW3D_OT_aurora_studio_profile, VIEW3D_OT_aurora_studio_workspace, MESH_OT_aurora_studio_primitive,
     OBJECT_OT_aurora_studio_modifier, MESH_OT_aurora_studio_selection,
     OBJECT_OT_aurora_studio_material, MESH_OT_aurora_studio_uv_project,
     VIEW3D_PT_aurora_studio, VIEW3D_PT_aurora_studio_create,
