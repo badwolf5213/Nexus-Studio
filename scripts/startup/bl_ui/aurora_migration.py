@@ -88,7 +88,7 @@ def _append_blend(path):
     return {'FINISHED'}
 
 
-def _import(path):
+def _import(path, step_quality="HIGH", step_linear=0.05, step_angular=0.2):
     ext = path.suffix.lower()
     if ext == ".blend":
         return _append_blend(path)
@@ -105,11 +105,8 @@ def _import(path):
             raise RuntimeError("The bundled Maya ASCII importer did not register its import operator.")
         return operator(filepath=str(path))
     if ext in {".step", ".stp"}:
-        reasons = {
-            ".step": "STEP conversion requires a pinned, redistributable CAD wheel and verified tessellation/runtime integration.",
-            ".stp": "STEP conversion requires a pinned, redistributable CAD wheel and verified tessellation/runtime integration.",
-        }
-        raise RuntimeError(ext.upper() + " import is not available: " + reasons[ext])
+        from .aurora_step_import import import_step
+        return import_step(path, step_quality, step_linear, step_angular)
     if ext == ".dae":
         operator = getattr(bpy.ops.wm, "collada_import", None)
         if operator is None:
@@ -214,12 +211,12 @@ def _migration_report(source_root, records):
     return report
 
 
-def _run_import(path, scale=1.0, forward="-Y", up="Z"):
+def _run_import(path, scale=1.0, forward="-Y", up="Z", step_quality="HIGH", step_linear=0.05, step_angular=0.2):
     if path.stat().st_size > _MAX_SOURCE_BYTES:
         raise RuntimeError("Source file exceeds the 4 GiB import limit.")
     baseline = _data_snapshot()
     try:
-        result = _import(path)
+        result = _import(path, step_quality, step_linear, step_angular)
         if result != {'FINISHED'}:
             raise RuntimeError("Importer did not finish.")
         objects = _new_objects(baseline)
@@ -257,6 +254,12 @@ class WM_OT_aurora_import_models(Operator, ImportHelper):
     import_scale: FloatProperty(name="Import Scale", default=1.0, min=0.000001, max=1000000.0)
     source_forward: EnumProperty(name="Source Forward Axis", items=_AXES, default="-Y")
     source_up: EnumProperty(name="Source Up Axis", items=_AXES, default="Z")
+    step_quality: EnumProperty(name="STEP Tessellation", items=[
+        ("DRAFT", "Draft", ""), ("STANDARD", "Standard", ""),
+        ("HIGH", "High Detail", ""), ("ULTRA", "Ultra Detail", ""),
+        ("CUSTOM", "Custom", "")], default="HIGH")
+    step_linear: FloatProperty(name="STEP Linear Tolerance (mm)", default=0.05, min=0.001, max=100)
+    step_angular: FloatProperty(name="STEP Angular Tolerance (rad)", default=0.2, min=0.01, max=1.5)
 
     @classmethod
     def poll(cls, _context):
@@ -273,6 +276,10 @@ class WM_OT_aurora_import_models(Operator, ImportHelper):
         row = layout.row(align=True)
         row.prop(self, "source_forward")
         row.prop(self, "source_up")
+        self.layout.prop(self, "step_quality")
+        if self.step_quality == "CUSTOM":
+            self.layout.prop(self, "step_linear")
+            self.layout.prop(self, "step_angular")
         layout.label(text="Exact-path texture relinking only; ambiguous matches are reported.")
 
     def execute(self, context):
@@ -307,6 +314,7 @@ class WM_OT_aurora_import_models(Operator, ImportHelper):
                 try:
                     records.append(_run_import(
                         path, self.import_scale, self.source_forward, self.source_up,
+                        self.step_quality, self.step_linear, self.step_angular,
                     ))
                 except (OSError, RuntimeError, ValueError, TypeError) as exc:
                     records.append({"source": str(path), "status": "failed", "error": str(exc)[:500]})
@@ -330,6 +338,12 @@ class WM_OT_aurora_migrate_folder(Operator):
     import_scale: FloatProperty(name="Import Scale", default=1.0, min=0.000001, max=1000000.0)
     source_forward: EnumProperty(name="Source Forward Axis", items=_AXES, default="-Y")
     source_up: EnumProperty(name="Source Up Axis", items=_AXES, default="Z")
+    step_quality: EnumProperty(name="STEP Tessellation", items=[
+        ("DRAFT", "Draft", ""), ("STANDARD", "Standard", ""),
+        ("HIGH", "High Detail", ""), ("ULTRA", "Ultra Detail", ""),
+        ("CUSTOM", "Custom", "")], default="HIGH")
+    step_linear: FloatProperty(name="STEP Linear Tolerance (mm)", default=0.05, min=0.001, max=100)
+    step_angular: FloatProperty(name="STEP Angular Tolerance (rad)", default=0.2, min=0.01, max=1.5)
 
     def invoke(self, context, _event):
         context.window_manager.fileselect_add(self)
@@ -341,6 +355,10 @@ class WM_OT_aurora_migrate_folder(Operator):
         row = self.layout.row(align=True)
         row.prop(self, "source_forward")
         row.prop(self, "source_up")
+        self.layout.prop(self, "step_quality")
+        if self.step_quality == "CUSTOM":
+            self.layout.prop(self, "step_linear")
+            self.layout.prop(self, "step_angular")
         self.layout.label(text="Select a new destination .blend. Source files are preserved.")
 
     def execute(self, context):
@@ -382,6 +400,7 @@ class WM_OT_aurora_migrate_folder(Operator):
                 try:
                     records.append(_run_import(
                         path, self.import_scale, self.source_forward, self.source_up,
+                        self.step_quality, self.step_linear, self.step_angular,
                     ))
                 except (OSError, RuntimeError, ValueError, TypeError) as exc:
                     records.append({"source": str(path), "status": "failed", "error": str(exc)[:500]})
@@ -422,9 +441,9 @@ class VIEW3D_PT_aurora_migration(Panel):
         layout.operator("wm.aurora_migrate_folder", text="Batch Folder to New Project", icon='FILE_FOLDER')
         layout.separator()
         layout.label(text="Native: FBX, OBJ, STL and safe BLEND append.")
-        layout.label(text="glTF uses Blender's bundled importer; 3DS is not bundled here.")
+        layout.label(text="MAX, MA and 3DS use bundled importers.")
         layout.label(text="DAE import is build-dependent; OpenSim DAE export remains available.")
-        layout.label(text="MAX, MA and STEP import dependencies are not integrated.")
+        layout.label(text="STEP requires compatible Open CASCADE runtime.")
 
 
 classes = (WM_OT_aurora_import_models, WM_OT_aurora_migrate_folder, VIEW3D_PT_aurora_migration)
