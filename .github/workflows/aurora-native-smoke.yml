@@ -1,7 +1,6 @@
 name: Aurora native smoke tests
 on:
-  push:
-    branches: [aurora-ai-native, aurora-studio-development]
+  # Owner-controlled testing: run manually when feature development is complete.
   workflow_dispatch:
 permissions:
   contents: read

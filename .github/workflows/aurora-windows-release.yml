@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/aurora-ai-native'
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
     timeout-minutes: 350
     defaults:
@@ -26,20 +26,11 @@ jobs:
           persist-credentials: false
         env:
           GIT_LFS_SKIP_SMUDGE: "1"
-      - name: Restore source assets from canonical Blender LFS
+      - name: Verify repository source assets are materialized
         run: |
-          git lfs install --local
-          git remote add blender-assets https://projects.blender.org/blender/blender.git
-          git -c lfs.url=https://projects.blender.org/blender/blender.git/info/lfs lfs fetch blender-assets HEAD
-          if ($LASTEXITCODE) {
-            Write-Warning "Canonical LFS fetch incomplete; checking the upstream GitHub mirror for remaining objects."
-            git remote add blender-mirror https://github.com/blender/blender.git
-            git -c lfs.url=https://github.com/blender/blender.git/info/lfs lfs fetch blender-mirror HEAD
-          }
-          git lfs fsck --objects HEAD
-          if ($LASTEXITCODE) { throw "Required source LFS objects are missing or corrupt" }
-          git lfs checkout
-          if ($LASTEXITCODE) { throw "Could not materialize verified source assets" }
+          $pointers = @(git lfs ls-files --name-only)
+          if ($LASTEXITCODE) { throw "Asset inventory failed" }
+          if ($pointers.Count -gt 0) { throw "Source repository still contains LFS pointers" }
       - name: Set runtime test paths
         run: |
           "AURORA_DAE_FIXTURES=$env:RUNNER_TEMP/aurora-build-dae" >> $env:GITHUB_ENV
