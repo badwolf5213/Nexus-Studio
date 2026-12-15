@@ -72,15 +72,43 @@ jobs:
         run: |
           git config --local submodule.lib/windows_x64.update checkout
           git lfs install --local
-          git submodule update --init --progress lib/windows_x64
-          if ($LASTEXITCODE) { throw "Pinned Windows x64 dependency checkout failed" }
-          git -C lib/windows_x64 lfs pull origin
-          if ($LASTEXITCODE) { throw "Windows x64 dependency LFS retrieval failed" }
+          if ($LASTEXITCODE) { throw "Git LFS initialization failed" }
           $expected = (git ls-tree HEAD lib/windows_x64) -split '\s+' | Select-Object -Index 2
-          $actual = git -C lib/windows_x64 rev-parse HEAD
-          if ($actual -ne $expected) { throw "Windows library checkout does not match the source pin" }
-          git -C lib/windows_x64 lfs fsck
-          if ($LASTEXITCODE) { throw "Windows x64 LFS integrity check failed" }
+          if ($expected -notmatch '^[0-9a-f]{40}$') { throw "Invalid pinned Windows library revision" }
+          $mirrors = @(
+            'https://projects.blender.org/blender/lib-windows_x64.git',
+            'https://projects.staging.blender.org/blender/lib-windows_x64.git'
+          )
+          $ready = $false
+          foreach ($mirror in $mirrors) {
+            Write-Output "Trying dependency server: $mirror"
+            git config --local submodule.lib/windows_x64.url $mirror
+            git submodule update --init --progress lib/windows_x64
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "Dependency checkout failed at $mirror"
+              continue
+            }
+            git -C lib/windows_x64 remote set-url origin $mirror
+            if ($LASTEXITCODE -ne 0) { continue }
+            $actual = git -C lib/windows_x64 rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) {
+              Write-Warning "Dependency revision mismatch; refusing this checkout."
+              continue
+            }
+            git -C lib/windows_x64 -c "lfs.url=$mirror/info/lfs" lfs pull origin
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "LFS retrieval failed at $mirror"
+              continue
+            }
+            git -C lib/windows_x64 lfs fsck
+            if ($LASTEXITCODE -ne 0) {
+              Write-Warning "LFS integrity verification failed at $mirror"
+              continue
+            }
+            $ready = $true
+            break
+          }
+          if (!$ready) { throw "Both official Blender dependency servers failed to provide the pinned Windows libraries and verified LFS objects." }
           Write-Output "Pinned libraries: $actual"
           Get-PSDrive -PSProvider FileSystem
 
