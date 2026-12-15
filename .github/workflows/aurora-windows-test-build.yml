@@ -9,7 +9,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  artwork:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libcairo2
+          python -m pip install cairosvg==2.7.1 pillow==11.3.0
+          python build_files/aurora/branding/render-artwork.py build_files/aurora/branding nexus-art
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-test-artwork
+          path: nexus-art
+          if-no-files-found: error
   build:
+    needs: artwork
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
     timeout-minutes: 350
@@ -27,6 +47,16 @@ jobs:
         env:
           GIT_LFS_SKIP_SMUDGE: "1"
 
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: build_files/aurora/updater/global.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-test-artwork
+          path: nexus-art
       - name: Retrieve the pinned Windows x64 build libraries
         env:
           GIT_LFS_SKIP_SMUDGE: "1"
@@ -62,7 +92,79 @@ jobs:
           if ($LASTEXITCODE) { throw "Native application compilation or staging failed" }
           if (!(Test-Path "$stage/blender.exe")) { throw "Native application executable was not produced" }
           New-Item -ItemType Directory -Force (Join-Path $stage 'nexus-art') | Out-Null
-          Copy-Item build_files/aurora/branding/first-run.py,build_files/aurora/branding/Aurora_Midnight.xml (Join-Path $stage 'nexus-art')
+          Copy-Item nexus-art/* (Join-Path $stage 'nexus-art') -Recurse
+          Copy-Item build_files/aurora/branding/first-run.py,scripts/presets/interface_theme/Aurora_Midnight.xml (Join-Path $stage 'nexus-art')
+          $embedded = @(Get-ChildItem $stage -Recurse -File -Filter python.exe | Where-Object { $_.FullName -match '[\\/]python[\\/]bin[\\/]python.exe
+          New-Item -ItemType File (Join-Path $stage 'AuroraNexus.portable-test') | Out-Null
+          $version = python -c "import runpy; print(runpy.run_path('scripts/startup/bl_ui/aurora_nexus_identity.py')['VERSION'])"
+          if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid Aurora Nexus product version" }
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          if (!(Test-Path $csc)) { throw "Windows C# compiler is missing from the runner" }
+          $launcherSource = Join-Path $env:RUNNER_TEMP 'NexusLauncher.cs'
+          (Get-Content build_files/aurora/branding/NexusLauncher.cs -Raw).Replace('1.0.0.0',"$version.0") | Set-Content -Encoding UTF8 $launcherSource
+          & $csc /nologo /target:winexe /platform:x64 "/win32icon:$stage/nexus-art/AuroraNexus.ico" "/out:$stage/AuroraNexus.exe" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll "$launcherSource" build_files/aurora/branding/AliceCredentials.cs
+          if ($LASTEXITCODE) { throw "Aurora Nexus portable test launcher compilation failed" }
+          "AURORA_BUILD_STAGE=$stage" >> $env:GITHUB_ENV
+
+      - name: Compile the independent updater
+        working-directory: build_files/aurora/updater
+        run: |
+          $stage = $env:AURORA_BUILD_STAGE
+          dotnet publish AuroraNexusUpdater.csproj -c Release -r win-x64 --self-contained true -o "$stage/updater"
+          if ($LASTEXITCODE -or !(Test-Path "$stage/updater/AuroraNexusUpdater.exe")) { throw "Updater compilation failed" }
+          # Production update application intentionally remains disabled without signing and handoff.
+
+      - name: Smoke-test the compiled native application
+        run: |
+          $stage = $env:AURORA_BUILD_STAGE
+          $env:BLENDER_USER_RESOURCES = Join-Path $env:RUNNER_TEMP 'aurora-smoke-user'
+          $env:AURORA_TEST_ROOT = $env:GITHUB_WORKSPACE
+          $env:AURORA_TEST_BUNDLED = '1'
+          $env:AURORA_DAE_FIXTURES = Join-Path $env:RUNNER_TEMP 'aurora-build-dae'
+          $env:OPENAI_API_KEY = ''
+          & "$stage/blender.exe" --background --factory-startup --python-exit-code 1 --python tests/python/aurora_native_smoke.py
+          if ($LASTEXITCODE) { throw "Native smoke test failed" }
+
+      - name: Assemble the downloadable portable test artifact
+        run: |
+          $stage = $env:AURORA_BUILD_STAGE
+          $out = Join-Path $env:GITHUB_WORKSPACE 'aurora-test-dist'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          Copy-Item AURORA_NEXUS.md,AURORA_AI_NATIVE.md,AURORA_OPENSIM_COLLADA.md,COPYING $stage
+          @"
+          Aurora Nexus native Windows test build
+          Source commit: $env:GITHUB_SHA
+          Source: https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
+          This artifact contains a native source build and its portable runtime files.
+          Headless native smoke testing passed. Interactive GUI testing has not been performed.
+          The updater executable is included for development only; production update installation remains disabled.
+          No installer or release was created. This build is unsigned and experimental.
+          Launch AuroraNexus.exe to use isolated settings in portable-user-resources.
+          Keep it separate from existing installations and use test projects and credentials.
+          GPU-specific Cycles kernels are not precompiled in this build.
+          "@ | Set-Content -Encoding UTF8 (Join-Path $stage 'AURORA-BUILD.txt')
+          $short = $env:GITHUB_SHA.Substring(0,12)
+          $zip = Join-Path $out "AuroraNexus-Windows-x64-Testing-$short.zip"
+          tar.exe -a -cf "$zip" -C "$stage" .
+          if ($LASTEXITCODE) { throw "Portable test archive creation failed" }
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $([IO.Path]::GetFileName($zip))" | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
+          Get-ChildItem $out | Select-Object Name,Length
+
+      - name: Upload portable test artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuroraNexus-Windows-x64-Testing-${{ github.sha }}
+          path: aurora-test-dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+ })
+          if ($embedded.Count -ne 1) { throw 'Expected exactly one bundled Python executable' }
+          $pyver = & $embedded[0].FullName -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')"
+          if ($LASTEXITCODE) { throw 'Bundled Python version detection failed' }
+          python -m pip install --only-binary=:all: --platform win_amd64 --implementation cp --python-version $pyver --target "$stage/nexus-auth-deps" PyJWT==2.10.1 cryptography==46.0.3 cffi==2.0.0 pycparser==2.23
+          if ($LASTEXITCODE) { throw 'Authentication dependencies failed' }
           New-Item -ItemType File (Join-Path $stage 'AuroraNexus.portable-test') | Out-Null
           $version = python -c "import runpy; print(runpy.run_path('scripts/startup/bl_ui/aurora_nexus_identity.py')['VERSION'])"
           if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid Aurora Nexus product version" }
