@@ -8,6 +8,7 @@ This document tracks the Avatar Studio source work. Source implementation does n
 - A separate `Avatar Studio` workspace created by duplicating the current workspace, plus a dedicated Avatar sidebar panel.
 - Explicit selection of the current avatar armature, including discovery from a selected mesh's Armature modifier.
 - A structural skeleton summary (bone count, root count and `mPelvis` presence), clearly labeled as non-certifying.
+- A local versioned skeleton library. It writes armature data only to a separate `.blend` package with a sidecar record for version, source/license note, profile label, rest-bone records and SHA-256 checksum. Import validates the checksum and bone records, then appends a separate armature without replacing the current rig. Users can select a preferred default and compare installed versions for added/removed bones, hierarchy, rest transform and deform-flag changes.
 - Exactly three project-persistent animation slots. Each has an editable name, Blender Action assignment, playback speed and loop setting. Slot data is stored on the current Scene and survives when the `.blend` is saved.
 - Modal animation preview at the selected Action's frame range. It temporarily assigns the Action, mutes NLA tracks, advances the scene frame, and restores the previous Action, NLA mute states and frame when stopped or playback ends. Escape/right-click and a Stop control end preview.
 - BVH import through Blender's bundled `import_anim.bvh` operator when available. It imports to a separate armature and reports that skeleton mapping must be reviewed.
@@ -19,7 +20,9 @@ This document tracks the Avatar Studio source work. Source implementation does n
 | Three project animation slots and preview/restore | Implemented in source; verification deferred |
 | BVH import action | Implemented in source when the bundled importer is enabled; verification deferred |
 | Structural skeleton summary and existing mesh preflight link | Implemented in source; not platform certification |
-| Skeleton library, versions and default confirmation | Not started |
+| Local skeleton packages, version comparison, checksum verification, preferred default and non-replacing append | Partially implemented in source; verification deferred |
+| New-avatar skeleton confirmation, project assignment records and safe migration | Not started |
+| NAS/Asset Library/GitHub skeleton sources and version retrieval | Not started |
 | Avatar body, face, clothing, hair and accessory modeling workflows | Not started |
 | Rigging and weight editing tools | Not started; read-only exporter preflight is reused |
 | Fitted-mesh authoring and deformation/clipping inspection | Not started |
@@ -30,7 +33,8 @@ This document tracks the Avatar Studio source work. Source implementation does n
 
 - Slot assignments are project-local. Reusable user-preference defaults across new projects are not implemented; Actions must exist in the project before assignment.
 - Asset Library animation selection and animation-file dependency tracking are outstanding.
-- BVH import creates a separate armature. Automatic retargeting, bone mapping, skeleton versioning/migration and OpenSim animation export are not implemented.
+- BVH import creates a separate armature. Automatic retargeting, bone mapping, project skeleton assignment/migration and OpenSim animation export are not implemented.
+- The local skeleton library stores armature data only in versioned `.blend` packages under the user's config directory; it does not yet create compatible avatar bodies, retain a project-level assigned skeleton record, or migrate existing rigs. Installed profiles are labels, not compatibility certification. Version comparison reports structural differences only and does not retarget Actions or weights.
 - Skeleton review is structural only. Presence of `mPelvis` and bone counts do not prove OpenSimulator compatibility.
 - Dedicated workflows for body/face/clothing/hair modeling, armature creation, weight transfer/painting diagnostics, fitted mesh, animation authoring, three-mode body/clothing display, continuous deformation/clipping inspection and issue timelines are outstanding.
 - Alice does not yet operate armatures, weights, Actions, or animation previews through its validated operation registry.
@@ -38,9 +42,9 @@ This document tracks the Avatar Studio source work. Source implementation does n
 
 ## Development sequence
 
-1. Add skeleton library records, import validation, checksums/version comparisons and an explicit default-skeleton confirmation flow for new avatar projects.
-2. Add project-to-skeleton identifiers and safe migration previews that reuse Recovery Manager checkpoints.
-3. Integrate an Asset Library workflow for reusable, licensed skeletons, Actions, poses and avatar assets.
+1. Add the new-avatar flow that explicitly confirms the preferred skeleton and stores an immutable project assignment record.
+2. Add safe migration previews, weight/Action impact reporting and recovery checkpoints for changing an existing project's assigned skeleton.
+3. Extend discovery to Asset Library, NAS and authorized GitHub sources, with license-aware retrieval and separately installed versions.
 4. Add non-destructive rigging/weight diagnostics and transfer tools using Blender's native armature and vertex-group APIs; retain platform-specific limits from the current COLLADA preflight.
 5. Add body/clothing/hair project relationships and dedicated modeling controls without duplicating Blender's native mesh, sculpt, UV and weight-paint tools.
 6. Add pose/animation authoring and compatibility inspection. Do not claim OpenSim animation export without an authoritative format/serializer.

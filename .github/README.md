@@ -14,7 +14,7 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 | Modeling and architecture | Creative modeling controls, architectural building tools and reusable components |
 | Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
 | Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
-| Avatar Studio | Skeleton review, BVH import and project animation previews; broader avatar workflows are in development |
+| Avatar Studio | Local versioned skeleton packages and review, BVH import and project animation previews; avatar workflows remain in development |
 | Asset Library | Reusable meshes, textures, sounds, animations and project assets |
 | Project recovery | Project versioning, backups and recovery-first workflows |
 | LSL Script Editor | Scripting tools for OpenSimulator and compatible virtual worlds |

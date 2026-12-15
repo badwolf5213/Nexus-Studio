@@ -47,6 +47,8 @@ Alice's typed action registry now creates and assigns a new traditional diffuse-
 
 Avatar Studio source increment: toggleable module, duplicated workspace, structural armature summary, guarded BVH import through Blender's bundled importer, and three persistent project Action slots with speed/loop controls and temporary preview/restore. No animation/runtime test, build or package was run.
 
+Avatar Studio skeleton library increment: armature-only version packages, sidecar source/license and structural metadata, SHA-256 validation, safe non-replacing append, preferred local default and structural version comparison. Source review only; no Blender runtime test, build or package was run.
+
 ## Phase 2 update
 
 Recovery Manager source development committed. No build or packaging workflow started. Testing is intentionally deferred until the implementation work is complete.

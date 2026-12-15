@@ -11,6 +11,7 @@ from bpy.types import Operator, Panel
 from bpy_extras.io_utils import ImportHelper
 
 from . import aurora_modules as modules
+from . import aurora_skeleton_manager as skeletons
 
 
 _SLOT_DEFAULTS = (
@@ -383,6 +384,17 @@ class VIEW3D_PT_aurora_avatar_studio(Panel):
     def draw(self, context):
         layout = self.layout
         layout.operator("view3d.aurora_avatar_workspace", icon='WORKSPACE')
+        skeleton_box = layout.box()
+        skeleton_box.label(text="Skeleton Manager")
+        skeleton_box.label(text="Preferred: " + skeletons.default_summary(), icon='ARMATURE_DATA')
+        row = skeleton_box.row(align=True)
+        row.operator("wm.aurora_skeleton_export", text="Install Selected Version", icon='EXPORT')
+        row.operator("wm.aurora_skeleton_import", text="Append Version", icon='IMPORT')
+        compare = skeleton_box.operator("wm.aurora_skeleton_compare", text="Compare Installed Versions")
+        compare.enabled = skeletons.catalog_count() > 1
+        selected = context.object
+        if selected and selected.type == 'ARMATURE' and selected.get("aurora_skeleton_id"):
+            skeleton_box.operator("wm.aurora_skeleton_set_default", text="Make Selected the Preferred Default")
         target = _target(context)
         if target is None:
             layout.operator("view3d.aurora_avatar_set_armature", text="Choose Avatar Armature")
@@ -433,6 +445,7 @@ class VIEW3D_PT_aurora_avatar_studio(Panel):
 
 
 classes = (
+    *skeletons.classes,
     VIEW3D_OT_aurora_avatar_set_armature,
     VIEW3D_OT_aurora_avatar_slot,
     VIEW3D_OT_aurora_avatar_import_bvh,
