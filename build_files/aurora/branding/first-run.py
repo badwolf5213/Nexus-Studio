@@ -36,10 +36,6 @@ def setup():
         if not space.region_quadviews:
             print("Aurora: quad view could not be initialized")
             return None
-        try:
-            space.region_quadviews[0].view_rotation = (1.0, 0.0, 0.0, 0.0)
-        except (AttributeError, TypeError, RuntimeError):
-            pass
     for panel in screen.areas:
         if panel.type == 'PROPERTIES':
             try:
