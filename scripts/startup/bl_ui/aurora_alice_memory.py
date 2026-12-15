@@ -2,6 +2,7 @@
 """User-controlled local Alice notes and project conversation history."""
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import uuid
@@ -14,15 +15,31 @@ def path(root, blend_path, account):
 
 def read(root, blend_path, account):
     p=path(root,blend_path,account)
-    if not p.exists():return {"notes":"","history":[]}
+    if not p.exists():return {"notes":"","history":[],"references":[]}
     try:
         d=json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(d, dict):
             raise ValueError()
+        references=[]
+        for item in d.get("references",[])[:128]:
+            if not isinstance(item,dict):continue
+            if not isinstance(item.get("id"),str) or not isinstance(item.get("path"),str):continue
+            dimensions=item.get("dimensions")
+            if (not isinstance(dimensions,list) or len(dimensions)!=3 or
+                    any(type(value) not in (int,float) or not math.isfinite(value) or value<0 or value>100000 for value in dimensions)):
+                dimensions=None
+            references.append({
+                "id":item["id"][:64],"path":item["path"][:2000],
+                "view":item.get("view") if item.get("view") in {"FRONT","REAR","LEFT","RIGHT","TOP","PERSPECTIVE","OTHER"} else "OTHER",
+                "source_of_truth":item.get("source_of_truth",False) is True,
+                "note":item.get("note","")[:2000] if isinstance(item.get("note",""),str) else "",
+                "dimensions":dimensions,
+            })
         return {"standards":str(d.get("standards",""))[:4000],
                 "decisions":str(d.get("decisions",""))[:4000],
                 "notes":str(d.get("notes",""))[:12000],
-                "history":[m for m in d.get("history",[]) if isinstance(m,dict) and m.get("role") in ("user","assistant") and isinstance(m.get("content"),str)][-40:]}
+                "history":[m for m in d.get("history",[]) if isinstance(m,dict) and m.get("role") in ("user","assistant") and isinstance(m.get("content"),str)][-40:],
+                "references":references}
     except (OSError,ValueError,TypeError):
         raise ValueError("Local Alice project history could not be read.") from None
 

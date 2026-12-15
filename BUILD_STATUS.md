@@ -41,6 +41,8 @@ Alice Live Creation Engine source increment: provider calls moved off Blender's 
 
 Alice typed actions now include selected-mesh dimension edits with bounded input and restore-on-verification-failure. Runtime verification remains deferred.
 
+Alice has a project-local external reference catalog with optional dimensions and Source of Truth metadata; a single image is attached only after request-level selection. No images are embedded into the .blend or automatically transmitted. Runtime verification remains deferred.
+
 ## Phase 2 update
 
 Recovery Manager source development committed. No build or packaging workflow started. Testing is intentionally deferred until the implementation work is complete.

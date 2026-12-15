@@ -5,7 +5,7 @@ Status key: I = implemented in source; T = tested; P = partial; N = not started;
 3. Editable Poly/transform: P five selection controls, native operations and modifier equivalents; full modifier management, true border/element modes, alignment, pivot tools, advanced operations pending.
 4. Keymap/quad menus/favorites/learning: N. Native shortcuts unchanged.
 5. Materials/UV: N.
-6. AI scene control and recovery: P. Background provider calls, ChatGPT text deltas, four selectable modes, bounded native actions (including explicit mesh dimensions), progressive assemblies, pause/stop, scene-change checks and recovery copies are in source. Multi-step operation plans, general mesh editing, visual awareness and runtime verification remain outstanding.
+6. AI scene control and recovery: P. Background provider calls, ChatGPT text deltas, four selectable modes, bounded native actions (including explicit mesh dimensions), progressive assemblies, pause/stop, scene-change checks, local reference catalog and recovery copies are in source. Multi-step operation plans, general mesh editing, visual awareness and runtime verification remain outstanding.
 7. Source of Truth/protection: N.
 8. Preflight: P read-only source geometry/material/UV/weight inspector, report export and object focus tested on Windows/Linux; evaluated mesh, full visual/physics/LOD checks and safe fix operations pending.
 9. LOD/physics/rig inspector: P rigged/fitted exporter; LOD/physics and inspector pending.
