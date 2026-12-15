@@ -1,4 +1,7 @@
 # Aurora Nexus 1.0.0
+
+> Historical 1.0.0/1.0.2 preview notes. They describe the first branded runtime and credential setup, not the current feature set. Current source status is maintained in DEVELOPMENT_STATUS.md and MODULE_STATUS.md; controlled Alice scene operations and official sign-in are documented in AURORA_CHATGPT.md.
+
 AI-Powered 3D Creation Studio. Imagine it. Create it. Bring it to life.
 Developed by Aurora Systems; integrated assistant Alice. Independent fork based on Blender open-source technology, not endorsed by Blender Foundation, Autodesk or OpenAI.
  

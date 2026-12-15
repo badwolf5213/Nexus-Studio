@@ -2,6 +2,8 @@
 
 This is a bundled startup UI module, not an add-on or MCP integration. It is included by the existing CMake scripts installation rule and registered alongside other built-in UI panels.
 
+> Historical prototype documentation. The initial chat-only module described below has since been extended with bounded, validated Alice scene actions and official sign-in work. See AURORA_CHATGPT.md and DEVELOPMENT_STATUS.md for current source scope. The direct API-key instructions below describe the prototype only; current paid API use requires explicit per-request consent.
+
 ## Use
 
 Build and install the fork normally. Before launching, set OPENAI_API_KEY in your local process environment using your own API project key. Optionally set OPENAI_MODEL (default: gpt-5-mini). Do not put secrets into source code, shell scripts committed to Git, or project files. In the 3D View press N, select Aurora AI, and choose Ask Aurora AI. Online access must be enabled. Explicitly opt in if you want selected-object metadata included.
