@@ -10,7 +10,7 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 
 | Area | Scope |
 | --- | --- |
-| Alice AI | Integrated creative assistance, modeling workflows, optional local AI through Rain, and authentication integrations |
+| Alice AI | Integrated creative assistance, modeling workflows, optional on-device AI using the computer running Aurora Nexus, and authentication integrations |
 | Modeling and architecture | Creative modeling controls, architectural building tools and reusable components |
 | Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
 | Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
