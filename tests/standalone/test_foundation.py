@@ -209,11 +209,35 @@ class SceneModelTests(unittest.TestCase):
         layout.set_visible_count(3)
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "views.nexus"
-            save_scene_project(path, name="Views", scene=scene, viewport_layout=layout)
+            save_scene_project(path, name="Views", scene=scene, viewport_layout=layout,
+                               display_unit="cm")
             reopened = load_scene_project(path)
         self.assertEqual(3, reopened.viewport_layout.visible_count)
         self.assertFalse(reopened.viewport_layout.viewports[0].grid_visible)
         self.assertEqual("material", reopened.viewport_layout.viewports[2].shading)
+        self.assertEqual("cm", reopened.display_unit)
+
+    def test_project_rejects_invalid_persisted_display_unit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "invalid-units.nexus"
+            save_project(path, name="Invalid units", scene={
+                "document_version": 1,
+                "scene": Scene().to_dict(),
+                "viewport_layout": ViewportLayout().to_dict(),
+                "display_unit": "feet",
+            })
+            with self.assertRaisesRegex(NexusFormatError, "unsupported display unit"):
+                load_scene_project(path)
+
+    def test_older_typed_project_without_display_unit_defaults_to_meters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "older.nexus"
+            save_project(path, name="Older project", scene={
+                "document_version": 1,
+                "scene": Scene().to_dict(),
+                "viewport_layout": ViewportLayout().to_dict(),
+            })
+            self.assertEqual("m", load_scene_project(path).display_unit)
 
     def test_layout_rejects_invalid_viewport_maximization(self):
         layout = ViewportLayout()

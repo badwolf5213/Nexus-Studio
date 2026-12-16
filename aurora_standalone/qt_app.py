@@ -1173,6 +1173,11 @@ class AuroraMainWindow(QMainWindow):
             self.scene = opened.scene
             self.layout = opened.viewport_layout
             self.engine = OperationEngine(self.scene)
+            unit_index = self.units_combo.findData(opened.display_unit)
+            if unit_index >= 0:
+                self.units_combo.setCurrentIndex(unit_index)
+                if self.display_unit != opened.display_unit:
+                    self.change_display_unit(unit_index)
             self.project_path = Path(path)
             self.project_id = opened.metadata.project_id
             self.created_at = opened.metadata.created_at
@@ -1206,7 +1211,8 @@ class AuroraMainWindow(QMainWindow):
             if path.suffix.casefold() != ".nexus":
                 path = path.with_suffix(".nexus")
             project = save_scene_project(path, name=path.stem, scene=self.scene, project_id=self.project_id,
-                                         created_at=self.created_at, viewport_layout=self.layout)
+                                         created_at=self.created_at, viewport_layout=self.layout,
+                                         display_unit=self.display_unit)
             self.project_path = path
             self.project_id = project.project_id
             self.created_at = project.created_at

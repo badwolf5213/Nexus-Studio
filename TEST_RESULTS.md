@@ -2,7 +2,7 @@
 
 ## Blender-free text modeling and display units — 2026-12-16
 
-- The standalone source suite passed: `compileall` completed and `unittest discover -s tests/standalone` ran 76 tests successfully.
+- The standalone source suite passed: `compileall` completed and `unittest discover -s tests/standalone` ran 78 tests successfully.
 - In an isolated PySide6 offscreen session, loaded `C:\Windows\Fonts\arial.ttf`, created editable 3D mesh for “Aurora Nexus” (2,310 vertices, 3,437 faces), validated the scene and closed edge topology for `O`, `A`, `Aurora`, and `Aurora Nexus`, and confirmed text height converts between centimeters and inches and back. The original saved display-unit preference was restored after the check.
 - Added operation tests for custom mesh creation, geometry-result reporting, undo/redo, and rollback when invalid geometry is submitted. No complete GUI test, installer/build, package, or Actions workflow was run. This does not certify broad font compatibility or a first user test build.
 
