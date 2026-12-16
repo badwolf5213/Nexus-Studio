@@ -1146,32 +1146,61 @@ class AuroraMainWindow(QMainWindow):
         if obj and QMessageBox.question(self, "Delete Object", f"Delete {obj.name!r}?") == QMessageBox.StandardButton.Yes:
             self._run("delete_object", {"object_id": obj.id})
 
-    def _selected_face(self):
+    def _selected_faces(self):
         obj = self.active_object()
         if obj is None:
             self.report_error("Select a polygon mesh first.")
             return None
         if self.scene.selection_mode == "face" and self.scene.selected_face_indices:
-            return obj, self.scene.selected_face_indices[0]
-        index = self.face_index.value()
-        if not 0 <= index < len(obj.mesh.faces):
+            indices = sorted(set(self.scene.selected_face_indices))
+        else:
+            indices = [self.face_index.value()]
+        if any(not 0 <= index < len(obj.mesh.faces) for index in indices):
             self.report_error("The selected object has no polygon at that index.")
             return None
-        return obj, index
+        if len(indices) > 1:
+            used_vertices: set[int] = set()
+            for index in indices:
+                vertices = set(obj.mesh.faces[index])
+                if used_vertices & vertices:
+                    self.report_error(
+                        "Multi-polygon editing currently requires disconnected polygons; "
+                        "shared-edge regions need region-aware topology operations."
+                    )
+                    return None
+                used_vertices.update(vertices)
+        return obj, indices
+
+    def _apply_selected_face_operation(self, operation_id: str, value_name: str, value: float):
+        selection = self._selected_faces()
+        if selection is None:
+            return
+        obj, indices = selection
+        requests = [OperationRequest(operation_id, {
+            "object_id": obj.id, "face_index": index, value_name: value,
+        }) for index in indices]
+        try:
+            self.engine.execute_batch(requests)
+            self.mark_dirty()
+            self.refresh_scene()
+            count = len(indices)
+            self.statusBar().showMessage(
+                f"{operation_id.replace('_', ' ').title()} complete on {count} polygon{'s' if count != 1 else ''}", 4000
+            )
+        except ValueError as exc:
+            self.report_error(str(exc))
 
     def extrude_selected_face(self):
-        selection = self._selected_face()
-        if selection:
-            obj, index = selection
-            self._run("extrude_face", {"object_id": obj.id, "face_index": index,
-                                        "distance": self.face_distance.value() * self._unit_to_meters(self.display_unit)})
+        self._apply_selected_face_operation(
+            "extrude_face", "distance",
+            self.face_distance.value() * self._unit_to_meters(self.display_unit),
+        )
 
     def inset_selected_face(self):
-        selection = self._selected_face()
-        if selection:
-            obj, index = selection
-            self._run("inset_face", {"object_id": obj.id, "face_index": index,
-                                      "amount": self.inset_amount.value() * self._unit_to_meters(self.display_unit)})
+        self._apply_selected_face_operation(
+            "inset_face", "amount",
+            self.inset_amount.value() * self._unit_to_meters(self.display_unit),
+        )
 
     def weld_active_mesh(self):
         obj = self.active_object()
