@@ -519,6 +519,16 @@ class AuroraMainWindow(QMainWindow):
         move_edges = QPushButton("Move Selected Edges")
         move_edges.clicked.connect(self.move_selected_edges)
         vertex_layout.addWidget(move_edges)
+        transform_form = QFormLayout()
+        self.vertex_scale_fields = [self._number(1.0, -1000.0, 1000.0) for _ in range(3)]
+        self.vertex_rotation_fields = [self._number(0.0, -36_000.0, 36_000.0) for _ in range(3)]
+        transform_form.addRow("Scale X / Y / Z", self._number_triple(self.vertex_scale_fields))
+        transform_form.addRow("Rotate X / Y / Z (°)", self._number_triple(self.vertex_rotation_fields))
+        vertex_layout.addWidget(QLabel("Scale and rotate around the selected-vertex centroid."))
+        vertex_layout.addLayout(transform_form)
+        transform_vertices = QPushButton("Scale / Rotate Selected Vertices")
+        transform_vertices.clicked.connect(self.transform_selected_vertices)
+        vertex_layout.addWidget(transform_vertices)
         layout.addWidget(vertex_group)
         uv_group = QGroupBox("UV Mapping")
         uv_layout = QVBoxLayout(uv_group)
@@ -588,6 +598,16 @@ class AuroraMainWindow(QMainWindow):
         row = QHBoxLayout(widget)
         row.setContentsMargins(0, 0, 0, 0)
         for axis, field in zip(("U", "V"), fields):
+            field.setPrefix(f"{axis} ")
+            row.addWidget(field)
+        return widget
+
+    @staticmethod
+    def _number_triple(fields):
+        widget = QWidget()
+        row = QHBoxLayout(widget)
+        row.setContentsMargins(0, 0, 0, 0)
+        for axis, field in zip("XYZ", fields):
             field.setPrefix(f"{axis} ")
             row.addWidget(field)
         return widget
@@ -1284,6 +1304,19 @@ class AuroraMainWindow(QMainWindow):
         factor = self._unit_to_meters(self.display_unit)
         delta = tuple(field.value() * factor for field in self.vertex_delta_fields)
         self._run("move_edges", {"object_id": obj.id, "edges": edges, "delta": delta})
+
+    def transform_selected_vertices(self):
+        obj = self.active_object()
+        indices = list(self.scene.selected_vertex_indices)
+        if obj is None or self.scene.selection_mode != "vertex" or not indices:
+            self.report_error("Select one or more vertices in Vertex mode first.")
+            return
+        self._run("transform_vertices", {
+            "object_id": obj.id,
+            "vertex_indices": indices,
+            "scale_factors": tuple(field.value() for field in self.vertex_scale_fields),
+            "rotation_degrees": tuple(field.value() for field in self.vertex_rotation_fields),
+        })
 
     def parent_selected(self):
         if not self._ensure_editable():

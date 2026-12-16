@@ -1057,6 +1057,52 @@ class Scene:
         vertices = sorted({index for edge in normalized for index in edge})
         self.move_vertices(object_id, vertices, delta)
 
+    def transform_vertices(
+        self, object_id: str, vertex_indices: list[int],
+        scale_factors: Vec3 = (1.0, 1.0, 1.0), rotation_degrees: Vec3 = (0.0, 0.0, 0.0),
+    ) -> None:
+        """Scale then rotate selected local-space vertices around their centroid."""
+        obj = self._object(object_id)
+        if not isinstance(vertex_indices, list) or not vertex_indices:
+            raise SceneError("Select one or more vertices to transform")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.vertices) for index in vertex_indices):
+            raise SceneError("Selected vertex index is outside the mesh")
+        if len(set(vertex_indices)) != len(vertex_indices):
+            raise SceneError("Vertex transform selection contains duplicates")
+        sx, sy, sz = _vector(scale_factors, 3, "Vertex scale")
+        rx, ry, rz = (math.radians(value) for value in _vector(rotation_degrees, 3, "Vertex rotation"))
+        if any(value == 0.0 for value in (sx, sy, sz)):
+            raise SceneError("Vertex scale components must be non-zero")
+        center = tuple(
+            sum(obj.mesh.vertices[index][axis] for index in vertex_indices) / len(vertex_indices)
+            for axis in range(3)
+        )
+        cx, cy, cz = math.cos(rx), math.cos(ry), math.cos(rz)
+        snx, sny, snz = math.sin(rx), math.sin(ry), math.sin(rz)
+        candidate = list(obj.mesh.vertices)
+        for index in vertex_indices:
+            x, y, z = (obj.mesh.vertices[index][axis] - center[axis] for axis in range(3))
+            x, y, z = x * sx, y * sy, z * sz
+            y, z = y * cx - z * snx, y * snx + z * cx
+            x, z = x * cy + z * sny, -x * sny + z * cy
+            x, y = x * cnz - y * snz, x * snz + y * cnz
+            candidate[index] = _vector((center[0] + x, center[1] + y, center[2] + z), 3,
+                                       "Transformed vertex position")  # type: ignore[assignment]
+
+        changed = set(vertex_indices)
+        for face_index, face in enumerate(obj.mesh.faces):
+            if not changed.intersection(face):
+                continue
+            points = [candidate[index] for index in face]
+            nx = ny = nz = 0.0
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            if not math.isfinite(nx + ny + nz) or math.sqrt(nx * nx + ny * ny + nz * nz) <= 1e-12:
+                raise SceneError(f"Vertex transform would collapse polygon {face_index}")
+        obj.mesh.vertices = candidate
+
     def weld_vertices(self, object_id: str, distance: float) -> int:
         obj = self._object(object_id)
         old_to_new, welded = obj.mesh.weld_by_distance(distance)
