@@ -31,7 +31,7 @@ from .stl_io import export_stl
 from .text_geometry import create_text_mesh
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
-from .viewport_render import pick_face, pick_object, project_scene, scene_bounds
+from .viewport_render import pick_edge, pick_face, pick_object, pick_vertex, project_scene, scene_bounds
 
 
 _STYLE = """
@@ -95,6 +95,10 @@ class ViewportCanvas(QWidget):
                 painter.setPen(QPen(_color(line.color), line.width))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
+            for vertex in frame.vertices:
+                painter.setPen(QPen(QColor("#0d141c"), 1))
+                painter.setBrush(QColor("#39c9b7") if vertex.selected else QColor("#e4f2f4"))
+                painter.drawEllipse(QPointF(*vertex.point), 4.0, 4.0)
             painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
             painter.setPen(QColor("#d8e9ed"))
             painter.drawText(15, 23, frame.view_name.upper())
@@ -151,12 +155,14 @@ class ViewportCanvas(QWidget):
         try:
             self._frame = project_scene(self.window.scene, self.state,
                                         max(1, self.width()), max(1, self.height()))
-            if self.window.selection_mode.currentData() == "face":
-                hit = pick_face(self._frame, point.x(), point.y())
+            mode = self.window.selection_mode.currentData()
+            if mode in {"face", "vertex", "edge"}:
+                picker = {"face": pick_face, "vertex": pick_vertex, "edge": pick_edge}[mode]
+                hit = picker(self._frame, point.x(), point.y())
                 if hit is None:
                     self.window.scene.set_object_selection([], None)
                 else:
-                    self.window.scene.set_component_selection(hit[0], "face", [hit[1]])
+                    self.window.scene.set_component_selection(hit[0], mode, [hit[1]])
                     self.window.scene.active_object_id = hit[0]
                     self.window.scene.selected_object_ids = [hit[0]]
             else:
@@ -384,13 +390,15 @@ class AuroraMainWindow(QMainWindow):
         for field in self.transform_fields["Position (m)"]:
             field.setValue(field.value() * display_ratio)
         for field in (self.face_distance, self.inset_amount, self.weld_distance,
-                      self.text_height, self.text_depth):
+                      *getattr(self, "vertex_delta_fields", []), self.text_height, self.text_depth):
             field.setValue(field.value() * display_ratio)
         self.settings.setValue("standalone/display_unit", new_unit)
         self.dimensions_label.setText(f"Dimensions ({new_unit})")
         self.face_distance_label.setText(f"Extrude distance ({new_unit})")
         self.inset_amount_label.setText(f"Inset amount ({new_unit})")
         self.weld_distance_label.setText(f"Weld distance ({new_unit})")
+        if hasattr(self, "vertex_delta_label"):
+            self.vertex_delta_label.setText(f"Move selected vertices ({new_unit})")
         self.text_height_label.setText(f"Height ({new_unit})")
         self.text_depth_label.setText(f"Depth ({new_unit})")
         for group in self.transform_unit_boxes:
@@ -406,6 +414,8 @@ class AuroraMainWindow(QMainWindow):
         self.face_distance.setRange(-100_000.0 / factor, 100_000.0 / factor)
         self.inset_amount.setRange(0.001 / factor, 100_000.0 / factor)
         self.weld_distance.setRange(0.000001 / factor, 100_000.0 / factor)
+        for field in getattr(self, "vertex_delta_fields", []):
+            field.setRange(-100_000.0 / factor, 100_000.0 / factor)
 
     def _modify_page(self):
         page, layout = self._page_layout("Selected Object")
@@ -438,6 +448,8 @@ class AuroraMainWindow(QMainWindow):
         selection_row.addWidget(QLabel("Selection"))
         self.selection_mode = QComboBox()
         self.selection_mode.addItem("Object", "object")
+        self.selection_mode.addItem("Vertex", "vertex")
+        self.selection_mode.addItem("Edge", "edge")
         self.selection_mode.addItem("Polygon", "face")
         self.selection_mode.currentIndexChanged.connect(self._set_selection_mode)
         selection_row.addWidget(self.selection_mode)
@@ -470,6 +482,20 @@ class AuroraMainWindow(QMainWindow):
         weld.clicked.connect(self.weld_active_mesh)
         weld_layout.addRow(weld)
         layout.addWidget(weld_group)
+        vertex_group = QGroupBox("Vertex Editing")
+        vertex_layout = QVBoxLayout(vertex_group)
+        self.vertex_delta_label = QLabel(f"Move selected vertices ({self.display_unit})")
+        vertex_layout.addWidget(self.vertex_delta_label)
+        vertex_form = QFormLayout()
+        self.vertex_delta_fields = [self._number(0.0) for _ in range(3)]
+        for axis, field in zip("XYZ", self.vertex_delta_fields):
+            field.setPrefix(f"{axis} ")
+            vertex_form.addRow(field)
+        vertex_layout.addLayout(vertex_form)
+        move_vertices = QPushButton("Move Selected Vertices")
+        move_vertices.clicked.connect(self.move_selected_vertices)
+        vertex_layout.addWidget(move_vertices)
+        layout.addWidget(vertex_group)
         uv_group = QGroupBox("UV Mapping")
         uv_layout = QVBoxLayout(uv_group)
         uv_form = QFormLayout()
@@ -831,7 +857,7 @@ class AuroraMainWindow(QMainWindow):
         del blocker
         active = self.scene.objects.get(self.scene.active_object_id)
         self.object_name.setText(active.name if active else "")
-        mode = self.scene.selection_mode if self.scene.selection_mode in ("object", "face") else "object"
+        mode = self.scene.selection_mode if self.scene.selection_mode in ("object", "vertex", "edge", "face") else "object"
         mode_blocker = QSignalBlocker(self.selection_mode)
         self.selection_mode.setCurrentIndex(self.selection_mode.findData(mode))
         del mode_blocker
@@ -888,10 +914,21 @@ class AuroraMainWindow(QMainWindow):
         self.refresh_scene()
 
     def _set_selection_mode(self, index: int):
-        if self.scene.selection_mode != self.selection_mode.itemData(index):
-            self.scene.selection_mode = self.selection_mode.itemData(index)
-            self.scene.component_object_id = None
-            self.scene.selected_face_indices = []
+        mode = self.selection_mode.itemData(index)
+        if self.scene.selection_mode != mode:
+            active = self.active_object()
+            if mode == "object":
+                ids = self.scene.selected_object_ids
+                active_id = self.scene.active_object_id
+                self.scene.set_object_selection(ids, active_id)
+            elif active is not None:
+                self.scene.set_component_selection(active.id, mode, [])
+            else:
+                blocker = QSignalBlocker(self.selection_mode)
+                self.selection_mode.setCurrentIndex(self.selection_mode.findData("object"))
+                del blocker
+                self.report_error("Select a mesh object before switching to component selection.")
+                return
             self.mark_dirty()
             self.refresh_scene()
 
@@ -1133,6 +1170,18 @@ class AuroraMainWindow(QMainWindow):
                 self.statusBar().showMessage(f"Welded {welded} vertices", 4000)
             else:
                 self.statusBar().showMessage("No vertices were within the weld distance", 4000)
+
+    def move_selected_vertices(self):
+        obj = self.active_object()
+        indices = list(self.scene.selected_vertex_indices)
+        if obj is None or self.scene.selection_mode != "vertex" or not indices:
+            self.report_error("Select one or more vertices in Vertex mode first.")
+            return
+        factor = self._unit_to_meters(self.display_unit)
+        delta = tuple(field.value() * factor for field in self.vertex_delta_fields)
+        self._run("move_vertices", {"object_id": obj.id,
+                                     "vertex_indices": indices,
+                                     "delta": delta})
 
     def parent_selected(self):
         if not self._ensure_editable():

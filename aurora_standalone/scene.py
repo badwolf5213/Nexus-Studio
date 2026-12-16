@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 import math
-from collections import defaultdict
 from typing import Any, Mapping
 import uuid
 
@@ -928,11 +928,23 @@ class Scene:
         obj = self._object(object_id)
         if type(vertex_index) is not int or not 0 <= vertex_index < len(obj.mesh.vertices):
             raise SceneError("Vertex index is outside the mesh")
+        self.move_vertices(object_id, [vertex_index], delta)
+
+    def move_vertices(self, object_id: str, vertex_indices: list[int], delta: Vec3) -> None:
+        obj = self._object(object_id)
+        if not isinstance(vertex_indices, list) or not vertex_indices:
+            raise SceneError("Select one or more vertices to move")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.vertices) for index in vertex_indices):
+            raise SceneError("Selected vertex index is outside the mesh")
+        if len(set(vertex_indices)) != len(vertex_indices):
+            raise SceneError("Vertex move selection contains duplicates")
         dx, dy, dz = _vector(delta, 3, "Vertex move")
-        x, y, z = obj.mesh.vertices[vertex_index]
-        obj.mesh.vertices[vertex_index] = _vector(
-            (x + dx, y + dy, z + dz), 3, "Resulting vertex position"
-        )  # type: ignore[assignment]
+        candidate = list(obj.mesh.vertices)
+        for index in vertex_indices:
+            x, y, z = candidate[index]
+            candidate[index] = _vector((x + dx, y + dy, z + dz), 3,
+                                       "Resulting vertex position")  # type: ignore[assignment]
+        obj.mesh.vertices = candidate
 
     def weld_vertices(self, object_id: str, distance: float) -> int:
         obj = self._object(object_id)

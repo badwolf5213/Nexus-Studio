@@ -26,6 +26,8 @@ class ProjectedLine:
     color: tuple[int, int, int]
     width: float = 1.0
     kind: str = "grid"
+    object_id: str | None = None
+    edge_indices: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -39,6 +41,15 @@ class ProjectedFace:
 
 
 @dataclass(frozen=True)
+class ProjectedPoint:
+    point: tuple[float, float]
+    depth: float
+    object_id: str
+    vertex_index: int
+    selected: bool = False
+
+
+@dataclass(frozen=True)
 class ViewportFrame:
     width: int
     height: int
@@ -47,6 +58,7 @@ class ViewportFrame:
     grid: tuple[ProjectedLine, ...]
     faces: tuple[ProjectedFace, ...]
     edges: tuple[ProjectedLine, ...]
+    vertices: tuple[ProjectedPoint, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -351,6 +363,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
     matrices = _world_matrices(scene)
     faces = []
     edges = []
+    vertices = []
     selected_objects = set(scene.selected_object_ids)
     if scene.active_object_id is not None:
         selected_objects.add(scene.active_object_id)
@@ -359,6 +372,12 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
             # Protection changes edit permissions, not rendering visibility.
             pass
         world_vertices = [_transform_point(matrices[obj.id], point) for point in obj.mesh.vertices]
+        if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
+            for vertex_index, world_point in enumerate(world_vertices):
+                projected = _project(world_point, camera, width, height)
+                if projected is not None:
+                    vertices.append(ProjectedPoint(projected[0], projected[1], obj.id, vertex_index,
+                                                   vertex_index in scene.selected_vertex_indices))
         material = scene.materials.get(obj.material_id) if obj.material_id else None
         base_color = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)
         is_selected = viewport.overlays_visible and obj.id in selected_objects
@@ -377,18 +396,32 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                 color, obj.id, face_index, selected_face or is_selected,
             ))
             if viewport.shading == "wireframe":
-                for start, end in zip(projected, projected[1:] + projected[:1]):
-                    edges.append(ProjectedLine(start[0], end[0], _SELECTION if is_selected else _EDGE,
-                                               1.7 if is_selected else 1.0, "mesh"))
+                for edge_index, (start, end) in enumerate(zip(projected, projected[1:] + projected[:1])):
+                    indices = tuple(sorted((face[edge_index], face[(edge_index + 1) % len(face)])))
+                    component_edge = scene.selection_mode == "edge" and scene.component_object_id == obj.id
+                    selected_edge = component_edge and indices in scene.selected_edges
+                    edges.append(ProjectedLine(start[0], end[0], _SELECTION if selected_edge else
+                                               (_SELECTION if is_selected else _EDGE),
+                                               2.2 if selected_edge else (1.7 if is_selected else 1.0),
+                                               "component_edge" if component_edge else "mesh",
+                                               obj.id if component_edge else None, indices if component_edge else None))
         if is_selected and viewport.shading != "wireframe":
             for start_index, end_index in obj.mesh.edges:
                 start = _project(world_vertices[start_index], camera, width, height)
                 end = _project(world_vertices[end_index], camera, width, height)
                 if start is not None and end is not None:
-                    edges.append(ProjectedLine(start[0], end[0], _SELECTION, 1.4, "selection"))
+                    edge_selected = (scene.selection_mode == "edge" and scene.component_object_id == obj.id
+                                     and (start_index, end_index) in scene.selected_edges)
+                    edges.append(ProjectedLine(start[0], end[0], _SELECTION, 2.2 if edge_selected else 1.4,
+                                               "component_edge" if scene.selection_mode == "edge"
+                                               and scene.component_object_id == obj.id else "selection",
+                                               obj.id if scene.selection_mode == "edge"
+                                               and scene.component_object_id == obj.id else None,
+                                               (start_index, end_index) if scene.selection_mode == "edge"
+                                               and scene.component_object_id == obj.id else None))
     faces.sort(key=lambda face: face.depth, reverse=True)
     return ViewportFrame(width, height, viewport.view_type.title(), _BACKGROUND,
-                         _grid(camera, viewport, width, height), tuple(faces), tuple(edges))
+                         _grid(camera, viewport, width, height), tuple(faces), tuple(edges), tuple(vertices))
 
 
 def _point_in_polygon(point: tuple[float, float], polygon: Iterable[tuple[float, float]]) -> bool:
@@ -422,3 +455,37 @@ def pick_face(frame: ViewportFrame, x: float, y: float) -> tuple[str, int] | Non
         return None
     face = min(hits, key=lambda item: item.depth)
     return face.object_id, face.face_index
+
+
+def pick_vertex(frame: ViewportFrame, x: float, y: float, radius: float = 9.0) -> tuple[str, int] | None:
+    """Pick the nearest visible active-mesh vertex within a screen-space radius."""
+    if not all(math.isfinite(value) for value in (x, y, radius)) or radius <= 0:
+        raise ViewportRenderError("Vertex pick point and radius must be finite and positive")
+    hits = [vertex for vertex in frame.vertices
+            if (vertex.point[0] - x) ** 2 + (vertex.point[1] - y) ** 2 <= radius * radius]
+    if not hits:
+        return None
+    vertex = min(hits, key=lambda item: (item.depth, (item.point[0] - x) ** 2 + (item.point[1] - y) ** 2))
+    return vertex.object_id, vertex.vertex_index
+
+
+def pick_edge(frame: ViewportFrame, x: float, y: float, radius: float = 7.0) -> tuple[str, tuple[int, int]] | None:
+    """Pick the nearest projected edge of the active mesh."""
+    if not all(math.isfinite(value) for value in (x, y, radius)) or radius <= 0:
+        raise ViewportRenderError("Edge pick point and radius must be finite and positive")
+    hits = []
+    for edge in frame.edges:
+        if edge.kind != "component_edge":
+            continue
+        ax, ay = edge.start
+        bx, by = edge.end
+        dx, dy = bx - ax, by - ay
+        length_squared = dx * dx + dy * dy
+        amount = 0.0 if length_squared == 0 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length_squared))
+        distance_squared = (x - (ax + amount * dx)) ** 2 + (y - (ay + amount * dy)) ** 2
+        if distance_squared <= radius * radius:
+            hits.append((distance_squared, edge))
+    if not hits:
+        return None
+    edge = min(hits, key=lambda item: item[0])[1]
+    return edge.object_id, edge.edge_indices
