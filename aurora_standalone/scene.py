@@ -616,6 +616,76 @@ class Scene:
                 uv_faces.append([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
         return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
 
+    def add_capsule(
+        self,
+        name: str,
+        radius: float,
+        height: float,
+        *,
+        segments: int = 32,
+        hemisphere_rings: int = 8,
+    ) -> SceneObject:
+        """Create a closed vertical capsule, including a sphere when height is 2r."""
+        radius = _number(radius, "Capsule radius")
+        height = _number(height, "Capsule height")
+        if radius <= 0.0 or height < 2.0 * radius:
+            raise SceneError("Capsule height must be at least twice its positive radius")
+        if type(segments) is not int or not 3 <= segments <= 2048:
+            raise SceneError("Capsule segments must be an integer between 3 and 2048")
+        if type(hemisphere_rings) is not int or not 2 <= hemisphere_rings <= 1024:
+            raise SceneError("Capsule hemisphere rings must be an integer between 2 and 1024")
+        if segments * hemisphere_rings * 2 > 250_000:
+            raise SceneError("Requested capsule resolution would exceed the safe primitive allocation limit")
+
+        straight = height - 2.0 * radius
+        bottom_center = -straight / 2.0
+        top_center = straight / 2.0
+        profile: list[tuple[float, float]] = []
+        for ring in range(1, hemisphere_rings + 1):
+            theta = -math.pi / 2.0 + (math.pi / 2.0) * ring / hemisphere_rings
+            profile.append((bottom_center + radius * math.sin(theta), radius * math.cos(theta)))
+        if straight > 1e-12:
+            profile.append((top_center, radius))
+        for ring in range(1, hemisphere_rings):
+            theta = (math.pi / 2.0) * ring / hemisphere_rings
+            profile.append((top_center + radius * math.sin(theta), radius * math.cos(theta)))
+
+        vertices: list[Vec3] = [(0.0, 0.0, -height / 2.0)]
+        for z, ring_radius in profile:
+            vertices.extend(
+                (ring_radius * math.cos(2.0 * math.pi * index / segments),
+                 ring_radius * math.sin(2.0 * math.pi * index / segments), z)
+                for index in range(segments)
+            )
+        top_pole = len(vertices)
+        vertices.append((0.0, 0.0, height / 2.0))
+
+        faces: list[tuple[int, ...]] = []
+        uv_faces: list[list[Vec2]] = []
+        first_ring = 1
+        for index in range(segments):
+            following = (index + 1) % segments
+            u0, u1 = index / segments, (index + 1) / segments
+            faces.append((0, first_ring + following, first_ring + index))
+            uv_faces.append([((u0 + u1) / 2.0, 0.0), (u1, profile[0][0] / height + 0.5), (u0, profile[0][0] / height + 0.5)])
+        for ring_index in range(len(profile) - 1):
+            lower_start = 1 + ring_index * segments
+            upper_start = lower_start + segments
+            lower_v, upper_v = profile[ring_index][0] / height + 0.5, profile[ring_index + 1][0] / height + 0.5
+            for index in range(segments):
+                following = (index + 1) % segments
+                u0, u1 = index / segments, (index + 1) / segments
+                faces.append((lower_start + index, lower_start + following, upper_start + following, upper_start + index))
+                uv_faces.append([(u0, lower_v), (u1, lower_v), (u1, upper_v), (u0, upper_v)])
+        last_start = 1 + (len(profile) - 1) * segments
+        final_v = profile[-1][0] / height + 0.5
+        for index in range(segments):
+            following = (index + 1) % segments
+            u0, u1 = index / segments, (index + 1) / segments
+            faces.append((last_start + index, last_start + following, top_pole))
+            uv_faces.append([(u0, final_v), (u1, final_v), ((u0 + u1) / 2.0, 1.0)])
+        return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
+
     def add_sphere(
         self, name: str, radius: float, *, segments: int = 32, rings: int = 16
     ) -> SceneObject:
@@ -684,6 +754,12 @@ class Scene:
         self.selected_edges = []
         self.selected_face_indices = []
         return obj
+
+    def add_mesh(self, name: str, mesh: MeshData) -> SceneObject:
+        """Add validated importer-provided geometry to the scene."""
+        if not isinstance(mesh, MeshData):
+            raise SceneError("Scene geometry must be MeshData")
+        return self._add_object(name, mesh)
 
     def duplicate_object(self, object_id: str, name: str, offset: Vec3 = (0.0, 0.0, 0.0)) -> SceneObject:
         """Create an independent copy of an object and its mesh data."""

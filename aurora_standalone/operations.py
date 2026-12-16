@@ -543,6 +543,14 @@ class OperationEngine:
             )
             return (obj.id,), {"object_name": obj.name}
 
+        def create_capsule(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_capsule(
+                args["name"], args["radius"], args["height"],
+                segments=args.get("segments", 32),
+                hemisphere_rings=args.get("hemisphere_rings", 8),
+            )
+            return (obj.id,), {"object_name": obj.name}
+
         def create_sphere(scene: Scene, args: Mapping[str, Any]):
             obj = scene.add_sphere(
                 args["name"], args["radius"],
@@ -670,6 +678,7 @@ class OperationEngine:
             ("create_cylinder", {"name", "radius", "depth"}, {"segments"}, create_cylinder, ()),
             ("create_cone", {"name", "radius", "depth"}, {"segments"}, create_cone, ()),
             ("create_torus", {"name", "major_radius", "minor_radius"}, {"major_segments", "minor_segments"}, create_torus, ()),
+            ("create_capsule", {"name", "radius", "height"}, {"segments", "hemisphere_rings"}, create_capsule, ()),
             ("create_sphere", {"name", "radius"}, {"segments", "rings"}, create_sphere, ()),
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
             ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),

@@ -15,6 +15,7 @@ import zipfile
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
+from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.scene import Material, MeshData, Scene, SceneError
 from aurora_standalone.viewport import ViewportError, ViewportLayout
@@ -285,6 +286,14 @@ class OperationAndRecoveryTests(unittest.TestCase):
             "name": "Ring", "major_radius": 1.5, "minor_radius": 0.4,
             "major_segments": 16, "minor_segments": 8,
         })
+        capsule = engine.execute("create_capsule", {
+            "name": "Pillar cap", "radius": 0.5, "height": 3,
+            "segments": 16, "hemisphere_rings": 6,
+        })
+        sphere_capsule = engine.execute("create_capsule", {
+            "name": "Round capsule", "radius": 1, "height": 2,
+            "segments": 16, "hemisphere_rings": 6,
+        })
         sphere = engine.execute("create_sphere", {
             "name": "Finial", "radius": 0.5, "segments": 16, "rings": 8,
         })
@@ -292,7 +301,11 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(24, len(scene.objects[cylinder.created_object_ids[0]].mesh.vertices))
         self.assertEqual(13, len(scene.objects[cone.created_object_ids[0]].mesh.vertices))
         self.assertEqual(128, len(scene.objects[torus.created_object_ids[0]].mesh.faces))
-        for result in (cylinder, cone, torus, sphere):
+        capsule_mesh = scene.objects[capsule.created_object_ids[0]].mesh
+        self.assertAlmostEqual(-1.5, min(vertex[2] for vertex in capsule_mesh.vertices))
+        self.assertAlmostEqual(1.5, max(vertex[2] for vertex in capsule_mesh.vertices))
+        self.assertEqual(16 * (2 * 6), len(scene.objects[sphere_capsule.created_object_ids[0]].mesh.faces))
+        for result in (cylinder, cone, torus, capsule, sphere_capsule, sphere):
             mesh = scene.objects[result.created_object_ids[0]].mesh
             mesh.validate()
             self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
@@ -315,6 +328,11 @@ class OperationAndRecoveryTests(unittest.TestCase):
                 "major_segments": 2048, "minor_segments": 2048,
             }),
             ("create_torus", {"name": "Invalid ring", "major_radius": 1, "minor_radius": 1}),
+            ("create_capsule", {"name": "Too short", "radius": 1, "height": 1}),
+            ("create_capsule", {
+                "name": "Too detailed", "radius": 1, "height": 3,
+                "segments": 2048, "hemisphere_rings": 1024,
+            }),
         )
         for operation_id, parameters in invalid_requests:
             with self.subTest(operation_id=operation_id, parameters=parameters), self.assertRaises(OperationError):
@@ -580,6 +598,73 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(errors)
         self.assertIn("owner thread", errors[0])
         self.assertEqual((0.0, 0.0, 0.0), scene.objects[obj.id].position)
+
+
+class ObjInterchangeTests(unittest.TestCase):
+    def test_obj_import_supports_groups_negative_indices_and_per_corner_uvs(self):
+        source_text = """\
+o Front panel
+v -1 -1 0
+v 1 -1 0
+v 1 1 0
+v -1 1 0
+v 0 2 0
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+vt 0.5 1
+vn 0 0 1
+f -4/1/1 -3/2/1 -2/3/1 -1/4/1
+g Gable
+f 1/1/1 2/2/1 5/5/1
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "house.obj"
+            path.write_text(source_text, encoding="utf-8")
+            scene = Scene()
+            result = import_obj(path, scene)
+        self.assertEqual(2, len(result.object_ids))
+        panel, gable = (scene.objects[item] for item in result.object_ids)
+        self.assertEqual("Front panel", panel.name)
+        self.assertEqual("Gable", gable.name)
+        self.assertEqual(4, len(panel.mesh.vertices))
+        self.assertEqual((0, 1, 2, 3), panel.mesh.faces[0])
+        self.assertEqual([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)], panel.mesh.uv_maps["UVMap"][0])
+        self.assertEqual(3, len(gable.mesh.faces[0]))
+
+    def test_obj_export_applies_object_transform_and_round_trips_uvs(self):
+        scene = Scene()
+        obj = scene.add_box("Copper trim", (2, 1, 0.2))
+        obj.position = (4.0, -2.0, 3.0)
+        obj.rotation_degrees = (0.0, 0.0, 90.0)
+        obj.scale = (2.0, 1.0, 1.0)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "trim.obj"
+            export_obj(path, scene)
+            restored = Scene()
+            import_obj(path, restored)
+        imported = next(iter(restored.objects.values()))
+        self.assertEqual((0.0, 0.0, 0.0), imported.position)
+        self.assertEqual((1.0, 1.0, 1.0), imported.scale)
+        self.assertEqual("UVMap", imported.mesh.active_uv_map)
+        self.assertEqual(len(obj.mesh.faces), len(imported.mesh.faces))
+        self.assertEqual((4.5, -4.0, 2.9), imported.mesh.vertices[0])
+
+    def test_bad_obj_import_does_not_change_existing_scene(self):
+        scene = Scene()
+        existing = scene.add_box("Existing", (1, 1, 1))
+        before = scene.to_dict()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.obj"
+            path.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 9\n", encoding="utf-8")
+            with self.assertRaises(ObjFormatError):
+                import_obj(path, scene)
+            path.write_bytes(b"#" + b"x" * (1024 * 1024))
+            with self.assertRaisesRegex(ObjFormatError, "line longer"):
+                import_obj(path, scene)
+        self.assertEqual(before, scene.to_dict())
+        self.assertIn(existing.id, scene.objects)
 
 
 class BlendInspectorTests(unittest.TestCase):
