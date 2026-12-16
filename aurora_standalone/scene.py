@@ -1343,6 +1343,70 @@ class Scene:
         obj.mesh.uv_maps[map_name] = transformed
         obj.mesh.active_uv_map = map_name
 
+    def transform_uv_faces(
+        self,
+        object_id: str,
+        map_name: str,
+        face_indices: list[int],
+        *,
+        scale: Vec2 = (1.0, 1.0),
+        rotation_degrees: float = 0.0,
+        offset: Vec2 = (0.0, 0.0),
+        center: Vec2 = (0.5, 0.5),
+    ) -> None:
+        """Transform UV coordinates only on the selected polygons."""
+        obj = self._object(object_id)
+        if map_name not in obj.mesh.uv_maps:
+            raise SceneError(f"Unknown UV map: {map_name}")
+        if not isinstance(face_indices, list) or not face_indices:
+            raise SceneError("Select one or more polygons before transforming their UVs")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.faces) for index in face_indices):
+            raise SceneError("UV transform polygon index is outside the mesh")
+        if len(set(face_indices)) != len(face_indices):
+            raise SceneError("UV transform selection contains duplicate polygons")
+        sx, sy = _vector(scale, 2, "UV scale")
+        ox, oy = _vector(offset, 2, "UV offset")
+        cx, cy = _vector(center, 2, "UV center")
+        angle = math.radians(_number(rotation_degrees, "UV rotation"))
+        cosine, sine = math.cos(angle), math.sin(angle)
+        transformed = [list(coords) for coords in obj.mesh.uv_maps[map_name]]
+        for face_index in face_indices:
+            transformed_face = []
+            for u, v in transformed[face_index]:
+                x, y = (u - cx) * sx, (v - cy) * sy
+                transformed_face.append(_vector((
+                    cosine * x - sine * y + cx + ox,
+                    sine * x + cosine * y + cy + oy,
+                ), 2, "Transformed UV coordinate"))
+            transformed[face_index] = transformed_face
+        candidate_maps = {name: [list(coords) for coords in faces]
+                          for name, faces in obj.mesh.uv_maps.items()}
+        candidate_maps[map_name] = transformed
+        candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
+                             candidate_maps, map_name)
+        candidate.validate()
+        obj.mesh = candidate
+
+    def set_uv_corner(
+        self, object_id: str, map_name: str, face_index: int, corner_index: int, coordinate: Vec2,
+    ) -> None:
+        """Set one polygon-corner UV coordinate after validating the replacement mesh."""
+        obj = self._object(object_id)
+        if map_name not in obj.mesh.uv_maps:
+            raise SceneError(f"Unknown UV map: {map_name}")
+        if type(face_index) is not int or not 0 <= face_index < len(obj.mesh.faces):
+            raise SceneError("UV polygon index is outside the mesh")
+        if type(corner_index) is not int or not 0 <= corner_index < len(obj.mesh.faces[face_index]):
+            raise SceneError("UV corner index is outside the polygon")
+        uv = _vector(coordinate, 2, "UV coordinate")
+        candidate_maps = {name: [list(coords) for coords in faces]
+                          for name, faces in obj.mesh.uv_maps.items()}
+        candidate_maps[map_name][face_index][corner_index] = uv  # type: ignore[assignment]
+        candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
+                             candidate_maps, map_name)
+        candidate.validate()
+        obj.mesh = candidate
+
     def add_box(self, name: str, dimensions: Vec3) -> SceneObject:
         width, depth, height = _vector(dimensions, 3, "Box dimensions")
         if not isinstance(name, str) or not name or len(name) > 512:

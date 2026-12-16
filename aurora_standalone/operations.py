@@ -746,6 +746,25 @@ class OperationEngine:
             )
             return (), {"object_id": args["object_id"], "map_name": args["map_name"]}
 
+        def transform_uv_faces(scene: Scene, args: Mapping[str, Any]):
+            scene.transform_uv_faces(
+                args["object_id"], args["map_name"], args["face_indices"],
+                scale=args.get("scale", (1.0, 1.0)),
+                rotation_degrees=args.get("rotation_degrees", 0.0),
+                offset=args.get("offset", (0.0, 0.0)),
+                center=args.get("center", (0.5, 0.5)),
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"],
+                        "transformed_faces": len(args["face_indices"])}
+
+        def set_uv_corner(scene: Scene, args: Mapping[str, Any]):
+            scene.set_uv_corner(
+                args["object_id"], args["map_name"], args["face_index"],
+                args["corner_index"], args["coordinate"],
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"],
+                        "face_index": args["face_index"], "corner_index": args["corner_index"]}
+
         def set_active_object(scene: Scene, args: Mapping[str, Any]):
             scene.set_active(args["object_id"])
             return (), {"active_object_id": args["object_id"]}
@@ -960,6 +979,8 @@ class OperationEngine:
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
             ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
             ("transform_uv_map", {"object_id", "map_name"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_map, ("object_id",)),
+            ("transform_uv_faces", {"object_id", "map_name", "face_indices"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_faces, ("object_id",)),
+            ("set_uv_corner", {"object_id", "map_name", "face_index", "corner_index", "coordinate"}, set(), set_uv_corner, ("object_id",)),
             ("set_active_object", {"object_id"}, set(), set_active_object, ()),
             ("select_objects", {"object_ids", "active_object_id"}, set(), select_objects, ()),
             ("select_components", {"object_id", "mode", "indices"}, set(), select_components, ()),

@@ -1039,6 +1039,45 @@ class OperationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(len(face), len(coordinates))
             self.assertTrue(all(0.0 <= component <= 1.0 for uv in coordinates for component in uv))
 
+    def test_selected_face_uv_transform_leaves_other_polygons_unchanged_and_undoes(self):
+        scene = Scene()
+        obj = scene.add_box("UV face transform", (2, 2, 2))
+        scene.set_component_selection(obj.id, "face", [1])
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        untouched = [list(face) for index, face in enumerate(obj.mesh.uv_maps["UVMap"]) if index != 1]
+        result = engine.execute("transform_uv_faces", {
+            "object_id": obj.id, "map_name": "UVMap", "face_indices": [1],
+            "scale": (2, 1), "offset": (0.25, -0.1),
+        })
+        mesh = scene.objects[obj.id].mesh
+        self.assertEqual(1, result.details["transformed_faces"])
+        self.assertEqual([(-0.25, -0.1), (1.75, -0.1), (1.75, 0.9), (-0.25, 0.9)],
+                         mesh.uv_maps["UVMap"][1])
+        self.assertEqual(untouched, [list(face) for index, face in enumerate(mesh.uv_maps["UVMap"])
+                                    if index != 1])
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_set_uv_corner_is_validated_and_reversible(self):
+        scene = Scene()
+        obj = scene.add_plane("UV corner edit", 2, 1)
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        engine.execute("set_uv_corner", {
+            "object_id": obj.id, "map_name": "UVMap", "face_index": 0,
+            "corner_index": 2, "coordinate": (1.25, 0.75),
+        })
+        self.assertEqual((1.25, 0.75), scene.objects[obj.id].mesh.uv_maps["UVMap"][0][2])
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+        with self.assertRaises(OperationError):
+            engine.execute("set_uv_corner", {
+                "object_id": obj.id, "map_name": "UVMap", "face_index": 0,
+                "corner_index": 9, "coordinate": (0.5, 0.5),
+            })
+        self.assertEqual(before, scene.to_dict())
+
     def test_traditional_material_and_uv_operations_respect_protection(self):
         scene = Scene()
         engine = OperationEngine(scene)

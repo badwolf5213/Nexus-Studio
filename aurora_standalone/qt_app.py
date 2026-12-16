@@ -394,6 +394,164 @@ class ViewportCanvas(QOpenGLWidget):
         self.window.mark_dirty()
 
 
+class UVEditorCanvas(QWidget):
+    """Dockable UV map view with one undoable operation per dragged corner."""
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        self.setMinimumSize(300, 260)
+        self.setMouseTracking(True)
+        self.zoom = 1.0
+        self.pan = QPointF()
+        self.selected_corner = None
+        self._drag = None
+        self._preview_uv = None
+        self._pan_start = None
+
+    def _active_uv(self):
+        obj = self.window.scene.objects.get(self.window.scene.active_object_id)
+        if obj is None or not obj.mesh.active_uv_map:
+            return None, None, None
+        return obj, obj.mesh.active_uv_map, obj.mesh.uv_maps.get(obj.mesh.active_uv_map)
+
+    def _screen_point(self, uv):
+        scale = max(1.0, min(self.width(), self.height()) - 56.0) * self.zoom
+        return QPointF(self.width() * .5 + (uv[0] - .5) * scale + self.pan.x(),
+                       self.height() * .5 - (uv[1] - .5) * scale + self.pan.y())
+
+    def _uv_point(self, point):
+        scale = max(1.0, min(self.width(), self.height()) - 56.0) * self.zoom
+        return ((point.x() - self.width() * .5 - self.pan.x()) / scale + .5,
+                .5 - (point.y() - self.height() * .5 - self.pan.y()) / scale)
+
+    def reset_view(self):
+        self.zoom, self.pan = 1.0, QPointF()
+        self.update()
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillRect(self.rect(), QColor(14, 21, 28))
+        low, high = self._screen_point((0, 0)), self._screen_point((1, 1))
+        x0, x1 = sorted((low.x(), high.x()))
+        y0, y1 = sorted((low.y(), high.y()))
+        painter.fillRect(int(x0), int(y0), max(1, int(x1 - x0)), max(1, int(y1 - y0)), QColor(23, 34, 42))
+        painter.setPen(QPen(QColor(46, 64, 73), 1))
+        for step in range(5):
+            value = step / 4
+            painter.drawLine(self._screen_point((value, 0)), self._screen_point((value, 1)))
+            painter.drawLine(self._screen_point((0, value)), self._screen_point((1, value)))
+        painter.setPen(QPen(QColor(55, 194, 177), 2))
+        painter.drawRect(int(x0), int(y0), int(x1 - x0), int(y1 - y0))
+        obj, map_name, uv_faces = self._active_uv()
+        if obj is None or uv_faces is None:
+            painter.setPen(QColor(166, 185, 195))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Select a mesh with an active UV map")
+            return
+        selected = set(self.window.scene.selected_face_indices) if (
+            self.window.scene.selection_mode == "face"
+            and self.window.scene.component_object_id == obj.id
+        ) else set()
+        total_loops = sum(len(face) for face in uv_faces)
+        preview_limited = total_loops > 100_000
+        face_indices = sorted(selected) if preview_limited else range(len(uv_faces))
+        drawn_loops = 0
+        for face_index in face_indices:
+            uv_face = uv_faces[face_index]
+            if preview_limited and drawn_loops + len(uv_face) > 100_000:
+                break
+            drawn_loops += len(uv_face)
+            points = [self._screen_point(uv) for uv in uv_face]
+            active = face_index in selected
+            painter.setPen(QPen(QColor(52, 195, 177) if active else QColor(103, 122, 132), 2 if active else 1))
+            painter.drawPolygon(QPolygonF(points))
+            for corner_index, uv in enumerate(uv_face):
+                key = (obj.id, map_name, face_index, corner_index)
+                display_uv = self._preview_uv if self._drag == key and self._preview_uv else uv
+                point = self._screen_point(display_uv)
+                chosen = key == self.selected_corner
+                painter.setBrush(QColor(255, 190, 86) if chosen else
+                                 QColor(82, 220, 200) if active else QColor(163, 181, 189))
+                painter.setPen(QPen(QColor(14, 21, 28), 1))
+                radius = 4.5 if chosen else 3.0
+                painter.drawEllipse(point, radius, radius)
+        if not selected:
+            painter.setPen(QColor(188, 198, 205))
+            painter.drawText(12, 22, "Select polygon(s) in the viewport, then drag a UV corner")
+        elif preview_limited:
+            painter.setPen(QColor(255, 190, 86))
+            painter.drawText(12, 22, "Large map: showing selected UVs up to 100,000 corners; edits still affect the full selection")
+
+    def mousePressEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._pan_start = (event.position(), QPointF(self.pan))
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        obj, map_name, uv_faces = self._active_uv()
+        selected_faces = set(self.window.scene.selected_face_indices) if (
+            self.window.scene.selection_mode == "face"
+            and self.window.scene.component_object_id == (obj.id if obj else None)
+        ) else set()
+        if obj is None or uv_faces is None or not selected_faces:
+            self.window.statusBar().showMessage("Select polygon(s) in the viewport before editing UVs", 4000)
+            return
+        cursor = event.position()
+        nearest, nearest_distance = None, 15.0
+        for face_index in selected_faces:
+            if not 0 <= face_index < len(uv_faces):
+                continue
+            for corner_index, uv in enumerate(uv_faces[face_index]):
+                point = self._screen_point(uv)
+                distance = math.hypot(point.x() - cursor.x(), point.y() - cursor.y())
+                if distance < nearest_distance:
+                    nearest_distance = distance
+                    nearest = (obj.id, map_name, face_index, corner_index, uv)
+        if nearest is None:
+            self.window.statusBar().showMessage("Click close to a UV corner on a selected polygon", 3500)
+            return
+        object_id, map_name, face_index, corner_index, uv = nearest
+        self.selected_corner = self._drag = (object_id, map_name, face_index, corner_index)
+        self._preview_uv = uv
+        self.update()
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        if self._pan_start is not None:
+            start, initial = self._pan_start
+            point = event.position()
+            self.pan = QPointF(initial.x() + point.x() - start.x(), initial.y() + point.y() - start.y())
+            self.update()
+        elif self._drag is not None:
+            self._preview_uv = self._uv_point(event.position())
+            self.update()
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._pan_start = None
+            return
+        if event.button() != Qt.MouseButton.LeftButton or self._drag is None:
+            return
+        object_id, map_name, face_index, corner_index = self._drag
+        uv = self._preview_uv
+        self._drag = self._preview_uv = None
+        obj = self.window.scene.objects.get(object_id)
+        if uv is not None and obj is not None and map_name in obj.mesh.uv_maps:
+            old = obj.mesh.uv_maps[map_name][face_index][corner_index]
+            if any(abs(old[axis] - uv[axis]) > 1e-10 for axis in range(2)):
+                self.window._run("set_uv_corner", {
+                    "object_id": object_id, "map_name": map_name,
+                    "face_index": face_index, "corner_index": corner_index,
+                    "coordinate": uv,
+                })
+        self.update()
+
+    def wheelEvent(self, event):  # noqa: N802
+        factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
+        self.zoom = min(8.0, max(.2, self.zoom * factor))
+        self.update()
+
+
 class AuroraMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -426,6 +584,7 @@ class AuroraMainWindow(QMainWindow):
         self._build_viewport_center()
         self._build_scene_explorer()
         self._build_command_panel()
+        self._build_uv_editor()
         self._build_alice_panel()
         self._build_toolbar()
         self._build_menus()
@@ -605,6 +764,21 @@ class AuroraMainWindow(QMainWindow):
         tabs.addTab(self._utilities_page(), "Utilities")
         self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
         self.command_dock.setMinimumWidth(310)
+
+    def _build_uv_editor(self):
+        panel = QWidget()
+        layout = QVBoxLayout(panel)
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel("Select faces in the viewport. Drag a UV corner; wheel zooms, middle mouse pans."))
+        reset = QPushButton("Reset View")
+        reset.clicked.connect(lambda: self.uv_canvas.reset_view())
+        controls.addWidget(reset)
+        layout.addLayout(controls)
+        self.uv_canvas = UVEditorCanvas(self)
+        layout.addWidget(self.uv_canvas, 1)
+        self.uv_dock = self._dock("UV Editor", panel, Qt.DockWidgetArea.BottomDockWidgetArea)
+        self.uv_dock.setMinimumHeight(220)
+        self.uv_dock.hide()
 
     @staticmethod
     def _page_layout(title: str):
@@ -952,6 +1126,13 @@ class AuroraMainWindow(QMainWindow):
         uv_buttons.addWidget(create_uv)
         uv_buttons.addWidget(apply_uv)
         uv_layout.addLayout(uv_buttons)
+        transform_selected_uvs = QPushButton("Transform Selected Polygons")
+        transform_selected_uvs.setToolTip("Apply the numeric UV transform only to the selected polygons.")
+        transform_selected_uvs.clicked.connect(self.apply_selected_uv_transform)
+        uv_layout.addWidget(transform_selected_uvs)
+        open_uv_editor = QPushButton("Open UV Editor")
+        open_uv_editor.clicked.connect(self.open_uv_editor)
+        uv_layout.addWidget(open_uv_editor)
         layout.addWidget(uv_group)
 
         material_group = QGroupBox("Traditional Material")
@@ -1399,6 +1580,8 @@ class AuroraMainWindow(QMainWindow):
         self._refresh_selection_set_controls()
         for canvas in self._canvases.values():
             canvas.update()
+        if hasattr(self, "uv_canvas"):
+            self.uv_canvas.update()
         self._suspend_refresh = False
         self.update_status()
         if getattr(self, "live_mesh_auto", None) is not None and self.live_mesh_auto.isChecked():
@@ -1521,6 +1704,27 @@ class AuroraMainWindow(QMainWindow):
             "rotation_degrees": self.uv_rotation.value(),
             "offset": tuple(field.value() for field in self.uv_offset),
         })
+
+    def apply_selected_uv_transform(self):
+        selection = self._selected_faces(require_disconnected=False)
+        if selection is None:
+            return
+        obj, face_indices = selection
+        map_name = self.uv_map_select.currentData()
+        if map_name is None:
+            self.report_error("Create or select a UV map first.")
+            return
+        self._run("transform_uv_faces", {
+            "object_id": obj.id, "map_name": map_name, "face_indices": face_indices,
+            "scale": tuple(field.value() for field in self.uv_scale),
+            "rotation_degrees": self.uv_rotation.value(),
+            "offset": tuple(field.value() for field in self.uv_offset),
+        })
+
+    def open_uv_editor(self):
+        self.uv_dock.show()
+        self.uv_dock.raise_()
+        self.uv_canvas.update()
 
     def create_assign_material(self):
         obj = self.active_object()
