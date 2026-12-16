@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 from pathlib import Path
 import struct
 import tempfile
@@ -13,7 +14,7 @@ import unittest
 import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
-from aurora_standalone.blend_io import BlendImportError, import_blend
+from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
@@ -896,6 +897,24 @@ class BlendInspectorTests(unittest.TestCase):
 
 
 class BlendImportTests(unittest.TestCase):
+    def test_quaternion_and_axis_angle_object_rotations_convert_to_euler(self):
+        class FakeBlock:
+            def __init__(self, fields):
+                self.fields = fields
+
+            def get(self, path, default=...):
+                key = path[0] if isinstance(path, tuple) else path
+                if key in self.fields:
+                    return self.fields[key]
+                if default is not ...:
+                    return default
+                raise KeyError(key)
+
+        quaternion = FakeBlock({b"rotmode": 0, b"quat": [math.sqrt(0.5), 0.0, 0.0, math.sqrt(0.5)]})
+        self.assertAlmostEqual(90.0, _rotation_degrees(quaternion)[2], places=5)
+        axis_angle = FakeBlock({b"rotmode": 6, b"rotAxis": [0.0, 0.0, 1.0], b"rotAngle": math.pi / 2})
+        self.assertAlmostEqual(90.0, _rotation_degrees(axis_angle)[2], places=5)
+
     def test_repository_fixture_imports_mesh_and_uvs_without_blender(self):
         fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "compositor" / "color" / "node_utility_blackbody.blend"
         if not fixture.is_file():
@@ -924,6 +943,29 @@ class BlendImportTests(unittest.TestCase):
             result = import_blend(path, scene)
             self.assertEqual(1, len(result.object_ids))
             self.assertEqual("Cube", scene.objects[result.object_ids[0]].name)
+
+    def test_legacy_blender_mesh_arrays_and_uvs_import(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "io_tests" / "blend_geometry" / "all_quads.blend"
+        if not fixture.is_file():
+            self.skipTest("Legacy Blender mesh fixture is not present in this checkout")
+        scene = Scene()
+        result = import_blend(fixture, scene)
+        mesh = scene.objects[result.object_ids[0]].mesh
+        self.assertEqual(8, len(mesh.vertices))
+        self.assertEqual(6, len(mesh.faces))
+        self.assertEqual("UVMap", mesh.active_uv_map)
+        self.assertEqual(24, sum(len(face) for face in mesh.uv_maps["UVMap"]))
+
+    def test_legacy_mesh_without_uvs_imports_without_inventing_map(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "animation" / "cubesphere.blend"
+        if not fixture.is_file():
+            self.skipTest("Legacy Blender mesh fixture is not present in this checkout")
+        scene = Scene()
+        result = import_blend(fixture, scene)
+        mesh = scene.objects[result.object_ids[0]].mesh
+        self.assertEqual(386, len(mesh.vertices))
+        self.assertEqual(384, len(mesh.faces))
+        self.assertEqual({}, mesh.uv_maps)
 
     def test_unsupported_blend_does_not_mutate_scene(self):
         scene = Scene()

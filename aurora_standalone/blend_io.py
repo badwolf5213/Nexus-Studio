@@ -13,6 +13,7 @@ import gzip
 import math
 import os
 from pathlib import Path
+import re
 import struct
 import tempfile
 from typing import BinaryIO
@@ -205,7 +206,7 @@ def _validate_dna(handle: BinaryIO, offset: int, size: int, *, pointer_size: int
                 raise BlendImportError(".blend SDNA field references an invalid type or name")
             # Reject impossible offsets before the vendored reader calculates them.
             field_label = names[field_name]
-            arrays = [int(value) for value in __import__("re").findall(rb"\[([0-9]+)\]", field_label)]
+            arrays = [int(value) for value in re.findall(rb"\[([0-9]+)\]", field_label)]
             multiplier = math.prod(arrays) if arrays else 1
             is_pointer = field_label.startswith((b"*", b"(*"))
             field_bytes = (pointer_size if is_pointer else type_sizes[field_type]) * multiplier
@@ -275,6 +276,14 @@ def _read_mesh(file, mesh_block) -> MeshData:
     if not vertex_count or not face_count or loop_count < face_count * 3:
         raise BlendImportError(".blend mesh has no polygon geometry or invalid loop counts")
 
+    # Blender 2.6–2.7 and early 2.8 files serialize these arrays directly.
+    # Newer files keep the arrays in CustomData and use poly_offset_indices.
+    legacy_fields = (b"mvert", b"mloop", b"mpoly")
+    if all(field in mesh_block.dna_type.field_from_name for field in legacy_fields):
+        legacy_addresses = [_pointer(mesh_block, (field,)) for field in legacy_fields]
+        if all(legacy_addresses):
+            return _read_legacy_mesh(file, mesh_block, vertex_count, loop_count, face_count, legacy_addresses)
+
     # Blender 3.x+ stores mesh elements in CustomData layers. The named
     # position, .corner_vert, and optional UV layers are stable serialized data.
     positions = _custom_layer(file, mesh_block, b"vdata", "position")
@@ -340,6 +349,80 @@ def _read_mesh(file, mesh_block) -> MeshData:
     return mesh
 
 
+def _read_legacy_mesh(file, mesh_block, vertex_count: int, loop_count: int, face_count: int, addresses) -> MeshData:
+    vertex_block, loop_block, polygon_block = (
+        _data_block(file, address, label)
+        for address, label in zip(addresses, ("legacy vertices", "legacy loops", "legacy polygons"))
+    )
+    if vertex_block is None or loop_block is None or polygon_block is None:
+        raise BlendImportError("Legacy .blend mesh is missing a required geometry array")
+    if vertex_block.count != vertex_count or loop_block.count != loop_count or polygon_block.count != face_count:
+        raise BlendImportError("Legacy .blend mesh arrays do not match declared geometry counts")
+    vertices = []
+    for index in range(vertex_count):
+        try:
+            point = vertex_block.get((b"co",), base_index=index)
+        except (KeyError, ValueError, AssertionError, IndexError) as exc:
+            raise BlendImportError("Unsupported legacy .blend vertex layout") from exc
+        if not isinstance(point, (tuple, list)) or len(point) != 3 or any(
+            not isinstance(value, (int, float)) or not math.isfinite(value) for value in point
+        ):
+            raise BlendImportError("Legacy .blend mesh contains an invalid vertex")
+        vertices.append(tuple(float(value) for value in point))
+
+    loop_vertices = []
+    for index in range(loop_count):
+        try:
+            vertex_index = loop_block.get((b"v",), base_index=index)
+        except (KeyError, ValueError, AssertionError, IndexError) as exc:
+            raise BlendImportError("Unsupported legacy .blend loop layout") from exc
+        if type(vertex_index) is not int or not 0 <= vertex_index < vertex_count:
+            raise BlendImportError("Legacy .blend loop references an invalid vertex")
+        loop_vertices.append(vertex_index)
+
+    faces = []
+    loop_ranges = []
+    expected_start = 0
+    for index in range(face_count):
+        try:
+            start = polygon_block.get((b"loopstart",), base_index=index)
+            count = polygon_block.get((b"totloop",), base_index=index)
+        except (KeyError, ValueError, AssertionError, IndexError) as exc:
+            raise BlendImportError("Unsupported legacy .blend polygon layout") from exc
+        if type(start) is not int or type(count) is not int or start != expected_start or count < 3 or start + count > loop_count:
+            raise BlendImportError(f"Legacy .blend polygon {index} has invalid loop offsets")
+        faces.append(tuple(loop_vertices[start:start + count]))
+        loop_ranges.append((start, count))
+        expected_start += count
+    if expected_start != loop_count:
+        raise BlendImportError("Legacy .blend polygons do not cover the declared loop array")
+
+    mesh = MeshData(vertices, faces)
+    uv_pointer = _pointer(mesh_block, (b"mloopuv",)) if b"mloopuv" in mesh_block.dna_type.field_from_name else 0
+    uv_block = _data_block(file, uv_pointer, "legacy loop UVs")
+    if uv_block is not None:
+        if uv_block.count != loop_count:
+            raise BlendImportError("Legacy .blend UV array does not match the loop count")
+        loop_uvs = []
+        for index in range(loop_count):
+            try:
+                uv = uv_block.get((b"uv",), base_index=index)
+            except (KeyError, ValueError, AssertionError, IndexError) as exc:
+                raise BlendImportError("Unsupported legacy .blend UV layout") from exc
+            if not isinstance(uv, (tuple, list)) or len(uv) < 2 or any(
+                not isinstance(value, (int, float)) or not math.isfinite(value) for value in uv[:2]
+            ):
+                raise BlendImportError("Legacy .blend UV layer contains an invalid coordinate")
+            loop_uvs.append((float(uv[0]), float(uv[1])))
+        mesh.uv_maps["UVMap"] = [loop_uvs[start:start + count] for start, count in loop_ranges]
+        mesh.active_uv_map = "UVMap"
+    try:
+        mesh.validate()
+    except SceneError as exc:
+        raise BlendImportError(f"Imported legacy .blend mesh is invalid: {exc}") from exc
+    return mesh
+
+
 def reader_endian(file) -> str:
     return file.header.endian_str.decode("ascii")
 
@@ -385,6 +468,45 @@ def _transform(block, field: bytes, *, euler_degrees: bool = False) -> tuple[flo
     if euler_degrees:
         values = [math.degrees(value) for value in values]
     return tuple(values)  # type: ignore[return-value]
+
+
+def _rotation_degrees(block) -> tuple[float, float, float]:
+    mode = block.get((b"rotmode",), default=1)
+    if type(mode) is not int:
+        raise BlendImportError(".blend object has an invalid rotation mode")
+    if mode not in (0, 6):
+        return _transform(block, b"rot", euler_degrees=True)
+
+    if mode == 0:  # Blender quaternion storage is [w, x, y, z].
+        values = block.get(b"quat")
+        if not isinstance(values, (tuple, list)) or len(values) != 4:
+            raise BlendImportError(".blend quaternion rotation has an unsupported layout")
+        w, x, y, z = values
+    else:  # Blender axis-angle storage is a 3D axis plus a separate angle.
+        axis = _array(block, b"rotAxis", 3)
+        angle = block.get((b"rotAngle",), default=0.0)
+        if not isinstance(angle, (int, float)) or not math.isfinite(angle):
+            raise BlendImportError(".blend axis-angle rotation is invalid")
+        length = math.sqrt(sum(value * value for value in axis))
+        if length <= 1e-12:
+            return (0.0, 0.0, 0.0)
+        sine = math.sin(float(angle) * 0.5) / length
+        w = math.cos(float(angle) * 0.5)
+        x, y, z = (value * sine for value in axis)
+    if any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in (w, x, y, z)):
+        raise BlendImportError(".blend quaternion contains a non-finite value")
+    norm = math.sqrt(w * w + x * x + y * y + z * z)
+    if norm <= 1e-12:
+        raise BlendImportError(".blend quaternion has zero length")
+    w, x, y, z = w / norm, x / norm, y / norm, z / norm
+    sin_x_cos_y = 2.0 * (w * x + y * z)
+    cos_x_cos_y = 1.0 - 2.0 * (x * x + y * y)
+    sin_y = max(-1.0, min(1.0, 2.0 * (w * y - z * x)))
+    sin_z_cos_y = 2.0 * (w * z + x * y)
+    cos_z_cos_y = 1.0 - 2.0 * (y * y + z * z)
+    return tuple(math.degrees(value) for value in (
+        math.atan2(sin_x_cos_y, cos_x_cos_y), math.asin(sin_y), math.atan2(sin_z_cos_y, cos_z_cos_y)
+    ))  # type: ignore[return-value]
 
 
 def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResult:
@@ -433,7 +555,7 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
         staged_objects = []
         for obj, mesh in prepared:
             position = _transform(obj, b"loc")
-            rotation = _transform(obj, b"rot", euler_degrees=True)
+            rotation = _rotation_degrees(obj)
             scale = _transform(obj, b"size")
             if any(component == 0.0 for component in scale):
                 raise BlendImportError(".blend object has a zero scale component")
