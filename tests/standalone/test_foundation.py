@@ -298,6 +298,36 @@ class OperationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(len(face), len(coordinates))
             self.assertTrue(all(0.0 <= component <= 1.0 for uv in coordinates for component in uv))
 
+    def test_traditional_material_and_uv_operations_respect_protection(self):
+        scene = Scene()
+        engine = OperationEngine(scene)
+        created = engine.execute("create_material", {
+            "name": "Old copper", "diffuse_color": (0.65, 0.32, 0.12, 0.9),
+        })
+        material_id = created.details["material_id"]
+        scene.add_box("Trim", (2, 0.2, 0.2))
+        object_id = scene.active_object_id
+        engine.execute("assign_material", {"object_id": object_id, "material_id": material_id})
+        for role, asset_id in (
+            ("diffuse", "copper-diffuse"), ("bump", "copper-bump"),
+            ("normal", "copper-normal"), ("specular", "copper-specular"),
+            ("alpha", "copper-alpha"),
+        ):
+            engine.execute("set_material_map", {
+                "material_id": material_id, "role": role, "asset_id": asset_id,
+            })
+        engine.execute("transform_uv_map", {
+            "object_id": object_id, "map_name": "UVMap",
+            "scale": (2, 1), "offset": (0.25, 0),
+        })
+        self.assertIn(-0.25, [uv[0] for face in scene.objects[object_id].mesh.uv_maps["UVMap"] for uv in face])
+        self.assertEqual(5, len(scene.materials[material_id].texture_maps))
+        engine.protect(material_id, "Approved copper standard")
+        with self.assertRaisesRegex(OperationError, "protected"):
+            engine.execute("set_material_color", {
+                "material_id": material_id, "diffuse_color": (0.1, 0.1, 0.1, 1),
+            })
+
     def test_protection_and_generation_guard_reject_stale_edits(self):
         scene = Scene()
         obj = scene.add_box("Approved roof", (4, 4, 1))

@@ -14,7 +14,7 @@ import threading
 from typing import Any, Callable, Iterable, Mapping
 import uuid
 
-from .scene import Scene, SceneError
+from .scene import Material, Scene, SceneError
 
 
 MAX_BATCH_OPERATIONS = 256
@@ -573,6 +573,33 @@ class OperationEngine:
                 "uv_loops": sum(len(face) for face in mesh.uv_maps[mesh.active_uv_map]),
             }
 
+        def create_material(scene: Scene, args: Mapping[str, Any]):
+            color = args.get("diffuse_color", (0.8, 0.8, 0.8, 1.0))
+            material = scene.add_material(Material(name=args["name"], diffuse_color=tuple(color)))
+            return (), {"material_id": material.id, "name": material.name}
+
+        def set_material_color(scene: Scene, args: Mapping[str, Any]):
+            scene.set_material_color(args["material_id"], args["diffuse_color"])
+            return (), {"material_id": args["material_id"]}
+
+        def set_material_map(scene: Scene, args: Mapping[str, Any]):
+            scene.set_material_map(args["material_id"], args["role"], args["asset_id"])
+            return (), {"material_id": args["material_id"], "role": args["role"]}
+
+        def transform_uv_map(scene: Scene, args: Mapping[str, Any]):
+            scene.transform_uv_map(
+                args["object_id"], args["map_name"],
+                scale=args.get("scale", (1.0, 1.0)),
+                rotation_degrees=args.get("rotation_degrees", 0.0),
+                offset=args.get("offset", (0.0, 0.0)),
+                center=args.get("center", (0.5, 0.5)),
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"]}
+
+        def set_active_object(scene: Scene, args: Mapping[str, Any]):
+            scene.set_active(args["object_id"])
+            return (), {"active_object_id": args["object_id"]}
+
         def parent(scene: Scene, args: Mapping[str, Any]):
             scene.set_parent(args["object_id"], args["parent_id"])
             return (), {"object_id": args["object_id"], "parent_id": args["parent_id"]}
@@ -605,6 +632,11 @@ class OperationEngine:
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
+            ("create_material", {"name"}, {"diffuse_color"}, create_material, ()),
+            ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
+            ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
+            ("transform_uv_map", {"object_id", "map_name"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_map, ("object_id",)),
+            ("set_active_object", {"object_id"}, set(), set_active_object, ()),
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
             ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),

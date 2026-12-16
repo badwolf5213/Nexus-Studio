@@ -276,6 +276,56 @@ class Scene:
         self.materials[material.id] = material
         return material
 
+    def set_material_color(self, material_id: str, color: Vec4) -> None:
+        material = self._material(material_id)
+        rgba = _vector(color, 4, "Diffuse color")
+        if any(value < 0.0 or value > 1.0 for value in rgba):
+            raise SceneError("Diffuse color components must be between 0 and 1")
+        material.diffuse_color = rgba  # type: ignore[assignment]
+
+    def set_material_map(self, material_id: str, role: str, asset_id: str | None) -> None:
+        material = self._material(material_id)
+        if role not in _MAP_ROLES:
+            raise SceneError(f"Unsupported traditional material map role: {role!r}")
+        if asset_id is None:
+            material.texture_maps.pop(role, None)
+        elif not isinstance(asset_id, str) or not asset_id.strip():
+            raise SceneError("Material texture asset ID must be a non-empty string or null")
+        else:
+            material.texture_maps[role] = asset_id
+        material.validate()
+
+    def transform_uv_map(
+        self,
+        object_id: str,
+        map_name: str,
+        *,
+        scale: Vec2 = (1.0, 1.0),
+        rotation_degrees: float = 0.0,
+        offset: Vec2 = (0.0, 0.0),
+        center: Vec2 = (0.5, 0.5),
+    ) -> None:
+        obj = self._object(object_id)
+        if map_name not in obj.mesh.uv_maps:
+            raise SceneError(f"Unknown UV map: {map_name}")
+        sx, sy = _vector(scale, 2, "UV scale")
+        ox, oy = _vector(offset, 2, "UV offset")
+        cx, cy = _vector(center, 2, "UV center")
+        angle = math.radians(_number(rotation_degrees, "UV rotation"))
+        cosine, sine = math.cos(angle), math.sin(angle)
+        transformed: list[list[Vec2]] = []
+        for face in obj.mesh.uv_maps[map_name]:
+            transformed_face: list[Vec2] = []
+            for u, v in face:
+                x, y = (u - cx) * sx, (v - cy) * sy
+                transformed_face.append(_vector((
+                    cosine * x - sine * y + cx + ox,
+                    sine * x + cosine * y + cy + oy,
+                ), 2, "Transformed UV coordinate"))  # type: ignore[arg-type]
+            transformed.append(transformed_face)
+        obj.mesh.uv_maps[map_name] = transformed
+        obj.mesh.active_uv_map = map_name
+
     def add_box(self, name: str, dimensions: Vec3) -> SceneObject:
         width, depth, height = _vector(dimensions, 3, "Box dimensions")
         if not isinstance(name, str) or not name or len(name) > 512:
@@ -522,6 +572,12 @@ class Scene:
             return self.objects[object_id]
         except KeyError as exc:
             raise SceneError(f"Unknown scene object: {object_id}") from exc
+
+    def _material(self, material_id: str) -> Material:
+        try:
+            return self.materials[material_id]
+        except KeyError as exc:
+            raise SceneError(f"Unknown material: {material_id}") from exc
 
     def validate(self) -> None:
         if self.units != "meters":
