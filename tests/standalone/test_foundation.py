@@ -19,6 +19,7 @@ from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.scene import Material, MeshData, Scene, SceneError
 from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
+from aurora_standalone.three_ds_io import ThreeDSFormatError, import_3ds
 from aurora_standalone.viewport import ViewportError, ViewportLayout
 
 
@@ -714,6 +715,68 @@ endsolid triangle
             path.write_text("solid bad\nfacet normal 0 0 1\nvertex 0 0 0\nendfacet\n", encoding="utf-8")
             with self.assertRaises(StlFormatError):
                 import_stl(path, scene)
+        self.assertEqual(before, scene.to_dict())
+        self.assertIn(existing.id, scene.objects)
+
+
+class ThreeDSInterchangeTests(unittest.TestCase):
+    @staticmethod
+    def _chunk(chunk_id, payload):
+        return struct.pack("<HI", chunk_id, len(payload) + 6) + payload
+
+    @classmethod
+    def _fixture(cls, *, invalid_face=False):
+        vertices = struct.pack("<H", 4) + struct.pack(
+            "<12f", 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0,
+        )
+        face_indices = (0, 1, 2, 0, 2, 3) if not invalid_face else (0, 1, 9, 0, 2, 3)
+        face_records = struct.pack("<H", 2) + b"".join(
+            struct.pack("<4H", *face_indices[index:index + 3], 0)
+            for index in (0, 3)
+        )
+        faces = face_records + b"".join((
+            cls._chunk(0x4130, b"Wood\0" + struct.pack("<3H", 1, 0, 1)),
+            cls._chunk(0x4150, struct.pack("<2I", 1, 1)),
+        ))
+        uvs = struct.pack("<H", 4) + struct.pack("<8f", 0, 0, 1, 0, 1, 1, 0, 1)
+        matrix = struct.pack("<12f", 1, 0, 0, 0, 1, 0, 0, 0, 1, 1, 2, 3)
+        mesh = cls._chunk(0x4100, b"".join((
+            cls._chunk(0x4110, vertices),
+            cls._chunk(0x4120, faces),
+            cls._chunk(0x4140, uvs),
+            cls._chunk(0x4160, matrix),
+        )))
+        object_chunk = cls._chunk(0x4000, b"Facade\0" + mesh)
+        editor = cls._chunk(0x3D3D, cls._chunk(0x0100, struct.pack("<f", 2.0)) + object_chunk)
+        return cls._chunk(0x4D4D, editor)
+
+    def test_imports_3ds_mesh_faces_uvs_matrix_and_master_scale(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "facade.3ds"
+            path.write_bytes(self._fixture())
+            scene = Scene()
+            result = import_3ds(path, scene)
+        obj = scene.objects[result.object_ids[0]]
+        self.assertEqual("Facade", obj.name)
+        self.assertEqual([(0, 1, 2), (0, 2, 3)], obj.mesh.faces)
+        self.assertEqual((0.0, 0.0, 0.0), obj.mesh.vertices[0])
+        self.assertEqual((2.0, 0.0, 0.0), obj.mesh.vertices[1])
+        self.assertEqual("UVMap", obj.mesh.active_uv_map)
+        self.assertEqual((
+            "3DS local pivot/matrix is not preserved separately; vertex coordinates are already stored in world space",
+            "3DS material assignments are not imported",
+            "3DS smoothing group assignments are not imported",
+        ), result.warnings)
+
+    def test_invalid_3ds_face_index_does_not_change_scene(self):
+        scene = Scene()
+        existing = scene.add_box("Existing", (1, 1, 1))
+        before = scene.to_dict()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.3ds"
+            path.write_bytes(self._fixture(invalid_face=True))
+            with self.assertRaisesRegex(ThreeDSFormatError, "missing vertex"):
+                import_3ds(path, scene)
         self.assertEqual(before, scene.to_dict())
         self.assertIn(existing.id, scene.objects)
 
