@@ -735,6 +735,53 @@ class OperationEngine:
                 moved[object_id] = delta
             return (), {"reference_id": reference_id, "anchor": anchor, "axes": axes, "world_deltas": moved}
 
+        def distribute_objects(scene: Scene, args: Mapping[str, Any]):
+            from .viewport_render import object_bounds, translate_object_world
+
+            object_ids = args["object_ids"]
+            axis = args["axis"]
+            anchor = args["anchor"]
+            if not isinstance(object_ids, list) or len(object_ids) < 3 or len(object_ids) > 256:
+                raise OperationError("Select at least three objects to distribute evenly")
+            if any(not isinstance(object_id, str) for object_id in object_ids):
+                raise OperationError("Distribution target IDs must be strings")
+            if len(set(object_ids)) != len(object_ids) or any(object_id not in scene.objects for object_id in object_ids):
+                raise OperationError("Distribution targets must be unique objects in the current scene")
+            if type(axis) is not int or axis not in (0, 1, 2):
+                raise OperationError("Choose one world axis for distribution")
+            if anchor not in {"minimum", "center", "maximum"}:
+                raise OperationError("Distribution anchor must be minimum, center, or maximum")
+
+            selected = set(object_ids)
+            for object_id in object_ids:
+                parent_id = scene.objects[object_id].parent_id
+                while parent_id is not None:
+                    if parent_id in selected:
+                        raise OperationError("A distribution selection cannot contain both a parent and its child")
+                    parent_id = scene.objects[parent_id].parent_id
+
+            bounds = {object_id: object_bounds(scene, object_id) for object_id in object_ids}
+            anchor_index = {"minimum": 0, "center": None, "maximum": 1}[anchor]
+
+            def coordinate(object_id):
+                low, high = bounds[object_id][0][axis], bounds[object_id][1][axis]
+                return (low + high) * 0.5 if anchor_index is None else bounds[object_id][anchor_index][axis]
+
+            ordered = sorted(object_ids, key=lambda object_id: (coordinate(object_id), object_id))
+            first, last = coordinate(ordered[0]), coordinate(ordered[-1])
+            if last - first <= 1e-12:
+                raise OperationError("The outer selected objects have the same anchor; move them apart first")
+            step = (last - first) / (len(ordered) - 1)
+            moved = {}
+            for index, object_id in enumerate(ordered[1:-1], start=1):
+                delta = (index * step) - (coordinate(object_id) - first)
+                world_delta = [0.0, 0.0, 0.0]
+                world_delta[axis] = delta
+                translate_object_world(scene, object_id, tuple(world_delta))
+                moved[object_id] = world_delta
+            return (), {"axis": axis, "anchor": anchor, "fixed_endpoints": [ordered[0], ordered[-1]],
+                        "world_deltas": moved}
+
         for operation_id, required, optional, handler, targets in (
             ("create_box", {"name", "dimensions"}, set(), create_box, ()),
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
@@ -764,5 +811,6 @@ class OperationEngine:
             ("duplicate_object", {"object_id", "name"}, {"offset"}, duplicate_object, ("object_id",)),
             ("delete_object", {"object_id"}, set(), delete_object, ("object_id",)),
             ("align_objects", {"object_ids", "reference_id", "axes", "anchor"}, set(), align_objects, ("object_ids",)),
+            ("distribute_objects", {"object_ids", "axis", "anchor"}, set(), distribute_objects, ("object_ids",)),
         ):
             self.register_operation(operation_id, required, optional, targets, handler)

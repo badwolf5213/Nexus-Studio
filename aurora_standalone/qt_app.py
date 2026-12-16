@@ -561,6 +561,22 @@ class AuroraMainWindow(QMainWindow):
         align_button.clicked.connect(self.align_selected_to_active)
         align_layout.addWidget(align_button)
         layout.addWidget(align_group)
+        distribute_group = QGroupBox("Distribute Selected Evenly")
+        distribute_layout = QVBoxLayout(distribute_group)
+        distribute_layout.addWidget(QLabel("Space object anchors evenly along one world axis; outer objects stay in place."))
+        self.distribute_axis = QComboBox()
+        for label, axis in (("World X", 0), ("World Y", 1), ("World Z", 2)):
+            self.distribute_axis.addItem(label, axis)
+        distribute_layout.addWidget(self.distribute_axis)
+        self.distribute_anchor = QComboBox()
+        for label, value in (("Minimum edge", "minimum"), ("Center", "center"), ("Maximum edge", "maximum")):
+            self.distribute_anchor.addItem(label, value)
+        distribute_layout.addWidget(QLabel("Anchor to space evenly"))
+        distribute_layout.addWidget(self.distribute_anchor)
+        distribute_button = QPushButton("Distribute Selected")
+        distribute_button.clicked.connect(self.distribute_selected)
+        distribute_layout.addWidget(distribute_button)
+        layout.addWidget(distribute_group)
         layout.addStretch(1)
         return page
 
@@ -1142,6 +1158,17 @@ class AuroraMainWindow(QMainWindow):
             "reference_id": reference_id,
             "axes": axes,
             "anchor": self.align_anchor.currentData(),
+        })
+
+    def distribute_selected(self):
+        object_ids = [item.data(0, Qt.ItemDataRole.UserRole) for item in self.explorer.selectedItems()]
+        if len(object_ids) < 3:
+            self.report_error("Select at least three objects in Scene Explorer to distribute them.")
+            return
+        self._run("distribute_objects", {
+            "object_ids": object_ids,
+            "axis": self.distribute_axis.currentData(),
+            "anchor": self.distribute_anchor.currentData(),
         })
 
     def _active_view(self):
