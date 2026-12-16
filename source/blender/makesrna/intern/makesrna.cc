@@ -49,6 +49,15 @@ static CLG_LogRef LOG = {"makesrna"};
  */
 static int debugSRNA = 0;
 
+/* Optional progress tracing for diagnosing standalone generator failures on CI. */
+static void makesrna_trace(const char *stage, const char *item = nullptr)
+{
+  if (getenv("AURORA_MAKESRNA_TRACE")) {
+    fprintf(stderr, "makesrna: %s%s%s\n", stage, item ? ": " : "", item ? item : "");
+    fflush(stderr);
+  }
+}
+
 /* stub for BLI_abort() */
 #ifndef NDEBUG
 void BLI_system_backtrace(FILE *fp)
@@ -4332,11 +4341,14 @@ static int rna_preprocess(const char *outfile, const char *public_header_outfile
   }
 
   /* define rna */
+  makesrna_trace("creating RNA registry");
   brna = RNA_create();
 
   for (i = 0; PROCESS_ITEMS[i].filename; i++) {
     if (PROCESS_ITEMS[i].define) {
+      makesrna_trace("defining", PROCESS_ITEMS[i].filename);
       PROCESS_ITEMS[i].define(brna);
+      makesrna_trace("defined", PROCESS_ITEMS[i].filename);
 
       /* sanity check */
       if (!DefRNA.animate) {
@@ -4351,11 +4363,13 @@ static int rna_preprocess(const char *outfile, const char *public_header_outfile
     }
   }
 
+  makesrna_trace("sanity checks");
   rna_sanity_checks();
   if (DefRNA.error) {
     status = EXIT_FAILURE;
   }
 
+  makesrna_trace("automatic types");
   rna_auto_types();
   if (DefRNA.error) {
     status = EXIT_FAILURE;
@@ -4429,6 +4443,7 @@ static int rna_preprocess(const char *outfile, const char *public_header_outfile
       make_bad_file(deffile, __LINE__);
     }
     else {
+      makesrna_trace("generating", PROCESS_ITEMS[i].filename);
       file = fopen(deffile, "w");
 
       if (!file) {
@@ -4438,6 +4453,7 @@ static int rna_preprocess(const char *outfile, const char *public_header_outfile
       else {
         rna_generate(brna, file, PROCESS_ITEMS[i].filename, PROCESS_ITEMS[i].api_filename);
         fclose(file);
+        makesrna_trace("generated", PROCESS_ITEMS[i].filename);
         if (DefRNA.error) {
           status = EXIT_FAILURE;
         }

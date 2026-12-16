@@ -301,6 +301,26 @@ jobs:
           "AURORA_NATIVE_BUILD=$build" >> $env:GITHUB_ENV
           "AURORA_NATIVE_STAGE=$stage" >> $env:GITHUB_ENV
 
+      - name: Preflight native RNA source generation
+        env:
+          AURORA_MAKESRNA_TRACE: '1'
+        run: |
+          # RNA source generation is an early native-build boundary. Build and run it first so
+          # generator failures stop here instead of letting MSBuild spend the rest of the runner
+          # allowance compiling unrelated targets after an early custom-command failure.
+          cmake --build $env:AURORA_NATIVE_BUILD --config Release --target makesrna --parallel 1
+          if ($LASTEXITCODE -ne 0) { throw 'Could not build the native RNA generator.' }
+
+          $generator = Join-Path $env:AURORA_NATIVE_BUILD 'bin\Release\makesrna.exe'
+          $dna = Join-Path $env:GITHUB_WORKSPACE 'source\blender\makesdna'
+          $rnaOutput = Join-Path $env:AURORA_NATIVE_BUILD 'source\blender\makesrna\intern'
+          $publicOutput = Join-Path $env:AURORA_NATIVE_BUILD 'source\blender\makesrna'
+          if (!(Test-Path -LiteralPath $generator -PathType Leaf)) {
+            throw "Native RNA generator is missing: $generator"
+          }
+          cmake -E env $generator $dna $rnaOutput $publicOutput
+          if ($LASTEXITCODE -ne 0) { throw "Native RNA generation failed with exit code $LASTEXITCODE." }
+
       - name: Compile and stage native engine for validation only
         run: |
           cmake --build $env:AURORA_NATIVE_BUILD --config Release --target INSTALL --parallel 1

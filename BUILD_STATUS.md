@@ -1,5 +1,13 @@
 # Build status
 
+## Authorized native compilation results — 2026-12-15/16
+
+Two manual validation runs have now reached the native Release compile; both stopped before runtime staging. [Run 49691157112](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49691157112) exposed three source API errors (`StructBuilder` / `FunctionBuilder` do not provide `add_boolean`). Those calls were corrected to Blender's supported `add_bool` API and committed as `02edbddc` and `3a43b9d2`.
+
+[Run 49698776230](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49698776230) passed the complete dependency and configuration gate, built `makesrna.exe`, then the RNA generator exited with a Windows `Access violation` while generating `rna_ID_gen.cc` and the remaining RNA outputs. MSBuild continued unrelated targets for about another 45 minutes before failing the install build. The standard runner exposed 8 GiB RAM and 71.1 GiB free before LFS retrieval (68.39 GiB after verified checkout and temporary LFS-cache removal); the exact pinned Release dependency set, 704 LFS objects / 2.21 GiB, passed `git lfs fsck` at `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Visual Studio 2022/MSVC, Windows SDK, CMake 3.31.7, Python 3.13.13 and native CMake configuration all passed.
+
+The workflow now builds and runs the RNA generator as an explicit preflight before the full `INSTALL` target. An opt-in `AURORA_MAKESRNA_TRACE` emits the registration and generated-file name immediately before/after each stage, so a repeat will stop early and identify the boundary instead of compiling unrelated targets for nearly an hour. This diagnostic correction is source-only and awaits the next authorized-workflow attempt. No native runtime was staged, so smoke/interface tests remain unrun; no Alpha package, installer or release was created. The manual workflow still uses only the standard `windows-2022` runner and exact dependency pin.
+
 ## Native Windows validation attempt — 2026-12-15
 
 The authorized manual workflow run [49689192669](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49689192669) reached dependency setup. The standard `windows-2022` runner accepted the 7.5-GiB memory guard, removed the unrelated Android SDK, retrieved the exact Windows library pin `877c39f494ea17402a1d9ce8cc078bddb754cc74`, and passed LFS integrity verification. It also passed the MSVC/Windows SDK checks. Configuration and compilation did not start: PyPI does not publish `cmake==3.31.7`; pip left the runner's CMake 3.31.6 executable on PATH and the version gate correctly stopped the job.

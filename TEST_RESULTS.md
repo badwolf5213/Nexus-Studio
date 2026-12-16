@@ -1,5 +1,13 @@
 # Test results
 
+## Authorized native compilation — runs 49691157112 and 49698776230
+
+- Run [49691157112](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49691157112) retrieved and integrity-checked the exact pinned Release LFS libraries, passed runner/toolchain/CMake configuration, then failed on unsupported `add_boolean` builder calls. The calls were corrected to `add_bool` in commits `02edbddc` and `3a43b9d2`.
+- Run [49698776230](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49698776230) passed the same gates and compiled `makesrna.exe`, but RNA source generation crashed with Windows `Access violation` at `rna_ID_gen.cc.rule` (MSB8066). Compilation later failed; runtime staging and smoke/interface tests were skipped.
+- Runner facts: standard Windows Server 2022 (`windows-2022`), 8 GiB RAM, 71.1 GiB free before dependency retrieval and 68.39 GiB afterward; no larger runner or paid compute was used. The 704-object / 2.21-GiB Release LFS set passed `git lfs fsck` from the official Blender mirror at unchanged pin `877c39f494ea17402a1d9ce8cc078bddb754cc74`.
+- Added opt-in `makesrna` stage tracing and an early native RNA generator preflight. `git diff --check` passed for this correction. The next manual run is needed to identify the generator failure; do not mark native compilation or runtime validation passed yet.
+- No runtime launch, GUI verification, application package, installer or release has occurred.
+
 
 ## Native Windows build infrastructure source review — 2026-12-15
 

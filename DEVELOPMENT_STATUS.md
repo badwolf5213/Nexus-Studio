@@ -1,5 +1,9 @@
 # Repository migration
 
+## Native validation progress — 2026-12-16
+
+The first authorized `windows-2022` native compile found and corrected three RNA builder API errors (`add_boolean` → `add_bool`; commits `02edbddc`, `3a43b9d2`). The next run retrieved and verified the pinned Release LFS dependencies and configured successfully, but Windows `makesrna.exe` crashed during RNA generation with an access violation; the compile and runtime validation did not complete. The manual workflow now runs an instrumented RNA-generation preflight before the full install build to identify the specific generation boundary and avoid a long cascade of unrelated compilation after the failure. See [BUILD_STATUS.md](BUILD_STATUS.md) and [TEST_RESULTS.md](TEST_RESULTS.md) for run links and runner measurements. Native runtime and graphical layout remain unvalidated. The macOS submodule worktree remains intentionally untouched.
+
 ## Native Windows build infrastructure repair — 2026-12-15
 
 Preserved the native `SPACE_AURORA` architecture and the existing ChatGPT authentication implementation. Corrected mirror selection ordering, added Release-only LFS filtering and integrity checking at the unchanged Windows pin, constrained LFS concurrency, removed only the isolated duplicate object cache after verification, and configured CMake for Release only. The workflow conditionally removes the documented Android SDK only when it is on a build volume, reports workspace/temp disk capacity without counting a shared drive twice, and uses one compile job for the private standard runner's 8 GiB memory.
