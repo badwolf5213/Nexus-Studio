@@ -1,10 +1,16 @@
 # Build status
 
+## Native `SPACE_AURORA` gate — 2026-12-15
+
+`.github/workflows/aurora-native-validation.yml` remains `workflow_dispatch`-only and was not dispatched. It retains the exact Windows library gitlink, retries submodule and Git LFS requests against both official Blender mirrors, verifies all LFS objects, checks the MSVC/SDK/CMake versions, compiles only to a temporary stage and runs source/runtime regression scripts. Artwork generation runs in a separate Ubuntu job to avoid missing native Cairo DLLs on Windows; the transferred artifact contains rendered artwork only and expires after one day. It is not an application package. No Actions cache is used: the LFS set alone is ~6.97 GiB, close to the default 10 GB repository cache limit, and restoring it would duplicate the materialized dependency on the build disk.
+
+**Runner blocker:** GitHub documents standard public `windows-2022` runners as 4 CPUs, 16 GB RAM and 14 GB SSD. The workflow requires at least 14 GiB physical memory, 18 GiB free on the source/LFS volume and 25 GiB free on the build/stage volume before dependency download; two compiler jobs are used. Standard hosted Windows storage does not meet these guards. An already-authorized Windows runner meeting the capacity floors is required; a paid larger runner was not selected. The exact pinned LFS data must also be obtainable from official mirrors. See [GitHub runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and [AURORA_MODELING_INTERFACE.md](AURORA_MODELING_INTERFACE.md).
+
 ## Native editor compilation gate — 2026-12-15
 
-Added manual-only `.github/workflows/aurora-native-validation.yml`. It checks the exact `lib/windows_x64` pin, retries official Blender Git LFS sources, verifies object integrity, records Visual Studio/MSVC and Windows SDK versions, configures CMake 3.31.7 with the Visual Studio 2022 x64 generator, compiles and temporarily installs the engine, then runs existing Python regressions and native editor registration checks. It uploads no artifacts and contains no ZIP, installer or release step. **Not dispatched.**
+The initial manual-only workflow revision checked the exact pin and tried the official mirrors; the current revision also includes storage guards and a separate artwork-rendering job whose only artifact is temporary artwork. It contains no application archive, installer or release step. **Not dispatched.**
 
-Pinned libraries: `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Local `git lfs fsck` finds absent objects; official sources previously returned HTTP 502. Local compiler/toolchain is absent. Thus actual dependency retrieval and native compilation remain blocked pending an authorized hosted run and availability of the pinned objects.
+Pinned libraries: `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Local `git lfs fsck` finds absent objects; official sources previously returned HTTP 502. The native workflow also needs an adequately provisioned runner as described above. Local compiler/toolchain is absent. Actual dependency retrieval and native compilation remain pending.
 
 The temporary runtime helper `build_files/aurora/prepare-native-runtime.ps1` verifies the installed Aurora modules and MAX/3DS/Maya ASCII importers and integrates existing theme/startup/artwork resources. It makes no archive or installer. The successful upstream preview workflow was not changed.
 
@@ -27,35 +33,23 @@ Local standard-path inspection found no installed `blender.exe`; therefore this 
 
 ## Current final-development gate - 2026-12-15
 
-Nikki requested a manual GitHub Actions build artifact so she can test it herself. `.github/workflows/aurora-windows-test-build.yml` is a manual-only workflow that compiles the native Windows source and uploads a portable runtime ZIP plus SHA-256 manifest. It does not run application tests, build an installer, install Aurora Nexus on the runner, or publish a release. It has not been triggered.
+The following is a historical toolchain inventory from the prior Windows build-preparation pass; its reported per-user installations were rechecked during the current native interface pass and are corrected below.
 
 ### Exact Windows toolchain
 
 | Tool | Required/current selection | State |
 | --- | --- | --- |
-| Visual Studio Build Tools | GitHub `windows-2022` image for the artifact workflow; local pinned selection 2022 17.14.47, MSVC >=19.44.35216, MSBuild and repo `vsconfig` | Hosted workflow uses its preinstalled toolchain; no local admin install is needed for this artifact |
-| Windows SDK | 10.0.26100 (serviced package 10.0.26100.9457) | Included in requested Build Tools workload; `.vsconfig` corrected from stale 22621 to 26100 |
-| CMake | 3.31.7 (Blender Windows dependency setup pin) | Installed per-user under `%LOCALAPPDATA%\Aurora-Nexus\BuildTools\cmake` and version checked |
-| .NET SDK | 10.0.405, pinned by updater `global.json` | Installed per-user under `%LOCALAPPDATA%\Aurora-Nexus\BuildTools\dotnet` and version checked |
-| Inno Setup | 7.1.1 | Installed per-user. Commercial use requires a commercial license; obtain it before compiling the Aurora Nexus installer |
-| Python | Bundled Python 3.13.13 from `lib/windows_x64`; CMake requires >=3.13 | Hosted workflow retrieves the pinned library submodule; local Windows library checkout is incomplete |
-| Native dependencies | Blender's pinned Windows x64 library submodule plus compiler/SDK components selected by repo configuration | Hosted workflow retrieves the exact submodule and validates its LFS objects |
+| Visual Studio / MSVC / MSBuild | VS 2022, MSVC >=19.44.35216, MSBuild | Current host has no `vswhere`, `cl`, or `msbuild` on PATH or in the standard VS install path |
+| Windows SDK | 10.0.26100 | `C:\Program Files (x86)\Windows Kits\10\Include` is absent on the current host |
+| CMake | 3.31.7 | Not on PATH; prior expected per-user `cmake.exe` path is absent |
+| .NET SDK | 10.0.405 for updater/launcher work; not needed for Blender engine C++ compile | `dotnet.exe` host exists, but `dotnet --version` reports no installed SDK |
+| Inno Setup | 7.1.1 for installer work; outside this task's build scope | Per-user `ISCC.exe` exists; no installer was built |
+| Host Python | Python 3.13.13 for Blender's dependency tooling | Current PATH Python is 3.11.9; native workflow sets up 3.13.13 |
+| Blender Windows libraries | Exact pinned submodule `877c39f494ea17402a1d9ce8cc078bddb754cc74` | Gitlink is correct; `git lfs fsck` reports missing LLVM/debug LFS objects; ~6.97 GiB total LFS payload |
 
-Visual Studio installation command (run in an **Administrator PowerShell** opened by Nikki):
+The previously authorized Visual Studio installation did not occur. Do not install or alter the machine toolchain during this source-only pass. The current native workflow targets an already-authorized Windows runner; its standard runner storage is insufficient (see the native gate above).
 
-```powershell
-winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --version 17.14.47 --scope machine --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity --override '--wait --quiet --norestart --installPath "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools" --config "C:\src\Aurora-Nexus\build_files\build_environment\windows\vsconfig"'
-```
-
-Nikki previously authorized a local installation, but the session's execution policy rejected the elevated request before the installer ran. This local install is unnecessary for the hosted artifact workflow; do not use an alternate privilege mechanism.
-
-The already installed user-scope tools were installed without changing the machine PATH. Inno Setup reinstall command, if needed:
-
-```powershell
-winget install --id JRSoftware.InnoSetup.7 --exact --version 7.1.1 --scope user --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity
-```
-
-CMake 3.31.7 came from Kitware's official Windows x64 portable ZIP and was checked against the published SHA-256 before extraction. .NET SDK 10.0.405 came from Microsoft's official `dotnet-install.ps1` with `-Version 10.0.405 -NoPath`. Both versions were queried after installation.
+Earlier local install commands below in the historical work log are not current evidence of installed compiler/SDK tools. This pass does not provide an installation workaround or request elevation.
 
 ### Host and isolation
 

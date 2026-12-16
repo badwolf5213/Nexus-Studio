@@ -1350,7 +1350,9 @@ struct SpaceAurora {
   char editor_mode = 0;
   /** Request the Alice transcript region to scroll to its newest message. */
   char scroll_to_bottom = 0;
-  char _pad1[5] = {};
+  /** Follow transcript growth only if the view was already at the newest message. */
+  char scroll_if_at_bottom = 0;
+  char _pad1[4] = {};
 };
 
 /** \} */

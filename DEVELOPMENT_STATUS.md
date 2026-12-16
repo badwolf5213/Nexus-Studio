@@ -1,5 +1,11 @@
 # Repository migration
 
+## Native interface final completion pass — 2026-12-15
+
+Continuing from `2bbc39474772b26af7458893e0067a64126d5558`, native `SPACE_AURORA` is preserved. Source work replaces the ineffective Outliner-to-empty-Aurora toggle with boundary-based collapse/reopen, stores each screen's original boundary and synchronizes Explorer/Alice visibility between Modeling and Layout. Alice now has persistent Send/Stop header controls, a separate embedded account/project-context section, explicit scroll-to-latest on new messages and stream-follow only when already at the transcript bottom. The bounded dispatcher includes a narrow allowlist for Aurora's scene-dependent import/export, recovery, asset append, performance, preflight, skeleton and named Texture Studio operations, and reports cancelled operations.
+
+The native background test is expanded for operator rejection/acceptance, boundary selection and editor/workspace save/reopen state. This test was prepared but not run. Python syntax and diff whitespace validation passed; the YAML had manual source review only because no YAML parser is installed. No native compile/runtime/GUI test occurred. The manual workflow is amended to render artwork on Ubuntu, retry submodule retrieval, verify LFS and fail early on insufficient storage. Pinned Windows libraries list ~6.97 GiB of LFS objects; standard Windows hosted runners document 14 GB SSD, so an adequately provisioned already-authorized runner remains required. No run was dispatched and no package/build/release was made. The dirty `lib/macos_arm64` submodule was preserved.
+
 ## Native Modeling interface and build preparation — 2026-12-15
 
 Continuing from `fe85756b7fa84eda94cc4003882411d80235ffdf`, the native `SPACE_AURORA` direction is retained. Source changes add View3D context routing for existing modeling-panel operations, explicit active-viewport selection, a Scene Explorer collapse/reopen mode, native Alice transcript autoscroll, and a multiline textbox submission option used by Alice (Enter sends; Shift+Enter inserts a newline). The unnamed-project startup initializer now schedules the native workspace builder. A native editor check was added, and existing smoke assertions now distinguish native and upstream-preview UI paths.

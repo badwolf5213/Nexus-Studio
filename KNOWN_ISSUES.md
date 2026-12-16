@@ -1,9 +1,17 @@
 # Known issues
 
+## Native interface completion and build gate — 2026-12-15
+
+- `SPACE_AURORA` has source-level boundary collapse/reopen for Scene Explorer and Alice, plus saved state and workspace visibility synchronization. The native editor has not been compiled or run. Blender's minimum area dimensions may leave a narrow strip; GUI tests must confirm the screen edge and stored-coordinate restore are correct after resizing, maximizing and repeated workspace switches.
+- Alice's native transcript now requests conditional follow-scroll. Enter/Shift+Enter, streaming redraw, manual history scrolling, header Send/Stop and continued tasks during collapse remain unverified until a compatible native GUI is run.
+- The dispatcher context test and save/reopen persistence test are prepared for the native workflow, not yet executed. Custom operator coverage and file-browser/modal behavior need runtime validation.
+- `lib/windows_x64` remains pinned at `877c39f494ea17402a1d9ce8cc078bddb754cc74`; its 1,260 LFS entries total approximately 6.97 GiB. Official mirrors previously returned HTTP 502. The standard Windows runner's documented 14 GB SSD is insufficient for this dependency and native build. An already-authorized runner with at least 18 GiB free for checkout/LFS and 25 GiB free for build/stage is needed. Do not dispatch until capacity and LFS integrity are resolved.
+- Workflow YAML received manual review but not parser validation; no YAML parser was available. No workflow, build, package, installer or release was run.
+
 ## Native interface/build validation — 2026-12-15
 
-- **Verification deferred:** Native `SPACE_AURORA` code and its editor region have not been compiled or launched. Visual layout, splitter resizing/collapse, independent View3D navigation/shading, area-space preservation for Outliner collapse, Enter/Shift+Enter handling, stream autoscroll and operator routing still require execution on a native engine. The new GitHub workflow is manual-only and was not dispatched.
-- **Dependency blocker:** `lib/windows_x64` remains pinned to `877c39f494ea17402a1d9ce8cc078bddb754cc74`; local LFS integrity checks report missing objects. Earlier official Blender LFS requests returned HTTP 502. The new workflow retries both official endpoints with caching and integrity checks; availability is not yet verified.
+- **Verification deferred:** Native `SPACE_AURORA` code and its editor region have not been compiled or launched. Visual layout, splitter resizing/collapse, independent View3D navigation/shading, area-state restoration, Enter/Shift+Enter handling, conditional stream following and operator routing still require execution on a native engine. The new GitHub workflow is manual-only and was not dispatched.
+- **Dependency/runner blocker:** `lib/windows_x64` remains pinned to `877c39f494ea17402a1d9ce8cc078bddb754cc74`; local LFS integrity checks report missing objects. Earlier official Blender LFS requests returned HTTP 502. The workflow retries both official endpoints and fails closed after integrity checks. Standard hosted Windows storage is below the workflow's capacity floors, so an already-authorized adequately provisioned Windows runner is required.
 - **Local toolchain:** No local MSVC `cl`, CMake, Ninja or `vswhere` is available. Native compilation is prepared for a `windows-2022` hosted runner with Visual Studio 2022 C++ tools, Windows SDK 10.0.26100, Python 3.13 and CMake 3.31.7. A runner/version mismatch will fail early and print the detected toolchain.
 - **No packaging:** No Alpha ZIP, installer, release or GitHub Actions run was created. Existing upstream runtime preview remains unchanged and cannot contain native editor changes.
 
@@ -13,8 +21,8 @@
 - The host does not have `cl`, CMake, Ninja or Visual Studio's `vswhere`; the required Visual Studio C++ toolchain is not installed.
 - `lib/windows_x64` is pinned to `877c39f494ea17402a1d9ce8cc078bddb754cc74`, but local `git lfs fsck` reports missing LFS objects. Do not build against this incomplete dependency tree.
 - The native editor uses Blender's multiline textbox for Alice composition; Enter/Shift+Enter and automatic transcript scrolling still need runtime verification.
-- A dedicated whole-area collapse/reopen control for Scene Explorer is not implemented. Outliner resizing remains available.
-- Some reused modeling operators may need an explicit active-View3D context when invoked from the native command editor; runtime validation is required.
+- Scene Explorer and Alice boundary collapse/reopen is implemented in source; it has not been exercised in a native GUI and Blender's minimum editor dimensions may retain a narrow strip.
+- Explicit View3D routing is implemented for Blender modeling namespaces and selected Aurora scene-dependent `wm.*` operations. Remaining built-in/custom operators require coverage in the native runtime; file-browser/modal paths must be visually checked.
 - **Alpha 1.0.8 source status:** Alice session conversations remain in memory until application exit; saved project-memory context remains opt-in. The native editor source uses Blender's multiline text box, but Enter/Shift+Enter, scrolling and stream redraw need runtime verification. The old precompiled-runtime preview retains the single-line fallback.
 - **Modeling UI limit:** source now registers a native Aurora command editor with horizontal tabs, a separate Alice editor area, Outliner Scene Explorer and four physical View3D areas. This C++ editor is absent from the precompiled preview. The old preview fallback still uses a View3D UI region and vertical `Command` category strip; it is not the reconstructed interface. Native build and visual verification are deferred; see `AURORA_MODELING_INTERFACE.md`.
 - **Branding integration:** native C++ source now names the Info Log and File View for Aurora Nexus. The launcher source applies the Aurora icon to top-level engine windows and corrects inherited window titles when launched. Existing Alpha executables do not contain these source updates until the launcher is rebuilt; no such package was generated.

@@ -111,7 +111,7 @@ def _conversation_update(self, _context):
     selected = self.aurora_alice_conversation
     if any(item["id"] == selected for item in _conversations):
         _active_conversation_id = selected
-        _redraw_alice()
+        _redraw_alice(force_scroll=True)
 
 
 if not _wm_properties.get("aurora_alice_conversation"):
@@ -121,16 +121,21 @@ if not _wm_properties.get("aurora_alice_conversation"):
     )
 
 
-def _redraw_alice():
+def _redraw_alice(force_scroll=False):
     try:
         for window in bpy.context.window_manager.windows:
             for area in window.screen.areas:
                 if area.type in {'VIEW_3D', 'AURORA'}:
                     if (area.type == 'AURORA' and
                             getattr(area.spaces.active, "editor_mode", None) == 'ALICE'):
-                        # The native panel region consumes this after it has laid out the
-                        # updated transcript, so streaming deltas remain visible.
-                        area.spaces.active.scroll_to_bottom = True
+                        # Streaming follows only while the reader is already at the end.
+                        # A newly sent message may deliberately jump to its response.
+                        space = area.spaces.active
+                        if hasattr(space, "scroll_if_at_bottom"):
+                            if force_scroll:
+                                space.scroll_to_bottom = True
+                            else:
+                                space.scroll_if_at_bottom = True
                     area.tag_redraw()
     except (AttributeError, ReferenceError, RuntimeError):
         pass
@@ -447,6 +452,25 @@ class VIEW3D_OT_aurora_ai_cancel(Operator):
             return {'CANCELLED'}
         _job["cancelled"].set()
         _job_status = "Discarding response…"
+        return {'FINISHED'}
+
+
+class WM_OT_aurora_ai_stop(Operator):
+    bl_idname = "wm.aurora_ai_stop"
+    bl_label = "Stop Alice"
+    bl_description = "Stop or discard Alice's active response without closing the conversation"
+
+    @classmethod
+    def poll(cls, _context):
+        return _job is not None
+
+    def execute(self, _context):
+        global _job_status
+        if _job is None:
+            return {'CANCELLED'}
+        _job["cancelled"].set()
+        _job_status = "Stopping Alice…"
+        _redraw_alice()
         return {'FINISHED'}
 
 class VIEW3D_OT_aurora_ai_pause(Operator):
@@ -1012,7 +1036,7 @@ class WM_OT_aurora_ai_send(Operator):
                 wm.aurora_alice_api_consent = False
         if result == {'FINISHED'}:
             wm.aurora_alice_draft = ""
-            _redraw_alice()
+            _redraw_alice(force_scroll=True)
             return {'FINISHED'}
         return {'CANCELLED'}
 
@@ -1032,7 +1056,7 @@ class VIEW3D_OT_aurora_chat_new(Operator):
         _active_conversation_id = conversation["id"]
         context.window_manager.aurora_alice_conversation = conversation["id"]
         context.window_manager.aurora_alice_draft = ""
-        _redraw_alice()
+        _redraw_alice(force_scroll=True)
         return {'FINISHED'}
 
 
@@ -1173,13 +1197,15 @@ class VIEW3D_PT_aurora_ai(Panel):
         row.enabled = _job is None and bool(wm.aurora_alice_draft.strip())
         row.operator("wm.aurora_ai_send", text="Send", icon='PLAY')
         row.operator("view3d.aurora_chat_copy", text="Copy Chat", icon='COPYDOWN')
+        stop = layout.row()
+        stop.enabled = _job is not None
+        stop.operator("wm.aurora_ai_stop", text="Stop", icon='CANCEL')
         layout.label(text="Task: " + _job_status, icon='TIME')
         if _job is not None:
             if _job.get("creator") is not None:
                 layout.operator("view3d.aurora_ai_pause",
                                 text="Resume" if _job.get("paused") else "Pause",
                                 icon='PLAY' if _job.get("paused") else 'PAUSE')
-            layout.operator("view3d.aurora_ai_cancel", text="Stop / Discard Response", icon='CANCEL')
         if _pending is not None:
             proposal = layout.box()
             proposal.label(text="Proposed native edit")
@@ -1284,6 +1310,7 @@ classes = (
     VIEW3D_OT_aurora_memory_export, VIEW3D_OT_aurora_memory_import,
     VIEW3D_OT_aurora_ai_ask,
     VIEW3D_OT_aurora_ai_cancel,
+    WM_OT_aurora_ai_stop,
     VIEW3D_OT_aurora_ai_pause,
     VIEW3D_OT_aurora_reference_add,
     VIEW3D_OT_aurora_reference_remove,

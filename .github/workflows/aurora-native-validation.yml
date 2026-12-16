@@ -2,12 +2,6 @@ name: Aurora Nexus native engine validation
 
 on:
   workflow_dispatch:
-    inputs:
-      configuration:
-        description: Native configuration to compile and validate
-        type: choice
-        options: [Release]
-        default: Release
 
 permissions:
   contents: read
@@ -17,8 +11,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  artwork:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out artwork sources
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Set up artwork renderer Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13.13'
+      - name: Render official Aurora artwork
+        run: |
+          python -m pip install --disable-pip-version-check cairosvg==2.7.1 pillow==11.3.0
+          python build_files/aurora/branding/render-artwork.py build_files/aurora/branding "$RUNNER_TEMP/aurora-native-artwork"
+      - name: Transfer artwork to native validation job
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurora-native-validation-artwork
+          path: ${{ runner.temp }}/aurora-native-artwork/
+          retention-days: 1
+
   native-validation:
     if: github.ref == 'refs/heads/main'
+    needs: artwork
     runs-on: windows-2022
     timeout-minutes: 360
     defaults:
@@ -26,7 +46,6 @@ jobs:
         shell: pwsh
     env:
       AURORA_WINDOWS_LIB_REVISION: 877c39f494ea17402a1d9ce8cc078bddb754cc74
-      AURORA_LFS_CACHE: ${{ runner.temp }}\aurora-lfs-cache
     steps:
       - name: Check out source without automatic LFS downloads
         uses: actions/checkout@v4
@@ -38,7 +57,7 @@ jobs:
         env:
           GIT_LFS_SKIP_SMUDGE: '1'
 
-      - name: Confirm pinned library revision and initialize LFS cache
+      - name: Confirm pinned library revision and configure Git LFS retries
         run: |
           $line = git ls-tree HEAD lib/windows_x64
           if ($LASTEXITCODE -ne 0) { throw 'Could not read the pinned Windows dependency gitlink.' }
@@ -50,17 +69,31 @@ jobs:
           if ($LASTEXITCODE) { throw 'Git LFS is unavailable on the Windows runner.' }
           git lfs install --local
           git config --local submodule.lib/windows_x64.update checkout
-          git config --global lfs.storage $env:AURORA_LFS_CACHE
           git config --global lfs.transfer.maxretries 8
           git config --global lfs.transfer.maxretrydelay 20
-          New-Item -ItemType Directory -Force $env:AURORA_LFS_CACHE | Out-Null
           Write-Output "Pinned dependency revision: $expected"
 
-      - name: Restore content-addressed Git LFS objects
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ runner.temp }}\aurora-lfs-cache
-          key: aurora-win-lfs-877c39f494ea17402a1d9ce8cc078bddb754cc74
+      - name: Check Windows runner storage before dependency retrieval
+        run: |
+          $requirements = @(
+            @{ Path = $env:GITHUB_WORKSPACE; Minimum = 18GB; Purpose = 'source checkout plus materialized pinned LFS libraries' },
+            @{ Path = $env:RUNNER_TEMP; Minimum = 25GB; Purpose = 'native build tree plus temporary installed runtime' }
+          )
+          foreach ($requirement in $requirements) {
+            $root = [IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $requirement.Path).Path)
+            $drive = [IO.DriveInfo]::new($root)
+            $free = $drive.AvailableFreeSpace
+            Write-Output ("Drive {0}: {1:N1} GiB available; {2:N1} GiB required for {3}." -f $root, ($free / 1GB), ($requirement.Minimum / 1GB), $requirement.Purpose)
+            if ($free -lt $requirement.Minimum) {
+              throw "Insufficient free storage on $root for a safe native validation run. Standard GitHub-hosted Windows runners advertise 14 GB; use an already-authorized runner with adequate free disk, or keep this workflow undispatched."
+            }
+          }
+          $memory = Get-CimInstance Win32_ComputerSystem
+          $physicalGiB = [math]::Round($memory.TotalPhysicalMemory / 1GB, 1)
+          Write-Output "Physical memory: $physicalGiB GiB; build is limited to two compiler jobs."
+          if ($memory.TotalPhysicalMemory -lt 14GB) {
+            throw 'Native Windows engine validation requires at least 14 GiB physical memory; select an already-authorized runner with adequate memory.'
+          }
 
       - name: Retrieve exact pinned Windows libraries from official Blender mirrors
         env:
@@ -72,11 +105,20 @@ jobs:
           )
           $ready = $false
           foreach ($mirror in $mirrors) {
-            Write-Output "Retrieving pinned dependencies from $mirror"
-            git config --local submodule.lib/windows_x64.url $mirror
-            git submodule update --init --progress lib/windows_x64
-            if ($LASTEXITCODE -ne 0) {
-              Write-Warning "Git submodule retrieval failed from $mirror"
+            $submoduleReady = $false
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              Write-Output "Retrieving pinned dependencies from $mirror (attempt $attempt/3)"
+              git config --local submodule.lib/windows_x64.url $mirror
+              if ($LASTEXITCODE -ne 0) { throw 'Could not set the pinned submodule mirror URL.' }
+              git submodule sync -- lib/windows_x64
+              if ($LASTEXITCODE -ne 0) { throw 'Could not synchronize the pinned submodule mirror URL.' }
+              git submodule update --init --progress lib/windows_x64
+              if ($LASTEXITCODE -eq 0) { $submoduleReady = $true; break }
+              Write-Warning "Git submodule retrieval failed; retrying after backoff."
+              Start-Sleep -Seconds ([Math]::Min(15 * $attempt, 45))
+            }
+            if (!$submoduleReady) {
+              Write-Warning "Pinned dependency gitlink could not be retrieved from $mirror"
               continue
             }
             git -C lib/windows_x64 remote set-url origin $mirror
@@ -166,11 +208,14 @@ jobs:
             throw 'CMake install completed without the expected native blender.exe.'
           }
 
-      - name: Generate branding assets for temporary runtime integration
+      - name: Retrieve rendered branding assets for temporary runtime integration
+        uses: actions/download-artifact@v4
+        with:
+          name: aurora-native-validation-artwork
+          path: ${{ runner.temp }}/aurora-native-artwork
+
+      - name: Integrate artwork into temporary runtime
         run: |
-          python -m pip install --disable-pip-version-check cairosvg==2.7.1 pillow==11.3.0
-          python build_files/aurora/branding/render-artwork.py build_files/aurora/branding "$env:RUNNER_TEMP/aurora-native-artwork"
-          if ($LASTEXITCODE -ne 0) { throw 'Aurora branding artwork generation failed.' }
           pwsh -NoProfile -File build_files/aurora/prepare-native-runtime.ps1 `
             -RuntimeRoot $env:AURORA_NATIVE_STAGE `
             -ArtworkRoot "$env:RUNNER_TEMP/aurora-native-artwork"
@@ -189,11 +234,3 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Existing Aurora native Python regression suite failed.' }
           & $engine --background --factory-startup --python-exit-code 1 --python tests/python/aurora_interface_native_test.py
           if ($LASTEXITCODE -ne 0) { throw 'Native Aurora editor registration/startup checks failed.' }
-
-      - name: Save verified LFS object cache
-        if: success()
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ runner.temp }}\aurora-lfs-cache
-          key: aurora-win-lfs-877c39f494ea17402a1d9ce8cc078bddb754cc74

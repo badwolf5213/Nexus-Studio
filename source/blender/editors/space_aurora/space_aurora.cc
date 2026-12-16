@@ -29,6 +29,8 @@
 #include "UI_interface.hh"
 #include "UI_view2d.hh"
 
+#include <cmath>
+
 #include "BLO_read_write.hh"
 
 namespace blender {
@@ -83,17 +85,22 @@ static void aurora_region_init(wmWindowManager *wm, ARegion *region)
 
 static void aurora_region_layout(const bContext *C, ARegion *region)
 {
+  const bool view_was_at_bottom =
+      (region->v2d.flag & V2D_IS_INIT) &&
+      std::abs(region->v2d.cur.ymin - region->v2d.tot.ymin) < 2.0f;
   ED_region_panels_layout(C, region);
   const ScrArea *area = CTX_wm_area(C);
   SpaceAurora *space = area ? area->spacedata.first_as<SpaceAurora>() : nullptr;
-  if (space && space->editor_mode == 1 && space->scroll_to_bottom &&
-      (region->v2d.flag & V2D_IS_INIT))
+  if (space && space->editor_mode == 1 && (region->v2d.flag & V2D_IS_INIT))
   {
-    const float height = region->v2d.cur.ymax - region->v2d.cur.ymin;
-    region->v2d.cur.ymin = region->v2d.tot.ymin;
-    region->v2d.cur.ymax = region->v2d.cur.ymin + height;
-    ui::view2d_curRect_validate(&region->v2d);
+    if (space->scroll_to_bottom || (space->scroll_if_at_bottom && view_was_at_bottom)) {
+      const float height = region->v2d.cur.ymax - region->v2d.cur.ymin;
+      region->v2d.cur.ymin = region->v2d.tot.ymin;
+      region->v2d.cur.ymax = region->v2d.cur.ymin + height;
+      ui::view2d_curRect_validate(&region->v2d);
+    }
     space->scroll_to_bottom = 0;
+    space->scroll_if_at_bottom = 0;
   }
 }
 

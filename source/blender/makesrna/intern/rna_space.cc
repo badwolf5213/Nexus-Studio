@@ -9643,12 +9643,17 @@ static void rna_def_space_aurora(BlenderRNA *brna)
       .sdna("editor_mode")
       .items(editor_modes)
       .label("Editor Mode")
-      .description("Show the command panel, Alice conversation or collapsed Scene Explorer control")
+      .description("Show the command panel or Alice conversation; the Scene Explorer mode is retained for old files")
       .update(NC_SPACE | ND_SPACE_PROPERTIES);
   srna.add_boolean("scroll_to_bottom")
       .sdna("scroll_to_bottom")
       .label("Scroll Alice to Latest Message")
       .description("Scroll the Alice conversation to the newest message after redraw")
+      .update(NC_SPACE | ND_SPACE_PROPERTIES);
+  srna.add_boolean("scroll_if_at_bottom")
+      .sdna("scroll_if_at_bottom")
+      .label("Follow Alice Transcript")
+      .description("Follow new transcript content only when already at the newest message")
       .update(NC_SPACE | ND_SPACE_PROPERTIES);
 }
 

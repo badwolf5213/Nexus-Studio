@@ -12,6 +12,12 @@ $ui = Get-ChildItem -LiteralPath $runtime -Directory -Filter 'scripts' -Recurse 
   ForEach-Object { Join-Path $_.FullName 'startup/bl_ui' } |
   Where-Object { Test-Path -LiteralPath (Join-Path $_ '__init__.py') }
 if (@($ui).Count -ne 1) { throw "Expected one installed startup/bl_ui directory; found $(@($ui).Count)." }
+$requiredArtwork = @('AuroraNexus.ico', 'logo-256.png', 'splash.png', 'wordmark.png', 'alice.png')
+foreach ($file in $requiredArtwork) {
+  if (!(Test-Path -LiteralPath (Join-Path $artwork $file))) {
+    throw "Rendered Aurora artwork is incomplete; missing $file"
+  }
+}
 $required = @(
   'space_aurora_modeling.py', 'space_aurora_ai.py', 'space_aurora_studio.py',
   'space_aurora_nexus.py', 'aurora_nexus_identity.py', 'io_aurora_opensim.py'

@@ -2,6 +2,8 @@
 
 **For approved routine Windows Alpha preview builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Aurora-Nexus/blob/main/ALPHA_BUILD_HOWTO.md).** The separate native engine validation workflow is manual-only and must not be dispatched without Nikki's authorization.
 
+The native `SPACE_AURORA` Modeling editor is the active interface architecture. Its command tabs, independent viewport workspace, collapsible Scene Explorer/Alice areas, View3D context routing and transcript-follow behavior are **implemented in source; native compilation and GUI validation remain pending**. The existing upstream-runtime preview does not contain this C++ editor. The manual native workflow currently has an identified hosted-runner storage blocker (pinned Windows LFS set: about 6.97 GiB; standard Windows runner: 14 GB SSD). See [AURORA_MODELING_INTERFACE.md](AURORA_MODELING_INTERFACE.md) and [BUILD_STATUS.md](BUILD_STATUS.md). No build or workflow was started for this development pass.
+
 
 **Imagine it. Create it. Bring it to life.**
 

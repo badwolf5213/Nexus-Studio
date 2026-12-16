@@ -16,10 +16,164 @@ _QUAD_VIEWS = {
     "PERSP": None,
 }
 _ACTIVE_VIEW_BY_WINDOW = {}
+_PANEL_SYNC_PENDING = set()
+_WORKSPACE_BY_WINDOW = {}
 _ROUTED_OPERATOR_PREFIXES = (
     "view3d.", "mesh.", "object.", "uv.", "curve.", "armature.", "pose.",
-    "transform.", "lattice.", "curves.", "grease_pencil.", "image.", "node.", "anim.",
+    "transform.", "lattice.", "curves.", "grease_pencil.", "anim.",
 )
+_ROUTED_OPERATOR_IDS = frozenset({
+    # Aurora file/rig operations consume the active scene selection even though
+    # Blender classifies them in the window-manager namespace.
+    "wm.aurora_import_models", "wm.aurora_opensim_export",
+    "wm.aurora_preflight_inspect", "wm.aurora_skeleton_export",
+    "wm.aurora_skeleton_import", "wm.aurora_classic_package_export",
+    "wm.aurora_classic_package_import",
+    "wm.aurora_asset_import", "wm.aurora_performance_refresh",
+    "wm.aurora_recovery_snapshot", "wm.aurora_recovery_protect",
+    "wm.aurora_recovery_delete", "wm.aurora_recovery_restore",
+    "wm.aurora_recovery_compare", "wm.aurora_recovery_component",
+    # Texture Studio's image/node operators are scoped to its named map tools;
+    # generic image operators may read or write arbitrary user paths.
+    "image.aurora_bake_target", "image.aurora_bake_save",
+    "image.aurora_height_to_normal", "image.aurora_offset_preview",
+    "node.aurora_classic_map", "node.aurora_texture_adjust",
+})
+_COLLAPSED_PANEL_KEY = "aurora_collapsed_panels_v1"
+
+
+def _panel_area(screen, panel):
+    if panel == "SCENE_EXPLORER":
+        return next((area for area in screen.areas if area.type == 'OUTLINER'), None)
+    return next((area for area in screen.areas if area.type == 'AURORA' and
+                 getattr(area.spaces.active, "editor_mode", None) == panel), None)
+
+
+def _panel_boundary(area, screen):
+    """Return the longest shared edge, recording how to move it inward/outward."""
+    bounds = (area.x, area.y, area.x + area.width, area.y + area.height)
+    x0, y0, x1, y1 = bounds
+    choices = []
+    for other in screen.areas:
+        if other == area:
+            continue
+        ox0, oy0 = other.x, other.y
+        ox1, oy1 = other.x + other.width, other.y + other.height
+        overlap_y = min(y1, oy1) - max(y0, oy0)
+        overlap_x = min(x1, ox1) - max(x0, ox0)
+        if overlap_y > 8 and abs(x1 - ox0) <= 2:
+            choices.append((overlap_y, {"axis": "X", "side": "MAX", "position": x1}))
+        if overlap_y > 8 and abs(x0 - ox1) <= 2:
+            choices.append((overlap_y, {"axis": "X", "side": "MIN", "position": x0}))
+        if overlap_x > 8 and abs(y1 - oy0) <= 2:
+            choices.append((overlap_x, {"axis": "Y", "side": "MAX", "position": y1}))
+        if overlap_x > 8 and abs(y0 - oy1) <= 2:
+            choices.append((overlap_x, {"axis": "Y", "side": "MIN", "position": y0}))
+    if not choices:
+        return None
+    # A long edge moves the most adjacent workspace; ties favor the vertical
+    # boundary, which is the normal Scene Explorer/command-panel arrangement.
+    return max(choices, key=lambda item: (item[0], item[1]["axis"] == "X"))[1]
+
+
+def _move_panel_boundary(context, area, edge, position):
+    axis = edge["axis"]
+    old = area.x + area.width if axis == "X" and edge["side"] == "MAX" else area.x
+    if axis == "Y":
+        old = area.y + area.height if edge["side"] == "MAX" else area.y
+    delta = int(position - old)
+    if delta == 0:
+        return True
+    x = int(old if axis == "X" else area.x + area.width / 2)
+    y = int(area.y + area.height / 2 if axis == "X" else old)
+    region = next((item for item in area.regions if item.type == 'WINDOW'), None)
+    try:
+        with bpy.context.temp_override(window=context.window, area=area, region=region):
+            result = bpy.ops.screen.area_move('EXEC_DEFAULT', x=x, y=y, delta=delta, snap=False)
+        area.tag_redraw()
+        return 'FINISHED' in result
+    except (AttributeError, RuntimeError, TypeError, ValueError):
+        return False
+
+
+def _save_panel_preference(context, panel, collapsed):
+    try:
+        preferences = json.loads(context.scene.get("aurora_collapsed_panel_preferences", "{}"))
+    except (TypeError, ValueError):
+        preferences = {}
+    preferences[panel] = bool(collapsed)
+    context.scene["aurora_collapsed_panel_preferences"] = json.dumps(
+        preferences, separators=(",", ":"))
+
+
+def _schedule_panel_state_sync(window):
+    """Apply shared panel visibility to the other workspace after its screen activates."""
+    pointer = window.as_pointer()
+    _WORKSPACE_BY_WINDOW[pointer] = window.workspace.as_pointer()
+    if pointer in _PANEL_SYNC_PENDING:
+        return
+    _PANEL_SYNC_PENDING.add(pointer)
+
+    def synchronize():
+        target_window = next((item for item in bpy.context.window_manager.windows
+                              if item.as_pointer() == pointer), None)
+        if target_window is None:
+            _PANEL_SYNC_PENDING.discard(pointer)
+            return None
+        try:
+            preferences = json.loads(bpy.context.scene.get(
+                "aurora_collapsed_panel_preferences", "{}"))
+        except (TypeError, ValueError):
+            _PANEL_SYNC_PENDING.discard(pointer)
+            return None
+        original_workspace = target_window.workspace
+        try:
+            with bpy.context.temp_override(window=target_window):
+                for workspace_name in ("Modeling", "Layout"):
+                    workspace = bpy.data.workspaces.get(workspace_name)
+                    if workspace is None:
+                        continue
+                    target_window.workspace = workspace
+                    screen = target_window.screen
+                    try:
+                        state = json.loads(screen.get(_COLLAPSED_PANEL_KEY, "{}"))
+                    except (TypeError, ValueError):
+                        state = {}
+                    for panel, operator in (
+                        ("SCENE_EXPLORER", bpy.ops.wm.aurora_scene_explorer_toggle),
+                        ("ALICE", bpy.ops.wm.aurora_alice_panel_toggle),
+                    ):
+                        desired = bool(preferences.get(panel, False))
+                        if desired == (panel in state):
+                            continue
+                        operator('EXEC_DEFAULT', action='COLLAPSE' if desired else 'OPEN')
+                        try:
+                            state = json.loads(screen.get(_COLLAPSED_PANEL_KEY, "{}"))
+                        except (TypeError, ValueError):
+                            state = {}
+        finally:
+            target_window.workspace = original_workspace
+            _PANEL_SYNC_PENDING.discard(pointer)
+        return None
+
+    bpy.app.timers.register(synchronize, first_interval=0.15)
+
+
+def _monitor_workspace_switches():
+    """Keep per-screen collapsed states aligned when users click workspace tabs directly."""
+    if not _NATIVE_EDITOR:
+        return None
+    for window in bpy.context.window_manager.windows:
+        try:
+            window_key = window.as_pointer()
+            workspace_key = window.workspace.as_pointer()
+        except ReferenceError:
+            continue
+        previous = _WORKSPACE_BY_WINDOW.get(window_key)
+        if previous is not None and previous != workspace_key:
+            _schedule_panel_state_sync(window)
+        _WORKSPACE_BY_WINDOW[window_key] = workspace_key
+    return 0.5
 
 
 def active_modeling_view(window):
@@ -47,7 +201,8 @@ class WM_OT_aurora_view3d_dispatch(Operator):
     call_context: StringProperty(maxlen=32, options={'SKIP_SAVE'})
 
     def execute(self, context):
-        if not any(self.target_id.startswith(prefix) for prefix in _ROUTED_OPERATOR_PREFIXES):
+        if (self.target_id not in _ROUTED_OPERATOR_IDS and
+                not any(self.target_id.startswith(prefix) for prefix in _ROUTED_OPERATOR_PREFIXES)):
             self.report({'ERROR'}, "This operation is not available through the modeling panel.")
             return {'CANCELLED'}
         try:
@@ -83,6 +238,12 @@ class WM_OT_aurora_view3d_dispatch(Operator):
                                         'INVOKE_REGION_WIN', 'INVOKE_REGION_CHANNELS'}:
                     call_context = 'EXEC_DEFAULT'
                 result = operator(call_context, **values)
+                if 'CANCELLED' in result:
+                    self.report(
+                        {'ERROR'},
+                        "The modeling operation was cancelled by its operator; check the current selection and mode.",
+                    )
+                    return {'CANCELLED'}
         except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
             self.report({'ERROR'}, "Modeling operation failed: " + str(exc)[:180])
             return {'CANCELLED'}
@@ -127,7 +288,8 @@ class _RoutedLayout:
         setattr(self._layout, name, value)
 
     def operator(self, identifier, **kwargs):
-        if not any(identifier.startswith(prefix) for prefix in _ROUTED_OPERATOR_PREFIXES):
+        if (identifier not in _ROUTED_OPERATOR_IDS and
+                not any(identifier.startswith(prefix) for prefix in _ROUTED_OPERATOR_PREFIXES)):
             return self._layout.operator(identifier, **kwargs)
         button = self._layout.operator(
             "wm.aurora_view3d_dispatch", text=kwargs.pop("text", ""),
@@ -170,23 +332,114 @@ class WM_OT_aurora_scene_explorer_toggle(Operator):
     ), default='COLLAPSE')
 
     def execute(self, context):
-        areas = list(context.screen.areas)
+        screen = context.screen
+        try:
+            saved = json.loads(screen.get(_COLLAPSED_PANEL_KEY, "{}"))
+        except (TypeError, ValueError):
+            saved = {}
+        panel = "SCENE_EXPLORER"
         if self.action == 'COLLAPSE':
-            explorer = next((area for area in areas if area.type == 'OUTLINER'), None)
+            if panel in saved:
+                self.report({'INFO'}, "The Scene Explorer is already collapsed.")
+                return {'CANCELLED'}
+            explorer = _panel_area(screen, panel)
             if explorer is None:
                 self.report({'INFO'}, "The Scene Explorer is already collapsed or unavailable.")
                 return {'CANCELLED'}
-            explorer.type = 'AURORA'
-            explorer.spaces.active.editor_mode = 'SCENE_EXPLORER'
-            explorer.tag_redraw()
-            return {'FINISHED'}
-        collapsed = next((area for area in areas if area.type == 'AURORA' and
-                          getattr(area.spaces.active, "editor_mode", None) == 'SCENE_EXPLORER'), None)
-        if collapsed is None:
-            self.report({'INFO'}, "No collapsed Scene Explorer is available to reopen.")
-            return {'CANCELLED'}
-        collapsed.type = 'OUTLINER'
-        collapsed.tag_redraw()
+            edge = _panel_boundary(explorer, screen)
+            if edge is None:
+                self.report({'ERROR'}, "Scene Explorer has no adjacent area boundary to collapse.")
+                return {'CANCELLED'}
+            edge["position"] = int(edge["position"])
+            minimum = (explorer.x + 8 if edge["side"] == "MIN" else
+                       explorer.x + explorer.width - 8)
+            if edge["axis"] == "Y":
+                minimum = (explorer.y + 8 if edge["side"] == "MIN" else
+                           explorer.y + explorer.height - 8)
+            saved[panel] = {"edge": edge}
+            if not _move_panel_boundary(context, explorer, edge, minimum):
+                saved.pop(panel, None)
+                self.report({'ERROR'}, "Scene Explorer could not be collapsed; its layout was left unchanged.")
+                return {'CANCELLED'}
+        else:
+            state = saved.get(panel)
+            explorer = _panel_area(screen, panel)
+            if state and explorer is not None:
+                edge = state["edge"]
+                if not _move_panel_boundary(context, explorer, edge, edge["position"]):
+                    self.report({'ERROR'}, "Scene Explorer could not be reopened; its saved layout is retained.")
+                    return {'CANCELLED'}
+                saved.pop(panel, None)
+            elif explorer is None:
+                # One-way migration for files saved by the earlier implementation,
+                # which replaced the Outliner editor with an Aurora placeholder.
+                legacy = next((area for area in screen.areas if area.type == 'AURORA' and
+                               getattr(area.spaces.active, "editor_mode", None) == 'SCENE_EXPLORER'), None)
+                if legacy is None:
+                    self.report({'INFO'}, "No collapsed Scene Explorer is available to reopen.")
+                    return {'CANCELLED'}
+                legacy.type = 'OUTLINER'
+                legacy.tag_redraw()
+                saved.pop(panel, None)
+            else:
+                self.report({'INFO'}, "No collapsed Scene Explorer is available to reopen.")
+                return {'CANCELLED'}
+        screen[_COLLAPSED_PANEL_KEY] = json.dumps(saved, separators=(",", ":"))
+        _save_panel_preference(context, panel, self.action == 'COLLAPSE')
+        for area in screen.areas:
+            area.tag_redraw()
+        return {'FINISHED'}
+
+
+class WM_OT_aurora_alice_panel_toggle(Operator):
+    bl_idname = "wm.aurora_alice_panel_toggle"
+    bl_label = "Toggle Alice Conversation Panel"
+    bl_description = "Collapse or reopen the Alice conversation area without stopping its active task"
+    action: EnumProperty(items=(('COLLAPSE', "Collapse", "Collapse Alice"),
+                                ('OPEN', "Open", "Reopen Alice")), default='COLLAPSE')
+
+    def execute(self, context):
+        screen = context.screen
+        try:
+            saved = json.loads(screen.get(_COLLAPSED_PANEL_KEY, "{}"))
+        except (TypeError, ValueError):
+            saved = {}
+        panel = "ALICE"
+        if self.action == 'COLLAPSE':
+            if panel in saved:
+                self.report({'INFO'}, "Alice is already collapsed.")
+                return {'CANCELLED'}
+            area = _panel_area(screen, panel)
+            if area is None:
+                self.report({'INFO'}, "Alice is already collapsed or unavailable.")
+                return {'CANCELLED'}
+            edge = _panel_boundary(area, screen)
+            if edge is None:
+                self.report({'ERROR'}, "Alice has no adjacent area boundary to collapse.")
+                return {'CANCELLED'}
+            edge["position"] = int(edge["position"])
+            minimum = (area.x + 8 if edge["side"] == "MIN" else area.x + area.width - 8)
+            if edge["axis"] == "Y":
+                minimum = (area.y + 8 if edge["side"] == "MIN" else area.y + area.height - 8)
+            if not _move_panel_boundary(context, area, edge, minimum):
+                self.report({'ERROR'}, "Alice could not be collapsed; its layout was left unchanged.")
+                return {'CANCELLED'}
+            saved[panel] = {"edge": edge}
+        else:
+            state = saved.get(panel)
+            area = _panel_area(screen, panel)
+            if not state or area is None:
+                self.report({'INFO'}, "No collapsed Alice panel is available to reopen.")
+                return {'CANCELLED'}
+            edge = state["edge"]
+            if not _move_panel_boundary(context, area, edge, edge["position"]):
+                self.report({'ERROR'}, "Alice could not be reopened; its saved layout is retained.")
+                return {'CANCELLED'}
+            saved.pop(panel, None)
+        screen[_COLLAPSED_PANEL_KEY] = json.dumps(saved, separators=(",", ":"))
+        _save_panel_preference(context, panel, self.action == 'COLLAPSE')
+        for area in screen.areas:
+            area.tag_redraw()
         return {'FINISHED'}
 
 
@@ -478,6 +731,8 @@ class WM_OT_aurora_modeling_layout(Operator):
             self.report({'ERROR'}, "The %s workspace is unavailable." % target_name)
             return {'CANCELLED'}
         context.window.workspace = target
+        if _NATIVE_EDITOR:
+            _schedule_panel_state_sync(context.window)
         return {'FINISHED'}
 
 
@@ -489,8 +744,7 @@ class WM_OT_aurora_modeling_maximize(Operator):
     def execute(self, context):
         area = context.area if context.area and context.area.type == 'VIEW_3D' else None
         if area is None:
-            view_areas = [item for item in context.window.screen.areas if item.type == 'VIEW_3D']
-            area = max(view_areas, key=lambda item: item.width * item.height, default=None)
+            area = active_modeling_view(context.window)
         if area is None:
             return {'CANCELLED'}
         region = next((item for item in area.regions if item.type == 'WINDOW'), None)
@@ -658,16 +912,32 @@ class AURORA_HT_header(Header):
             layout.prop(space, "active_tab", text="", expand=True)
         elif space.editor_mode == 'ALICE':
             layout.label(text="Alice", icon='EVENT_A')
+            try:
+                from . import aurora_modules as modules
+                alice_enabled = modules.enabled('alice')
+            except (ImportError, AttributeError):
+                alice_enabled = False
+            if alice_enabled:
+                wm = context.window_manager
+                send_row = layout.row()
+                send_row.enabled = (bool(getattr(wm, "aurora_alice_draft", "").strip()) and
+                                    not _alice_busy())
+                send_row.operator("wm.aurora_ai_send", text="Send", icon='PLAY')
+                stop_row = layout.row()
+                stop_row.enabled = _alice_busy()
+                stop_row.operator("wm.aurora_ai_stop", text="Stop", icon='CANCEL')
+            else:
+                layout.label(text="Alice module unavailable", icon='ERROR')
         else:
-            layout.label(text="Scene Explorer collapsed", icon='OUTLINER')
-            layout.operator("wm.aurora_scene_explorer_toggle", text="Show Scene Explorer", icon='DISCLOSURE_TRI_RIGHT').action = 'OPEN'
+            layout.label(text="Scene Explorer", icon='OUTLINER')
         if space.editor_mode != 'SCENE_EXPLORER':
             layout.separator(factor=0.5)
             command = layout.operator("wm.aurora_editor_mode", text="Command", icon='MODIFIER', depress=space.editor_mode == 'COMMAND')
             command.mode = 'COMMAND'
             alice = layout.operator("wm.aurora_editor_mode", text="Alice", icon='EVENT_A', depress=space.editor_mode == 'ALICE')
             alice.mode = 'ALICE'
-            layout.operator("wm.aurora_scene_explorer_toggle", text="", icon='X').action = 'COLLAPSE'
+            if space.editor_mode == 'ALICE':
+                layout.operator("wm.aurora_alice_panel_toggle", text="", icon='X').action = 'COLLAPSE'
 
 
 class AURORA_PT_command(Panel):
@@ -703,7 +973,7 @@ class AURORA_PT_command(Panel):
             _embedded_panel(layout, avatar.VIEW3D_PT_aurora_avatar_studio, context,
                             "Avatar / Clothing / Animation")
         elif selected == 'DISPLAY':
-            _draw_display_tools(layout, context)
+            _embedded_panel(layout, VIEW3D_PT_aurora_modeling_display, context)
         elif selected == 'UTILITIES':
             _embedded_panel(layout, studio.VIEW3D_PT_aurora_studio_opensim,
                             context, "OpenSim / Export")
@@ -734,6 +1004,8 @@ class AURORA_PT_alice(Panel):
     def draw(self, context):
         from . import space_aurora_ai as alice
         _embedded_panel(self.layout, alice.VIEW3D_PT_aurora_ai, context)
+        _embedded_panel(self.layout, alice.VIEW3D_PT_aurora_ai_settings, context,
+                        "Accounts / Project Context")
 
 
 class AURORA_PT_scene_explorer_collapsed(Panel):
@@ -813,6 +1085,8 @@ def schedule_default_workspace(quad_view=True):
                     if area.type == 'VIEW_3D':
                         configure_modeling_area(area)
             window.workspace = workspace
+            if _NATIVE_EDITOR:
+                _schedule_panel_state_sync(window)
         return None
 
     if not bpy.app.timers.is_registered(initialize):
@@ -971,7 +1245,7 @@ class VIEW3D_PT_aurora_modeling_display(Panel):
         layout.prop(space.overlay, "show_text", text="Viewport Labels")
         layout.prop(space.overlay, "show_wireframes", text="Wireframe Overlay")
         layout.prop(space, "show_region_toolbar", text="Left Modeling Toolbar")
-        layout.prop(space, "show_region_ui", text="Right Command Panel")
+        layout.prop(space, "show_region_ui", text="Advanced Viewport Sidebar")
         layout.prop(space, "show_region_tool_header", text="Tool Settings Header")
         obj = context.object
         if obj:
@@ -996,6 +1270,7 @@ classes = (
 _NATIVE_EDITOR = hasattr(bpy.types, "SpaceAurora")
 if _NATIVE_EDITOR:
     classes = (WM_OT_aurora_view3d_dispatch, WM_OT_aurora_scene_explorer_toggle,
+               WM_OT_aurora_alice_panel_toggle,
                WM_OT_aurora_editor_mode, WM_OT_aurora_set_active_view) + classes
     classes = classes + (AURORA_HT_header, AURORA_PT_command, AURORA_PT_alice,
                          AURORA_PT_scene_explorer_collapsed)
@@ -1021,6 +1296,19 @@ def _draw_viewport_layout_controls(self, context):
     quad.mode = 'QUAD'
     row.operator("wm.aurora_modeling_maximize", text="Maximize", icon='FULLSCREEN_ENTER')
     row.operator("wm.aurora_modeling_restore", text="Restore", icon='SCREEN_BACK')
+    if _NATIVE_EDITOR:
+        try:
+            collapsed = json.loads(context.screen.get(_COLLAPSED_PANEL_KEY, "{}"))
+        except (TypeError, ValueError):
+            collapsed = {}
+        explorer = row.operator("wm.aurora_scene_explorer_toggle",
+                                text="Explorer" if "SCENE_EXPLORER" in collapsed else "Hide Explorer",
+                                icon='OUTLINER')
+        explorer.action = 'OPEN' if "SCENE_EXPLORER" in collapsed else 'COLLAPSE'
+        alice = row.operator("wm.aurora_alice_panel_toggle",
+                             text="Alice" if "ALICE" in collapsed else "Hide Alice",
+                             icon='EVENT_A')
+        alice.action = 'OPEN' if "ALICE" in collapsed else 'COLLAPSE'
     if _NATIVE_EDITOR and context.area and context.area.type == 'VIEW_3D':
         key = context.window.as_pointer()
         row.operator("wm.aurora_set_active_view", text="Use", icon='EYEDROPPER',
@@ -1045,19 +1333,36 @@ class WM_OT_aurora_set_active_view(Operator):
 
 
 def _draw_scene_explorer_label(self, context):
-    if context.workspace is None or context.workspace.name not in {'Modeling', 'Layout'}:
+    if (not _NATIVE_EDITOR or context.workspace is None or
+            context.workspace.name not in {'Modeling', 'Layout'}):
         return
     self.layout.separator(factor=0.5)
     self.layout.label(text="Scene Explorer", icon='OUTLINER')
     self.layout.operator("wm.aurora_scene_explorer_toggle", text="", icon='X').action = 'COLLAPSE'
 
 
+def _alice_busy():
+    try:
+        from . import space_aurora_ai
+        return space_aurora_ai._job is not None
+    except (ImportError, AttributeError):
+        return False
+
+
 def register():
     bpy.types.VIEW3D_HT_header.append(_draw_viewport_layout_controls)
     bpy.types.OUTLINER_HT_header.append(_draw_scene_explorer_label)
+    if _NATIVE_EDITOR:
+        for window in bpy.context.window_manager.windows:
+            _WORKSPACE_BY_WINDOW[window.as_pointer()] = window.workspace.as_pointer()
+        if not bpy.app.timers.is_registered(_monitor_workspace_switches):
+            bpy.app.timers.register(_monitor_workspace_switches, first_interval=0.5)
 
 
 def unregister():
+    if bpy.app.timers.is_registered(_monitor_workspace_switches):
+        bpy.app.timers.unregister(_monitor_workspace_switches)
+    _WORKSPACE_BY_WINDOW.clear()
     for header, callback in (
         (bpy.types.VIEW3D_HT_header, _draw_viewport_layout_controls),
         (bpy.types.OUTLINER_HT_header, _draw_scene_explorer_label),
