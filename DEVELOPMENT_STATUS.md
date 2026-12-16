@@ -1,5 +1,9 @@
 # Repository migration
 
+## Standalone product direction and Live Mesh requirement — 2026-12-16
+
+The target is a standalone Aurora Nexus application that does not require or call Blender at runtime, with an Aurora-owned, 3ds Max-inspired interface. All existing Aurora features must be retained through migration. Live Mesh is now a must-have: Aurora Nexus will need its own Live Mesh workflow and a matching Aurora Viewer plugin, analogous to the existing Blender integration. This feature is **Not started**. Inspect the current Blender plugin and Aurora Viewer extension API/protocol before implementation; do not infer protocol behavior or perform live-world operations without explicit authorization. See [AURORA_LIVE_MESH.md](AURORA_LIVE_MESH.md).
+
 ## Native validation progress — 2026-12-16
 
 The latest completed run [49717455847](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49717455847) passed pinned dependency retrieval/integrity, toolchain setup, and CMake configuration, then localized the `makesrna` crash to the Aurora enum `items()` call. The fixed-size `Span` arrays mistakenly contained null-identifier sentinels, which the builder dereferenced; those entries are removed. The root-cause correction awaits compilation in the one follow-up run requested by Nikki. Native runtime validation and packaging remain pending. The macOS submodule modification remains untouched.

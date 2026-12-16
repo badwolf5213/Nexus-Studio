@@ -20,6 +20,7 @@ Status key: I = implemented in source; T = tested; P = partial; N = not started;
 18. Regression and Windows: P baseline module tests passed; new milestone tests pending; full source compile pending.
 19. Distribution: P baseline runtime preview published, new milestone not yet packaged.
 20. Avatar, Clothing and Animation Studio: P dedicated module/workspace, structural armature review, guarded BVH path, three project Action previews, local versioned skeleton packages and a confirmed checkpointed new-avatar armature setup with project skeleton record are in source. Body templates, rig migration, rigging/clothing, deformation inspection, cross-project animation defaults, Alice integration and verification remain outstanding. See AURORA_AVATAR_STUDIO.md.
+21. Live Mesh / Aurora Viewer integration: N. Required standalone feature. Implement the Aurora Nexus side and a new matching Aurora Viewer plugin. Inspect the existing Blender Live Mesh plugin and Aurora Viewer extension API/protocol before defining synchronization behavior. Local/synthetic validation comes before any authorized live-world validation.
 
 ## Final development expansion · Universal Import and Updater
 
