@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import math
 import sys
+import threading
 from pathlib import Path
 
 try:
-    from PySide6.QtCore import QPointF, QSettings, Qt, QSignalBlocker, QTimer
+    from PySide6.QtCore import QObject, QPointF, QRunnable, QSettings, QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot
     from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
     from PySide6.QtWidgets import (
         QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
@@ -26,7 +27,7 @@ from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .scene import Scene
 from .scene_project import load_scene_project, save_scene_project
-from .live_mesh import LiveMeshClient, LiveMeshError, build_snapshot
+from .live_mesh import LiveMeshClient, LiveMeshError, build_snapshot, capture_snapshot_source
 from .stl_io import export_stl
 from .text_geometry import create_text_mesh
 from .universal_import import import_asset
@@ -57,6 +58,31 @@ QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: 
 # dropping textures. Keep this UI-side working set bounded until project assets
 # are streamed directly between archives.
 _MAX_EDITABLE_PROJECT_ASSET_BYTES = 512 * 1024 * 1024
+
+
+class _LiveMeshBuildSignals(QObject):
+    completed = Signal(int, object, object)
+
+
+class _LiveMeshBuildWorker(QRunnable):
+    """Build immutable Live Mesh snapshots away from the interactive UI thread."""
+
+    def __init__(self, generation: int, scene_data: dict, selected_ids: list[str], receiver):
+        super().__init__()
+        self.generation = generation
+        self.scene_data = scene_data
+        self.selected_ids = selected_ids
+        self.cancel_event = threading.Event()
+        self.signals = _LiveMeshBuildSignals()
+        self.signals.completed.connect(receiver)
+
+    def run(self):
+        try:
+            snapshot = build_snapshot(Scene.from_dict(self.scene_data), self.selected_ids,
+                                      cancel_event=self.cancel_event)
+            self.signals.completed.emit(self.generation, snapshot, None)
+        except Exception as exc:
+            self.signals.completed.emit(self.generation, None, str(exc) or type(exc).__name__)
 
 
 def _color(rgb: tuple[int, int, int]) -> QColor:
@@ -235,6 +261,17 @@ class AuroraMainWindow(QMainWindow):
         self._build_alice_panel()
         self._build_toolbar()
         self._build_menus()
+        self._live_mesh_pool = QThreadPool(self)
+        self._live_mesh_pool.setMaxThreadCount(1)
+        self._live_mesh_build_generation = 0
+        self._live_mesh_build_busy = False
+        self._live_mesh_manual_pending = False
+        self._live_mesh_snapshot_error: str | None = None
+        self._live_mesh_build_worker: _LiveMeshBuildWorker | None = None
+        self._live_mesh_build_timer = QTimer(self)
+        self._live_mesh_build_timer.setSingleShot(True)
+        self._live_mesh_build_timer.setInterval(400)
+        self._live_mesh_build_timer.timeout.connect(self._start_live_mesh_snapshot_build)
         self._live_mesh_status_timer = QTimer(self)
         self._live_mesh_status_timer.timeout.connect(self._refresh_live_mesh_status)
         self._live_mesh_status_timer.start(500)
@@ -707,11 +744,17 @@ class AuroraMainWindow(QMainWindow):
         live_mesh_layout = QVBoxLayout(live_mesh_group)
         live_mesh_layout.addWidget(self._notice_label(
             "Local preview only. Select mesh objects, then start the loopback connection. "
-            "This early sender transfers static geometry, UVs, and diffuse color; rigs, texture images, and multiple materials are not implemented yet."
+            "This sender transfers static geometry, UVs, and diffuse color; rigs, texture images, and multiple materials are not implemented yet."
         ))
         self.live_mesh_status = QLabel("Stopped")
         self.live_mesh_status.setWordWrap(True)
         live_mesh_layout.addWidget(self.live_mesh_status)
+        self.live_mesh_auto = QCheckBox("Automatically send selected edits (debounced)")
+        self.live_mesh_auto.setToolTip(
+            "Builds a scene snapshot in a worker thread after edits and sends it to the authenticated local Viewer connection."
+        )
+        self.live_mesh_auto.toggled.connect(self._set_live_mesh_auto)
+        live_mesh_layout.addWidget(self.live_mesh_auto)
         live_mesh_buttons = QHBoxLayout()
         self.live_mesh_start_button = QPushButton("Start Preview")
         self.live_mesh_start_button.clicked.connect(self.start_live_mesh)
@@ -739,28 +782,97 @@ class AuroraMainWindow(QMainWindow):
         if not accepted:
             return
         try:
-            # Validate/build before opening the local connection, so invalid
-            # selection never starts an apparently active sender.
-            snapshot = build_snapshot(self.scene, revision=1)
+            # Validate and copy only the selected scene data before opening the
+            # loopback connection; triangulation and encoding run in a worker.
+            scene_data = capture_snapshot_source(self.scene)
             client = LiveMeshClient(port)
-            client.submit(snapshot)
             self._live_mesh_client = client
+            self._live_mesh_build_generation += 1
+            self._live_mesh_manual_pending = True
+            self._start_live_mesh_snapshot_build(scene_data)
             self._refresh_live_mesh_status()
-        except (LiveMeshError, OSError) as exc:
+        except Exception as exc:
             self.report_error(str(exc))
 
     def send_live_mesh_update(self):
         if self._live_mesh_client is None:
             self.report_error("Start a Live Mesh preview first.")
             return
+        self._request_live_mesh_snapshot(manual=True)
+
+    def _set_live_mesh_auto(self, enabled: bool):
+        if enabled and self._live_mesh_client is not None:
+            self._request_live_mesh_snapshot()
+        elif not enabled:
+            self._live_mesh_build_timer.stop()
+            if self._live_mesh_build_worker is not None:
+                self._live_mesh_build_worker.cancel_event.set()
+            self._live_mesh_build_generation += 1
+            self._live_mesh_manual_pending = False
+            self._refresh_live_mesh_status()
+
+    def _request_live_mesh_snapshot(self, manual: bool = False):
+        if self._live_mesh_client is None:
+            if manual:
+                self.report_error("Start a Live Mesh preview first.")
+            return
+        if not manual and not self.live_mesh_auto.isChecked():
+            return
+        self._live_mesh_snapshot_error = None
+        if self._live_mesh_build_worker is not None:
+            self._live_mesh_build_worker.cancel_event.set()
+        self._live_mesh_build_generation += 1
+        self._live_mesh_manual_pending = self._live_mesh_manual_pending or manual
+        self._live_mesh_build_timer.start(0 if manual else 400)
+        self._refresh_live_mesh_status()
+
+    def _start_live_mesh_snapshot_build(self, scene_data: dict | None = None):
+        if self._live_mesh_client is None or self._live_mesh_build_busy:
+            return
+        generation = self._live_mesh_build_generation
         try:
-            snapshot = build_snapshot(self.scene)
-            self._live_mesh_client.submit(snapshot)
-            self.statusBar().showMessage("Live Mesh update queued", 3000)
-        except LiveMeshError as exc:
-            self.report_error(str(exc))
+            if scene_data is None:
+                scene_data = capture_snapshot_source(self.scene)
+            worker = _LiveMeshBuildWorker(generation, scene_data, [], self._live_mesh_snapshot_completed)
+            self._live_mesh_build_busy = True
+            self._live_mesh_build_worker = worker
+            self._live_mesh_pool.start(worker)
+            self._refresh_live_mesh_status()
+        except Exception as exc:
+            self._live_mesh_snapshot_completed(generation, None, str(exc))
+
+    @Slot(int, object, object)
+    def _live_mesh_snapshot_completed(self, generation: int, snapshot, error):
+        self._live_mesh_build_busy = False
+        if self._live_mesh_build_worker is not None and self._live_mesh_build_worker.generation == generation:
+            self._live_mesh_build_worker = None
+        current = generation == self._live_mesh_build_generation
+        should_send = (current and self._live_mesh_client is not None
+                       and (self._live_mesh_manual_pending or self.live_mesh_auto.isChecked()))
+        if should_send and error is None:
+            try:
+                self._live_mesh_client.submit(snapshot)
+                self._live_mesh_manual_pending = False
+                self._live_mesh_snapshot_error = None
+                self.statusBar().showMessage("Live Mesh update queued", 3000)
+            except (LiveMeshError, OSError) as exc:
+                error = str(exc)
+        if error is not None and current:
+            self._live_mesh_manual_pending = False
+            self._live_mesh_snapshot_error = str(error)
+            self.statusBar().showMessage("Live Mesh snapshot failed", 5000)
+        if (self._live_mesh_client is not None
+                and self._live_mesh_build_generation != generation
+                and (self._live_mesh_manual_pending or self.live_mesh_auto.isChecked())):
+            self._live_mesh_build_timer.start(0)
+        self._refresh_live_mesh_status()
 
     def stop_live_mesh(self):
+        self._live_mesh_build_timer.stop()
+        if self._live_mesh_build_worker is not None:
+            self._live_mesh_build_worker.cancel_event.set()
+        self._live_mesh_build_generation += 1
+        self._live_mesh_manual_pending = False
         client, self._live_mesh_client = self._live_mesh_client, None
         if client is not None:
             client.close()
@@ -770,7 +882,17 @@ class AuroraMainWindow(QMainWindow):
         if not hasattr(self, "live_mesh_status"):
             return
         running = self._live_mesh_client is not None
-        self.live_mesh_status.setText(self._live_mesh_client.status if running else "Stopped")
+        if not running:
+            status = "Stopped"
+        elif self._live_mesh_snapshot_error:
+            status = f"Snapshot failed: {self._live_mesh_snapshot_error}"
+        elif self._live_mesh_build_busy:
+            status = "Preparing scene snapshot in background…"
+        elif self._live_mesh_build_timer.isActive() or self._live_mesh_manual_pending:
+            status = "Scene update queued…"
+        else:
+            status = self._live_mesh_client.status
+        self.live_mesh_status.setText(status)
         self.live_mesh_start_button.setEnabled(not running)
         self.live_mesh_send_button.setEnabled(running)
         self.live_mesh_stop_button.setEnabled(running)
@@ -926,6 +1048,8 @@ class AuroraMainWindow(QMainWindow):
             canvas.update()
         self._suspend_refresh = False
         self.update_status()
+        if getattr(self, "live_mesh_auto", None) is not None and self.live_mesh_auto.isChecked():
+            self._request_live_mesh_snapshot()
 
     def _refresh_uv_controls(self, active):
         if not hasattr(self, "uv_map_select"):

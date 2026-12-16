@@ -61,7 +61,62 @@ def _transform(obj: SceneObject, point: tuple[float, float, float]):
     return rotated
 
 
-def build_snapshot(scene: Scene, selected_ids: list[str] | None = None, revision: int = 1) -> dict[str, Any]:
+def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
+    """Copy only selected mesh data for an isolated, background snapshot build."""
+    if scene.units != "meters":
+        raise LiveMeshError("Live Mesh snapshots require scene dimensions in meters")
+    ids = list(dict.fromkeys(scene.selected_object_ids or
+                             ([scene.active_object_id] if scene.active_object_id else [])))
+    if not ids:
+        raise LiveMeshError("Select at least one mesh object for Live Mesh preview")
+    if len(ids) > MAX_OBJECTS:
+        raise LiveMeshError(f"Live Mesh supports at most {MAX_OBJECTS} selected objects per update")
+    selected = set(ids)
+    objects = []
+    material_ids = set()
+    for object_id in ids:
+        obj = scene.objects.get(object_id)
+        if obj is None:
+            raise LiveMeshError(f"Selected object no longer exists: {object_id}")
+        obj.validate()
+        item = obj.to_dict()
+        # Detach children whose parent is not part of this snapshot so the
+        # copied scene remains independently valid.
+        if item["parent_id"] not in selected:
+            item["parent_id"] = None
+        objects.append(item)
+        if obj.material_id:
+            if obj.material_id not in scene.materials:
+                raise LiveMeshError(f"Selected object references a missing material: {obj.material_id}")
+            scene.materials[obj.material_id].validate()
+            material_ids.add(obj.material_id)
+    materials = [scene.materials[item].to_dict() for item in sorted(material_ids)]
+    active_id = scene.active_object_id if scene.active_object_id in selected else ids[0]
+    return {
+        "schema_version": 1,
+        "units": scene.units,
+        "active_object_id": active_id,
+        "selection": {
+            "object_ids": ids,
+            "mode": "object",
+            "component_object_id": None,
+            "vertex_indices": [],
+            "edges": [],
+            "face_indices": [],
+        },
+        "protected_components": {
+            key: value for key, value in scene.protected_components.items()
+            if key in selected or key in material_ids
+        },
+        "objects": objects,
+        "materials": materials,
+    }
+
+
+def build_snapshot(
+    scene: Scene, selected_ids: list[str] | None = None, revision: int = 1,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
     """Build a bounded static-mesh snapshot from the standalone scene model.
 
     Scene positions are represented as Viewer link offsets; vertex coordinates
@@ -85,17 +140,29 @@ def build_snapshot(scene: Scene, selected_ids: list[str] | None = None, revision
     by_id = {obj.id: obj for obj in objects}
     meshes = []
     corner_count = 0
+
+    def check_cancelled():
+        if cancel_event is not None and cancel_event.is_set():
+            raise LiveMeshError("Live Mesh snapshot cancelled")
+
     for obj in objects:
+        check_cancelled()
         mesh = obj.mesh
         material = scene.materials.get(obj.material_id) if obj.material_id else None
         color = list(material.diffuse_color if material else (0.8, 0.8, 0.8, 1.0))
-        transformed = [_transform(obj, vertex) for vertex in mesh.vertices]
+        transformed = []
+        for vertex_index, vertex in enumerate(mesh.vertices):
+            if vertex_index % 4096 == 0:
+                check_cancelled()
+            transformed.append(_transform(obj, vertex))
         uv_name = mesh.active_uv_map or next(iter(mesh.uv_maps), None)
         uv_faces = mesh.uv_maps.get(uv_name, []) if uv_name else []
         packed_vertices = bytearray()
         packed_indices = bytearray()
         local_corners = 0
         for face_index, face in enumerate(mesh.faces):
+            if face_index % 1024 == 0:
+                check_cancelled()
             # Fan triangulation is suitable for the current convex primitive
             # and text meshes. Concave polygon triangulation is a known limit.
             for index in range(1, len(face) - 1):
@@ -140,6 +207,7 @@ def build_snapshot(scene: Scene, selected_ids: list[str] | None = None, revision
             entry["link"] = {"parent": parent.id, "offset": list(offset)}
         meshes.append(entry)
 
+    check_cancelled()
     snapshot = {"protocol": 1, "revision": max(1, int(revision)), "meshes": meshes, "images": []}
     try:
         encoded = json.dumps(snapshot, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")

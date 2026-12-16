@@ -24,6 +24,7 @@ wordmark. See [AURORA_BRANDING.md](AURORA_BRANDING.md).
 | Modeling workspace | Native Aurora command editor with horizontal tabs, separate Alice area, Scene Explorer and four independent View3D areas; native runtime validation is pending |
 | Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
 | Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
+| Live Mesh | Opt-in authenticated local Viewer preview with manual and debounced automatic static-mesh updates; full rig, texture and plugin support remains in development |
 | Avatar Studio | Checkpointed setup from local versioned skeletons, BVH import and project animation previews; body/clothing workflows remain in development |
 | Asset Library | Reusable meshes, textures, sounds, animations and project assets |
 | Project recovery | Project versioning, backups and recovery-first workflows |
