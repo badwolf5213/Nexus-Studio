@@ -566,6 +566,50 @@ class OperationAndRecoveryTests(unittest.TestCase):
             })
         self.assertEqual(before, scene.to_dict())
 
+    def test_extrude_boundary_loop_creates_uv_mapped_walls_and_selects_top_edges(self):
+        scene = Scene()
+        obj = scene.add_plane("Boundary extrusion", 2, 1)
+        base_edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
+        scene.set_component_selection(obj.id, "edge", base_edges)
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        result = engine.execute("extrude_boundary_edges", {
+            "object_id": obj.id, "edges": base_edges, "delta": (0, 0, 2),
+        })
+        mesh = scene.objects[obj.id].mesh
+        self.assertEqual(8, len(mesh.vertices))
+        self.assertEqual(5, len(mesh.faces))
+        self.assertEqual(4, len(result.details["side_face_indices"]))
+        self.assertEqual(4, len(result.details["top_edges"]))
+        self.assertEqual(list(map(tuple, result.details["top_edges"])), scene.selected_edges)
+        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+        self.assertTrue(all(len(face) == len(uvs) for face, uvs in zip(mesh.faces, mesh.uv_maps["UVMap"])))
+        edge_uses = {}
+        for face in mesh.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                key = (min(start, end), max(start, end))
+                edge_uses.setdefault(key, []).append((start, end))
+        self.assertTrue(all(len(edge_uses[tuple(sorted(edge))]) == 2 for edge in base_edges))
+        self.assertTrue(all(len(edge_uses[tuple(edge)]) == 1 for edge in result.details["top_edges"]))
+        self.assertTrue(all(len(uses) == 1 or (len(uses) == 2 and uses[0] == uses[1][::-1])
+                            for uses in edge_uses.values()))
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_boundary_extrusion_rejects_open_chains_and_zero_offset(self):
+        scene = Scene()
+        obj = scene.add_plane("Boundary validation", 2, 1)
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        for parameters in (
+            {"object_id": obj.id, "edges": [(0, 1), (1, 2)], "delta": (0, 0, 1)},
+            {"object_id": obj.id, "edges": [(0, 1), (1, 2), (2, 3), (3, 0)], "delta": (0, 0, 0)},
+            {"object_id": obj.id, "edges": [(0, 1), (1, 2), (2, 3), (3, 0)], "delta": (1, 0, 0)},
+        ):
+            with self.assertRaises(OperationError):
+                engine.execute("extrude_boundary_edges", parameters)
+            self.assertEqual(before, scene.to_dict())
+
     def test_shell_operation_thickens_open_surfaces_and_preserves_uvs_with_undo(self):
         scene = Scene()
         plane = scene.add_plane("Open panel", 2.0, 1.0)

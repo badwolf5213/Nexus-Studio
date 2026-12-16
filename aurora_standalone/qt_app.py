@@ -880,6 +880,12 @@ class AuroraMainWindow(QMainWindow):
         select_borders.setToolTip("Select every mesh edge used by exactly one polygon.")
         select_borders.clicked.connect(self.select_open_borders)
         vertex_layout.addWidget(select_borders)
+        extrude_boundary = QPushButton("Extrude Selected Boundary Edges")
+        extrude_boundary.setToolTip(
+            "Create UV-mapped wall faces from closed open-edge loops using the X, Y, and Z offsets above."
+        )
+        extrude_boundary.clicked.connect(self.extrude_selected_boundary_edges)
+        vertex_layout.addWidget(extrude_boundary)
         fill_boundary = QPushButton("Fill Selected Boundary")
         fill_boundary.clicked.connect(self.fill_selected_boundary)
         vertex_layout.addWidget(fill_boundary)
@@ -1853,6 +1859,21 @@ class AuroraMainWindow(QMainWindow):
             self.statusBar().showMessage(
                 f"Filled boundary as polygon {result.details['face_index']}", 4000
             )
+
+    def extrude_selected_boundary_edges(self):
+        obj = self.active_object()
+        edges = list(self.scene.selected_edges)
+        if obj is None or self.scene.selection_mode != "edge" or not edges:
+            self.report_error("Select one or more closed boundary loops in Edge mode first.")
+            return
+        factor = self._unit_to_meters(self.display_unit)
+        delta = tuple(field.value() * factor for field in self.vertex_delta_fields)
+        result = self._run("extrude_boundary_edges", {
+            "object_id": obj.id, "edges": edges, "delta": delta,
+        })
+        if result is not None:
+            count = len(result.details["side_face_indices"])
+            self.statusBar().showMessage(f"Extruded boundary loop into {count} wall polygons", 4000)
 
     def bridge_selected_boundaries(self):
         obj = self.active_object()

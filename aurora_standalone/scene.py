@@ -597,6 +597,87 @@ class MeshData:
         self.uv_maps = candidate.uv_maps
         return tuple(range(len(self.faces) - len(bridge_faces), len(self.faces)))
 
+    def extrude_boundary_edges(
+        self, selected_edges: list[tuple[int, int]], delta: Vec3,
+    ) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
+        """Extrude one or more closed open-edge loops into UV-mapped side walls."""
+        if not isinstance(selected_edges, list) or len(selected_edges) < 3:
+            raise SceneError("Select at least one closed boundary loop to extrude")
+        dx, dy, dz = _vector(delta, 3, "Edge extrusion offset")
+        distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if not math.isfinite(distance) or distance <= 1e-12:
+            raise SceneError("Edge extrusion offset must have non-zero length")
+
+        occurrences: dict[tuple[int, int], list[tuple[int, int, int, int]]] = defaultdict(list)
+        for face_index, face in enumerate(self.faces):
+            for corner, (start, end) in enumerate(zip(face, face[1:] + face[:1])):
+                occurrences[(min(start, end), max(start, end))].append((face_index, start, end, corner))
+        selected: list[tuple[int, int, int, int]] = []
+        normalized: set[tuple[int, int]] = set()
+        neighbors: dict[int, set[int]] = defaultdict(set)
+        for edge in selected_edges:
+            if not isinstance(edge, (tuple, list)) or len(edge) != 2:
+                raise SceneError("Each extrusion edge must contain two vertex indices")
+            if any(type(index) is not int or not 0 <= index < len(self.vertices) for index in edge):
+                raise SceneError("Extrusion edge references a missing vertex")
+            key = (min(edge), max(edge))
+            if key[0] == key[1] or key in normalized:
+                raise SceneError("Extrusion selection contains a degenerate or duplicate edge")
+            uses = occurrences.get(key, ())
+            if len(uses) != 1:
+                raise SceneError("Edge extrusion only accepts open boundary edges")
+            normalized.add(key)
+            selected.append(uses[0])
+            neighbors[uses[0][1]].add(uses[0][2])
+            neighbors[uses[0][2]].add(uses[0][1])
+        if any(len(adjacent) != 2 for adjacent in neighbors.values()):
+            raise SceneError("Extruded boundary edges must form closed, unbranched loops")
+
+        duplicate = {index: len(self.vertices) + offset
+                     for offset, index in enumerate(sorted(neighbors))}
+        vertices = list(self.vertices) + [
+            (self.vertices[index][0] + dx, self.vertices[index][1] + dy,
+             self.vertices[index][2] + dz)
+            for index in sorted(neighbors)
+        ]
+        faces = list(self.faces)
+        side_faces = []
+        side_uvs: dict[str, list[list[Vec2]]] = {name: [] for name in self.uv_maps}
+        for face_index, start, end, corner in selected:
+            side_faces.append((end, start, duplicate[start], duplicate[end]))
+            next_corner = (corner + 1) % len(self.faces[face_index])
+            for name, uv_faces in self.uv_maps.items():
+                start_uv = uv_faces[face_index][corner]
+                end_uv = uv_faces[face_index][next_corner]
+                side_uvs[name].append([
+                    end_uv, start_uv, (start_uv[0], start_uv[1] + distance),
+                    (end_uv[0], end_uv[1] + distance),
+                ])
+        first_side_face = len(faces)
+        for side_face in side_faces:
+            points = [vertices[index] for index in side_face]
+            nx = ny = nz = 0.0
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            if not math.isfinite(nx + ny + nz) or math.sqrt(nx * nx + ny * ny + nz * nz) <= 1e-12:
+                raise SceneError("Edge extrusion offset collapses a wall polygon")
+        faces.extend(side_faces)
+        uv_maps = {}
+        for name, old_uvs in self.uv_maps.items():
+            uv_maps[name] = [list(coords) for coords in old_uvs] + side_uvs[name]
+        candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        top_edges = tuple(sorted(
+            (min(duplicate[start], duplicate[end]), max(duplicate[start], duplicate[end]))
+            for _, start, end, _ in selected
+        ))
+        return tuple(range(first_side_face, len(self.faces))), top_edges
+
     def inset_face(self, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         """Inset a convex polygon in its plane; concave or collapsed results fail safely."""
         if type(face_index) is not int or not 0 <= face_index < len(self.faces):
@@ -1723,6 +1804,13 @@ class Scene:
         # The bridge changes topology, so replace the edge selection with the new faces.
         self.set_component_selection(object_id, "face", list(face_indices))
         return face_indices
+
+    def extrude_boundary_edges(
+        self, object_id: str, edges: list[tuple[int, int]], delta: Vec3,
+    ) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
+        face_indices, top_edges = self._object(object_id).mesh.extrude_boundary_edges(edges, delta)
+        self.set_component_selection(object_id, "edge", list(top_edges))
+        return face_indices, top_edges
 
     def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
         obj = self._object(object_id)

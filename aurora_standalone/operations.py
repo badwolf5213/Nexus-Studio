@@ -681,6 +681,16 @@ class OperationEngine:
                         "bridge_face_indices": list(face_indices),
                         "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
 
+        def extrude_boundary_edges(scene: Scene, args: Mapping[str, Any]):
+            face_indices, top_edges = scene.extrude_boundary_edges(
+                args["object_id"], args["edges"], args["delta"]
+            )
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"],
+                        "side_face_indices": list(face_indices),
+                        "top_edges": [list(edge) for edge in top_edges],
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
         def flip_face_winding(scene: Scene, args: Mapping[str, Any]):
             count = scene.flip_face_winding(args["object_id"], args["face_indices"])
             return (), {"object_id": args["object_id"], "flipped_faces": count}
@@ -924,6 +934,7 @@ class OperationEngine:
             ("delete_mesh_vertices", {"object_id", "vertex_indices"}, set(), delete_mesh_vertices, ("object_id",)),
             ("fill_mesh_boundary", {"object_id", "edges"}, set(), fill_mesh_boundary, ("object_id",)),
             ("bridge_mesh_boundaries", {"object_id", "edges"}, set(), bridge_mesh_boundaries, ("object_id",)),
+            ("extrude_boundary_edges", {"object_id", "edges", "delta"}, set(), extrude_boundary_edges, ("object_id",)),
             ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color"}, create_material, ()),
