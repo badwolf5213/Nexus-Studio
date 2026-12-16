@@ -124,6 +124,97 @@ class MeshData:
         self.active_uv_map = candidate.active_uv_map
         return tuple(range(len(self.faces) - len(face) - 1, len(self.faces)))
 
+    def extrude_faces(self, face_indices: list[int], distance: float) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        """Extrude a polygon region with shared caps and walls on its boundary only."""
+        distance = _number(distance, "Extrusion distance")
+        if distance == 0.0:
+            raise SceneError("Extrusion distance must be non-zero")
+        if not isinstance(face_indices, list) or not face_indices:
+            raise SceneError("Select one or more polygons to extrude")
+        if any(type(index) is not int or not 0 <= index < len(self.faces) for index in face_indices):
+            raise SceneError("Selected polygon index is outside the mesh")
+        if len(set(face_indices)) != len(face_indices):
+            raise SceneError("Polygon extrusion selection contains duplicates")
+
+        selected = set(face_indices)
+        selected_edges: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
+        global_edge_counts: dict[tuple[int, int], int] = defaultdict(int)
+        for face in self.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                global_edge_counts[(min(start, end), max(start, end))] += 1
+        normal_sums: dict[int, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
+        for face_index in face_indices:
+            face = self.faces[face_index]
+            nx = ny = nz = 0.0
+            points = [self.vertices[index] for index in face]
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            if not math.isfinite(nx + ny + nz) or math.sqrt(nx * nx + ny * ny + nz * nz) <= 1e-12:
+                raise SceneError(f"Cannot extrude degenerate polygon {face_index}")
+            for vertex_index in face:
+                normal_sums[vertex_index][0] += nx
+                normal_sums[vertex_index][1] += ny
+                normal_sums[vertex_index][2] += nz
+            for start, end in zip(face, face[1:] + face[:1]):
+                key = (min(start, end), max(start, end))
+                if global_edge_counts[key] > 2:
+                    raise SceneError("Cannot extrude a region with non-manifold boundary edges")
+                selected_edges[key].append((start, end))
+
+        for edge, occurrences in selected_edges.items():
+            if len(occurrences) > 2:
+                raise SceneError("Cannot extrude a region with non-manifold selected edges")
+            if len(occurrences) == 2 and occurrences[0] != occurrences[1][::-1]:
+                raise SceneError("Selected adjacent polygons have inconsistent winding")
+
+        duplicate: dict[int, int] = {}
+        candidate_vertices = list(self.vertices)
+        for vertex_index in sorted(normal_sums):
+            nx, ny, nz = normal_sums[vertex_index]
+            length = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if not math.isfinite(length) or length <= 1e-12:
+                raise SceneError("Selected polygon normals cancel at a shared vertex")
+            normal = (nx / length, ny / length, nz / length)
+            point = self.vertices[vertex_index]
+            duplicate[vertex_index] = len(candidate_vertices)
+            candidate_vertices.append(tuple(point[axis] + normal[axis] * distance for axis in range(3)))
+
+        top_indices: list[int] = []
+        side_indices: list[int] = []
+        candidate_faces = list(self.faces)
+        top_faces = []
+        for face_index in face_indices:
+            face = self.faces[face_index]
+            top_indices.append(len(candidate_faces))
+            top_faces.append(tuple(duplicate[index] for index in face))
+        candidate_faces.extend(top_faces)
+        boundary_edges = [
+            occurrences[0] for occurrences in selected_edges.values() if len(occurrences) == 1
+        ]
+        for start, end in boundary_edges:
+            side_indices.append(len(candidate_faces))
+            candidate_faces.append((start, end, duplicate[end], duplicate[start]))
+
+        candidate_uv_maps: dict[str, list[list[Vec2]]] = {}
+        for map_name, old_uv_faces in self.uv_maps.items():
+            uv_faces = [list(coords) for coords in old_uv_faces]
+            uv_faces.extend(list(old_uv_faces[index]) for index in face_indices)
+            for start, end in boundary_edges:
+                edge_length = math.dist(self.vertices[start], self.vertices[end])
+                uv_faces.append([(0.0, 0.0), (edge_length, 0.0),
+                                 (edge_length, distance), (0.0, distance)])
+            candidate_uv_maps[map_name] = uv_faces
+
+        candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        self.active_uv_map = candidate.active_uv_map
+        return tuple(top_indices), tuple(side_indices)
+
     def inset_face(self, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         """Inset a convex polygon in its plane; concave or collapsed results fail safely."""
         if type(face_index) is not int or not 0 <= face_index < len(self.faces):
@@ -982,6 +1073,9 @@ class Scene:
 
     def extrude_face(self, object_id: str, face_index: int, distance: float) -> tuple[int, ...]:
         return self._object(object_id).mesh.extrude_face(face_index, distance)
+
+    def extrude_faces(self, object_id: str, face_indices: list[int], distance: float) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        return self._object(object_id).mesh.extrude_faces(face_indices, distance)
 
     def inset_face(self, object_id: str, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         return self._object(object_id).mesh.inset_face(face_index, amount)

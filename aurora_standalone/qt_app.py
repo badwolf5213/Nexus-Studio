@@ -1197,10 +1197,25 @@ class AuroraMainWindow(QMainWindow):
             self.report_error(str(exc))
 
     def extrude_selected_face(self):
-        self._apply_selected_face_operation(
-            "extrude_face", "distance",
-            self.face_distance.value() * self._unit_to_meters(self.display_unit),
-        )
+        selection = self._selected_faces(require_disconnected=False)
+        if selection is None:
+            return
+        obj, indices = selection
+        distance = self.face_distance.value() * self._unit_to_meters(self.display_unit)
+        if len(indices) == 1:
+            result = self._run("extrude_face", {
+                "object_id": obj.id, "face_index": indices[0], "distance": distance,
+            })
+            top_faces = [result.details["cap_face_index"]] if result is not None else []
+        else:
+            result = self._run("extrude_faces", {
+                "object_id": obj.id, "face_indices": indices, "distance": distance,
+            })
+            top_faces = list(result.details["top_face_indices"]) if result is not None else []
+        if top_faces and self.scene.selection_mode == "face":
+            self.scene.set_component_selection(obj.id, "face", top_faces)
+            self.mark_dirty()
+            self.refresh_scene()
 
     def inset_selected_face(self):
         self._apply_selected_face_operation(

@@ -609,6 +609,13 @@ class OperationEngine:
                 "side_face_indices": list(generated_faces[1:]),
             }
 
+        def extrude_faces(scene: Scene, args: Mapping[str, Any]):
+            top_faces, side_faces = scene.extrude_faces(
+                args["object_id"], args["face_indices"], args["distance"]
+            )
+            return (), {"object_id": args["object_id"], "top_face_indices": list(top_faces),
+                       "side_face_indices": list(side_faces)}
+
         def inset_face(scene: Scene, args: Mapping[str, Any]):
             ring_faces, center_face = scene.inset_face(
                 args["object_id"], args["face_index"], args["amount"]
@@ -822,6 +829,7 @@ class OperationEngine:
             ("move_edges", {"object_id", "edges", "delta"}, set(), move_edges, ("object_id",)),
             ("weld_vertices", {"object_id", "distance"}, set(), weld_vertices, ("object_id",)),
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
+            ("extrude_faces", {"object_id", "face_indices", "distance"}, set(), extrude_faces, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
             ("delete_mesh_faces", {"object_id", "face_indices"}, set(), delete_mesh_faces, ("object_id",)),
             ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
