@@ -228,6 +228,49 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(engine.redo())
         self.assertEqual((0.0, 2.0, 0.0), scene.objects[object_id].position)
 
+    def test_duplicate_and_delete_preserve_scene_integrity_and_undo(self):
+        scene = Scene()
+        source = scene.add_box("Source", (2, 3, 4))
+        material = scene.add_material(Material(name="Paint"))
+        source.material_id = material.id
+        source.parent_id = None
+        engine = OperationEngine(scene)
+        result = engine.execute("duplicate_object", {
+            "object_id": source.id, "name": "Copy", "offset": (5, 0, 0),
+        })
+        copy_id = result.created_object_ids[0]
+        duplicate = scene.objects[copy_id]
+        self.assertEqual((5.0, 0.0, 0.0), duplicate.position)
+        self.assertEqual(material.id, duplicate.material_id)
+        self.assertIsNot(duplicate.mesh, source.mesh)
+        duplicate.mesh.vertices[0] = (99, 99, 99)
+        self.assertNotEqual(duplicate.mesh.vertices[0], source.mesh.vertices[0])
+        duplicate.mesh.vertices[0] = source.mesh.vertices[0]
+        self.assertTrue(engine.undo())
+        self.assertNotIn(copy_id, scene.objects)
+        self.assertTrue(engine.redo())
+        self.assertIn(copy_id, scene.objects)
+
+        engine.execute("delete_object", {"object_id": copy_id})
+        self.assertNotIn(copy_id, scene.objects)
+        self.assertEqual(source.id, scene.active_object_id)
+        self.assertTrue(engine.undo())
+        self.assertIn(copy_id, scene.objects)
+
+    def test_delete_rejects_protected_objects_and_objects_with_children(self):
+        scene = Scene()
+        parent = scene.add_box("Parent", (1, 1, 1))
+        child = scene.add_box("Child", (1, 1, 1))
+        scene.set_parent(child.id, parent.id)
+        engine = OperationEngine(scene)
+        with self.assertRaisesRegex(OperationError, "child objects"):
+            engine.execute("delete_object", {"object_id": parent.id})
+        self.assertIn(parent.id, scene.objects)
+        engine.protect(child.id, "approved child")
+        with self.assertRaisesRegex(OperationError, "protected component"):
+            engine.execute("delete_object", {"object_id": child.id})
+        self.assertIn(child.id, scene.objects)
+
     def test_native_primitives_have_valid_uvs_and_outward_closed_winding(self):
         scene = Scene()
         engine = OperationEngine(scene)

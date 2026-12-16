@@ -638,6 +638,57 @@ class Scene:
         self.selected_face_indices = []
         return obj
 
+    def duplicate_object(self, object_id: str, name: str, offset: Vec3 = (0.0, 0.0, 0.0)) -> SceneObject:
+        """Create an independent copy of an object and its mesh data."""
+        source = self._object(object_id)
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 512:
+            raise SceneError("Duplicate object name must contain 1-512 characters")
+        delta = _vector(offset, 3, "Duplicate offset")
+        duplicate = SceneObject.from_dict(source.to_dict())
+        duplicate.id = str(uuid.uuid4())
+        duplicate.name = name.strip()
+        duplicate.position = _vector(
+            tuple(source.position[axis] + delta[axis] for axis in range(3)),
+            3,
+            "Duplicate position",
+        )  # type: ignore[assignment]
+        # A duplicate is a separate selectable component. Keep its parent but
+        # never copy component protection from the source object.
+        self.objects[duplicate.id] = duplicate
+        self.active_object_id = duplicate.id
+        self.selected_object_ids = [duplicate.id]
+        self.selection_mode = "object"
+        self.component_object_id = None
+        self.selected_vertex_indices = []
+        self.selected_edges = []
+        self.selected_face_indices = []
+        return duplicate
+
+    def delete_object(self, object_id: str) -> None:
+        """Delete one object, rejecting hierarchy damage or protected targets."""
+        self._object(object_id)
+        if object_id in self.protected_components:
+            raise SceneError("Protected objects cannot be deleted")
+        children = [obj.name for obj in self.objects.values() if obj.parent_id == object_id]
+        if children:
+            raise SceneError("Cannot delete an object that still has child objects")
+        del self.objects[object_id]
+        self.protected_components.pop(object_id, None)
+        self.selected_object_ids = [item for item in self.selected_object_ids if item != object_id]
+        if self.active_object_id == object_id:
+            if self.selected_object_ids:
+                self.active_object_id = self.selected_object_ids[-1]
+            else:
+                self.active_object_id = next(iter(self.objects), None)
+                if self.active_object_id is not None:
+                    self.selected_object_ids = [self.active_object_id]
+        if self.component_object_id == object_id:
+            self.selection_mode = "object"
+            self.component_object_id = None
+            self.selected_vertex_indices = []
+            self.selected_edges = []
+            self.selected_face_indices = []
+
     def move_object(self, object_id: str, delta: Vec3) -> None:
         obj = self._object(object_id)
         dx, dy, dz = _vector(delta, 3, "Move delta")

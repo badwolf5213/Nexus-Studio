@@ -245,6 +245,12 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     target.materials = source.materials
     target.protected_components = source.protected_components
     target.active_object_id = source.active_object_id
+    target.selected_object_ids = source.selected_object_ids
+    target.selection_mode = source.selection_mode
+    target.component_object_id = source.component_object_id
+    target.selected_vertex_indices = source.selected_vertex_indices
+    target.selected_edges = source.selected_edges
+    target.selected_face_indices = source.selected_face_indices
     target.units = source.units
 
 
@@ -642,6 +648,14 @@ class OperationEngine:
             obj.material_id = material_id
             return (), {"object_id": obj.id, "material_id": material_id}
 
+        def duplicate_object(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.duplicate_object(args["object_id"], args["name"], args.get("offset", (0, 0, 0)))
+            return (obj.id,), {"source_object_id": args["object_id"], "object_name": obj.name}
+
+        def delete_object(scene: Scene, args: Mapping[str, Any]):
+            scene.delete_object(args["object_id"])
+            return (), {"deleted_object_id": args["object_id"]}
+
         for operation_id, required, optional, handler, targets in (
             ("create_box", {"name", "dimensions"}, set(), create_box, ()),
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
@@ -665,5 +679,7 @@ class OperationEngine:
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
             ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),
+            ("duplicate_object", {"object_id", "name"}, {"offset"}, duplicate_object, ("object_id",)),
+            ("delete_object", {"object_id"}, set(), delete_object, ("object_id",)),
         ):
             self.register_operation(operation_id, required, optional, targets, handler)
