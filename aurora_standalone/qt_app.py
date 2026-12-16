@@ -113,9 +113,6 @@ class ViewportCanvas(QOpenGLWidget):
         self._grid_signature = None
         self._grid_vertices = 0
         self._grid_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
-        self._triangle_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
-        self._edge_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
-        self._point_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
 
     def initializeGL(self):  # noqa: N802
         try:
@@ -146,10 +143,9 @@ class ViewportCanvas(QOpenGLWidget):
             self._program.bindAttributeLocation("a_color", 2)
             if not self._program.link():
                 raise RuntimeError(self._program.log())
-            for buffer in (self._grid_buffer, self._triangle_buffer, self._edge_buffer, self._point_buffer):
-                if not buffer.create():
-                    raise RuntimeError("OpenGL could not allocate viewport buffers")
-                buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
+            if not self._grid_buffer.create():
+                raise RuntimeError("OpenGL could not allocate the viewport grid buffer")
+            self._grid_buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
             self.context().aboutToBeDestroyed.connect(self._cleanup_gl)
             self._gpu_ready = True
         except Exception as exc:  # Driver/API failures must not prevent project access.
@@ -165,9 +161,8 @@ class ViewportCanvas(QOpenGLWidget):
         if self.context() is None or not self.context().isValid():
             return
         self.makeCurrent()
-        for buffer in (self._grid_buffer, self._triangle_buffer, self._edge_buffer, self._point_buffer):
-            if buffer.isCreated():
-                buffer.destroy()
+        if self._grid_buffer.isCreated():
+            self._grid_buffer.destroy()
         if self._program is not None:
             self._program.removeAllShaders()
         self.doneCurrent()
@@ -181,11 +176,10 @@ class ViewportCanvas(QOpenGLWidget):
             geometry_signature, geometry = self.window._gpu_geometry_for(self.state)
             if self._geometry_signature != geometry_signature:
                 self._geometry = geometry
-                for buffer, data in ((self._triangle_buffer, geometry.triangles),
-                                     (self._edge_buffer, geometry.edges),
-                                     (self._point_buffer, geometry.points)):
-                    self._upload(buffer, data)
                 self._geometry_signature = geometry_signature
+            triangle_buffer, edge_buffer, point_buffer = self.window._gpu_buffers_for(
+                geometry_signature, geometry, self._upload
+            )
             grid_signature = (self.state.view_type, self.state.grid_visible,
                               self.state.target, self.state.distance)
             if self._grid_signature != grid_signature:
@@ -206,15 +200,15 @@ class ViewportCanvas(QOpenGLWidget):
                 self._gl.glEnable(0x0B71)
             if self.state.shading != "wireframe" and self._geometry.triangle_vertices:
                 self._program.setUniformValue("u_lighting", 0 if self.state.shading == "material" else 1)
-                self._draw(self._triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
+                self._draw(triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
                 self._program.setUniformValue("u_lighting", 0)
             if self._geometry.edge_vertices:
                 self._gl.glDepthFunc(0x0203)  # GL_LEQUAL keeps coplanar selection edges visible
-                self._draw(self._edge_buffer, self._geometry.edge_vertices, 7, 0x0001, 0, 0, 3)
+                self._draw(edge_buffer, self._geometry.edge_vertices, 7, 0x0001, 0, 0, 3)
                 self._gl.glDepthFunc(0x0201)  # restore GL_LESS for the next frame's geometry
             if self._geometry.point_vertices:
                 self._gl.glPointSize(7.0)
-                self._draw(self._point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 3)
+                self._draw(point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 3)
             self._program.release()
             self._draw_labels()
         except Exception as exc:
@@ -412,8 +406,11 @@ class AuroraMainWindow(QMainWindow):
         if self.display_unit not in {"m", "cm", "in"}:
             self.display_unit = "m"
         self._scene_generation = 0
-        self._gpu_geometry_cache_key = None
-        self._gpu_geometry_cache_value = None
+        self._gpu_geometry_cache = {}
+        # QOpenGLWidget contexts inside this top-level window share OpenGL
+        # resources. Keep one set of scene buffers for all viewport canvases;
+        # only grids and shader programs remain per viewport.
+        self._gpu_shared_buffers = {}
         self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
         self._build_viewport_center()
         self._build_scene_explorer()
@@ -451,10 +448,74 @@ class AuroraMainWindow(QMainWindow):
             tuple(sorted(self.scene.selected_vertex_indices)),
         )
         key = (self._scene_generation, viewport.shading, viewport.overlays_visible, selection_signature)
-        if key != self._gpu_geometry_cache_key:
-            self._gpu_geometry_cache_value = build_mesh_geometry(self.scene, viewport)
-            self._gpu_geometry_cache_key = key
-        return key, self._gpu_geometry_cache_value
+        geometry = self._gpu_geometry_cache.pop(key, None)
+        if geometry is None:
+            for old_key in tuple(self._gpu_geometry_cache):
+                if old_key[0] != key[0]:
+                    self._gpu_geometry_cache.pop(old_key)
+            geometry = build_mesh_geometry(self.scene, viewport)
+        self._gpu_geometry_cache[key] = geometry
+        while len(self._gpu_geometry_cache) > 4:
+            self._gpu_geometry_cache.pop(next(iter(self._gpu_geometry_cache)))
+        return key, geometry
+
+    def _gpu_buffers_for(self, key, geometry, upload):
+        """Return scene VBOs shared by the window's OpenGL viewport contexts.
+
+        Called only from paintGL(), with a compatible shared context current.
+        Replacing the scene snapshot deletes its previous buffers before
+        allocating the new set, keeping GPU memory bounded to one scene state.
+        """
+        cached = self._gpu_shared_buffers.pop(key, None)
+        if cached is not None:
+            self._gpu_shared_buffers[key] = cached
+            return cached
+
+        # Remove geometry from older scene generations before allocating a
+        # replacement. Different view shading modes may keep up to four current
+        # variants, matching the maximum number of visible viewports.
+        for old_key in tuple(self._gpu_shared_buffers):
+            if old_key[0] != key[0]:
+                self._destroy_shared_buffers(self._gpu_shared_buffers.pop(old_key))
+        buffers = tuple(QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer) for _ in range(3))
+        try:
+            for buffer, data in zip(buffers, (geometry.triangles, geometry.edges, geometry.points)):
+                if not buffer.create():
+                    raise RuntimeError("OpenGL could not allocate shared scene geometry")
+                buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
+                upload(buffer, data)
+        except Exception:
+            for buffer in buffers:
+                if buffer.isCreated():
+                    buffer.destroy()
+            raise
+        self._gpu_shared_buffers[key] = buffers
+        while len(self._gpu_shared_buffers) > 4:
+            oldest_key = next(iter(self._gpu_shared_buffers))
+            self._destroy_shared_buffers(self._gpu_shared_buffers.pop(oldest_key))
+        return buffers
+
+    @staticmethod
+    def _destroy_shared_buffers(buffers):
+        for buffer in buffers:
+            if buffer.isCreated():
+                buffer.destroy()
+
+    def _release_gpu_shared_buffers(self):
+        if not self._gpu_shared_buffers:
+            return
+        for canvas in self._canvases.values():
+            context = canvas.context()
+            if context is None or not context.isValid():
+                continue
+            canvas.makeCurrent()
+            try:
+                for buffers in self._gpu_shared_buffers.values():
+                    self._destroy_shared_buffers(buffers)
+            finally:
+                canvas.doneCurrent()
+            break
+        self._gpu_shared_buffers.clear()
 
     def _build_viewport_center(self):
         central = QWidget(self)
@@ -1989,6 +2050,7 @@ class AuroraMainWindow(QMainWindow):
     def closeEvent(self, event):  # noqa: N802
         if self._confirm_discard():
             self.stop_live_mesh()
+            self._release_gpu_shared_buffers()
             event.accept()
         else:
             event.ignore()
