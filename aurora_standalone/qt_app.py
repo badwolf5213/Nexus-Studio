@@ -11,7 +11,7 @@ try:
     from PySide6.QtCore import QPointF, QSettings, Qt, QSignalBlocker, QTimer
     from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
     from PySide6.QtWidgets import (
-        QApplication, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
+        QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
         QMessageBox, QPushButton, QScrollArea, QSpinBox, QSplashScreen, QTabWidget, QToolBar,
         QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -540,6 +540,27 @@ class AuroraMainWindow(QMainWindow):
         unparent.clicked.connect(self.unparent_selected)
         layout.addWidget(parent)
         layout.addWidget(unparent)
+        align_group = QGroupBox("Align Selected to Active")
+        align_layout = QVBoxLayout(align_group)
+        align_layout.addWidget(QLabel("Match the selected objects' world-space bounding-box anchor to the active object."))
+        self.align_anchor = QComboBox()
+        for label, value in (("Minimum edge", "minimum"), ("Center", "center"), ("Maximum edge", "maximum")):
+            self.align_anchor.addItem(label, value)
+        align_layout.addWidget(QLabel("Anchor"))
+        align_layout.addWidget(self.align_anchor)
+        self.align_axes: list[QCheckBox] = []
+        axes_row = QHBoxLayout()
+        for axis, label in enumerate(("X", "Y", "Z")):
+            checkbox = QCheckBox(label)
+            checkbox.setChecked(axis == 0)
+            self.align_axes.append(checkbox)
+            axes_row.addWidget(checkbox)
+        align_layout.addWidget(QLabel("World axes"))
+        align_layout.addLayout(axes_row)
+        align_button = QPushButton("Align Selected")
+        align_button.clicked.connect(self.align_selected_to_active)
+        align_layout.addWidget(align_button)
+        layout.addWidget(align_group)
         layout.addStretch(1)
         return page
 
@@ -1101,6 +1122,27 @@ class AuroraMainWindow(QMainWindow):
                 self.refresh_scene()
             except ValueError as exc:
                 self.report_error(str(exc))
+
+    def align_selected_to_active(self):
+        reference_id = self.scene.active_object_id
+        if reference_id is None:
+            self.report_error("Choose the reference object and make it active in Scene Explorer.")
+            return
+        target_ids = [item.data(0, Qt.ItemDataRole.UserRole) for item in self.explorer.selectedItems()
+                      if item.data(0, Qt.ItemDataRole.UserRole) != reference_id]
+        axes = [axis for axis, checkbox in enumerate(self.align_axes) if checkbox.isChecked()]
+        if not target_ids:
+            self.report_error("Select at least one other object to align to the active object.")
+            return
+        if not axes:
+            self.report_error("Choose at least one world axis.")
+            return
+        self._run("align_objects", {
+            "object_ids": target_ids,
+            "reference_id": reference_id,
+            "axes": axes,
+            "anchor": self.align_anchor.currentData(),
+        })
 
     def _active_view(self):
         return next(state for state in self.layout.viewports

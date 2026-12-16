@@ -178,6 +178,57 @@ def scene_bounds(scene: Scene) -> tuple[Vec3, Vec3] | None:
     return tuple(minima), tuple(maxima)  # type: ignore[return-value]
 
 
+def object_bounds(scene: Scene, object_id: str) -> tuple[Vec3, Vec3]:
+    """Return one mesh object's axis-aligned world bounds."""
+    if object_id not in scene.objects:
+        raise ViewportRenderError(f"Unknown object: {object_id}")
+    obj = scene.objects[object_id]
+    if not obj.mesh.vertices:
+        raise ViewportRenderError(f"{obj.name} has no vertices to align")
+    matrix = _world_matrices(scene)[object_id]
+    points = [_transform_point(matrix, vertex) for vertex in obj.mesh.vertices]
+    if any(not math.isfinite(value) for point in points for value in point):
+        raise ViewportRenderError(f"{obj.name} has non-finite world-space geometry")
+    return (
+        tuple(min(point[axis] for point in points) for axis in range(3)),
+        tuple(max(point[axis] for point in points) for axis in range(3)),
+    )  # type: ignore[return-value]
+
+
+def translate_object_world(scene: Scene, object_id: str, delta: Vec3) -> None:
+    """Move an object's origin by a world-space vector, preserving its parent."""
+    obj = scene.objects.get(object_id)
+    if obj is None:
+        raise ViewportRenderError(f"Unknown object: {object_id}")
+    world_delta = tuple(float(value) for value in delta)
+    if obj.parent_id is None:
+        obj.position = tuple(obj.position[i] + world_delta[i] for i in range(3))
+        return
+
+    parent_matrix = _world_matrices(scene)[obj.parent_id]
+    # Invert the parent's 3x3 linear transform so a requested world movement
+    # becomes the correct local position delta under rotation and scale.
+    augmented = [
+        [parent_matrix[row][column] for column in range(3)] + [world_delta[row]]
+        for row in range(3)
+    ]
+    for column in range(3):
+        pivot = max(range(column, 3), key=lambda row: abs(augmented[row][column]))
+        if abs(augmented[pivot][column]) <= 1e-12:
+            raise ViewportRenderError(f"{obj.name} has a singular parent transform")
+        augmented[column], augmented[pivot] = augmented[pivot], augmented[column]
+        divisor = augmented[column][column]
+        augmented[column] = [value / divisor for value in augmented[column]]
+        for row in range(3):
+            if row == column:
+                continue
+            factor = augmented[row][column]
+            augmented[row] = [augmented[row][index] - factor * augmented[column][index]
+                              for index in range(4)]
+    local_delta = tuple(augmented[row][3] for row in range(3))
+    obj.position = tuple(obj.position[i] + local_delta[i] for i in range(3))
+
+
 def _transform_point(matrix, point: Vec3) -> Vec3:
     x, y, z = point
     result = (

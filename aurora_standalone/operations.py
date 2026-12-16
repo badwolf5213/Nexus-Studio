@@ -467,9 +467,10 @@ class OperationEngine:
 
     def _check_protection(self, operation_id: str, parameters: Mapping[str, Any]) -> None:
         targets = {
-            parameters[key]
+            target
             for key in self._specs[operation_id].targets
-            if isinstance(parameters.get(key), str)
+            for target in (parameters.get(key) if isinstance(parameters.get(key), (list, tuple)) else (parameters.get(key),))
+            if isinstance(target, str)
         }
         blocked = sorted(targets & self.protected_components.keys())
         if blocked:
@@ -682,6 +683,58 @@ class OperationEngine:
             scene.delete_object(args["object_id"])
             return (), {"deleted_object_id": args["object_id"]}
 
+        def align_objects(scene: Scene, args: Mapping[str, Any]):
+            from .viewport_render import object_bounds, translate_object_world
+
+            object_ids = args["object_ids"]
+            reference_id = args["reference_id"]
+            axes = args["axes"]
+            anchor = args["anchor"]
+            if not isinstance(object_ids, list) or not object_ids or len(object_ids) > 256:
+                raise OperationError("Choose 1-256 target objects to align")
+            if any(not isinstance(object_id, str) for object_id in object_ids):
+                raise OperationError("Alignment target IDs must be strings")
+            if len(set(object_ids)) != len(object_ids) or any(object_id not in scene.objects for object_id in object_ids):
+                raise OperationError("Alignment targets must be unique objects in the current scene")
+            if reference_id not in scene.objects or reference_id in object_ids:
+                raise OperationError("The active reference object must exist and not be an alignment target")
+            if (not isinstance(axes, list) or not axes
+                    or any(type(axis) is not int or axis not in (0, 1, 2) for axis in axes)
+                    or len(set(axes)) != len(axes)):
+                raise OperationError("Choose one or more unique world axes for alignment")
+            if anchor not in {"minimum", "center", "maximum"}:
+                raise OperationError("Alignment anchor must be minimum, center, or maximum")
+
+            selected = set(object_ids)
+            for object_id in object_ids:
+                parent_id = scene.objects[object_id].parent_id
+                while parent_id is not None:
+                    if parent_id in selected or parent_id == reference_id:
+                        raise OperationError("An alignment target cannot contain another target or the reference object")
+                    parent_id = scene.objects[parent_id].parent_id
+            parent_id = scene.objects[reference_id].parent_id
+            while parent_id is not None:
+                if parent_id in selected:
+                    raise OperationError("An alignment target cannot be an ancestor of the reference object")
+                parent_id = scene.objects[parent_id].parent_id
+
+            reference_bounds = object_bounds(scene, reference_id)
+            target_bounds = {object_id: object_bounds(scene, object_id) for object_id in object_ids}
+            anchor_index = {"minimum": 0, "center": None, "maximum": 1}[anchor]
+
+            def value(bounds, axis):
+                low, high = bounds[0][axis], bounds[1][axis]
+                return (low + high) * 0.5 if anchor_index is None else bounds[anchor_index][axis]
+
+            moved = {}
+            for object_id in object_ids:
+                delta = [0.0, 0.0, 0.0]
+                for axis in axes:
+                    delta[axis] = value(reference_bounds, axis) - value(target_bounds[object_id], axis)
+                translate_object_world(scene, object_id, tuple(delta))
+                moved[object_id] = delta
+            return (), {"reference_id": reference_id, "anchor": anchor, "axes": axes, "world_deltas": moved}
+
         for operation_id, required, optional, handler, targets in (
             ("create_box", {"name", "dimensions"}, set(), create_box, ()),
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
@@ -710,5 +763,6 @@ class OperationEngine:
             ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),
             ("duplicate_object", {"object_id", "name"}, {"offset"}, duplicate_object, ("object_id",)),
             ("delete_object", {"object_id"}, set(), delete_object, ("object_id",)),
+            ("align_objects", {"object_ids", "reference_id", "axes", "anchor"}, set(), align_objects, ("object_ids",)),
         ):
             self.register_operation(operation_id, required, optional, targets, handler)
