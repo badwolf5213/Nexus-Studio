@@ -535,6 +535,14 @@ class OperationEngine:
             )
             return (obj.id,), {"object_name": obj.name}
 
+        def create_torus(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_torus(
+                args["name"], args["major_radius"], args["minor_radius"],
+                major_segments=args.get("major_segments", 48),
+                minor_segments=args.get("minor_segments", 12),
+            )
+            return (obj.id,), {"object_name": obj.name}
+
         def create_sphere(scene: Scene, args: Mapping[str, Any]):
             obj = scene.add_sphere(
                 args["name"], args["radius"],
@@ -661,6 +669,7 @@ class OperationEngine:
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
             ("create_cylinder", {"name", "radius", "depth"}, {"segments"}, create_cylinder, ()),
             ("create_cone", {"name", "radius", "depth"}, {"segments"}, create_cone, ()),
+            ("create_torus", {"name", "major_radius", "minor_radius"}, {"major_segments", "minor_segments"}, create_torus, ()),
             ("create_sphere", {"name", "radius"}, {"segments", "rings"}, create_sphere, ()),
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
             ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),

@@ -281,13 +281,18 @@ class OperationAndRecoveryTests(unittest.TestCase):
         cone = engine.execute("create_cone", {
             "name": "Roof cap", "radius": 2, "depth": 1, "segments": 12,
         })
+        torus = engine.execute("create_torus", {
+            "name": "Ring", "major_radius": 1.5, "minor_radius": 0.4,
+            "major_segments": 16, "minor_segments": 8,
+        })
         sphere = engine.execute("create_sphere", {
             "name": "Finial", "radius": 0.5, "segments": 16, "rings": 8,
         })
         self.assertEqual(4, len(scene.objects[plane.created_object_ids[0]].mesh.vertices))
         self.assertEqual(24, len(scene.objects[cylinder.created_object_ids[0]].mesh.vertices))
         self.assertEqual(13, len(scene.objects[cone.created_object_ids[0]].mesh.vertices))
-        for result in (cylinder, cone, sphere):
+        self.assertEqual(128, len(scene.objects[torus.created_object_ids[0]].mesh.faces))
+        for result in (cylinder, cone, torus, sphere):
             mesh = scene.objects[result.created_object_ids[0]].mesh
             mesh.validate()
             self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
@@ -303,8 +308,17 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_bad_primitive_request_leaves_scene_unchanged(self):
         scene = Scene()
         engine = OperationEngine(scene)
-        with self.assertRaises(OperationError):
-            engine.execute("create_sphere", {"name": "Huge", "radius": 1, "segments": 4096, "rings": 2048})
+        invalid_requests = (
+            ("create_sphere", {"name": "Huge", "radius": 1, "segments": 4096, "rings": 2048}),
+            ("create_torus", {
+                "name": "Huge", "major_radius": 2, "minor_radius": 0.5,
+                "major_segments": 2048, "minor_segments": 2048,
+            }),
+            ("create_torus", {"name": "Invalid ring", "major_radius": 1, "minor_radius": 1}),
+        )
+        for operation_id, parameters in invalid_requests:
+            with self.subTest(operation_id=operation_id, parameters=parameters), self.assertRaises(OperationError):
+                engine.execute(operation_id, parameters)
         self.assertEqual({}, scene.objects)
         self.assertEqual(0, engine.generation)
 

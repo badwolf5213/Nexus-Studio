@@ -569,6 +569,53 @@ class Scene:
         uv_faces = cap_uvs + side_uvs
         return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
 
+    def add_torus(
+        self,
+        name: str,
+        major_radius: float,
+        minor_radius: float,
+        *,
+        major_segments: int = 48,
+        minor_segments: int = 12,
+    ) -> SceneObject:
+        """Create a closed, UV-mapped torus with bounded mesh allocation."""
+        major_radius = _number(major_radius, "Torus major radius")
+        minor_radius = _number(minor_radius, "Torus minor radius")
+        if major_radius <= 0.0 or minor_radius <= 0.0 or minor_radius >= major_radius:
+            raise SceneError("Torus radii must be positive and the minor radius smaller than the major radius")
+        if type(major_segments) is not int or not 3 <= major_segments <= 2048:
+            raise SceneError("Torus major segments must be an integer between 3 and 2048")
+        if type(minor_segments) is not int or not 3 <= minor_segments <= 2048:
+            raise SceneError("Torus minor segments must be an integer between 3 and 2048")
+        if major_segments * minor_segments > 250_000:
+            raise SceneError("Requested torus resolution would exceed the safe primitive allocation limit")
+
+        vertices: list[Vec3] = []
+        for major_index in range(major_segments):
+            u = 2.0 * math.pi * major_index / major_segments
+            cosine_u, sine_u = math.cos(u), math.sin(u)
+            for minor_index in range(minor_segments):
+                v = 2.0 * math.pi * minor_index / minor_segments
+                ring = major_radius + minor_radius * math.cos(v)
+                vertices.append((ring * cosine_u, ring * sine_u, minor_radius * math.sin(v)))
+
+        faces: list[tuple[int, ...]] = []
+        uv_faces: list[list[Vec2]] = []
+        for major_index in range(major_segments):
+            next_major = (major_index + 1) % major_segments
+            u0, u1 = major_index / major_segments, (major_index + 1) / major_segments
+            for minor_index in range(minor_segments):
+                next_minor = (minor_index + 1) % minor_segments
+                v0, v1 = minor_index / minor_segments, (minor_index + 1) / minor_segments
+                faces.append((
+                    major_index * minor_segments + minor_index,
+                    next_major * minor_segments + minor_index,
+                    next_major * minor_segments + next_minor,
+                    major_index * minor_segments + next_minor,
+                ))
+                uv_faces.append([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
+        return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
+
     def add_sphere(
         self, name: str, radius: float, *, segments: int = 32, rings: int = 16
     ) -> SceneObject:
