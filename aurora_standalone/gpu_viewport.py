@@ -111,9 +111,18 @@ def _triangulate(points: list[Vec3]) -> list[tuple[int, int, int]]:
     return result
 
 
-def build_mesh_geometry(scene: Scene, viewport: ViewportState) -> GpuMeshGeometry:
-    """Prepare world-space geometry streams independently from viewport grids."""
-    scene.validate()
+def build_mesh_geometry(
+    scene: Scene, viewport: ViewportState, *, validate_scene: bool = True
+) -> GpuMeshGeometry:
+    """Prepare world-space geometry streams independently from viewport grids.
+
+    Public callers validate by default. The interactive renderer may skip that
+    full-scene pass because scene loads and edits are validated at their
+    transaction boundaries; repeating it for every viewport style would walk
+    every high-poly vertex, face, and UV before building the display buffers.
+    """
+    if validate_scene:
+        scene.validate()
     viewport.validate()
     triangles = array("f")
     edges = array("f")

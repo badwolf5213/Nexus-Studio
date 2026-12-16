@@ -284,6 +284,21 @@ class ViewportProjectionTests(unittest.TestCase):
         self.assertEqual(top, front)
         self.assertEqual(36, top.triangle_vertices)
 
+    def test_gpu_geometry_fast_path_matches_scene_validated_path(self):
+        scene = Scene()
+        scene.add_box("Validated geometry", (2.0, 3.0, 4.0))
+        viewport = ViewportLayout().viewports[0]
+        self.assertEqual(build_mesh_geometry(scene, viewport),
+                         build_mesh_geometry(scene, viewport, validate_scene=False))
+
+    def test_solid_and_material_shading_share_identical_geometry_streams(self):
+        scene = Scene()
+        scene.add_box("Shading cache", (1.0, 2.0, 3.0))
+        solid, material = ViewportLayout().viewports[:2]
+        solid.shading = "solid"
+        material.shading = "material"
+        self.assertEqual(build_mesh_geometry(scene, solid), build_mesh_geometry(scene, material))
+
     def test_wireframe_does_not_allocate_unused_triangle_stream(self):
         scene = Scene()
         scene.add_box("Wireframe", (1.0, 1.0, 1.0))

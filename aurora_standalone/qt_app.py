@@ -447,13 +447,19 @@ class AuroraMainWindow(QMainWindow):
             tuple(sorted(self.scene.selected_face_indices)),
             tuple(sorted(self.scene.selected_vertex_indices)),
         )
-        key = (self._scene_generation, viewport.shading, viewport.overlays_visible, selection_signature)
+        # Solid and material shading use the same position/normal/color streams;
+        # lighting is a shader uniform, so do not duplicate their CPU/GPU cache.
+        geometry_style = "wireframe" if viewport.shading == "wireframe" else "surface"
+        key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature)
         geometry = self._gpu_geometry_cache.pop(key, None)
         if geometry is None:
             for old_key in tuple(self._gpu_geometry_cache):
                 if old_key[0] != key[0]:
                     self._gpu_geometry_cache.pop(old_key)
-            geometry = build_mesh_geometry(self.scene, viewport)
+            # Project loading and scene-edit transactions validate the model.
+            # Avoid walking every vertex/face/UV again on the interactive
+            # render path, especially when several viewport styles are active.
+            geometry = build_mesh_geometry(self.scene, viewport, validate_scene=False)
         self._gpu_geometry_cache[key] = geometry
         while len(self._gpu_geometry_cache) > 4:
             self._gpu_geometry_cache.pop(next(iter(self._gpu_geometry_cache)))
