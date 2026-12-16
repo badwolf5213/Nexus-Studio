@@ -10,6 +10,7 @@ from pathlib import Path
 from .blend_io import import_blend
 from .collada_io import import_collada
 from .gltf_io import import_gltf
+from .maya_ascii_io import import_maya_ascii
 from .obj_io import import_obj
 from .scene import Scene
 from .stl_io import import_stl
@@ -42,6 +43,9 @@ def import_asset(path: str | os.PathLike[str], scene: Scene) -> UniversalImportR
         if extension == ".dae":
             result = import_collada(source, scene)
             return UniversalImportResult("dae", result.object_ids, result.warnings)
+        if extension == ".ma":
+            result = import_maya_ascii(source, scene)
+            return UniversalImportResult("ma", result.object_ids, result.warnings)
         if extension in {".gltf", ".glb"}:
             result = import_gltf(source, scene)
             return UniversalImportResult(extension[1:], result.object_ids, result.warnings)
@@ -58,5 +62,5 @@ def import_asset(path: str | os.PathLike[str], scene: Scene) -> UniversalImportR
         raise UniversalImportError(f"Could not import {source.name}: {exc}") from exc
     raise UniversalImportError(
         f"Standalone import for {extension or 'extensionless files'} is not implemented yet. "
-        "Available Blender-free importers: .blend, .dae, .gltf, .glb, .obj, .stl and .3ds."
+        "Available Blender-free importers: .blend, .dae, .gltf, .glb, .ma, .obj, .stl and .3ds."
     )

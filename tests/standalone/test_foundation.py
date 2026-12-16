@@ -17,6 +17,7 @@ from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
 from aurora_standalone.collada_io import ColladaImportError, import_collada
 from aurora_standalone.gltf_io import GltfImportError, import_gltf
+from aurora_standalone.maya_ascii_io import MayaAsciiImportError, import_maya_ascii
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
@@ -1120,6 +1121,52 @@ class GltfImportTests(unittest.TestCase):
             before = set(scene.objects)
             with self.assertRaisesRegex(GltfImportError, "escapes its project directory"):
                 import_gltf(path, scene)
+            self.assertEqual(before, set(scene.objects))
+
+
+class MayaAsciiImportTests(unittest.TestCase):
+    @staticmethod
+    def _write_triangle(directory: str, *, transform: str = "") -> Path:
+        source = '''//Maya ASCII
+currentUnit -l cm -a deg -t film;
+createNode transform -n "Triangle";
+createNode mesh -n "TriangleShape" -p "Triangle";
+setAttr ".vt[0:2]" -type "float3" 0 0 0 100 0 0 0 100 0;
+setAttr ".ed[0:2]" -type "float3" 0 1 0 1 2 0 2 0 0;
+setAttr ".fc[0:0]" -type "polyFaces" f 3 0 1 2;
+'''
+        path = Path(directory) / "triangle.ma"
+        path.write_text(source.replace('createNode transform -n "Triangle";',
+                                        f'createNode transform -n "Triangle";\n{transform}'), encoding="utf-8")
+        return path
+
+    def test_imports_mesh_and_dispatches_without_blender(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_triangle(directory, transform='setAttr ".t" -type "double3" 100 0 0;')
+            scene = Scene()
+            result = import_maya_ascii(path, scene)
+            dispatched = import_asset(path, Scene())
+        self.assertEqual(1, len(result.object_ids))
+        mesh = scene.objects[result.object_ids[0]].mesh
+        self.assertEqual((1.0, -0.0, 0.0), mesh.vertices[0])
+        self.assertEqual((2.0, -0.0, 0.0), mesh.vertices[1])
+        self.assertEqual([(0, 1, 2)], mesh.faces)
+        self.assertEqual("ma", dispatched.format)
+
+    def test_rejects_invalid_mesh_without_changing_scene(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "broken.ma"
+            path.write_text('''//Maya ASCII
+createNode transform -n "Broken";
+createNode mesh -n "BrokenShape" -p "Broken";
+setAttr ".vt[0:2]" -type "float3" 0 0 0 1 0 0 0 1 0;
+setAttr ".ed[0:2]" -type "float3" 0 1 0 1 2 0 2 0 0;
+setAttr ".fc[0:0]" -type "polyFaces" f 3 0 1 9;
+''', encoding="utf-8")
+            scene = Scene()
+            before = set(scene.objects)
+            with self.assertRaises(MayaAsciiImportError):
+                import_maya_ascii(path, scene)
             self.assertEqual(before, set(scene.objects))
 
 
