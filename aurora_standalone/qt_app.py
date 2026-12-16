@@ -1,0 +1,1006 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Initial Aurora-owned desktop shell for the standalone modeling foundation."""
+
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+
+try:
+    from PySide6.QtCore import QPointF, Qt, QSignalBlocker
+    from PySide6.QtGui import QAction, QColor, QPainter, QPen, QPolygonF
+    from PySide6.QtWidgets import (
+        QApplication, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
+        QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
+        QMessageBox, QPushButton, QSpinBox, QTabWidget, QToolBar,
+        QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    )
+except ImportError as exc:  # pragma: no cover - requires optional desktop dependency
+    raise RuntimeError(
+        "The Aurora standalone desktop needs PySide6. Install the optional UI dependency "
+        "from requirements-standalone-ui.txt."
+    ) from exc
+
+from .obj_io import export_obj
+from .operations import OperationEngine, OperationRequest
+from .scene import Scene
+from .scene_project import load_scene_project, save_scene_project
+from .stl_io import export_stl
+from .universal_import import import_asset
+from .viewport import ViewportLayout, ViewportState
+from .viewport_render import pick_face, pick_object, project_scene, scene_bounds
+
+
+_STYLE = """
+QMainWindow, QWidget { background: #111820; color: #dce6ed; }
+QToolBar, QMenuBar, QMenu { background: #17232d; color: #dce6ed; border: 0; }
+QToolButton, QPushButton { background: #20313c; color: #e4eef3; border: 1px solid #304550;
+  border-radius: 3px; padding: 5px 8px; }
+QToolButton:hover, QPushButton:hover { background: #29444e; border-color: #38b9aa; }
+QPushButton:pressed { background: #176d67; }
+QTabWidget::pane { border: 1px solid #263b47; }
+QTabBar::tab { background: #1a2832; color: #a9bdc8; padding: 7px 9px; border: 1px solid #263b47; }
+QTabBar::tab:selected { color: #f1fbfc; background: #20434a; border-bottom: 2px solid #35c3b0; }
+QDockWidget::title { background: #1b2a34; padding: 6px; }
+QTreeWidget, QTextEdit, QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox {
+  background: #18242d; color: #e0e9ed; border: 1px solid #30424c; padding: 4px;
+}
+QStatusBar { background: #15222b; color: #8ccbc5; }
+QGroupBox { border: 1px solid #30424c; margin-top: 10px; padding-top: 8px; }
+QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #53c8ba; }
+"""
+
+
+def _color(rgb: tuple[int, int, int]) -> QColor:
+    return QColor(*rgb)
+
+
+class ViewportCanvas(QWidget):
+    """Qt painter adapter for renderer-independent viewport frame data."""
+
+    def __init__(self, window: AuroraMainWindow, state: ViewportState):
+        super().__init__()
+        self.window = window
+        self.state = state
+        self.setMinimumSize(150, 110)
+        self.setMouseTracking(True)
+        self._drag_button = Qt.MouseButton.NoButton
+        self._last = QPointF()
+        self._frame = None
+
+    def paintEvent(self, event):  # noqa: N802 - Qt callback name
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        try:
+            frame = project_scene(self.window.scene, self.state, max(1, self.width()), max(1, self.height()))
+            self._frame = frame
+            painter.fillRect(self.rect(), _color(frame.background))
+            for line in frame.grid:
+                painter.setPen(QPen(_color(line.color), line.width))
+                painter.drawLine(QPointF(*line.start), QPointF(*line.end))
+            if self.state.shading != "wireframe":
+                for face in frame.faces:
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(_color(face.color))
+                    painter.drawPolygon(QPolygonF([QPointF(*point) for point in face.points]))
+            for line in frame.edges:
+                painter.setPen(QPen(_color(line.color), line.width))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawLine(QPointF(*line.start), QPointF(*line.end))
+            painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
+            painter.setPen(QColor("#d8e9ed"))
+            painter.drawText(15, 23, frame.view_name.upper())
+            if self.window.layout.active_viewport_id == self.state.viewport_id:
+                painter.setPen(QPen(QColor("#39c9b7"), 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
+        except (ValueError, ArithmeticError, KeyError) as exc:
+            painter.fillRect(self.rect(), QColor("#1b2028"))
+            painter.setPen(QColor("#ffb98a"))
+            painter.drawText(self.rect().adjusted(12, 12, -12, -12), Qt.TextFlag.TextWordWrap,
+                             f"Viewport error: {exc}")
+        finally:
+            painter.end()
+
+    def mousePressEvent(self, event):  # noqa: N802
+        self.window.layout.set_active(self.state.viewport_id)
+        self.window.refresh_viewports()
+        self._drag_button = event.button()
+        self._last = event.position()
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._select_at(event.position())
+        event.accept()
+
+    def mouseMoveEvent(self, event):  # noqa: N802
+        if self._drag_button == Qt.MouseButton.MiddleButton:
+            delta = event.position() - self._last
+            self._pan(delta.x(), delta.y())
+        elif self._drag_button == Qt.MouseButton.RightButton and self.state.view_type == "perspective":
+            delta = event.position() - self._last
+            azimuth, elevation = self.state.orbit_degrees
+            self.state.orbit_degrees = (azimuth + delta.x() * 0.5,
+                                        max(-89.0, min(89.0, elevation - delta.y() * 0.5)))
+            self.window.mark_dirty()
+        else:
+            return
+        self._last = event.position()
+        self.update()
+        self.window.update_status()
+        event.accept()
+
+    def mouseReleaseEvent(self, event):  # noqa: N802
+        self._drag_button = Qt.MouseButton.NoButton
+        event.accept()
+
+    def wheelEvent(self, event):  # noqa: N802
+        factor = 0.88 if event.angleDelta().y() > 0 else 1.14
+        self.state.distance = min(100_000.0, max(0.02, self.state.distance * factor))
+        self.window.mark_dirty()
+        self.update()
+        event.accept()
+
+    def _select_at(self, point):
+        try:
+            self._frame = project_scene(self.window.scene, self.state,
+                                        max(1, self.width()), max(1, self.height()))
+            if self.window.selection_mode.currentData() == "face":
+                hit = pick_face(self._frame, point.x(), point.y())
+                if hit is None:
+                    self.window.scene.set_object_selection([], None)
+                else:
+                    self.window.scene.set_component_selection(hit[0], "face", [hit[1]])
+                    self.window.scene.active_object_id = hit[0]
+                    self.window.scene.selected_object_ids = [hit[0]]
+            else:
+                object_id = pick_object(self._frame, point.x(), point.y())
+                self.window.scene.set_active(object_id)
+        except (ValueError, KeyError) as exc:
+            self.window.report_error(str(exc))
+            return
+        self.window.mark_dirty()
+        self.window.refresh_scene()
+
+    def _pan(self, dx: float, dy: float):
+        units_per_pixel = self.state.distance / max(1, self.height())
+        if self.state.view_type == "top":
+            tx, ty, tz = self.state.target
+            self.state.target = (tx - dx * units_per_pixel, ty + dy * units_per_pixel, tz)
+        elif self.state.view_type == "front":
+            tx, ty, tz = self.state.target
+            self.state.target = (tx - dx * units_per_pixel, ty, tz + dy * units_per_pixel)
+        elif self.state.view_type == "left":
+            tx, ty, tz = self.state.target
+            self.state.target = (tx, ty - dx * units_per_pixel, tz + dy * units_per_pixel)
+        else:
+            tx, ty, tz = self.state.target
+            self.state.target = (tx - dx * units_per_pixel, ty, tz + dy * units_per_pixel)
+        self.window.mark_dirty()
+
+
+class AuroraMainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Aurora Nexus — Standalone Modeling")
+        self.resize(1500, 940)
+        self.scene = Scene()
+        self.layout = ViewportLayout()
+        self.engine = OperationEngine(self.scene)
+        self.project_path: Path | None = None
+        self.project_id: str | None = None
+        self.created_at: str | None = None
+        self.dirty = False
+        self._suspend_refresh = False
+        self._last_generated_create_name = "Object"
+        self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
+        self._build_viewport_center()
+        self._build_scene_explorer()
+        self._build_command_panel()
+        self._build_alice_panel()
+        self._build_toolbar()
+        self._build_menus()
+        self.setStyleSheet(_STYLE)
+        self.dirty = False
+        self.statusBar().showMessage("Aurora standalone core • no Blender runtime", 5000)
+        self.update_status()
+        self.refresh_scene()
+        self._update_window_title()
+
+    def _build_viewport_center(self):
+        central = QWidget(self)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(4, 4, 4, 4)
+        controls = QHBoxLayout()
+        controls.addWidget(QLabel("VIEWPORTS"))
+        for count, label in ((1, "Single"), (2, "2 Views"), (3, "3 Views"), (4, "Quad")):
+            button = QPushButton(label)
+            button.setToolTip(f"Show {count} independent viewport{'s' if count > 1 else ''}")
+            button.clicked.connect(lambda checked=False, n=count: self.set_view_count(n))
+            controls.addWidget(button)
+        maximize = QPushButton("Maximize Active")
+        maximize.clicked.connect(self.maximize_active)
+        restore = QPushButton("Restore Layout")
+        restore.clicked.connect(self.restore_layout)
+        controls.addWidget(maximize)
+        controls.addWidget(restore)
+        controls.addStretch(1)
+        layout.addLayout(controls)
+        self.viewport_grid_host = QWidget(central)
+        self.viewport_grid = QGridLayout(self.viewport_grid_host)
+        self.viewport_grid.setContentsMargins(0, 0, 0, 0)
+        self.viewport_grid.setSpacing(3)
+        layout.addWidget(self.viewport_grid_host, 1)
+        self.setCentralWidget(central)
+        self.refresh_viewports()
+
+    def _dock(self, title: str, widget: QWidget, area: Qt.DockWidgetArea):
+        dock = QDockWidget(title, self)
+        dock.setObjectName(f"AuroraDock{title.replace(' ', '')}")
+        dock.setWidget(widget)
+        dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
+                         QDockWidget.DockWidgetFeature.DockWidgetFloatable |
+                         QDockWidget.DockWidgetFeature.DockWidgetClosable)
+        self.addDockWidget(area, dock)
+        self._docks[title] = dock
+        return dock
+
+    def _build_scene_explorer(self):
+        self._docks = {}
+        self.explorer = QTreeWidget()
+        self.explorer.setHeaderLabels(["Scene Explorer"])
+        self.explorer.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
+        self.explorer.itemSelectionChanged.connect(self._scene_tree_selection_changed)
+        self.explorer_dock = self._dock("Scene Explorer", self.explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.explorer_dock.setMinimumWidth(205)
+
+    def _build_command_panel(self):
+        tabs = QTabWidget()
+        tabs.setTabPosition(QTabWidget.TabPosition.North)
+        tabs.addTab(self._create_page(), "Create")
+        tabs.addTab(self._modify_page(), "Modify")
+        tabs.addTab(self._hierarchy_page(), "Hierarchy")
+        tabs.addTab(self._notice_page("Animation, rigging, constraints and keyframes have not yet migrated to the standalone core."), "Motion")
+        tabs.addTab(self._display_page(), "Display")
+        tabs.addTab(self._utilities_page(), "Utilities")
+        self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.command_dock.setMinimumWidth(310)
+
+    @staticmethod
+    def _page_layout(title: str):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.addWidget(QLabel(title))
+        return page, layout
+
+    def _create_page(self):
+        page, layout = self._page_layout("Create Geometry")
+        form = QFormLayout()
+        self.create_name = QLineEdit("Object")
+        form.addRow("Name", self.create_name)
+        self.dimensions = [self._number(2.0, 0.001, 100_000.0) for _ in range(3)]
+        dims = QWidget()
+        row = QHBoxLayout(dims)
+        row.setContentsMargins(0, 0, 0, 0)
+        for axis, field in zip("XYZ", self.dimensions):
+            field.setPrefix(f"{axis} ")
+            row.addWidget(field)
+        form.addRow("Dimensions (m)", dims)
+        layout.addLayout(form)
+        box = QGroupBox("Standard Primitives")
+        grid = QGridLayout(box)
+        for index, (label, op) in enumerate((
+            ("Box", "box"), ("Sphere", "sphere"), ("Cylinder", "cylinder"),
+            ("Cone", "cone"), ("Plane", "plane"), ("Torus", "torus"),
+            ("Capsule", "capsule"),
+        )):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, operation=op: self.create_primitive(operation))
+            grid.addWidget(button, index // 2, index % 2)
+        layout.addWidget(box)
+        layout.addStretch(1)
+        return page
+
+    @staticmethod
+    def _number(value: float, minimum: float = -100_000.0, maximum: float = 100_000.0):
+        field = QDoubleSpinBox()
+        field.setRange(minimum, maximum)
+        field.setDecimals(3)
+        field.setSingleStep(0.1)
+        field.setValue(value)
+        return field
+
+    def _modify_page(self):
+        page, layout = self._page_layout("Selected Object")
+        self.object_name = QLineEdit()
+        name_row = QHBoxLayout()
+        name_row.addWidget(self.object_name, 1)
+        rename = QPushButton("Rename")
+        rename.clicked.connect(self.rename_active)
+        name_row.addWidget(rename)
+        layout.addLayout(name_row)
+        self.transform_fields: dict[str, list[QDoubleSpinBox]] = {}
+        for label in ("Position (m)", "Rotation (°)", "Scale"):
+            box = QGroupBox(label)
+            row = QHBoxLayout(box)
+            fields = [self._number(0 if label != "Scale" else 1) for _ in range(3)]
+            for axis, field in zip("XYZ", fields):
+                field.setPrefix(f"{axis} ")
+                if label == "Scale":
+                    field.setRange(-1000.0, 1000.0)
+                row.addWidget(field)
+            self.transform_fields[label] = fields
+            layout.addWidget(box)
+        apply_transform = QPushButton("Apply Numeric Transform")
+        apply_transform.clicked.connect(self.apply_transform)
+        layout.addWidget(apply_transform)
+        selection_row = QHBoxLayout()
+        selection_row.addWidget(QLabel("Selection"))
+        self.selection_mode = QComboBox()
+        self.selection_mode.addItem("Object", "object")
+        self.selection_mode.addItem("Polygon", "face")
+        self.selection_mode.currentIndexChanged.connect(self._set_selection_mode)
+        selection_row.addWidget(self.selection_mode)
+        layout.addLayout(selection_row)
+        face_form = QFormLayout()
+        self.face_index = QSpinBox()
+        self.face_index.setRange(0, 2_000_000)
+        self.face_distance = self._number(0.25, -100_000.0, 100_000.0)
+        self.inset_amount = self._number(0.1, 0.001, 100_000.0)
+        face_form.addRow("Polygon index", self.face_index)
+        face_form.addRow("Extrude distance (m)", self.face_distance)
+        face_form.addRow("Inset amount (m)", self.inset_amount)
+        layout.addLayout(face_form)
+        face_buttons = QHBoxLayout()
+        extrude = QPushButton("Extrude")
+        extrude.clicked.connect(self.extrude_selected_face)
+        inset = QPushButton("Inset")
+        inset.clicked.connect(self.inset_selected_face)
+        face_buttons.addWidget(extrude)
+        face_buttons.addWidget(inset)
+        layout.addLayout(face_buttons)
+        object_buttons = QHBoxLayout()
+        duplicate = QPushButton("Duplicate")
+        duplicate.clicked.connect(self.duplicate_active)
+        delete = QPushButton("Delete")
+        delete.clicked.connect(self.delete_active)
+        object_buttons.addWidget(duplicate)
+        object_buttons.addWidget(delete)
+        layout.addLayout(object_buttons)
+        layout.addStretch(1)
+        return page
+
+    def _hierarchy_page(self):
+        page, layout = self._page_layout("Object Relationships")
+        layout.addWidget(QLabel("Select one or more child objects in Scene Explorer, then select a parent."))
+        parent = QPushButton("Parent Selected to Active")
+        parent.clicked.connect(self.parent_selected)
+        unparent = QPushButton("Unparent Selected")
+        unparent.clicked.connect(self.unparent_selected)
+        layout.addWidget(parent)
+        layout.addWidget(unparent)
+        layout.addStretch(1)
+        return page
+
+    @staticmethod
+    def _notice_page(message: str):
+        page, layout = AuroraMainWindow._page_layout("Standalone migration status")
+        label = QLabel(message)
+        label.setWordWrap(True)
+        label.setStyleSheet("color: #ffca8a; padding: 8px")
+        layout.addWidget(label)
+        layout.addStretch(1)
+        return page
+
+    def _display_page(self):
+        page, layout = self._page_layout("Active Viewport Display")
+        self.shading = QComboBox()
+        for label, value in (("Solid", "solid"), ("Wireframe", "wireframe"), ("Material Color", "material")):
+            self.shading.addItem(label, value)
+        self.shading.currentIndexChanged.connect(self.change_shading)
+        layout.addWidget(QLabel("Shading"))
+        layout.addWidget(self.shading)
+        self.grid_toggle = QPushButton("Toggle Grid")
+        self.grid_toggle.clicked.connect(self.toggle_grid)
+        layout.addWidget(self.grid_toggle)
+        self.overlay_toggle = QPushButton("Toggle Selection Overlays")
+        self.overlay_toggle.clicked.connect(self.toggle_overlays)
+        layout.addWidget(self.overlay_toggle)
+        layout.addStretch(1)
+        return page
+
+    def _utilities_page(self):
+        page, layout = self._page_layout("Project and Interchange")
+        for label, callback in (("Import Model…", self.import_model),
+                                ("Export Selected OBJ…", lambda: self.export_model("obj")),
+                                ("Export Selected STL…", lambda: self.export_model("stl")),
+                                ("Create Recovery Checkpoint…", self.write_checkpoint)):
+            button = QPushButton(label)
+            button.clicked.connect(callback)
+            layout.addWidget(button)
+        layout.addWidget(self._notice_label(
+            "Available standalone formats: BLEND mesh subset, DAE, glTF/GLB, MA mesh subset, OBJ, STL and 3DS. "
+            "MAX, FBX and STEP are not yet available in this shell."
+        ))
+        layout.addStretch(1)
+        return page
+
+    @staticmethod
+    def _notice_label(message: str):
+        label = QLabel(message)
+        label.setWordWrap(True)
+        label.setStyleSheet("color: #9fb4bd; padding: 6px")
+        return label
+
+    def _build_alice_panel(self):
+        self.alice_panel = QWidget()
+        layout = QVBoxLayout(self.alice_panel)
+        title = QLabel("Alice is not connected to the standalone application yet.")
+        title.setStyleSheet("color: #ffca8a; font-weight: bold")
+        title.setWordWrap(True)
+        layout.addWidget(title)
+        explanation = QLabel(
+            "The tested ChatGPT subscription sign-in and current Alice integration remain in the existing application. "
+            "They have not yet been migrated to this Blender-free runtime, so this shell does not send prompts or claim AI access."
+        )
+        explanation.setWordWrap(True)
+        layout.addWidget(explanation)
+        layout.addStretch(1)
+        self.alice_dock = self._dock("Alice", self.alice_panel, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.splitDockWidget(self.command_dock, self.alice_dock, Qt.Orientation.Vertical)
+        self.alice_dock.setMinimumHeight(150)
+
+    def _build_toolbar(self):
+        toolbar = QToolBar("Modeling")
+        toolbar.setOrientation(Qt.Orientation.Vertical)
+        toolbar.setMovable(False)
+        self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, toolbar)
+        select = QAction("Select", self)
+        select.setToolTip("Select objects or polygons in the active viewport")
+        select.triggered.connect(lambda: self.selection_mode.setCurrentIndex(0))
+        toolbar.addAction(select)
+        frame = QAction("Frame All", self)
+        frame.triggered.connect(self.frame_all)
+        toolbar.addAction(frame)
+        toolbar.addSeparator()
+        toolbar.addAction(self._undo_action())
+        toolbar.addAction(self._redo_action())
+
+    def _build_menus(self):
+        file_menu = self.menuBar().addMenu("File")
+        for label, callback in (("New", self.new_project), ("Open…", self.open_project),
+                                ("Save", self.save_project), ("Save As…", self.save_project_as),
+                                ("Import Model…", self.import_model), ("Export OBJ…", lambda: self.export_model("obj")),
+                                ("Export STL…", lambda: self.export_model("stl"))):
+            action = QAction(label, self)
+            action.triggered.connect(callback)
+            file_menu.addAction(action)
+        file_menu.addSeparator()
+        quit_action = QAction("Exit", self)
+        quit_action.triggered.connect(self.close)
+        file_menu.addAction(quit_action)
+        edit_menu = self.menuBar().addMenu("Edit")
+        edit_menu.addAction(self._undo_action())
+        edit_menu.addAction(self._redo_action())
+        view_menu = self.menuBar().addMenu("View")
+        for dock in self._docks.values():
+            view_menu.addAction(dock.toggleViewAction())
+
+    def _undo_action(self):
+        if not hasattr(self, "_undo_menu_action"):
+            self._undo_menu_action = QAction("Undo", self)
+            self._undo_menu_action.setShortcut("Ctrl+Z")
+            self._undo_menu_action.triggered.connect(self.undo)
+        return self._undo_menu_action
+
+    def _redo_action(self):
+        if not hasattr(self, "_redo_menu_action"):
+            self._redo_menu_action = QAction("Redo", self)
+            self._redo_menu_action.setShortcut("Ctrl+Shift+Z")
+            self._redo_menu_action.triggered.connect(self.redo)
+        return self._redo_menu_action
+
+    def refresh_viewports(self):
+        while self.viewport_grid.count():
+            self.viewport_grid.takeAt(0)
+        visible = set(self.layout.visible_viewport_ids)
+        if self.layout.maximized_viewport_id is not None:
+            ids = visible
+            placements = {next(iter(ids)): (0, 0)}
+        else:
+            placements = {self.layout.viewports[index].viewport_id: position
+                          for index, position in zip((0, 1, 2, 3), ((0, 0), (0, 1), (1, 0), (1, 1)))
+                          if self.layout.viewports[index].viewport_id in visible}
+        for viewport_id, canvas in self._canvases.items():
+            canvas.hide()
+            if viewport_id in placements:
+                self.viewport_grid.addWidget(canvas, *placements[viewport_id])
+                canvas.show()
+                canvas.update()
+        self.mark_dirty()
+        self.update_status()
+        self._sync_display_controls()
+
+    def set_view_count(self, count: int):
+        self.layout.set_visible_count(count)
+        self.refresh_viewports()
+
+    def maximize_active(self):
+        if self.layout.maximized_viewport_id:
+            self.layout.restore_layout()
+        else:
+            self.layout.maximize()
+        self.refresh_viewports()
+
+    def restore_layout(self):
+        self.layout.restore_layout()
+        self.refresh_viewports()
+
+    def refresh_scene(self):
+        if self._suspend_refresh:
+            return
+        self._suspend_refresh = True
+        blocker = QSignalBlocker(self.explorer)
+        self.explorer.clear()
+        items = {}
+        for obj in self.scene.objects.values():
+            item = QTreeWidgetItem([obj.name])
+            item.setData(0, Qt.ItemDataRole.UserRole, obj.id)
+            items[obj.id] = item
+            item.setSelected(obj.id in self.scene.selected_object_ids)
+            if obj.id in self.scene.protected_components:
+                item.setText(0, f"{obj.name}  [Protected]")
+        for obj in self.scene.objects.values():
+            parent_item = items.get(obj.parent_id, self.explorer.invisibleRootItem())
+            parent_item.addChild(items[obj.id])
+        self.explorer.expandAll()
+        del blocker
+        active = self.scene.objects.get(self.scene.active_object_id)
+        self.object_name.setText(active.name if active else "")
+        mode = self.scene.selection_mode if self.scene.selection_mode in ("object", "face") else "object"
+        mode_blocker = QSignalBlocker(self.selection_mode)
+        self.selection_mode.setCurrentIndex(self.selection_mode.findData(mode))
+        del mode_blocker
+        if active:
+            for label, values in (("Position (m)", active.position),
+                                  ("Rotation (°)", active.rotation_degrees), ("Scale", active.scale)):
+                for field, value in zip(self.transform_fields[label], values):
+                    field.setValue(value)
+            self.face_index.setRange(0, max(0, len(active.mesh.faces) - 1))
+            if self.scene.selection_mode == "face" and self.scene.selected_face_indices:
+                self.face_index.setValue(self.scene.selected_face_indices[0])
+        self._sync_display_controls()
+        for canvas in self._canvases.values():
+            canvas.update()
+        self._suspend_refresh = False
+        self.update_status()
+
+    def _scene_tree_selection_changed(self):
+        if self._suspend_refresh:
+            return
+        ids = [item.data(0, Qt.ItemDataRole.UserRole) for item in self.explorer.selectedItems()]
+        current = self.explorer.currentItem()
+        current_id = current.data(0, Qt.ItemDataRole.UserRole) if current is not None else None
+        active = current_id if current_id in ids else (ids[-1] if ids else None)
+        self.scene.set_object_selection(ids, active)
+        self.mark_dirty()
+        self.refresh_scene()
+
+    def _set_selection_mode(self, index: int):
+        if self.scene.selection_mode != self.selection_mode.itemData(index):
+            self.scene.selection_mode = self.selection_mode.itemData(index)
+            self.scene.component_object_id = None
+            self.scene.selected_face_indices = []
+            self.mark_dirty()
+            self.refresh_scene()
+
+    def _run(self, operation_id: str, parameters: dict):
+        if not self._ensure_editable():
+            return None
+        try:
+            result = self.engine.execute(operation_id, parameters)
+            self.mark_dirty()
+            self.refresh_scene()
+            self.statusBar().showMessage(f"{operation_id.replace('_', ' ').title()} complete", 3000)
+            return result
+        except (ValueError, KeyError, IndexError, OSError) as exc:
+            self.report_error(str(exc))
+            return None
+
+    def _ensure_editable(self) -> bool:
+        if getattr(self, "_read_only_assets", False):
+            self.report_error(
+                "This project contains embedded media the standalone shell cannot yet preserve. "
+                "Save a separate copy without editing this source project."
+            )
+            return False
+        return True
+
+    def create_primitive(self, primitive: str):
+        entered_name = self.create_name.text().strip() or "Object"
+        use_generated_name = entered_name in ("Object", self._last_generated_create_name)
+        name = primitive.title() if use_generated_name else entered_name
+        x, y, z = (field.value() for field in self.dimensions)
+        operations = {
+            "box": ("create_box", {"name": name, "dimensions": (x, y, z)}),
+            "plane": ("create_plane", {"name": name, "width": x, "depth": y}),
+            "sphere": ("create_sphere", {"name": name, "radius": max(x, y, z) / 2}),
+            "cylinder": ("create_cylinder", {"name": name, "radius": min(x, y) / 2, "depth": z}),
+            "cone": ("create_cone", {"name": name, "radius": min(x, y) / 2, "depth": z}),
+            "torus": ("create_torus", {"name": name, "major_radius": max(x, y) / 2,
+                                         "minor_radius": max(0.001, min(x, y, z) / 8)}),
+            "capsule": ("create_capsule", {"name": name, "radius": min(x, y) / 2, "height": z}),
+        }
+        operation, parameters = operations[primitive]
+        result = self._run(operation, parameters)
+        if result and result.created_object_ids:
+            if use_generated_name:
+                self._last_generated_create_name = f"{primitive.title()}_{len(self.scene.objects) + 1:03}"
+                self.create_name.setText(self._last_generated_create_name)
+
+    def active_object(self):
+        return self.scene.objects.get(self.scene.active_object_id)
+
+    def apply_transform(self):
+        if not self._ensure_editable():
+            return
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select an object first.")
+            return
+        position = tuple(field.value() for field in self.transform_fields["Position (m)"])
+        rotation = tuple(field.value() for field in self.transform_fields["Rotation (°)"])
+        scale = tuple(field.value() for field in self.transform_fields["Scale"])
+        requests = []
+        delta = tuple(position[i] - obj.position[i] for i in range(3))
+        turn = tuple(rotation[i] - obj.rotation_degrees[i] for i in range(3))
+        factor = tuple(scale[i] / obj.scale[i] for i in range(3))
+        if any(abs(value) > 1e-12 for value in delta):
+            requests.append(OperationRequest("move_object", {"object_id": obj.id, "delta": delta}))
+        if any(abs(value) > 1e-12 for value in turn):
+            requests.append(OperationRequest("rotate_object", {"object_id": obj.id, "delta_degrees": turn}))
+        if any(abs(value - 1.0) > 1e-12 for value in factor):
+            requests.append(OperationRequest("scale_object", {"object_id": obj.id, "factors": factor}))
+        if requests:
+            try:
+                self.engine.execute_batch(requests)
+                self.mark_dirty()
+                self.refresh_scene()
+            except ValueError as exc:
+                self.report_error(str(exc))
+
+    def rename_active(self):
+        obj = self.active_object()
+        if obj:
+            self._run("rename_object", {"object_id": obj.id, "name": self.object_name.text().strip()})
+
+    def duplicate_active(self):
+        obj = self.active_object()
+        if obj:
+            self._run("duplicate_object", {"object_id": obj.id, "name": obj.name + " Copy",
+                                            "offset": (1.0, 0.0, 0.0)})
+
+    def delete_active(self):
+        obj = self.active_object()
+        if obj and QMessageBox.question(self, "Delete Object", f"Delete {obj.name!r}?") == QMessageBox.StandardButton.Yes:
+            self._run("delete_object", {"object_id": obj.id})
+
+    def _selected_face(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a polygon mesh first.")
+            return None
+        if self.scene.selection_mode == "face" and self.scene.selected_face_indices:
+            return obj, self.scene.selected_face_indices[0]
+        index = self.face_index.value()
+        if not 0 <= index < len(obj.mesh.faces):
+            self.report_error("The selected object has no polygon at that index.")
+            return None
+        return obj, index
+
+    def extrude_selected_face(self):
+        selection = self._selected_face()
+        if selection:
+            obj, index = selection
+            self._run("extrude_face", {"object_id": obj.id, "face_index": index,
+                                        "distance": self.face_distance.value()})
+
+    def inset_selected_face(self):
+        selection = self._selected_face()
+        if selection:
+            obj, index = selection
+            self._run("inset_face", {"object_id": obj.id, "face_index": index,
+                                      "amount": self.inset_amount.value()})
+
+    def parent_selected(self):
+        if not self._ensure_editable():
+            return
+        ids = [item.data(0, Qt.ItemDataRole.UserRole) for item in self.explorer.selectedItems()]
+        parent = self.scene.active_object_id
+        if parent is None or not ids:
+            self.report_error("Select child objects and make the intended parent active.")
+            return
+        requests = [OperationRequest("set_parent", {"object_id": child_id, "parent_id": parent})
+                    for child_id in ids if child_id != parent]
+        if requests:
+            try:
+                self.engine.execute_batch(requests)
+                self.mark_dirty()
+                self.refresh_scene()
+            except ValueError as exc:
+                self.report_error(str(exc))
+
+    def unparent_selected(self):
+        if not self._ensure_editable():
+            return
+        ids = [item.data(0, Qt.ItemDataRole.UserRole) for item in self.explorer.selectedItems()]
+        requests = [OperationRequest("set_parent", {"object_id": object_id, "parent_id": None})
+                    for object_id in ids if self.scene.objects[object_id].parent_id is not None]
+        if requests:
+            try:
+                self.engine.execute_batch(requests)
+                self.mark_dirty()
+                self.refresh_scene()
+            except ValueError as exc:
+                self.report_error(str(exc))
+
+    def _active_view(self):
+        return next(state for state in self.layout.viewports
+                    if state.viewport_id == self.layout.active_viewport_id)
+
+    def change_shading(self, index: int):
+        self._active_view().shading = self.shading.itemData(index)
+        self.mark_dirty()
+        self.refresh_viewports()
+
+    def _sync_display_controls(self):
+        if not hasattr(self, "shading"):
+            return
+        state = self._active_view()
+        blocker = QSignalBlocker(self.shading)
+        self.shading.setCurrentIndex(self.shading.findData(state.shading))
+        del blocker
+        if hasattr(self, "grid_toggle"):
+            self.grid_toggle.setText("Hide Grid" if state.grid_visible else "Show Grid")
+        if hasattr(self, "overlay_toggle"):
+            self.overlay_toggle.setText("Hide Selection Overlays" if state.overlays_visible
+                                        else "Show Selection Overlays")
+
+    def toggle_grid(self):
+        state = self._active_view()
+        state.grid_visible = not state.grid_visible
+        self.mark_dirty()
+        self.refresh_viewports()
+
+    def toggle_overlays(self):
+        state = self._active_view()
+        state.overlays_visible = not state.overlays_visible
+        self.mark_dirty()
+        self.refresh_viewports()
+
+    def frame_all(self):
+        bounds = scene_bounds(self.scene)
+        if bounds is None:
+            return
+        minima, maxima = bounds
+        center = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
+        extent = max(maxima[axis] - minima[axis] for axis in range(3))
+        self._active_view().target = center
+        self._active_view().distance = max(1.0, extent * 2.8)
+        self.mark_dirty()
+        self.refresh_viewports()
+
+    def import_model(self):
+        if getattr(self, "_read_only_assets", False):
+            self.report_error("This project is read-only until embedded asset round-trip support is migrated.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import Model", "",
+            "Supported Models (*.blend *.dae *.gltf *.glb *.ma *.obj *.stl *.3ds)")
+        if not path:
+            return
+        checkpoint = self.engine.recovery.create(self.scene, f"Before import: {Path(path).name}")
+        try:
+            result = import_asset(path, self.scene)
+            self.engine = OperationEngine(self.scene, recovery=self.engine.recovery)
+            self.mark_dirty()
+            self.refresh_scene()
+            self.statusBar().showMessage(
+                f"Imported {len(result.object_ids)} mesh object(s) from {Path(path).name}; checkpoint {checkpoint.name}", 8000)
+            if result.warnings:
+                QMessageBox.information(self, "Import completed with limitations", "\n".join(result.warnings))
+        except (OSError, ValueError) as exc:
+            self.report_error(f"Import failed: {exc}")
+
+    def export_model(self, extension: str):
+        selected = tuple(self.scene.selected_object_ids) or None
+        if not selected:
+            self.report_error("Select an object to export.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, f"Export {extension.upper()}", "",
+            f"{extension.upper()} (*.{extension})")
+        if not path:
+            return
+        try:
+            exporter = export_obj if extension == "obj" else export_stl
+            exporter(path, self.scene, selected)
+            self.statusBar().showMessage(f"Exported {Path(path).name}", 4000)
+        except (OSError, ValueError) as exc:
+            self.report_error(str(exc))
+
+    def write_checkpoint(self):
+        name, accepted = QInputDialog.getText(self, "Recovery Checkpoint", "Checkpoint name:")
+        if not accepted or not name.strip():
+            return
+        try:
+            checkpoint = self.engine.recovery.create(self.scene, name.strip())
+            path, _ = QFileDialog.getSaveFileName(self, "Save Recovery Checkpoint", f"{name}.nrec",
+                                                  "Aurora Recovery (*.nrec)")
+            if path:
+                self.engine.recovery.write(checkpoint.checkpoint_id, path)
+                self.statusBar().showMessage(f"Recovery checkpoint saved: {Path(path).name}", 5000)
+        except ValueError as exc:
+            self.report_error(str(exc))
+
+    def undo(self):
+        if not self._ensure_editable():
+            return
+        try:
+            if self.engine.undo():
+                self.mark_dirty()
+                self.refresh_scene()
+        except ValueError as exc:
+            self.report_error(str(exc))
+
+    def redo(self):
+        if not self._ensure_editable():
+            return
+        try:
+            if self.engine.redo():
+                self.mark_dirty()
+                self.refresh_scene()
+        except ValueError as exc:
+            self.report_error(str(exc))
+
+    def new_project(self):
+        if not self._confirm_discard():
+            return
+        self.scene = Scene()
+        self.layout = ViewportLayout()
+        self.engine = OperationEngine(self.scene)
+        self._read_only_assets = False
+        self.command_dock.setEnabled(True)
+        self.explorer_dock.setEnabled(True)
+        self.create_name.setText("Object")
+        self._last_generated_create_name = "Object"
+        self.project_path = None
+        self.project_id = None
+        self.created_at = None
+        self._reset_canvases()
+        self.refresh_viewports()
+        self.dirty = False
+        self.refresh_scene()
+        self._update_window_title()
+
+    def open_project(self):
+        if not self._confirm_discard():
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Open Aurora Project", "", "Aurora Nexus Project (*.nexus)")
+        if not path:
+            return
+        try:
+            opened = load_scene_project(path)
+            if opened.metadata.assets:
+                QMessageBox.warning(self, "Embedded Assets Not Yet Editable",
+                    "This standalone shell can open scene and viewport data, but embedded asset preservation is "
+                    "not yet integrated. The project will be opened read-only until asset round-trip support exists.")
+                self._read_only_assets = True
+            else:
+                self._read_only_assets = False
+            self.scene = opened.scene
+            self.layout = opened.viewport_layout
+            self.engine = OperationEngine(self.scene)
+            self.project_path = Path(path)
+            self.project_id = opened.metadata.project_id
+            self.created_at = opened.metadata.created_at
+            self._reset_canvases()
+            self.refresh_viewports()
+            self.dirty = False
+            self.refresh_scene()
+            self.command_dock.setEnabled(not self._read_only_assets)
+            self.explorer_dock.setEnabled(True)
+            self.setWindowTitle(f"Aurora Nexus — {Path(path).name}")
+        except (ValueError, OSError) as exc:
+            self.report_error(f"Could not open project: {exc}")
+
+    def save_project(self):
+        if self.project_path is None:
+            return self.save_project_as()
+        return self._save_to(self.project_path)
+
+    def save_project_as(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Save Aurora Project", "Untitled.nexus",
+                                              "Aurora Nexus Project (*.nexus)")
+        if not path:
+            return False
+        return self._save_to(Path(path))
+
+    def _save_to(self, path: Path):
+        if getattr(self, "_read_only_assets", False):
+            self.report_error("Saving this project is disabled until embedded asset round-trip support is migrated.")
+            return False
+        try:
+            if path.suffix.casefold() != ".nexus":
+                path = path.with_suffix(".nexus")
+            project = save_scene_project(path, name=path.stem, scene=self.scene, project_id=self.project_id,
+                                         created_at=self.created_at, viewport_layout=self.layout)
+            self.project_path = path
+            self.project_id = project.project_id
+            self.created_at = project.created_at
+            self.dirty = False
+            self.setWindowTitle(f"Aurora Nexus — {path.name}")
+            self.statusBar().showMessage(f"Saved {path.name}", 4000)
+            return True
+        except (ValueError, OSError) as exc:
+            self.report_error(f"Could not save project: {exc}")
+            return False
+
+    def _confirm_discard(self):
+        if not self.dirty:
+            return True
+        answer = QMessageBox.question(self, "Unsaved Changes", "Save changes before continuing?",
+                                      QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard |
+                                      QMessageBox.StandardButton.Cancel)
+        if answer == QMessageBox.StandardButton.Cancel:
+            return False
+        if answer == QMessageBox.StandardButton.Save:
+            return bool(self.save_project())
+        return True
+
+    def _reset_canvases(self):
+        while self.viewport_grid.count():
+            item = self.viewport_grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
+
+    def closeEvent(self, event):  # noqa: N802
+        if self._confirm_discard():
+            event.accept()
+        else:
+            event.ignore()
+
+    def mark_dirty(self):
+        self.dirty = True
+        self._update_window_title()
+
+    def _update_window_title(self):
+        title = self.project_path.name if self.project_path else "Untitled"
+        marker = " *" if self.dirty else ""
+        self.setWindowTitle(f"Aurora Nexus \u2014 {title}{marker}")
+
+    def update_status(self):
+        if hasattr(self, "layout"):
+            active = next((state for state in self.layout.viewports
+                           if state.viewport_id == self.layout.active_viewport_id), None)
+            view = active.view_type.title() if active else "No view"
+            view_count = 1 if self.layout.maximized_viewport_id else self.layout.visible_count
+            self.statusBar().showMessage(
+                f"Aurora Nexus Standalone  |  {len(self.scene.objects)} objects  |  {view}  |  "
+                f"{view_count} view(s)"
+            )
+
+    def report_error(self, message: str):
+        self.statusBar().showMessage(message, 10000)
+        QMessageBox.warning(self, "Aurora Nexus", message)
+
+
+def main(argv: list[str] | None = None) -> int:
+    application = QApplication(argv if argv is not None else sys.argv)
+    application.setApplicationName("Aurora Nexus")
+    application.setOrganizationName("Aurora Systems")
+    window = AuroraMainWindow()
+    window.show()
+    return application.exec()
+

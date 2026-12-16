@@ -1,5 +1,9 @@
 # Aurora Nexus Module Status
 
+## Blender-free desktop transition — 2026-12-16
+
+**Initial UI shell implemented in source; limited local runtime and visual smoke check complete.** A PySide6 Essentials 6.12.1 desktop launched in an isolated temporary environment. Startup, docked Scene Explorer/command/Alice panels, six horizontal command tabs, a rendered and created box, Single/Quad controls, maximize, and restore were observed. Four separate renderer-independent viewport states drive the canvases. This is an early shell, not a user test build: CPU QPainter performance, navigation, 2-/3-view behavior, save/reopen, import, editing beyond primitive creation, and deployment remain to be checked. Alice and Motion are honestly marked as not yet migrated; the existing Alice authentication/inference path has not been connected to the standalone runtime. Embedded-media projects open read-only. See `AURORA_STANDALONE_FOUNDATION.md` for feature coverage and known gaps.
+
 ## Native Aurora Modeling editor — final source pass — 2026-12-15
 
 **Implemented in source; native runtime verification deferred.** Scene Explorer and Alice collapse through shared boundary movement, retain their actual editor areas, restore the saved boundary, and synchronize visibility between the Modeling and Layout workspaces. Alice header Send/Stop controls stay accessible, account/context settings are separate from conversation, and streamed content follows only when the reader was already at the latest message. View3D dispatch now has a narrow allowlist for scene-dependent Aurora import/export, recovery, asset append, performance, preflight, skeleton and named Texture Studio operations, with generic image operations excluded. Background save/reopen and dispatch regression coverage is prepared, not executed. Native GUI behavior, minimum-area geometry, multi-workspace panel restoration and actual operations remain unverified.

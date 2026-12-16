@@ -160,6 +160,24 @@ def _world_matrices(scene: Scene):
     return matrices
 
 
+def scene_bounds(scene: Scene) -> tuple[Vec3, Vec3] | None:
+    """Return world-space axis-aligned mesh bounds, or ``None`` for an empty scene."""
+    scene.validate()
+    if not scene.objects:
+        return None
+    matrices = _world_matrices(scene)
+    minima = [math.inf, math.inf, math.inf]
+    maxima = [-math.inf, -math.inf, -math.inf]
+    for object_id, obj in scene.objects.items():
+        matrix = matrices[object_id]
+        for point in obj.mesh.vertices:
+            transformed = _transform_point(matrix, point)
+            for axis, value in enumerate(transformed):
+                minima[axis] = min(minima[axis], value)
+                maxima[axis] = max(maxima[axis], value)
+    return tuple(minima), tuple(maxima)  # type: ignore[return-value]
+
+
 def _transform_point(matrix, point: Vec3) -> Vec3:
     x, y, z = point
     result = (
@@ -340,9 +358,16 @@ def _point_in_polygon(point: tuple[float, float], polygon: Iterable[tuple[float,
 
 def pick_object(frame: ViewportFrame, x: float, y: float) -> str | None:
     """Return the frontmost projected mesh object under a viewport point."""
+    hit = pick_face(frame, x, y)
+    return hit[0] if hit is not None else None
+
+
+def pick_face(frame: ViewportFrame, x: float, y: float) -> tuple[str, int] | None:
+    """Return the frontmost projected object/face pair under a viewport point."""
     if not math.isfinite(x) or not math.isfinite(y):
         raise ViewportRenderError("Pick point must be finite")
     hits = [face for face in frame.faces if _point_in_polygon((x, y), face.points)]
     if not hits:
         return None
-    return min(hits, key=lambda face: face.depth).object_id
+    face = min(hits, key=lambda item: item.depth)
+    return face.object_id, face.face_index

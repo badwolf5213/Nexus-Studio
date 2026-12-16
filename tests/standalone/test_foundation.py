@@ -27,7 +27,7 @@ from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
 from aurora_standalone.three_ds_io import ThreeDSFormatError, import_3ds
 from aurora_standalone.universal_import import UniversalImportError, import_asset
 from aurora_standalone.viewport import ViewportError, ViewportLayout
-from aurora_standalone.viewport_render import ViewportRenderError, pick_object, project_scene
+from aurora_standalone.viewport_render import ViewportRenderError, pick_face, pick_object, project_scene, scene_bounds
 
 
 def _minimal_blend() -> bytes:
@@ -241,6 +241,7 @@ class ViewportProjectionTests(unittest.TestCase):
         viewport = ViewportLayout().viewports[0]
         frame = project_scene(scene, viewport, 200, 200)
         self.assertEqual(front.id, pick_object(frame, 100.0, 100.0))
+        self.assertEqual((front.id, 1), pick_face(frame, 100.0, 100.0))
         self.assertEqual({rear.id, front.id}, {face.object_id for face in frame.faces})
         self.assertTrue(any(face.selected and face.object_id == front.id for face in frame.faces))
 
@@ -257,6 +258,8 @@ class ViewportProjectionTests(unittest.TestCase):
         self.assertTrue(child_faces)
         self.assertTrue(all(min(point[0] for point in face.points) > 140 for face in child_faces))
         self.assertEqual((), frame.grid)
+        self.assertEqual((4.5, -0.5, -0.5), scene_bounds(scene)[0])
+        self.assertEqual((5.5, 0.5, 0.5), scene_bounds(scene)[1])
 
     def test_overlay_setting_hides_selection_without_hiding_geometry(self):
         scene = Scene()

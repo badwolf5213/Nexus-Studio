@@ -32,7 +32,7 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 
 These areas describe the development scope, not a certification that every feature is finished or production-ready. Avatar and clothing workflows remain partially implemented; see the Avatar Studio roadmap.
 
-Standalone development begins in [AURORA_STANDALONE_FOUNDATION.md](AURORA_STANDALONE_FOUNDATION.md). Its first source prototype provides a versioned `.nexus` container, an Aurora-owned basic scene model, and Blender-free inspection of `.blend` file containers. It does not yet provide a GUI, viewport, full mesh editor, or reconstruction of `.blend` scene contents. Existing Aurora features remain in the current application until standalone replacements are migrated and validated.
+Standalone development begins in [AURORA_STANDALONE_FOUNDATION.md](AURORA_STANDALONE_FOUNDATION.md). Its initial source prototype now includes a PySide6 desktop shell, CPU-painted one-to-four viewport workspace, basic mesh creation/editing, `.nexus` save/open for asset-free projects, and Blender-free import paths including a limited `.blend` mesh converter. A local interactive smoke check confirmed startup, docked panels, primitive creation/rendering, Single and Quad controls, and active-view maximization. Restore, two-/three-view behavior, navigation, save/reopen and detailed editing remain unverified; embedded-media projects are read-only, and the product is not ready for a test build. Existing Aurora features remain in the current application until standalone replacements are migrated and validated.
 
 ## Alice AI
 

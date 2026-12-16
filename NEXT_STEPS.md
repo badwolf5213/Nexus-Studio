@@ -2,12 +2,12 @@
 
 The active work is on the separate `Nexus-Development` branch. Do not continue the historical Blender-runtime packaging sequence below as if it were the current product direction. The user's goal is an Aurora-owned application that installs and runs without Blender, follows 3ds Max workflows, saves `.nexus` projects, retains existing Aurora features, and supports one-to-four viewports. Live Mesh with Northern Lights Grid Viewer is also required.
 
-1. Build the first usable UI/viewport vertical slice around the existing scene model, operation/recovery engine, `.nexus` container, standalone importer dispatcher, and new renderer-independent viewport projection/picking module. It must draw real scene geometry in a launchable Aurora window and create, select, transform, edit, save, and reopen a mesh project.
-2. Prove the chosen Qt/OpenGL path on the development hardware without installing a large toolchain or enabling system-wide virtualization as part of this source-only pass. Keep the renderer backend replaceable until that proof is available.
+1. Finish interactive verification of the existing PySide6 shell: restore after maximize, two-/three-view layouts, pan/orbit/zoom, transform and face edits, import, and `.nexus` save/reopen. The isolated PySide6 runtime and initial visual smoke check are already complete.
+2. Measure the CPU QPainter viewport with representative meshes, then decide whether to retain it for initial use or move the canvas to Qt OpenGL. Keep scene/projection APIs independent of that decision.
 3. Expand standalone import coverage after the existing `.blend`, DAE, glTF/GLB, OBJ, STL, and 3DS foundation. Required work remains for Zstandard packaging and broad `.blend` compatibility, plus FBX, MAX, STEP/STP, and existing Aurora-specific import/export workflows. Maya ASCII has a bounded mesh-only source importer; real-file validation and richer scene data remain outstanding.
 4. Inventory the existing Aurora feature set and migrate each feature onto Aurora-owned project, scene, asset, provider, recovery, and UI services without removing the current Blender-based reference implementation.
 5. Review the local Northern Lights Grid Viewer Live Mesh sender/receiver contract and licensing, then implement an Aurora-owned sender/export path. Keep all live-region use separately authorized.
-6. Do not declare a first standalone test build ready until the GUI, viewport, `.nexus` save/reopen, basic modeling, and feature integration are wired into one launchable application. Do not run paid or unapproved build workflows.
+6. Do not declare a first standalone test build ready until the Qt application has passed interactive checks, `.nexus` save/reopen is safe for its supported project contents, and the initial Alice/import/build limitations are plainly surfaced. Do not run paid or unapproved build workflows.
 
 The undated notes below and dated entries later in this file are historical progress context. `MODULE_STATUS.md` and the current prioritized list above are authoritative for present status.
 
