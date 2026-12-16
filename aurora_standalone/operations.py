@@ -562,6 +562,16 @@ class OperationEngine:
                 "side_face_indices": list(generated_faces[1:]),
             }
 
+        def inset_face(scene: Scene, args: Mapping[str, Any]):
+            ring_faces, center_face = scene.inset_face(
+                args["object_id"], args["face_index"], args["amount"]
+            )
+            return (), {
+                "object_id": args["object_id"],
+                "ring_face_indices": list(ring_faces),
+                "center_face_index": center_face,
+            }
+
         def create_uv_map(scene: Scene, args: Mapping[str, Any]):
             scene.create_planar_uv_map(
                 args["object_id"], args["map_name"], args.get("axis", "Z")
@@ -643,6 +653,7 @@ class OperationEngine:
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
+            ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color"}, create_material, ()),
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),

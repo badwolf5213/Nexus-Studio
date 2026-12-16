@@ -123,6 +123,151 @@ class MeshData:
         self.active_uv_map = candidate.active_uv_map
         return tuple(range(len(self.faces) - len(face) - 1, len(self.faces)))
 
+    def inset_face(self, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
+        """Inset a convex polygon in its plane; concave or collapsed results fail safely."""
+        if type(face_index) is not int or not 0 <= face_index < len(self.faces):
+            raise SceneError("Face index is outside the mesh")
+        amount = _number(amount, "Inset amount")
+        if amount <= 0.0:
+            raise SceneError("Inset amount must be greater than zero")
+        face = self.faces[face_index]
+        points = [self.vertices[index] for index in face]
+        nx = ny = nz = 0.0
+        for current, following in zip(points, points[1:] + points[:1]):
+            nx += (current[1] - following[1]) * (current[2] + following[2])
+            ny += (current[2] - following[2]) * (current[0] + following[0])
+            nz += (current[0] - following[0]) * (current[1] + following[1])
+        normal_length = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if not math.isfinite(normal_length) or normal_length <= 1e-12:
+            raise SceneError("Cannot inset a degenerate or zero-area face")
+        normal = (nx / normal_length, ny / normal_length, nz / normal_length)
+        origin = points[0]
+        first_edge = tuple(points[1][axis] - origin[axis] for axis in range(3))
+        edge_length = math.sqrt(sum(component * component for component in first_edge))
+        if edge_length <= 1e-12:
+            raise SceneError("Cannot inset a face with a zero-length edge")
+        axis_u = tuple(component / edge_length for component in first_edge)
+        axis_v = (
+            normal[1] * axis_u[2] - normal[2] * axis_u[1],
+            normal[2] * axis_u[0] - normal[0] * axis_u[2],
+            normal[0] * axis_u[1] - normal[1] * axis_u[0],
+        )
+        projected = [
+            (
+                sum((point[k] - origin[k]) * axis_u[k] for k in range(3)),
+                sum((point[k] - origin[k]) * axis_v[k] for k in range(3)),
+            )
+            for point in points
+        ]
+
+        def cross2(a: tuple[float, float], b: tuple[float, float]) -> float:
+            return a[0] * b[1] - a[1] * b[0]
+
+        twice_area = sum(
+            current[0] * following[1] - following[0] * current[1]
+            for current, following in zip(projected, projected[1:] + projected[:1])
+        )
+        if abs(twice_area) <= 1e-12 or not math.isfinite(twice_area):
+            raise SceneError("Cannot inset a degenerate polygon")
+        orientation = 1.0 if twice_area > 0.0 else -1.0
+        directions: list[tuple[float, float]] = []
+        inward: list[tuple[float, float]] = []
+        for current, following in zip(projected, projected[1:] + projected[:1]):
+            dx, dy = following[0] - current[0], following[1] - current[1]
+            length = math.hypot(dx, dy)
+            if length <= 1e-12:
+                raise SceneError("Cannot inset a polygon with a zero-length edge")
+            directions.append((dx / length, dy / length))
+            inward.append((-dy / length * orientation, dx / length * orientation))
+        for index in range(len(face)):
+            previous, current = directions[index - 1], directions[index]
+            if cross2(previous, current) * orientation <= 1e-10:
+                raise SceneError("This inset implementation supports strictly convex faces only")
+
+        inset_2d: list[tuple[float, float]] = []
+        for index, point in enumerate(projected):
+            previous = (index - 1) % len(face)
+            p0 = (point[0] + inward[previous][0] * amount, point[1] + inward[previous][1] * amount)
+            p1 = (point[0] + inward[index][0] * amount, point[1] + inward[index][1] * amount)
+            denominator = cross2(directions[previous], directions[index])
+            if abs(denominator) <= 1e-10:
+                raise SceneError("Inset collapsed where adjacent edges are parallel")
+            delta = (p1[0] - p0[0], p1[1] - p0[1])
+            t = cross2(delta, directions[index]) / denominator
+            inset_2d.append((p0[0] + t * directions[previous][0], p0[1] + t * directions[previous][1]))
+
+        for index, point in enumerate(inset_2d):
+            current, following = projected[index], projected[(index + 1) % len(face)]
+            edge = (following[0] - current[0], following[1] - current[1])
+            to_point = (point[0] - current[0], point[1] - current[1])
+            if cross2(edge, to_point) * orientation < 1e-9:
+                raise SceneError("Inset amount collapses or crosses the face boundary")
+        inset_area = sum(
+            current[0] * following[1] - following[0] * current[1]
+            for current, following in zip(inset_2d, inset_2d[1:] + inset_2d[:1])
+        )
+        if inset_area * orientation <= 1e-12 or abs(inset_area) >= abs(twice_area):
+            raise SceneError("Inset amount collapses the face")
+
+        candidate_vertices = list(self.vertices)
+        inset_indices: list[int] = []
+        for u, v in inset_2d:
+            inset_indices.append(len(candidate_vertices))
+            candidate_vertices.append(tuple(
+                origin[axis] + axis_u[axis] * u + axis_v[axis] * v for axis in range(3)
+            ))
+        ring_faces = [
+            (face[index], face[(index + 1) % len(face)], inset_indices[(index + 1) % len(face)], inset_indices[index])
+            for index in range(len(face))
+        ]
+        candidate_faces = list(self.faces)
+        candidate_faces[face_index] = ring_faces[0]
+        ring_indices = [face_index]
+        for ring_face in ring_faces[1:]:
+            ring_indices.append(len(candidate_faces))
+            candidate_faces.append(ring_face)
+        central_face_index = len(candidate_faces)
+        candidate_faces.append(tuple(inset_indices))
+
+        candidate_uv_maps: dict[str, list[list[Vec2]]] = {}
+        for map_name, face_uvs in self.uv_maps.items():
+            original_uv = face_uvs[face_index]
+            inset_uvs: list[Vec2] = []
+            for point in inset_2d:
+                mapped: Vec2 | None = None
+                for index in range(1, len(face) - 1):
+                    a, b, c = projected[0], projected[index], projected[index + 1]
+                    denominator = cross2((b[0] - a[0], b[1] - a[1]), (c[0] - a[0], c[1] - a[1]))
+                    alpha = cross2((point[0] - a[0], point[1] - a[1]), (c[0] - a[0], c[1] - a[1])) / denominator
+                    beta = cross2((b[0] - a[0], b[1] - a[1]), (point[0] - a[0], point[1] - a[1])) / denominator
+                    if alpha >= -1e-8 and beta >= -1e-8 and alpha + beta <= 1.0 + 1e-8:
+                        mapped = tuple(
+                            original_uv[0][channel] * (1.0 - alpha - beta)
+                            + original_uv[index][channel] * alpha
+                            + original_uv[index + 1][channel] * beta
+                            for channel in range(2)
+                        )  # type: ignore[assignment]
+                        break
+                if mapped is None:
+                    raise SceneError("Could not map inset polygon into existing UV coordinates")
+                inset_uvs.append(mapped)
+            uv_faces = [list(coords) for coords in face_uvs]
+            uv_ring = [
+                [original_uv[index], original_uv[(index + 1) % len(face)], inset_uvs[(index + 1) % len(face)], inset_uvs[index]]
+                for index in range(len(face))
+            ]
+            uv_faces[face_index] = uv_ring[0]
+            uv_faces.extend(uv_ring[1:])
+            uv_faces.append(inset_uvs)
+            candidate_uv_maps[map_name] = uv_faces
+
+        candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        return tuple(ring_indices), central_face_index
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "vertices": [list(v) for v in self.vertices],
@@ -537,6 +682,9 @@ class Scene:
 
     def extrude_face(self, object_id: str, face_index: int, distance: float) -> tuple[int, ...]:
         return self._object(object_id).mesh.extrude_face(face_index, distance)
+
+    def inset_face(self, object_id: str, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
+        return self._object(object_id).mesh.inset_face(face_index, amount)
 
     def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
         obj = self._object(object_id)

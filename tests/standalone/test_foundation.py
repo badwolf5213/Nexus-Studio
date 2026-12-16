@@ -283,6 +283,40 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(8, len(scene.objects[obj.id].mesh.vertices))
         self.assertEqual(6, len(scene.objects[obj.id].mesh.faces))
 
+    def test_inset_face_builds_ring_and_center_and_preserves_uvs(self):
+        scene = Scene()
+        obj = scene.add_box("Trim panel", (2, 2, 1))
+        engine = OperationEngine(scene)
+        result = engine.execute("inset_face", {
+            "object_id": obj.id, "face_index": 1, "amount": 0.25,
+        })
+        mesh = scene.objects[obj.id].mesh
+        self.assertEqual(12, len(mesh.vertices))
+        self.assertEqual(10, len(mesh.faces))
+        self.assertEqual(4, len(result.details["ring_face_indices"]))
+        self.assertEqual(9, result.details["center_face_index"])
+        self.assertEqual(10, len(mesh.uv_maps["UVMap"]))
+        inner = [mesh.vertices[index] for index in mesh.faces[9]]
+        self.assertTrue(all(abs(vertex[2] - 0.5) < 1e-8 for vertex in inner))
+        self.assertTrue(all(abs(vertex[0]) <= 0.75 + 1e-8 and abs(vertex[1]) <= 0.75 + 1e-8 for vertex in inner))
+        self.assertTrue(engine.undo())
+        self.assertEqual(8, len(scene.objects[obj.id].mesh.vertices))
+
+    def test_inset_rejects_concave_and_collapsing_faces_without_partial_change(self):
+        concave = MeshData(
+            [(0, 0, 0), (2, 0, 0), (1, 1, 0), (2, 2, 0), (0, 2, 0)],
+            [(0, 1, 2, 3, 4)],
+        )
+        before = concave.to_dict()
+        with self.assertRaisesRegex(SceneError, "strictly convex"):
+            concave.inset_face(0, 0.1)
+        self.assertEqual(before, concave.to_dict())
+        box = Scene().add_box("Square", (2, 2, 1)).mesh
+        before = box.to_dict()
+        with self.assertRaises(SceneError):
+            box.inset_face(1, 2.0)
+        self.assertEqual(before, box.to_dict())
+
     def test_planar_uv_operation_creates_per_corner_coordinates(self):
         scene = Scene()
         obj = scene.add_box("UV object", (2, 3, 4))
