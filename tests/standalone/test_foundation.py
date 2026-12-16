@@ -228,6 +228,43 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(engine.redo())
         self.assertEqual((0.0, 2.0, 0.0), scene.objects[object_id].position)
 
+    def test_native_primitives_have_valid_uvs_and_outward_closed_winding(self):
+        scene = Scene()
+        engine = OperationEngine(scene)
+        plane = engine.execute("create_plane", {"name": "Floor", "width": 8, "depth": 10})
+        cylinder = engine.execute("create_cylinder", {
+            "name": "Column", "radius": 0.5, "depth": 4, "segments": 12,
+        })
+        cone = engine.execute("create_cone", {
+            "name": "Roof cap", "radius": 2, "depth": 1, "segments": 12,
+        })
+        sphere = engine.execute("create_sphere", {
+            "name": "Finial", "radius": 0.5, "segments": 16, "rings": 8,
+        })
+        self.assertEqual(4, len(scene.objects[plane.created_object_ids[0]].mesh.vertices))
+        self.assertEqual(24, len(scene.objects[cylinder.created_object_ids[0]].mesh.vertices))
+        self.assertEqual(13, len(scene.objects[cone.created_object_ids[0]].mesh.vertices))
+        for result in (cylinder, cone, sphere):
+            mesh = scene.objects[result.created_object_ids[0]].mesh
+            mesh.validate()
+            self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+            volume = 0.0
+            for face in mesh.faces:
+                origin = mesh.vertices[face[0]]
+                for index in range(1, len(face) - 1):
+                    b, c = mesh.vertices[face[index]], mesh.vertices[face[index + 1]]
+                    cross = (b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0])
+                    volume += sum(origin[axis] * cross[axis] for axis in range(3)) / 6.0
+            self.assertGreater(volume, 0.0)
+
+    def test_bad_primitive_request_leaves_scene_unchanged(self):
+        scene = Scene()
+        engine = OperationEngine(scene)
+        with self.assertRaises(OperationError):
+            engine.execute("create_sphere", {"name": "Huge", "radius": 1, "segments": 4096, "rings": 2048})
+        self.assertEqual({}, scene.objects)
+        self.assertEqual(0, engine.generation)
+
     def test_extrude_face_creates_cap_and_side_geometry(self):
         scene = Scene()
         obj = scene.add_box("Tower block", (2, 2, 1))

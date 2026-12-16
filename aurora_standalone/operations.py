@@ -512,6 +512,30 @@ class OperationEngine:
             obj = scene.add_box(args["name"], args["dimensions"])
             return (obj.id,), {"object_name": obj.name}
 
+        def create_plane(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_plane(args["name"], args["width"], args["depth"])
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_cylinder(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_cylinder(
+                args["name"], args["radius"], args["depth"], segments=args.get("segments", 32)
+            )
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_cone(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_cylinder(
+                args["name"], args["radius"], args["depth"],
+                segments=args.get("segments", 32), top_radius=0.0,
+            )
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_sphere(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_sphere(
+                args["name"], args["radius"],
+                segments=args.get("segments", 32), rings=args.get("rings", 16),
+            )
+            return (obj.id,), {"object_name": obj.name}
+
         def move(scene: Scene, args: Mapping[str, Any]):
             scene.move_object(args["object_id"], args["delta"])
             return (), {"object_id": args["object_id"]}
@@ -571,6 +595,10 @@ class OperationEngine:
 
         for operation_id, required, optional, handler, targets in (
             ("create_box", {"name", "dimensions"}, set(), create_box, ()),
+            ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
+            ("create_cylinder", {"name", "radius", "depth"}, {"segments"}, create_cylinder, ()),
+            ("create_cone", {"name", "radius", "depth"}, {"segments"}, create_cone, ()),
+            ("create_sphere", {"name", "radius"}, {"segments", "rings"}, create_sphere, ()),
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
             ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),

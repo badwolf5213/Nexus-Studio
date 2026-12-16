@@ -60,7 +60,9 @@ class MeshData:
                     raise SceneError(f"UV map {name!r} has an invalid loop count on face {face_index}")
                 for uv in coordinates:
                     _vector(uv, 2, f"UV map {name!r} coordinate")
-        if self.active_uv_map is not None and self.active_uv_map not in self.uv_maps:
+        if self.active_uv_map is not None and (
+            not isinstance(self.active_uv_map, str) or self.active_uv_map not in self.uv_maps
+        ):
             raise SceneError("Active UV map does not exist")
 
     def extrude_face(self, face_index: int, distance: float) -> tuple[int, ...]:
@@ -291,7 +293,132 @@ class Scene:
         ]
         square_uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
         mesh = MeshData(vertices, faces, {"UVMap": [list(square_uvs) for _ in faces]}, "UVMap")
-        obj = SceneObject(str(uuid.uuid4()), name, mesh)
+        return self._add_object(name, mesh)
+
+    def add_plane(self, name: str, width: float, depth: float) -> SceneObject:
+        width = _number(width, "Plane width")
+        depth = _number(depth, "Plane depth")
+        if width <= 0.0 or depth <= 0.0:
+            raise SceneError("Plane dimensions must be greater than zero")
+        x, y = width / 2.0, depth / 2.0
+        mesh = MeshData(
+            [(-x, -y, 0.0), (x, -y, 0.0), (x, y, 0.0), (-x, y, 0.0)],
+            [(0, 1, 2, 3)],
+            {"UVMap": [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]]},
+            "UVMap",
+        )
+        return self._add_object(name, mesh)
+
+    def add_cylinder(
+        self, name: str, radius: float, depth: float, *, segments: int = 32, top_radius: float | None = None
+    ) -> SceneObject:
+        radius = _number(radius, "Cylinder radius")
+        depth = _number(depth, "Cylinder depth")
+        top_radius = radius if top_radius is None else _number(top_radius, "Cylinder top radius")
+        if radius <= 0.0 or top_radius < 0.0 or depth <= 0.0:
+            raise SceneError("Cylinder radii and depth are outside the supported range")
+        if type(segments) is not int or not 3 <= segments <= 4096:
+            raise SceneError("Cylinder segments must be an integer between 3 and 4096")
+        bottom_z, top_z = -depth / 2.0, depth / 2.0
+        vertices: list[Vec3] = []
+        for z, ring_radius in ((bottom_z, radius), (top_z, top_radius)):
+            if ring_radius == 0.0:
+                continue
+            vertices.extend(
+                (ring_radius * math.cos(2.0 * math.pi * index / segments),
+                 ring_radius * math.sin(2.0 * math.pi * index / segments), z)
+                for index in range(segments)
+            )
+        bottom_indices = list(range(segments))
+        top_indices = list(range(segments, 2 * segments)) if top_radius > 0 else []
+        apex_index = len(vertices) if top_radius == 0 else None
+        if apex_index is not None:
+            vertices.append((0.0, 0.0, top_z))
+        faces: list[tuple[int, ...]] = [tuple(reversed(bottom_indices))]
+        cap_uvs: list[list[Vec2]] = [[
+            (0.5 + 0.5 * math.cos(2.0 * math.pi * index / segments),
+             0.5 + 0.5 * math.sin(2.0 * math.pi * index / segments))
+            for index in reversed(bottom_indices)
+        ]]
+        if top_indices:
+            faces.append(tuple(top_indices))
+            cap_uvs.append([
+                (0.5 + 0.5 * math.cos(2.0 * math.pi * index / segments),
+                 0.5 + 0.5 * math.sin(2.0 * math.pi * index / segments))
+                for index in range(segments)
+            ])
+        side_uvs: list[list[Vec2]] = []
+        for index in range(segments):
+            following = (index + 1) % segments
+            u0, u1 = index / segments, (index + 1) / segments
+            if top_indices:
+                faces.append((bottom_indices[index], bottom_indices[following], top_indices[following], top_indices[index]))
+                side_uvs.append([(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)])
+            else:
+                faces.append((bottom_indices[index], bottom_indices[following], apex_index))
+                side_uvs.append([(u0, 0.0), (u1, 0.0), ((u0 + u1) / 2.0, 1.0)])
+        uv_faces = cap_uvs + side_uvs
+        return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
+
+    def add_sphere(
+        self, name: str, radius: float, *, segments: int = 32, rings: int = 16
+    ) -> SceneObject:
+        radius = _number(radius, "Sphere radius")
+        if radius <= 0.0:
+            raise SceneError("Sphere radius must be greater than zero")
+        if type(segments) is not int or not 3 <= segments <= 4096:
+            raise SceneError("Sphere segments must be an integer between 3 and 4096")
+        if type(rings) is not int or not 2 <= rings <= 2048:
+            raise SceneError("Sphere rings must be an integer between 2 and 2048")
+        if segments * rings > 100_000:
+            raise SceneError("Requested sphere resolution would exceed the safe primitive allocation limit")
+
+        vertices: list[Vec3] = [(0.0, 0.0, -radius)]
+        ring_indices: list[list[int]] = []
+        for ring in range(1, rings):
+            latitude = -math.pi / 2.0 + math.pi * ring / rings
+            row: list[int] = []
+            for segment in range(segments):
+                longitude = 2.0 * math.pi * segment / segments
+                row.append(len(vertices))
+                vertices.append((
+                    radius * math.cos(latitude) * math.cos(longitude),
+                    radius * math.cos(latitude) * math.sin(longitude),
+                    radius * math.sin(latitude),
+                ))
+            ring_indices.append(row)
+        top_index = len(vertices)
+        vertices.append((0.0, 0.0, radius))
+
+        faces: list[tuple[int, ...]] = []
+        uv_faces: list[list[Vec2]] = []
+        first_row = ring_indices[0]
+        for segment in range(segments):
+            following = (segment + 1) % segments
+            u0, u1 = segment / segments, (segment + 1) / segments
+            faces.append((0, first_row[following], first_row[segment]))
+            uv_faces.append([(0.5 * (u0 + u1), 0.0), (u1, 1.0 / rings), (u0, 1.0 / rings)])
+        for ring in range(len(ring_indices) - 1):
+            lower, upper = ring_indices[ring], ring_indices[ring + 1]
+            v0, v1 = (ring + 1) / rings, (ring + 2) / rings
+            for segment in range(segments):
+                following = (segment + 1) % segments
+                u0, u1 = segment / segments, (segment + 1) / segments
+                faces.append((lower[segment], lower[following], upper[following], upper[segment]))
+                uv_faces.append([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
+        last_row = ring_indices[-1]
+        for segment in range(segments):
+            following = (segment + 1) % segments
+            u0, u1 = segment / segments, (segment + 1) / segments
+            faces.append((last_row[segment], last_row[following], top_index))
+            uv_faces.append([(u0, (rings - 1) / rings), (u1, (rings - 1) / rings), (0.5 * (u0 + u1), 1.0)])
+        return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
+
+    def _add_object(self, name: str, mesh: MeshData) -> SceneObject:
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 512:
+            raise SceneError("Object name must contain 1-512 characters")
+        mesh.validate()
+        obj = SceneObject(str(uuid.uuid4()), name.strip(), mesh)
         self.objects[obj.id] = obj
         self.active_object_id = obj.id
         return obj
