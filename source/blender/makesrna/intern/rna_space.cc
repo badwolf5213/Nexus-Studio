@@ -7,6 +7,7 @@
  */
 
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 
 #include "BLI_math_constants.hh"
@@ -9612,6 +9613,13 @@ static void rna_def_space_project(BlenderRNA *brna)
       .description("Choose the category of options to display");
 }
 
+static void rna_space_aurora_trace(const char *stage)
+{
+  if (std::getenv("AURORA_MAKESRNA_TRACE")) {
+    std::fprintf(stderr, "rna_space: Aurora %s\n", stage);
+  }
+}
+
 static void rna_def_space_aurora(BlenderRNA *brna)
 {
   static const EnumPropertyItem command_tabs[] = {
@@ -9630,31 +9638,38 @@ static void rna_def_space_aurora(BlenderRNA *brna)
       {0, nullptr, 0, nullptr, nullptr},
   };
 
+  rna_space_aurora_trace("register struct");
   rna::StructBuilder srna = rna::add_struct(brna, "SpaceAurora", "Space");
+  rna_space_aurora_trace("set SDNA");
   srna.sdna("SpaceAurora").label("Aurora Nexus").description(
       "Native Aurora Nexus command and conversation editor");
+  rna_space_aurora_trace("define active_tab");
   srna.add_enum("active_tab")
       .sdna("active_tab")
       .items(command_tabs)
       .label("Command Tab")
       .description("Command panel section")
       .update(NC_SPACE | ND_SPACE_PROPERTIES);
+  rna_space_aurora_trace("define editor_mode");
   srna.add_enum("editor_mode")
       .sdna("editor_mode")
       .items(editor_modes)
       .label("Editor Mode")
       .description("Show the command panel or Alice conversation; the Scene Explorer mode is retained for old files")
       .update(NC_SPACE | ND_SPACE_PROPERTIES);
+  rna_space_aurora_trace("define scroll_to_bottom");
   srna.add_bool("scroll_to_bottom")
       .sdna("scroll_to_bottom")
       .label("Scroll Alice to Latest Message")
       .description("Scroll the Alice conversation to the newest message after redraw")
       .update(NC_SPACE | ND_SPACE_PROPERTIES);
+  rna_space_aurora_trace("define scroll_if_at_bottom");
   srna.add_bool("scroll_if_at_bottom")
       .sdna("scroll_if_at_bottom")
       .label("Follow Alice Transcript")
       .description("Follow new transcript content only when already at the newest message")
       .update(NC_SPACE | ND_SPACE_PROPERTIES);
+  rna_space_aurora_trace("definition complete");
 }
 
 void RNA_def_space(BlenderRNA *brna)

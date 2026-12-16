@@ -4,6 +4,8 @@
 
 Authorized run [49711931375](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49711931375) confirms the official pinned Release LFS objects pass integrity checks, the standard runner toolchain/configuration work, and `makesrna.exe` builds. The generator then exposed a missing trailing separator in the early preflight's DNA directory argument; the preflight is corrected to append the native separator and verify the DNA header. The full native engine/runtime has not completed yet. See `TEST_RESULTS.md` and `BUILD_STATUS.md`.
 
+Follow-up [run 49713754261](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49713754261) passed DNA parsing but hit an access violation within the `rna_space.cc` registration callback. Per-property diagnostics are added to the Aurora `Space` RNA definition to identify the exact failing builder call. Native compilation remains blocked at the generator preflight.
+
 The first authorized `windows-2022` native compile found and corrected three RNA builder API errors (`add_boolean` → `add_bool`; commits `02edbddc`, `3a43b9d2`). A later run retrieved and verified the pinned Release LFS dependencies and configured successfully, but `makesrna.exe` returned an access violation during RNA generation; compilation and runtime validation did not complete. The instrumented preflight then exposed a missing DLL search path (`0xc0000135`) in its standalone invocation, which is now corrected to mirror CMake's Windows `PLATFORM_ENV_BUILD`. See [BUILD_STATUS.md](BUILD_STATUS.md) and [TEST_RESULTS.md](TEST_RESULTS.md) for run links and runner measurements. Native runtime and graphical layout remain unvalidated. The macOS submodule worktree remains intentionally untouched.
 
 ## Native Windows build infrastructure repair — 2026-12-15
