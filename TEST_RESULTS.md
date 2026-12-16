@@ -1,5 +1,7 @@
 # Test results
 
+- Native validation [run 49715611712](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49715611712): pinned Windows LFS object retrieval/integrity, toolchain checks, dependency setup, and CMake configuration passed. RNA generation failed with an access violation at `SpaceAurora.active_tab`, before the following property was reached. Exact source builder substep was not yet visible; `rna_space.cc` now traces add-enum, SDNA, enum items, metadata, and update calls separately. Full compilation and all native runtime tests were skipped. No package or installer was produced.
+
 ## Authorized native compilation — runs 49691157112 and 49698776230
 
 - Run [49711931375](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49711931375) passed pinned Release LFS retrieval and integrity, runner/toolchain setup and CMake configuration; `makesrna.exe` built and started. The preflight's DNA directory lacked a trailing separator, so Blender's `parse_dna_headers` concatenated the directory with `DNA_ID.h` and failed. The preflight now appends `DirectorySeparatorChar` and checks the required header. This run did not compile the application or stage/test a runtime.

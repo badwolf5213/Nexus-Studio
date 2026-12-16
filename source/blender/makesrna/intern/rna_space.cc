@@ -9644,12 +9644,18 @@ static void rna_def_space_aurora(BlenderRNA *brna)
   srna.sdna("SpaceAurora").label("Aurora Nexus").description(
       "Native Aurora Nexus command and conversation editor");
   rna_space_aurora_trace("define active_tab");
-  srna.add_enum("active_tab")
-      .sdna("active_tab")
-      .items(command_tabs)
-      .label("Command Tab")
-      .description("Command panel section")
-      .update(NC_SPACE | ND_SPACE_PROPERTIES);
+  rna::EnumPropertyBuilder active_tab = srna.add_enum("active_tab");
+  rna_space_aurora_trace("active_tab add_enum complete");
+  active_tab.sdna("active_tab");
+  rna_space_aurora_trace("active_tab SDNA complete");
+  active_tab.items(command_tabs);
+  rna_space_aurora_trace("active_tab items complete");
+  active_tab.label("Command Tab");
+  rna_space_aurora_trace("active_tab label complete");
+  active_tab.description("Command panel section");
+  rna_space_aurora_trace("active_tab description complete");
+  active_tab.update(NC_SPACE | ND_SPACE_PROPERTIES);
+  rna_space_aurora_trace("active_tab update complete");
   rna_space_aurora_trace("define editor_mode");
   srna.add_enum("editor_mode")
       .sdna("editor_mode")
