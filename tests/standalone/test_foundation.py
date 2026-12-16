@@ -21,6 +21,7 @@ from aurora_standalone.scene_project import load_scene_project, save_scene_proje
 from aurora_standalone.scene import Material, MeshData, Scene, SceneError
 from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
 from aurora_standalone.three_ds_io import ThreeDSFormatError, import_3ds
+from aurora_standalone.universal_import import UniversalImportError, import_asset
 from aurora_standalone.viewport import ViewportError, ViewportLayout
 
 
@@ -948,6 +949,26 @@ class BlendImportTests(unittest.TestCase):
                 with self.assertRaisesRegex(BlendImportError, "optional zstandard decoder"):
                     import_blend(path, scene)
                 self.assertEqual(before, set(scene.objects))
+
+
+class UniversalStandaloneImportTests(unittest.TestCase):
+    def test_dispatches_blend_and_preserves_import_warnings(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "compositor" / "color" / "node_utility_blackbody.blend"
+        if not fixture.is_file():
+            self.skipTest("Blender source test fixture is not present in this checkout")
+        result = import_asset(fixture, Scene())
+        self.assertEqual("blend", result.format)
+        self.assertEqual(1, len(result.object_ids))
+        self.assertTrue(result.warnings)
+
+    def test_unimplemented_format_fails_without_scene_mutation(self):
+        scene = Scene()
+        before = set(scene.objects)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.fbx"
+            with self.assertRaisesRegex(UniversalImportError, "not implemented"):
+                import_asset(path, scene)
+        self.assertEqual(before, set(scene.objects))
 
 
 if __name__ == "__main__":
