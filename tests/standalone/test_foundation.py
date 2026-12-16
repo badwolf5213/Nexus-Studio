@@ -29,7 +29,9 @@ from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
 from aurora_standalone.three_ds_io import ThreeDSFormatError, import_3ds
 from aurora_standalone.universal_import import UniversalImportError, import_asset
 from aurora_standalone.viewport import ViewportError, ViewportLayout
-from aurora_standalone.viewport_render import ViewportRenderError, pick_face, pick_object, project_scene, scene_bounds
+from aurora_standalone.viewport_render import (
+    ViewportRenderError, pick_edge, pick_face, pick_object, pick_scene, pick_vertex, project_scene, scene_bounds,
+)
 
 
 def _minimal_blend() -> bytes:
@@ -327,8 +329,39 @@ class ViewportProjectionTests(unittest.TestCase):
         frame = project_scene(scene, viewport, 200, 200)
         self.assertEqual(front.id, pick_object(frame, 100.0, 100.0))
         self.assertEqual((front.id, 1), pick_face(frame, 100.0, 100.0))
+        self.assertEqual(pick_object(frame, 100.0, 100.0),
+                         pick_scene(scene, viewport, 200, 200, 100.0, 100.0, "object"))
+        self.assertEqual(pick_face(frame, 100.0, 100.0),
+                         pick_scene(scene, viewport, 200, 200, 100.0, 100.0, "face"))
+        self.assertIsNone(pick_scene(scene, viewport, 200, 200, -100.0, -100.0, "object"))
+        for view in ViewportLayout().viewports:
+            view_frame = project_scene(scene, view, 200, 200)
+            self.assertEqual(pick_object(view_frame, 100.0, 100.0),
+                             pick_scene(scene, view, 200, 200, 100.0, 100.0, "object"))
         self.assertEqual({rear.id, front.id}, {face.object_id for face in frame.faces})
         self.assertTrue(any(face.selected and face.object_id == front.id for face in frame.faces))
+
+    def test_direct_component_picking_matches_projected_frame(self):
+        scene = Scene()
+        obj = scene.add_box("Components", (2.0, 2.0, 2.0))
+        viewport = ViewportLayout().viewports[3]
+        scene.set_component_selection(obj.id, "vertex", [])
+        frame = project_scene(scene, viewport, 240, 180)
+        target = frame.vertices[0]
+        self.assertEqual(pick_vertex(frame, *target.point),
+                         pick_scene(scene, viewport, 240, 180, *target.point, "vertex"))
+
+        scene.set_component_selection(obj.id, "edge", [])
+        frame = project_scene(scene, viewport, 240, 180)
+        component_edges = [edge for edge in frame.edges if edge.kind == "component_edge"]
+        self.assertTrue(component_edges)
+        matching = False
+        for edge in component_edges:
+            point = ((edge.start[0] + edge.end[0]) / 2, (edge.start[1] + edge.end[1]) / 2)
+            if pick_edge(frame, *point) == pick_scene(scene, viewport, 240, 180, *point, "edge"):
+                matching = True
+                break
+        self.assertTrue(matching)
 
     def test_parent_transform_is_applied_and_disabled_grid_is_empty(self):
         scene = Scene()

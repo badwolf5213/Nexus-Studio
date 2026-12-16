@@ -34,7 +34,7 @@ from .stl_io import export_stl
 from .text_geometry import create_text_mesh
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
-from .viewport_render import pick_edge, pick_face, pick_object, pick_vertex, project_scene, scene_bounds
+from .viewport_render import pick_scene, project_scene, scene_bounds
 from .gpu_viewport import build_grid_buffer, build_mesh_geometry, view_projection
 
 
@@ -331,12 +331,10 @@ class ViewportCanvas(QOpenGLWidget):
 
     def _select_at(self, point, additive: bool = False):
         try:
-            self._frame = project_scene(self.window.scene, self.state,
-                                        max(1, self.width()), max(1, self.height()))
             mode = self.window.selection_mode.currentData()
+            hit = pick_scene(self.window.scene, self.state, max(1, self.width()), max(1, self.height()),
+                             point.x(), point.y(), mode, validate_scene=False)
             if mode in {"face", "vertex", "edge"}:
-                picker = {"face": pick_face, "vertex": pick_vertex, "edge": pick_edge}[mode]
-                hit = picker(self._frame, point.x(), point.y())
                 if hit is None:
                     self.window.scene.set_object_selection([], None)
                 else:
@@ -358,8 +356,7 @@ class ViewportCanvas(QOpenGLWidget):
                     self.window.scene.active_object_id = hit[0]
                     self.window.scene.selected_object_ids = [hit[0]]
             else:
-                object_id = pick_object(self._frame, point.x(), point.y())
-                self.window.scene.set_active(object_id)
+                self.window.scene.set_active(hit)
         except (ValueError, KeyError) as exc:
             self.window.report_error(str(exc))
             return

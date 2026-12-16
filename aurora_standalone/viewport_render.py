@@ -440,6 +440,175 @@ def _point_in_polygon(point: tuple[float, float], polygon: Iterable[tuple[float,
     return inside
 
 
+def _pick_object_faces_numpy(obj, world_matrix, camera, width: int, height: int, x: float, y: float):
+    """Vectorized point-in-projected-face search; return nearest (depth, face index)."""
+    try:
+        import numpy as np
+    except ImportError:  # Keep renderer/picking usable in minimal source environments.
+        return False, None
+    if not obj.mesh.vertices or not obj.mesh.faces:
+        return True, None
+
+    local = np.asarray(obj.mesh.vertices, dtype=np.float64)
+    matrix = np.asarray(world_matrix, dtype=np.float64)
+    world = local @ matrix[:3, :3].T + matrix[:3, 3]
+    relative = world - np.asarray(camera.position, dtype=np.float64)
+    depths = relative @ np.asarray(camera.forward, dtype=np.float64)
+    if camera.perspective:
+        valid_vertices = depths > 1e-5
+        safe_depths = np.where(valid_vertices, depths, 1.0)
+        factor = camera.focal_pixels / safe_depths
+    else:
+        valid_vertices = np.ones(len(depths), dtype=bool)
+        factor = camera.pixels_per_unit
+    sx = width * 0.5 + (relative @ np.asarray(camera.right, dtype=np.float64)) * factor
+    sy = height * 0.5 - (relative @ np.asarray(camera.up, dtype=np.float64)) * factor
+    screen = np.column_stack((sx, sy))
+
+    groups: dict[int, list[tuple[int, ...]]] = {}
+    face_indices: dict[int, list[int]] = {}
+    for index, face in enumerate(obj.mesh.faces):
+        groups.setdefault(len(face), []).append(face)
+        face_indices.setdefault(len(face), []).append(index)
+
+    nearest = None
+    for corner_count, face_group in groups.items():
+        if corner_count < 3:
+            continue
+        indices = np.asarray(face_group, dtype=np.intp)
+        polygons = screen[indices]
+        polygon_depths = depths[indices]
+        valid = np.all(valid_vertices[indices], axis=1)
+        bounds = (np.min(polygons[:, :, 0], axis=1) <= x) & (x <= np.max(polygons[:, :, 0], axis=1))
+        bounds &= (np.min(polygons[:, :, 1], axis=1) <= y) & (y <= np.max(polygons[:, :, 1], axis=1))
+        candidates = np.flatnonzero(valid & bounds)
+        if not len(candidates):
+            continue
+
+        points = polygons[candidates]
+        inside = np.zeros(len(candidates), dtype=bool)
+        previous = points[:, -1, :]
+        for corner in range(corner_count):
+            current = points[:, corner, :]
+            crosses = (previous[:, 1] > y) != (current[:, 1] > y)
+            denominator = current[:, 1] - previous[:, 1]
+            safe_denominator = np.where(crosses, denominator, 1.0)
+            crossing_x = ((current[:, 0] - previous[:, 0]) * (y - previous[:, 1])
+                          / safe_denominator + previous[:, 0])
+            inside ^= crosses & (x < crossing_x)
+            previous = current
+        hits = candidates[inside]
+        if not len(hits):
+            continue
+        hit_depths = np.mean(polygon_depths[hits], axis=1)
+        local_hit = int(np.argmin(hit_depths))
+        candidate = (float(hit_depths[local_hit]), face_indices[corner_count][int(hits[local_hit])])
+        if nearest is None or candidate[0] < nearest[0]:
+            nearest = candidate
+    return True, nearest
+
+
+def pick_scene(
+    scene: Scene,
+    viewport: ViewportState,
+    width: int,
+    height: int,
+    x: float,
+    y: float,
+    mode: str = "object",
+    *,
+    validate_scene: bool = True,
+):
+    """Pick directly from scene geometry without materializing a full viewport frame.
+
+    The interactive GPU canvas uses this path so selecting one item does not
+    allocate and sort projected faces, edges, and points for the entire scene.
+    Public callers validate by default; the UI skips redundant validation after
+    scene load and edit transaction boundaries, like the GPU geometry builder.
+    """
+    if type(width) is not int or type(height) is not int or width < 1 or height < 1:
+        raise ViewportRenderError("Viewport dimensions must be positive integers")
+    if not all(math.isfinite(value) for value in (x, y)):
+        raise ViewportRenderError("Pick point must be finite")
+    if not isinstance(mode, str) or mode not in {"object", "face", "vertex", "edge"}:
+        raise ViewportRenderError(f"Unsupported selection mode: {mode!r}")
+    if validate_scene:
+        scene.validate()
+    viewport.validate()
+    camera = _camera(viewport, width, height)
+    matrices = _world_matrices(scene)
+
+    if mode == "vertex":
+        object_id = scene.component_object_id
+        obj = scene.objects.get(object_id) if object_id else None
+        if obj is None or scene.selection_mode != "vertex":
+            return None
+        nearest = None
+        radius_squared = 9.0 * 9.0
+        for vertex_index, vertex in enumerate(obj.mesh.vertices):
+            projected = _project(_transform_point(matrices[obj.id], vertex), camera, width, height)
+            if projected is None:
+                continue
+            point, depth = projected
+            distance_squared = (point[0] - x) ** 2 + (point[1] - y) ** 2
+            candidate = (depth, distance_squared, obj.id, vertex_index)
+            if distance_squared <= radius_squared and (nearest is None or candidate[:2] < nearest[:2]):
+                nearest = candidate
+        return (nearest[2], nearest[3]) if nearest else None
+
+    if mode == "edge":
+        object_id = scene.component_object_id
+        obj = scene.objects.get(object_id) if object_id and scene.selection_mode == "edge" else None
+        if obj is None:
+            return None
+        nearest = None
+        radius_squared = 7.0 * 7.0
+        world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
+        for start_index, end_index in obj.mesh.edges:
+            first = _project(world[start_index], camera, width, height)
+            last = _project(world[end_index], camera, width, height)
+            if first is None or last is None:
+                continue
+            ax, ay = first[0]
+            bx, by = last[0]
+            dx, dy = bx - ax, by - ay
+            length_squared = dx * dx + dy * dy
+            amount = (0.0 if length_squared == 0 else
+                      max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length_squared)))
+            distance_squared = (x - (ax + amount * dx)) ** 2 + (y - (ay + amount * dy)) ** 2
+            if distance_squared <= radius_squared and (nearest is None or distance_squared < nearest[0]):
+                nearest = (distance_squared, obj.id, (start_index, end_index))
+        return (nearest[1], nearest[2]) if nearest else None
+
+    nearest_face = None
+    point = (x, y)
+    for obj in scene.objects.values():
+        numpy_available, candidate = _pick_object_faces_numpy(
+            obj, matrices[obj.id], camera, width, height, x, y
+        )
+        if not numpy_available:
+            # NumPy is optional for source consumers. Preserve a correct scalar
+            # path when it is unavailable.
+            world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
+            for face_index, face in enumerate(obj.mesh.faces):
+                projected = [_project(world[index], camera, width, height) for index in face]
+                if any(item is None for item in projected):
+                    continue
+                coordinates = tuple(item[0] for item in projected)
+                if (x < min(point[0] for point in coordinates) or x > max(point[0] for point in coordinates)
+                        or y < min(point[1] for point in coordinates) or y > max(point[1] for point in coordinates)):
+                    continue
+                if _point_in_polygon(point, coordinates):
+                    depth = sum(item[1] for item in projected) / len(projected)
+                    if nearest_face is None or depth < nearest_face[0]:
+                        nearest_face = (depth, obj.id, face_index)
+        elif candidate is not None and (nearest_face is None or candidate[0] < nearest_face[0]):
+            nearest_face = (candidate[0], obj.id, candidate[1])
+    if nearest_face is None:
+        return None
+    return nearest_face[1] if mode == "object" else (nearest_face[1], nearest_face[2])
+
+
 def pick_object(frame: ViewportFrame, x: float, y: float) -> str | None:
     """Return the frontmost projected mesh object under a viewport point."""
     hit = pick_face(frame, x, y)
