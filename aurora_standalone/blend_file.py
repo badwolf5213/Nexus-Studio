@@ -202,7 +202,9 @@ def inspect_blend_file(
             tuple(blocks),
             offset,
         )
-    except (OSError, EOFError, gzip.BadGzipFile) as exc:
+    except BlendFileError:
+        raise
+    except Exception as exc:
         raise BlendFileError(f"Could not read .blend file {source_path}: {exc}") from exc
     finally:
         stream.close()

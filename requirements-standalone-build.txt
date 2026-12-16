@@ -1,0 +1,4 @@
+# Reproducible local Windows test-build dependencies.
+-r requirements-standalone-ui.txt
+PyInstaller==6.22.3
+Pillow==13.0.0

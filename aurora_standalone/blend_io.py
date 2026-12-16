@@ -66,7 +66,8 @@ def _bounded_payload(path: Path, limit: int) -> tuple[BinaryIO, bool]:
             import zstandard
         except ImportError as exc:
             raise BlendImportError(
-                "This .blend file uses Zstandard compression. Install the pinned standalone "
+                "This .blend file uses Zstandard compression, which needs the optional zstandard decoder. "
+                "Install the pinned standalone "
                 "dependencies from requirements-standalone-ui.txt to import it; Blender is "
                 "never launched as a fallback."
             ) from exc

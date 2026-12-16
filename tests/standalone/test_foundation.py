@@ -17,6 +17,7 @@ from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
 from aurora_standalone.collada_io import ColladaImportError, import_collada
 from aurora_standalone.gltf_io import GltfImportError, import_gltf
+from aurora_standalone.gpu_viewport import build_mesh_buffers, build_mesh_geometry, view_projection
 from aurora_standalone.maya_ascii_io import MayaAsciiImportError, import_maya_ascii
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
@@ -248,6 +249,50 @@ class SceneModelTests(unittest.TestCase):
 
 
 class ViewportProjectionTests(unittest.TestCase):
+    def test_gpu_streams_expand_polygons_and_keep_scene_geometry_world_space(self):
+        scene = Scene()
+        box = scene.add_box("GPU mesh", (2.0, 2.0, 2.0))
+        box.position = (4.0, -2.0, 3.0)
+        viewport = ViewportLayout().viewports[0]
+        buffers = build_mesh_buffers(scene, viewport)
+        self.assertEqual(36, buffers.triangle_vertices)
+        self.assertEqual(24, buffers.edge_vertices)
+        self.assertEqual(buffers.triangle_vertices * 10 * 4, len(buffers.triangles))
+        first_vertex = struct.unpack("<10f", buffers.triangles[:40])
+        self.assertTrue(all(math.isfinite(value) for value in first_vertex))
+        self.assertGreaterEqual(first_vertex[0], 3.0)
+        self.assertGreaterEqual(first_vertex[1], -3.0)
+        self.assertGreaterEqual(first_vertex[2], 2.0)
+
+    def test_gpu_camera_matrices_center_target_in_all_view_directions(self):
+        target = (3.5, -2.0, 1.25)
+        for viewport in ViewportLayout().viewports:
+            viewport.target = target
+            matrix = view_projection(viewport, 800, 600)
+            clip = tuple(sum(matrix[row][column] * (*target, 1.0)[column]
+                             for column in range(4)) for row in range(4))
+            self.assertNotEqual(0.0, clip[3])
+            self.assertAlmostEqual(0.0, clip[0] / clip[3], places=6)
+            self.assertAlmostEqual(0.0, clip[1] / clip[3], places=6)
+
+    def test_gpu_mesh_geometry_is_independent_of_view_direction(self):
+        scene = Scene()
+        scene.add_box("Shared geometry", (2.0, 2.0, 2.0))
+        viewports = ViewportLayout().viewports
+        top = build_mesh_geometry(scene, viewports[0])
+        front = build_mesh_geometry(scene, viewports[1])
+        self.assertEqual(top, front)
+        self.assertEqual(36, top.triangle_vertices)
+
+    def test_wireframe_does_not_allocate_unused_triangle_stream(self):
+        scene = Scene()
+        scene.add_box("Wireframe", (1.0, 1.0, 1.0))
+        viewport = ViewportLayout().viewports[0]
+        viewport.shading = "wireframe"
+        buffers = build_mesh_buffers(scene, viewport)
+        self.assertEqual(0, buffers.triangle_vertices)
+        self.assertEqual(24, buffers.edge_vertices)
+
     def test_projects_all_four_saved_view_directions_and_grid(self):
         scene = Scene()
         scene.add_box("Model", (2.0, 2.0, 2.0))

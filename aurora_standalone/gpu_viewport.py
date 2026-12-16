@@ -18,15 +18,44 @@ from .viewport import ViewportState
 
 
 @dataclass(frozen=True)
-class GpuMeshBuffers:
-    grid: bytes
-    grid_vertices: int
+class GpuMeshGeometry:
     triangles: bytes
     triangle_vertices: int
     edges: bytes
     edge_vertices: int
     points: bytes
     point_vertices: int
+
+
+@dataclass(frozen=True)
+class GpuMeshBuffers:
+    grid: bytes
+    grid_vertices: int
+    geometry: GpuMeshGeometry
+
+    @property
+    def triangles(self) -> bytes:
+        return self.geometry.triangles
+
+    @property
+    def triangle_vertices(self) -> int:
+        return self.geometry.triangle_vertices
+
+    @property
+    def edges(self) -> bytes:
+        return self.geometry.edges
+
+    @property
+    def edge_vertices(self) -> int:
+        return self.geometry.edge_vertices
+
+    @property
+    def points(self) -> bytes:
+        return self.geometry.points
+
+    @property
+    def point_vertices(self) -> int:
+        return self.geometry.point_vertices
 
 
 def _cross2(a, b, c) -> float:
@@ -82,14 +111,13 @@ def _triangulate(points: list[Vec3]) -> list[tuple[int, int, int]]:
     return result
 
 
-def build_mesh_buffers(scene: Scene, viewport: ViewportState) -> GpuMeshBuffers:
-    """Prepare world-space mesh streams; no camera projection happens here."""
+def build_mesh_geometry(scene: Scene, viewport: ViewportState) -> GpuMeshGeometry:
+    """Prepare world-space geometry streams independently from viewport grids."""
     scene.validate()
     viewport.validate()
     triangles = array("f")
     edges = array("f")
     points = array("f")
-    grid = array("f")
     matrices = _world_matrices(scene)
     selected_ids = set(scene.selected_object_ids)
     if scene.active_object_id:
@@ -99,6 +127,43 @@ def build_mesh_buffers(scene: Scene, viewport: ViewportState) -> GpuMeshBuffers:
 
     def put_vertex(target: array, position: Vec3, normal: Vec3, color):
         target.extend((*position, *normal, *color))
+
+    def put_edge(target: array, first: Vec3, second: Vec3, color):
+        target.extend((*first, *color, *second, *color))
+
+    for obj in scene.objects.values():
+        world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
+        material = scene.materials.get(obj.material_id) if obj.material_id else None
+        base = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)
+        selected = viewport.overlays_visible and obj.id in selected_ids
+        if viewport.shading != "wireframe":
+            for face_index, face in enumerate(obj.mesh.faces):
+                polygon = [world[index] for index in face]
+                normal = _face_normal(polygon)
+                tint = (selection if viewport.overlays_visible
+                        and scene.component_object_id == obj.id
+                        and face_index in scene.selected_face_indices else base)
+                for tri in _triangulate(polygon):
+                    for index in tri:
+                        put_vertex(triangles, polygon[index], normal, tint)
+        if viewport.shading == "wireframe" or selected:
+            edge_tint = selection if selected else edge_color
+            for start, end in obj.mesh.edges:
+                put_edge(edges, world[start], world[end], edge_tint)
+        if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
+            for index, point in enumerate(world):
+                tint = selection if index in scene.selected_vertex_indices else (0.88, 0.94, 0.96, 1.0)
+                points.extend((*point, *tint))
+
+    return GpuMeshGeometry(triangles.tobytes(), len(triangles) // 10,
+                           edges.tobytes(), len(edges) // 7,
+                           points.tobytes(), len(points) // 7)
+
+
+def build_grid_buffer(viewport: ViewportState) -> tuple[bytes, int]:
+    """Prepare only the per-view grid; model geometry can be shared by views."""
+    viewport.validate()
+    grid = array("f")
 
     def put_edge(target: array, first: Vec3, second: Vec3, color):
         target.extend((*first, *color, *second, *color))
@@ -133,34 +198,13 @@ def build_mesh_buffers(scene: Scene, viewport: ViewportState) -> GpuMeshBuffers:
                           (0.32, 0.53, 0.75, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0))
             put_edge(grid, first[0], second[0], colors[0])
             put_edge(grid, first[1], second[1], colors[1])
+    return grid.tobytes(), len(grid) // 7
 
-    for obj in scene.objects.values():
-        world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
-        material = scene.materials.get(obj.material_id) if obj.material_id else None
-        base = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)
-        selected = viewport.overlays_visible and obj.id in selected_ids
-        for face_index, face in enumerate(obj.mesh.faces):
-            polygon = [world[index] for index in face]
-            normal = _face_normal(polygon)
-            tint = (selection if viewport.overlays_visible
-                    and scene.component_object_id == obj.id
-                    and face_index in scene.selected_face_indices else base)
-            for tri in _triangulate(polygon):
-                for index in tri:
-                    put_vertex(triangles, polygon[index], normal, tint)
-        if viewport.shading == "wireframe" or selected:
-            edge_tint = selection if selected else edge_color
-            for start, end in obj.mesh.edges:
-                put_edge(edges, world[start], world[end], edge_tint)
-        if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
-            for index, point in enumerate(world):
-                tint = selection if index in scene.selected_vertex_indices else (0.88, 0.94, 0.96, 1.0)
-                points.extend((*point, *tint))
 
-    return GpuMeshBuffers(grid.tobytes(), len(grid) // 7,
-                          triangles.tobytes(), len(triangles) // 10,
-                          edges.tobytes(), len(edges) // 7,
-                          points.tobytes(), len(points) // 7)
+def build_mesh_buffers(scene: Scene, viewport: ViewportState) -> GpuMeshBuffers:
+    """Convenience builder for callers that need a complete per-view snapshot."""
+    grid, grid_vertices = build_grid_buffer(viewport)
+    return GpuMeshBuffers(grid, grid_vertices, build_mesh_geometry(scene, viewport))
 
 
 def view_projection(viewport: ViewportState, width: int, height: int):

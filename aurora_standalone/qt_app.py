@@ -35,7 +35,7 @@ from .text_geometry import create_text_mesh
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import pick_edge, pick_face, pick_object, pick_vertex, project_scene, scene_bounds
-from .gpu_viewport import build_mesh_buffers, view_projection
+from .gpu_viewport import build_grid_buffer, build_mesh_geometry, view_projection
 
 
 _STYLE = """
@@ -108,8 +108,10 @@ class ViewportCanvas(QOpenGLWidget):
         self._gl = None
         self._gpu_ready = False
         self._gpu_error = ""
-        self._render_signature = None
-        self._buffers = None
+        self._geometry_signature = None
+        self._geometry = None
+        self._grid_signature = None
+        self._grid_vertices = 0
         self._grid_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
         self._triangle_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
         self._edge_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
@@ -176,16 +178,20 @@ class ViewportCanvas(QOpenGLWidget):
             self._paint_cpu_fallback()
             return
         try:
-            signature = (self.window._scene_generation, self.state.shading,
-                         self.state.grid_visible, self.state.overlays_visible)
-            if self._render_signature != signature:
-                self._buffers = build_mesh_buffers(self.window.scene, self.state)
-                for buffer, data in ((self._grid_buffer, self._buffers.grid),
-                                     (self._triangle_buffer, self._buffers.triangles),
-                                     (self._edge_buffer, self._buffers.edges),
-                                     (self._point_buffer, self._buffers.points)):
+            geometry_signature, geometry = self.window._gpu_geometry_for(self.state)
+            if self._geometry_signature != geometry_signature:
+                self._geometry = geometry
+                for buffer, data in ((self._triangle_buffer, geometry.triangles),
+                                     (self._edge_buffer, geometry.edges),
+                                     (self._point_buffer, geometry.points)):
                     self._upload(buffer, data)
-                self._render_signature = signature
+                self._geometry_signature = geometry_signature
+            grid_signature = (self.state.view_type, self.state.grid_visible,
+                              self.state.target, self.state.distance)
+            if self._grid_signature != grid_signature:
+                grid_data, self._grid_vertices = build_grid_buffer(self.state)
+                self._upload(self._grid_buffer, grid_data)
+                self._grid_signature = grid_signature
             self._gl.glClearColor(27 / 255, 33 / 255, 43 / 255, 1.0)
             self._gl.glClear(0x00004000 | 0x00000100)
             self._gl.glEnable(0x0B71)  # depth test
@@ -194,21 +200,21 @@ class ViewportCanvas(QOpenGLWidget):
             self._program.bind()
             self._program.setUniformValue("u_mvp", QMatrix4x4(*sum(matrix, ())))
             self._program.setUniformValue("u_lighting", 0)
-            if self._buffers.grid_vertices:
+            if self._grid_vertices:
                 self._gl.glDisable(0x0B71)  # grid is a background guide, not an occluder
-                self._draw(self._grid_buffer, self._buffers.grid_vertices, 7, 0x0001, 0, 0, 3)
+                self._draw(self._grid_buffer, self._grid_vertices, 7, 0x0001, 0, 0, 3)
                 self._gl.glEnable(0x0B71)
-            if self.state.shading != "wireframe" and self._buffers.triangle_vertices:
+            if self.state.shading != "wireframe" and self._geometry.triangle_vertices:
                 self._program.setUniformValue("u_lighting", 0 if self.state.shading == "material" else 1)
-                self._draw(self._triangle_buffer, self._buffers.triangle_vertices, 10, 0x0004, 0, 3, 6)
+                self._draw(self._triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
                 self._program.setUniformValue("u_lighting", 0)
-            if self._buffers.edge_vertices:
+            if self._geometry.edge_vertices:
                 self._gl.glDepthFunc(0x0203)  # GL_LEQUAL keeps coplanar selection edges visible
-                self._draw(self._edge_buffer, self._buffers.edge_vertices, 7, 0x0001, 0, 0, 3)
+                self._draw(self._edge_buffer, self._geometry.edge_vertices, 7, 0x0001, 0, 0, 3)
                 self._gl.glDepthFunc(0x0201)  # restore GL_LESS for the next frame's geometry
-            if self._buffers.point_vertices:
+            if self._geometry.point_vertices:
                 self._gl.glPointSize(7.0)
-                self._draw(self._point_buffer, self._buffers.point_vertices, 7, 0x0000, 0, 0, 3)
+                self._draw(self._point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 3)
             self._program.release()
             self._draw_labels()
         except Exception as exc:
@@ -406,6 +412,8 @@ class AuroraMainWindow(QMainWindow):
         if self.display_unit not in {"m", "cm", "in"}:
             self.display_unit = "m"
         self._scene_generation = 0
+        self._gpu_geometry_cache_key = None
+        self._gpu_geometry_cache_value = None
         self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
         self._build_viewport_center()
         self._build_scene_explorer()
@@ -434,6 +442,19 @@ class AuroraMainWindow(QMainWindow):
         self.update_status()
         self.refresh_scene()
         self._update_window_title()
+
+    def _gpu_geometry_for(self, viewport: ViewportState):
+        selection_signature = (
+            tuple(sorted(self.scene.selected_object_ids)), self.scene.active_object_id,
+            self.scene.selection_mode, self.scene.component_object_id,
+            tuple(sorted(self.scene.selected_face_indices)),
+            tuple(sorted(self.scene.selected_vertex_indices)),
+        )
+        key = (self._scene_generation, viewport.shading, viewport.overlays_visible, selection_signature)
+        if key != self._gpu_geometry_cache_key:
+            self._gpu_geometry_cache_value = build_mesh_geometry(self.scene, viewport)
+            self._gpu_geometry_cache_key = key
+        return key, self._gpu_geometry_cache_value
 
     def _build_viewport_center(self):
         central = QWidget(self)
@@ -1742,8 +1763,12 @@ class AuroraMainWindow(QMainWindow):
         minima, maxima = bounds
         center = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
         extent = max(maxima[axis] - minima[axis] for axis in range(3))
-        self._active_view().target = center
-        self._active_view().distance = max(0.02, extent * 2.8)
+        # Fit every saved view, not just the active editor, so Quad View gives
+        # immediate feedback after the first object is created or imported.
+        distance = max(0.02, extent * 2.8)
+        for viewport in self.layout.viewports:
+            viewport.target = center
+            viewport.distance = distance
         self.mark_dirty()
         self.refresh_viewports()
 
