@@ -780,6 +780,30 @@ class ThreeDSInterchangeTests(unittest.TestCase):
         self.assertEqual(before, scene.to_dict())
         self.assertIn(existing.id, scene.objects)
 
+    def test_repository_3ds_cube_fixture_imports_geometry_and_uvs(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "io_tests" / "3ds" / "cube.3ds"
+        if not fixture.is_file():
+            self.skipTest("3DS importer fixture is not present in this checkout")
+        scene = Scene()
+        result = import_3ds(fixture, scene)
+        self.assertEqual(1, len(result.object_ids))
+        cube = scene.objects[result.object_ids[0]]
+        self.assertEqual("Cube", cube.name)
+        self.assertEqual(8, len(cube.mesh.vertices))
+        self.assertEqual(12, len(cube.mesh.faces))
+        self.assertEqual("UVMap", cube.mesh.active_uv_map)
+
+    def test_repository_3ds_multimesh_fixture_imports_all_geometry(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "io_tests" / "3ds" / "hierarchy_greek_trireme.3ds"
+        if not fixture.is_file():
+            self.skipTest("3DS importer fixture is not present in this checkout")
+        scene = Scene()
+        result = import_3ds(fixture, scene)
+        self.assertEqual(249, len(result.object_ids))
+        self.assertEqual(43_590, sum(len(scene.objects[item].mesh.vertices) for item in result.object_ids))
+        self.assertEqual(85_202, sum(len(scene.objects[item].mesh.faces) for item in result.object_ids))
+        self.assertTrue(any("keyframer animation" in warning for warning in result.warnings))
+
 
 class BlendInspectorTests(unittest.TestCase):
     def test_uncompressed_block_table(self):
