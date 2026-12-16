@@ -480,6 +480,40 @@ class OperationAndRecoveryTests(unittest.TestCase):
             engine.execute("select_open_boundaries", {"object_id": nonmanifold.id})
         self.assertEqual(before, scene.to_dict())
 
+    def test_merge_selected_vertices_preserves_uvs_and_is_reversible(self):
+        scene = Scene()
+        obj = scene.add_box("Merge fixture", (2, 2, 2))
+        scene.set_component_selection(obj.id, "vertex", [0, 1])
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        result = engine.execute("merge_vertices", {
+            "object_id": obj.id, "vertex_indices": [0, 1],
+        })
+        mesh = scene.objects[obj.id].mesh
+        self.assertEqual(7, len(mesh.vertices))
+        self.assertEqual(1, result.details["merged_vertices"])
+        self.assertEqual((0.0, -1.0, -1.0), mesh.vertices[result.details["survivor_vertex"]])
+        self.assertEqual("vertex", scene.selection_mode)
+        self.assertEqual([result.details["survivor_vertex"]], scene.selected_vertex_indices)
+        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+        self.assertTrue(all(len(face) == len(uvs) for face, uvs in zip(mesh.faces, mesh.uv_maps["UVMap"])))
+        self.assertEqual(2, sum(len(face) == 3 for face in mesh.faces))
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_merge_selected_vertices_rejects_collapsed_polygon_atomically(self):
+        scene = Scene()
+        obj = scene.add_mesh("Triangle merge fixture", MeshData(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)],
+        ))
+        scene.set_component_selection(obj.id, "vertex", [0, 1, 2])
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            OperationEngine(scene).execute("merge_vertices", {
+                "object_id": obj.id, "vertex_indices": [0, 1, 2],
+            })
+        self.assertEqual(before, scene.to_dict())
+
     def test_bridge_selected_boundary_loops_creates_uv_mapped_manifold_quads_and_undo(self):
         scene = Scene()
         mesh = MeshData(

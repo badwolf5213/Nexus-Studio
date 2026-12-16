@@ -1523,6 +1523,64 @@ class Scene:
                 self.selected_edges = sorted(remapped)
         return welded
 
+    def merge_vertices(self, object_id: str, vertex_indices: list[int]) -> int:
+        """Merge selected vertices at their centroid, preserving face-corner UVs."""
+        obj = self._object(object_id)
+        mesh = obj.mesh
+        if not isinstance(vertex_indices, list) or len(vertex_indices) < 2:
+            raise SceneError("Select at least two vertices to merge")
+        if any(type(index) is not int or not 0 <= index < len(mesh.vertices) for index in vertex_indices):
+            raise SceneError("Selected vertex index is outside the mesh")
+        if len(set(vertex_indices)) != len(vertex_indices):
+            raise SceneError("Vertex merge selection contains duplicates")
+
+        survivor = min(vertex_indices)
+        center = tuple(
+            sum(mesh.vertices[index][axis] for index in vertex_indices) / len(vertex_indices)
+            for axis in range(3)
+        )
+        old_to_target = list(range(len(mesh.vertices)))
+        for index in vertex_indices:
+            old_to_target[index] = survivor
+        unique_targets = sorted(set(old_to_target))
+        target_to_new = {target: index for index, target in enumerate(unique_targets)}
+        vertices = [center if target == survivor else mesh.vertices[target] for target in unique_targets]
+        faces: list[tuple[int, ...]] = []
+        uv_maps: dict[str, list[list[Vec2]]] = {name: [] for name in mesh.uv_maps}
+
+        for face_index, face in enumerate(mesh.faces):
+            target_loop = [old_to_target[index] for index in face]
+            kept_positions: list[int] = []
+            for position, target in enumerate(target_loop):
+                if not kept_positions or target != target_loop[kept_positions[-1]]:
+                    kept_positions.append(position)
+            if len(kept_positions) > 1 and target_loop[kept_positions[0]] == target_loop[kept_positions[-1]]:
+                kept_positions.pop()
+            compact_face = tuple(target_to_new[target_loop[position]] for position in kept_positions)
+            if len(compact_face) < 3:
+                raise SceneError(f"Merge would collapse polygon {face_index}")
+            if len(set(compact_face)) != len(compact_face):
+                raise SceneError(f"Merge would make polygon {face_index} repeat a vertex")
+            points = [vertices[index] for index in compact_face]
+            nx = ny = nz = 0.0
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            if not math.isfinite(nx + ny + nz) or math.sqrt(nx * nx + ny * ny + nz * nz) <= 1e-12:
+                raise SceneError(f"Merge would collapse polygon {face_index}")
+            faces.append(compact_face)
+            for name, uv_faces in mesh.uv_maps.items():
+                uv_maps[name].append([uv_faces[face_index][position] for position in kept_positions])
+
+        candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map)
+        candidate.validate()
+        obj.mesh = candidate
+        survivor_index = target_to_new[survivor]
+        if self.component_object_id == object_id:
+            self.set_component_selection(object_id, "vertex", [survivor_index])
+        return survivor_index
+
     def extrude_face(self, object_id: str, face_index: int, distance: float) -> tuple[int, ...]:
         return self._object(object_id).mesh.extrude_face(face_index, distance)
 

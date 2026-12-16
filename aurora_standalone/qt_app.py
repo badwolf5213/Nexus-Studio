@@ -841,8 +841,15 @@ class AuroraMainWindow(QMainWindow):
         self.weld_distance_label = QLabel(f"Weld distance ({self.display_unit})")
         weld_layout.addRow(self.weld_distance_label, self.weld_distance)
         weld = QPushButton("Weld by Distance")
+        weld.setToolTip("Merge nearby vertices across the entire active mesh within the chosen tolerance.")
         weld.clicked.connect(self.weld_active_mesh)
         weld_layout.addRow(weld)
+        merge_selected = QPushButton("Merge Selected Vertices at Center")
+        merge_selected.setToolTip(
+            "Merge the selected vertices at their centroid while retaining valid polygon UV corners."
+        )
+        merge_selected.clicked.connect(self.merge_selected_vertices)
+        weld_layout.addRow(merge_selected)
         layout.addWidget(weld_group)
         vertex_group = QGroupBox("Component Editing")
         vertex_layout = QVBoxLayout(vertex_group)
@@ -1788,6 +1795,17 @@ class AuroraMainWindow(QMainWindow):
                 self.statusBar().showMessage(f"Welded {welded} vertices", 4000)
             else:
                 self.statusBar().showMessage("No vertices were within the weld distance", 4000)
+
+    def merge_selected_vertices(self):
+        obj = self.active_object()
+        indices = list(self.scene.selected_vertex_indices)
+        if obj is None or self.scene.selection_mode != "vertex" or len(indices) < 2:
+            self.report_error("Select at least two vertices in Vertex mode first.")
+            return
+        result = self._run("merge_vertices", {"object_id": obj.id, "vertex_indices": indices})
+        if result is not None:
+            merged = result.details["merged_vertices"]
+            self.statusBar().showMessage(f"Merged {merged} vertices at their center", 4000)
 
     def move_selected_vertices(self):
         obj = self.active_object()

@@ -614,6 +614,13 @@ class OperationEngine:
             welded = scene.weld_vertices(args["object_id"], args["distance"])
             return (), {"object_id": args["object_id"], "welded_vertices": welded}
 
+        def merge_vertices(scene: Scene, args: Mapping[str, Any]):
+            survivor = scene.merge_vertices(args["object_id"], args["vertex_indices"])
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "survivor_vertex": survivor,
+                        "merged_vertices": len(args["vertex_indices"]) - 1,
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
         def extrude_face(scene: Scene, args: Mapping[str, Any]):
             generated_faces = scene.extrude_face(
                 args["object_id"], args["face_index"], args["distance"]
@@ -907,6 +914,7 @@ class OperationEngine:
             ("transform_edges", {"object_id", "edges"},
              {"scale_factors", "rotation_degrees"}, transform_edges, ("object_id",)),
             ("weld_vertices", {"object_id", "distance"}, set(), weld_vertices, ("object_id",)),
+            ("merge_vertices", {"object_id", "vertex_indices"}, set(), merge_vertices, ("object_id",)),
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("extrude_faces", {"object_id", "face_indices", "distance"}, set(), extrude_faces, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
