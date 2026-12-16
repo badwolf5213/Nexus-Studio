@@ -446,10 +446,13 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_shell_operation_thickens_open_surfaces_and_preserves_uvs_with_undo(self):
         scene = Scene()
         plane = scene.add_plane("Open panel", 2.0, 1.0)
+        scene.set_component_selection(plane.id, "face", [0])
+        scene.save_selection_set("Panel face")
         engine = OperationEngine(scene)
         original = scene.to_dict()
         result = engine.execute("solidify_mesh", {"object_id": plane.id, "thickness": 0.1})
         mesh = scene.objects[plane.id].mesh
+        self.assertEqual("object", scene.selection_mode)
         self.assertEqual(8, result.geometry["vertices"])
         self.assertEqual(6, len(mesh.faces))
         self.assertEqual(6, len(mesh.uv_maps["UVMap"]))
@@ -461,6 +464,9 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(all(count == 2 for count in edge_uses.values()))
         self.assertTrue(engine.undo())
         self.assertEqual(original, scene.to_dict())
+        engine.execute("solidify_mesh", {"object_id": plane.id, "thickness": 0.1})
+        with self.assertRaises(SceneError):
+            scene.apply_selection_set("Panel face")
 
     def test_shell_operation_thickens_closed_surface_without_open_edges(self):
         scene = Scene()
@@ -474,6 +480,13 @@ class OperationAndRecoveryTests(unittest.TestCase):
             for start, end in zip(face, face[1:] + face[:1]):
                 edge = (min(start, end), max(start, end))
                 edge_uses[edge] = edge_uses.get(edge, 0) + 1
+            points = [mesh.vertices[index] for index in face]
+            nx = ny = nz = 0.0
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            self.assertGreater(math.sqrt(nx * nx + ny * ny + nz * nz), 1e-8)
         self.assertEqual({2}, set(edge_uses.values()))
 
     def test_shell_rejects_inconsistent_winding_without_partial_changes(self):
@@ -493,7 +506,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
         before = scene.to_dict()
         result = engine.execute("bevel_mesh", {"object_id": obj.id, "width": 0.1})
         mesh = scene.objects[obj.id].mesh
-        self.assertEqual(48, len(mesh.vertices))
+        self.assertEqual(24, len(mesh.vertices))
         self.assertEqual(26, len(mesh.faces))
         self.assertEqual(1, result.details["segments"])
         self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
@@ -501,8 +514,16 @@ class OperationAndRecoveryTests(unittest.TestCase):
         for face in mesh.faces:
             for start, end in zip(face, face[1:] + face[:1]):
                 edge = (min(start, end), max(start, end))
-                edge_uses[edge] = edge_uses.get(edge, 0) + 1
-        self.assertEqual({2}, set(edge_uses.values()))
+                edge_uses.setdefault(edge, []).append((start, end))
+            points = [mesh.vertices[index] for index in face]
+            nx = ny = nz = 0.0
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            self.assertGreater(math.sqrt(nx * nx + ny * ny + nz * nz), 1e-8)
+        self.assertTrue(all(len(uses) == 2 and uses[0] == uses[1][::-1]
+                            for uses in edge_uses.values()))
         self.assertTrue(engine.undo())
         self.assertEqual(before, scene.to_dict())
 
