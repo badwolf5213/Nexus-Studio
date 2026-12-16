@@ -1088,7 +1088,15 @@ class AuroraMainWindow(QMainWindow):
             return
         checkpoint = self.engine.recovery.create(self.scene, f"Before import: {Path(path).name}")
         try:
-            result = import_asset(path, self.scene)
+            current_asset_bytes = sum(len(payload) for payload in self._project_assets.values())
+            result = import_asset(
+                path,
+                self.scene,
+                max_asset_bytes=max(0, _MAX_EDITABLE_PROJECT_ASSET_BYTES - current_asset_bytes),
+            )
+            if result.assets:
+                self._project_assets.update(result.assets)
+                self._project_media_types.update(result.media_types or {})
             self.engine = OperationEngine(self.scene, recovery=self.engine.recovery)
             self.mark_dirty()
             self.refresh_scene()

@@ -26,9 +26,16 @@ class UniversalImportResult:
     format: str
     object_ids: tuple[str, ...]
     warnings: tuple[str, ...]
+    assets: dict[str, bytes] | None = None
+    media_types: dict[str, str] | None = None
 
 
-def import_asset(path: str | os.PathLike[str], scene: Scene) -> UniversalImportResult:
+def import_asset(
+    path: str | os.PathLike[str],
+    scene: Scene,
+    *,
+    max_asset_bytes: int = 256 * 1024 * 1024,
+) -> UniversalImportResult:
     """Import one supported mesh file into a standalone Aurora scene.
 
     This intentionally dispatches only to implemented Blender-free readers;
@@ -50,8 +57,9 @@ def import_asset(path: str | os.PathLike[str], scene: Scene) -> UniversalImportR
             result = import_gltf(source, scene)
             return UniversalImportResult(extension[1:], result.object_ids, result.warnings)
         if extension == ".obj":
-            result = import_obj(source, scene)
-            return UniversalImportResult("obj", result.object_ids, result.warnings)
+            result = import_obj(source, scene, max_asset_bytes=max_asset_bytes)
+            return UniversalImportResult("obj", result.object_ids, result.warnings,
+                                         result.assets, result.media_types)
         if extension == ".stl":
             object_id = import_stl(source, scene)
             return UniversalImportResult("stl", (object_id,), ())
