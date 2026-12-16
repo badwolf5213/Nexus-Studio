@@ -1,19 +1,14 @@
 # Known issues
 
-## Native interface completion and build gate — 2026-12-15
+## Native Windows build infrastructure — current findings (2026-12-15)
 
-- `SPACE_AURORA` has source-level boundary collapse/reopen for Scene Explorer and Alice, plus saved state and workspace visibility synchronization. The native editor has not been compiled or run. Blender's minimum area dimensions may leave a narrow strip; GUI tests must confirm the screen edge and stored-coordinate restore are correct after resizing, maximizing and repeated workspace switches.
-- Alice's native transcript now requests conditional follow-scroll. Enter/Shift+Enter, streaming redraw, manual history scrolling, header Send/Stop and continued tasks during collapse remain unverified until a compatible native GUI is run.
-- The dispatcher context test and save/reopen persistence test are prepared for the native workflow, not yet executed. Custom operator coverage and file-browser/modal behavior need runtime validation.
-- `lib/windows_x64` remains pinned at `877c39f494ea17402a1d9ce8cc078bddb754cc74`; its 1,260 LFS entries total approximately 6.97 GiB. Official mirrors previously returned HTTP 502. The standard Windows runner's documented 14 GB SSD is insufficient for this dependency and native build. An already-authorized runner with at least 18 GiB free for checkout/LFS and 25 GiB free for build/stage is needed. Do not dispatch until capacity and LFS integrity are resolved.
-- Workflow YAML received manual review but not parser validation; no YAML parser was available. No workflow, build, package, installer or release was run.
-
-## Native interface/build validation — 2026-12-15
-
-- **Verification deferred:** Native `SPACE_AURORA` code and its editor region have not been compiled or launched. Visual layout, splitter resizing/collapse, independent View3D navigation/shading, area-state restoration, Enter/Shift+Enter handling, conditional stream following and operator routing still require execution on a native engine. The new GitHub workflow is manual-only and was not dispatched.
-- **Dependency/runner blocker:** `lib/windows_x64` remains pinned to `877c39f494ea17402a1d9ce8cc078bddb754cc74`; local LFS integrity checks report missing objects. Earlier official Blender LFS requests returned HTTP 502. The workflow retries both official endpoints and fails closed after integrity checks. Standard hosted Windows storage is below the workflow's capacity floors, so an already-authorized adequately provisioned Windows runner is required.
-- **Local toolchain:** No local MSVC `cl`, CMake, Ninja or `vswhere` is available. Native compilation is prepared for a `windows-2022` hosted runner with Visual Studio 2022 C++ tools, Windows SDK 10.0.26100, Python 3.13 and CMake 3.31.7. A runner/version mismatch will fail early and print the detected toolchain.
-- **No packaging:** No Alpha ZIP, installer, release or GitHub Actions run was created. Existing upstream runtime preview remains unchanged and cannot contain native editor changes.
+- The manual workflow was not dispatched. VSCodium's installed GitHub Actions workflow language support reports no editor Problems; no server-side validation or execution is claimed.
+- The exact `lib/windows_x64` pin remains `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Local `git lfs fsck` reports objects absent from this clone's cache; that does not establish that the official server lacks those objects. Earlier requests to the official server returned HTTP 502. The workflow retries the upstream and official staging endpoints and fails closed if any selected object is unavailable or has the wrong hash.
+- Release-only filtering removes 556 debug/symbol objects from download (about 4.76 GiB); all selected Release payloads (about 2.21 GiB) are integrity checked. CMake is configured with only the Release configuration. The excluded Debug configurations are not covered by this native validation workflow.
+- The dependency transfer floor is computed from the pinned LFS pointer inventory and includes the object cache, hydrated working files and one in-flight transfer. After integrity verification the isolated cache is removed. The exact peak for CMake intermediates plus installed runtime is unknown until compilation; source changes cannot establish it.
+- Runner inventory showed no self-hosted runners configured. The private-repository `windows-2022` standard runner has 2 vCPU and 8 GiB RAM; the workflow uses a single compile job. Standard runner minutes are drawn from private-account included usage and can incur charges after allowance, so remaining allowance is not confirmed here.
+- GitHub specifies 14 GB SSD for a standard private Windows runner. The current Windows Server 2022 image notes a D: ReFS volume but does not document its size/free capacity; older 150 GB figures are historical only. The workflow measures actual workspace/temp roots at run time and counts shared-volume usage once. It conditionally deletes only the documented Android SDK when it shares a build volume.
+- The previous hard-coded 14 GiB RAM and 18/25 GiB disk guards were incorrect and have been removed. Do not describe the full native build as proven feasible until a permitted compile establishes peak RAM, disk and elapsed time.
 
 ## Native interface verification blockers
 

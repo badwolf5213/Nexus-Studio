@@ -73,26 +73,38 @@ jobs:
           git config --global lfs.transfer.maxretrydelay 20
           Write-Output "Pinned dependency revision: $expected"
 
-      - name: Check Windows runner storage before dependency retrieval
+      - name: Reclaim unrelated Android SDK and report runner capacity
         run: |
-          $requirements = @(
-            @{ Path = $env:GITHUB_WORKSPACE; Minimum = 18GB; Purpose = 'source checkout plus materialized pinned LFS libraries' },
-            @{ Path = $env:RUNNER_TEMP; Minimum = 25GB; Purpose = 'native build tree plus temporary installed runtime' }
-          )
-          foreach ($requirement in $requirements) {
-            $root = [IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $requirement.Path).Path)
+          $workspaceRoot = [IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $env:GITHUB_WORKSPACE).Path)
+          $tempRoot = [IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path)
+          $runnerRoots = @($workspaceRoot, $tempRoot) | Select-Object -Unique
+          $androidSdk = [IO.Path]::GetFullPath((Join-Path $env:SystemDrive 'Android/android-sdk'))
+          $androidRoot = [IO.Path]::GetPathRoot($androidSdk)
+          $configuredAndroidSdk = [Environment]::GetEnvironmentVariable('ANDROID_HOME')
+          if ($configuredAndroidSdk -and
+              [IO.Path]::GetFullPath($configuredAndroidSdk).TrimEnd('\') -ieq $androidSdk.TrimEnd('\') -and
+              $runnerRoots -contains $androidRoot -and
+              (Test-Path -LiteralPath $androidSdk -PathType Container)) {
+            Remove-Item -LiteralPath $androidSdk -Recurse -Force
+            Write-Output "Removed unused Android SDK from ephemeral runner: $androidSdk"
+          } elseif ($configuredAndroidSdk -and $runnerRoots -notcontains $androidRoot) {
+            Write-Output "Kept Android SDK on $androidRoot because workspace/build data use other volume(s): $($runnerRoots -join ', ')."
+          } else {
+            Write-Output 'No known Android SDK directory was found; no other installed tools will be removed.'
+          }
+
+          foreach ($root in $runnerRoots) {
             $drive = [IO.DriveInfo]::new($root)
-            $free = $drive.AvailableFreeSpace
-            Write-Output ("Drive {0}: {1:N1} GiB available; {2:N1} GiB required for {3}." -f $root, ($free / 1GB), ($requirement.Minimum / 1GB), $requirement.Purpose)
-            if ($free -lt $requirement.Minimum) {
-              throw "Insufficient free storage on $root for a safe native validation run. Standard GitHub-hosted Windows runners advertise 14 GB; use an already-authorized runner with adequate free disk, or keep this workflow undispatched."
-            }
+            Write-Output ("Drive {0}: {1:N1} GiB available before dependency retrieval." -f $root, ($drive.AvailableFreeSpace / 1GB))
+          }
+          if ($workspaceRoot -ieq $tempRoot) {
+            Write-Output "Workspace and RUNNER_TEMP share $workspaceRoot; capacity is measured once for their combined use."
           }
           $memory = Get-CimInstance Win32_ComputerSystem
           $physicalGiB = [math]::Round($memory.TotalPhysicalMemory / 1GB, 1)
-          Write-Output "Physical memory: $physicalGiB GiB; build is limited to two compiler jobs."
-          if ($memory.TotalPhysicalMemory -lt 14GB) {
-            throw 'Native Windows engine validation requires at least 14 GiB physical memory; select an already-authorized runner with adequate memory.'
+          Write-Output "Physical memory: $physicalGiB GiB; private standard windows-2022 runners provide 8 GiB."
+          if ($memory.TotalPhysicalMemory -lt 8GB) {
+            throw 'The native build requires the 8 GiB memory baseline provided by a standard private windows-2022 runner.'
           }
 
       - name: Retrieve exact pinned Windows libraries from official Blender mirrors
@@ -103,6 +115,12 @@ jobs:
             'https://projects.blender.org/blender/lib-windows_x64.git',
             'https://projects.staging.blender.org/blender/lib-windows_x64.git'
           )
+          # sync copies .gitmodules back into .git/config. Run it once before choosing
+          # an override; running it inside the mirror loop silently resets the mirror.
+          git submodule sync -- lib/windows_x64
+          if ($LASTEXITCODE -ne 0) { throw 'Could not synchronize the canonical pinned submodule URL.' }
+
+          $lfsExclude = 'debug/**,**/debug/**,**/*_d.*,**/*_debug.*,**/*.pdb'
           $ready = $false
           foreach ($mirror in $mirrors) {
             $submoduleReady = $false
@@ -110,8 +128,10 @@ jobs:
               Write-Output "Retrieving pinned dependencies from $mirror (attempt $attempt/3)"
               git config --local submodule.lib/windows_x64.url $mirror
               if ($LASTEXITCODE -ne 0) { throw 'Could not set the pinned submodule mirror URL.' }
-              git submodule sync -- lib/windows_x64
-              if ($LASTEXITCODE -ne 0) { throw 'Could not synchronize the pinned submodule mirror URL.' }
+              if (Test-Path -LiteralPath 'lib/windows_x64/.git') {
+                git -C lib/windows_x64 remote set-url origin $mirror
+                if ($LASTEXITCODE -ne 0) { throw 'Could not set the initialized submodule origin to the selected mirror.' }
+              }
               git submodule update --init --progress lib/windows_x64
               if ($LASTEXITCODE -eq 0) { $submoduleReady = $true; break }
               Write-Warning "Git submodule retrieval failed; retrying after backoff."
@@ -128,6 +148,39 @@ jobs:
               Write-Warning "Refusing unexpected dependency revision: $actual"
               continue
             }
+            git -C lib/windows_x64 config lfs.fetchexclude $lfsExclude
+            if ($LASTEXITCODE -ne 0) { throw 'Could not configure release-only LFS retrieval.' }
+            git -C lib/windows_x64 config lfs.concurrenttransfers 1
+            if ($LASTEXITCODE -ne 0) { throw 'Could not limit LFS transfer concurrency for bounded temporary storage.' }
+
+            $releaseInventory = @(git -C lib/windows_x64 lfs ls-files --size --exclude=$lfsExclude)
+            if ($LASTEXITCODE -ne 0) { throw 'Could not enumerate the release dependency LFS set.' }
+            $releaseBytes = 0L
+            $largestReleaseObject = 0L
+            foreach ($entry in $releaseInventory) {
+              if ($entry -match '\((?<size>[0-9.]+) (?<unit>B|KB|MB|GB)\)$') {
+                $number = [double]::Parse($Matches.size, [Globalization.CultureInfo]::InvariantCulture)
+                switch ($Matches.unit) {
+                  'B' { $unitBytes = 1 }
+                  'KB' { $unitBytes = 1KB }
+                  'MB' { $unitBytes = 1MB }
+                  'GB' { $unitBytes = 1GB }
+                }
+                $objectBytes = [long]($number * $unitBytes)
+                $releaseBytes += $objectBytes
+                $largestReleaseObject = [Math]::Max($largestReleaseObject, $objectBytes)
+              } else {
+                throw "Could not parse LFS size inventory entry: $entry"
+              }
+            }
+            if ($releaseInventory.Count -eq 0) { throw 'The release dependency LFS inventory is unexpectedly empty.' }
+            $lfsPeakBytes = (2 * $releaseBytes) + $largestReleaseObject
+            $workspaceRoot = [IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $env:GITHUB_WORKSPACE).Path)
+            $workspaceDrive = [IO.DriveInfo]::new($workspaceRoot)
+            Write-Output ("Pinned Release LFS set: {0} files, {1:N2} GiB. Retrieval needs at least {2:N2} GiB free on {3} for the object store, working tree, and one in-flight object; source/build/stage space is additional." -f $releaseInventory.Count, ($releaseBytes / 1GB), ($lfsPeakBytes / 1GB), $workspaceRoot)
+            if ($workspaceDrive.AvailableFreeSpace -lt $lfsPeakBytes) {
+              throw "Insufficient free space on $workspaceRoot even for the pinned Release LFS transfer and checkout."
+            }
             for ($attempt = 1; $attempt -le 3; $attempt++) {
               git -C lib/windows_x64 -c "lfs.url=$mirror/info/lfs" lfs pull origin
               if ($LASTEXITCODE -eq 0) { break }
@@ -141,20 +194,37 @@ jobs:
               continue
             }
             $ready = $true
+            $verifiedMirror = $mirror
             break
           }
           if (!$ready) {
             throw 'Pinned Windows libraries are incomplete. Both official Blender LFS endpoints failed or returned missing/corrupt objects; no alternate binary dependency revision was substituted.'
           }
-          Write-Output "Verified Windows libraries at $env:AURORA_WINDOWS_LIB_REVISION"
+          Write-Output "Verified all non-excluded Release LFS objects at $env:AURORA_WINDOWS_LIB_REVISION from $verifiedMirror"
+          $lfsObjectStore = git -C lib/windows_x64 rev-parse --path-format=absolute --git-path lfs/objects
+          if ($LASTEXITCODE -ne 0 -or !$lfsObjectStore) { throw 'Could not resolve the isolated submodule LFS object store.' }
+          $lfsObjectStore = [IO.Path]::GetFullPath($lfsObjectStore.Trim())
+          $submoduleGitDir = [IO.Path]::GetFullPath((git -C lib/windows_x64 rev-parse --absolute-git-dir).Trim())
+          if ($LASTEXITCODE -ne 0 -or !$submoduleGitDir -or
+              !$lfsObjectStore.StartsWith($submoduleGitDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Refusing to remove an LFS cache that is not inside the isolated Windows submodule Git directory.'
+          }
+          if (Test-Path -LiteralPath $lfsObjectStore -PathType Container) {
+            Remove-Item -LiteralPath $lfsObjectStore -Recurse -Force
+            Write-Output 'Removed verified temporary Git LFS cache copies; hydrated, hash-verified dependency files remain in the working tree.'
+          }
+          $workspaceDrive = [IO.DriveInfo]::new($workspaceRoot)
+          $tempRoot = [IO.Path]::GetPathRoot((Resolve-Path -LiteralPath $env:RUNNER_TEMP).Path)
+          $tempDrive = [IO.DriveInfo]::new($tempRoot)
+          Write-Output ("After dependency checkout/cache cleanup: workspace {0} has {1:N2} GiB free; RUNNER_TEMP {2} has {3:N2} GiB free. Same-volume paths share this capacity." -f $workspaceRoot, ($workspaceDrive.AvailableFreeSpace / 1GB), $tempRoot, ($tempDrive.AvailableFreeSpace / 1GB))
 
       - name: Record Visual Studio, compiler and Windows SDK versions
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           if (!(Test-Path $vswhere)) { throw 'Visual Studio Installer vswhere.exe is missing on windows-2022.' }
-          $installation = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if ($LASTEXITCODE -or !$installation) { throw 'Visual Studio 2022 x64 C++ Build Tools were not found.' }
-          $version = & $vswhere -latest -products '*' -property installationVersion
+          $version = & $vswhere -latest -products '*' -version '[17.0,18.0)' -property installationVersion
           Write-Output "Visual Studio installation: $installation ($version)"
           if ($version -notmatch '^17\.') { throw "Visual Studio 2022 required; found $version" }
           $toolset = Get-ChildItem (Join-Path $installation 'VC/Tools/MSVC') -Directory | Sort-Object Name -Descending | Select-Object -First 1
@@ -169,7 +239,7 @@ jobs:
           if ($compilerVersion -lt [version]'19.44.35216') { throw "MSVC 19.44.35216 or newer is required; found $compilerVersion" }
           $sdkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/Include'
           $sdk = Get-ChildItem $sdkRoot -Directory | Where-Object Name -Match '^10\.0\.26100' | Select-Object -First 1
-          if (!$sdk) { throw 'Windows SDK 10.0.26100 is missing; use a runner image with the documented pinned SDK.' }
+          if (!$sdk) { throw 'Windows SDK 10.0.26100.0 is missing; use a windows-2022 image that lists this SDK.' }
           Write-Output "Windows SDK: $($sdk.Name)"
 
       - name: Install exact CMake and host Python used by build tools
@@ -193,6 +263,7 @@ jobs:
           cmake -S . -B $build -G 'Visual Studio 17 2022' -A x64 `
             "-DCMAKE_INSTALL_PREFIX=$stage" `
             '-DCMAKE_SYSTEM_VERSION=10.0.26100.0' `
+            '-DCMAKE_CONFIGURATION_TYPES=Release' `
             -DWITH_PYTHON=ON -DWITH_PYTHON_INSTALL=ON `
             -DWITH_CYCLES_CUDA_BINARIES=OFF -DWITH_CYCLES_HIP_BINARIES=OFF `
             -DWITH_CYCLES_ONEAPI_BINARIES=OFF -DWITH_GTESTS=OFF
@@ -202,7 +273,7 @@ jobs:
 
       - name: Compile and stage native engine for validation only
         run: |
-          cmake --build $env:AURORA_NATIVE_BUILD --config Release --target INSTALL --parallel 2
+          cmake --build $env:AURORA_NATIVE_BUILD --config Release --target INSTALL --parallel 1
           if ($LASTEXITCODE -ne 0) { throw 'Native engine compilation or temporary runtime staging failed.' }
           if (!(Test-Path (Join-Path $env:AURORA_NATIVE_STAGE 'blender.exe'))) {
             throw 'CMake install completed without the expected native blender.exe.'

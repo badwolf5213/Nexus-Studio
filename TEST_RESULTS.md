@@ -1,5 +1,14 @@
 # Test results
 
+
+## Native Windows build infrastructure source review — 2026-12-15
+
+- VSCodium GitHub Actions extension 0.34.0 recognized `.github/workflows/aurora-native-validation.yml` as a workflow and showed no Problems. The GitHub Actions sidebar recognized the repository and workflow listing.
+- Static review confirmed `git submodule sync` would overwrite the selected mirror URL; workflow ordering is corrected.
+- Pinned LFS inventory: 1,260 objects / 6.97 GiB total; Release filter selects 704 objects / 2.211 GiB and excludes 556 debug/symbol objects. The calculated transfer floor is 4.551 GiB (object store + hydrated files + largest 0.129-GiB object in flight). CMake is restricted to Release and the LFS cache is removed only after integrity checking.
+- Local `git lfs fsck` reports absent cache objects. No remote unavailability is asserted; official endpoints previously returned HTTP 502, and retries were not executed.
+- Repository Settings shows no self-hosted runners. No native compile, GitHub Actions run, runtime check or GUI validation was started. Full compile/stage peak disk and elapsed time remain unmeasured.
+
 ## Native interface completion source checks — 2026-12-15
 
 - `python -m py_compile` passed for `space_aurora_modeling.py`, `space_aurora_ai.py` and `aurora_interface_native_test.py`.

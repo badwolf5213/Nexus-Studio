@@ -1,10 +1,20 @@
 # Build status
 
-## Native `SPACE_AURORA` gate — 2026-12-15
+## Native Windows build infrastructure — 2026-12-15
 
-`.github/workflows/aurora-native-validation.yml` remains `workflow_dispatch`-only and was not dispatched. It retains the exact Windows library gitlink, retries submodule and Git LFS requests against both official Blender mirrors, verifies all LFS objects, checks the MSVC/SDK/CMake versions, compiles only to a temporary stage and runs source/runtime regression scripts. Artwork generation runs in a separate Ubuntu job to avoid missing native Cairo DLLs on Windows; the transferred artifact contains rendered artwork only and expires after one day. It is not an application package. No Actions cache is used: the LFS set alone is ~6.97 GiB, close to the default 10 GB repository cache limit, and restoring it would duplicate the materialized dependency on the build disk.
+The manual-only workflow remains undispatched. GitHub Actions extension 0.34.0 in VSCodium recognized the file as a GitHub Actions workflow and reported no Problems; this validates editor/schema diagnostics only, not GitHub's server parser or execution.
 
-**Runner blocker:** GitHub documents standard public `windows-2022` runners as 4 CPUs, 16 GB RAM and 14 GB SSD. The workflow requires at least 14 GiB physical memory, 18 GiB free on the source/LFS volume and 25 GiB free on the build/stage volume before dependency download; two compiler jobs are used. Standard hosted Windows storage does not meet these guards. An already-authorized Windows runner meeting the capacity floors is required; a paid larger runner was not selected. The exact pinned LFS data must also be obtainable from official mirrors. See [GitHub runner specifications](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) and [AURORA_MODELING_INTERFACE.md](AURORA_MODELING_INTERFACE.md).
+The Windows dependency pin remains exactly `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Source inspection counted 1,260 LFS objects (6.97 GiB total). A Release-only checkout excludes 556 debug/symbol objects (about 4.76 GiB) and verifies all selected objects with Git LFS integrity checks. The remaining Release LFS payload is about 2.21 GiB. The workflow limits LFS transfer concurrency, removes the verified duplicate LFS cache after checkout, and computes the transfer floor dynamically. Release-only CMake configuration is selected; Debug libraries and Debug runtime installation are not requested.
+
+The mirror bug is fixed: `git submodule sync` runs once before selecting mirrors, because it resets the local URL to `.gitmodules`; the workflow now applies both the superproject URL override and initialized submodule `origin` after that synchronization. It retries both official Blender Git/LFS endpoints and rejects any revision mismatch.
+
+Runner sizes are plan/repository dependent: this private repository's `windows-2022` job gets 2 vCPU and 8 GiB RAM. GitHub documents 14 GB SSD for standard private Windows runners. The Windows Server 2022 image changelog confirms a D: ReFS volume, but does not guarantee its size or free capacity; older 150 GB/147 GB measurements are historical and are not used as a current guarantee. The workflow measures actual workspace/temp volumes before and after LFS checkout and recognizes when roots share a volume; it removes the documented Android SDK only if it shares a build volume. A repository Settings check found no configured self-hosted runners.
+
+**Disk minimum:** the selected 2.211-GiB LFS payload plus a 0.129-GiB largest object yields a 4.551-GiB dependency-transfer floor (object store + hydrated working files + one in-flight object). This is additional to the already checked-out source, and it assumes sequential LFS transfers. The cache is then removed, leaving about 2.211 GiB of hydrated libraries. If source and build use the same physical volume, all checkout, build-tree and temporary runtime bytes compete for that same free-space pool. The CMake intermediate and installed-runtime peak has not been measured because native compilation is on hold; the workflow logs actual volume capacity, but no verified total build minimum can be stated before an authorized compile. The previous 18/25 GiB floors were unsupported and are removed.
+
+**Cost:** standard hosted runners do not require purchasing a larger runner. Because this repository is private, usage draws on the account's included Actions minutes and may be billed after the allowance; remaining allowance/budget was not exposed in the repository settings check. A no-additional-charge run therefore depends on available included minutes and spending limits.
+
+The exact Windows library pin and all existing Aurora source/authentication/branding remain unchanged. No compile, workflow dispatch, package, installer or release was initiated. The preview workflow is unchanged.
 
 ## Native editor compilation gate — 2026-12-15
 
@@ -47,7 +57,7 @@ The following is a historical toolchain inventory from the prior Windows build-p
 | Host Python | Python 3.13.13 for Blender's dependency tooling | Current PATH Python is 3.11.9; native workflow sets up 3.13.13 |
 | Blender Windows libraries | Exact pinned submodule `877c39f494ea17402a1d9ce8cc078bddb754cc74` | Gitlink is correct; `git lfs fsck` reports missing LLVM/debug LFS objects; ~6.97 GiB total LFS payload |
 
-The previously authorized Visual Studio installation did not occur. Do not install or alter the machine toolchain during this source-only pass. The current native workflow targets an already-authorized Windows runner; its standard runner storage is insufficient (see the native gate above).
+The previously authorized Visual Studio installation did not occur. Do not install or alter the machine toolchain during this source-only pass. The workflow reports live capacity from its actual workspace and temporary volumes; compile-space peak remains unmeasured until an authorized run.
 
 Earlier local install commands below in the historical work log are not current evidence of installed compiler/SDK tools. This pass does not provide an installation workaround or request elevation.
 
