@@ -7,11 +7,13 @@ import gzip
 from pathlib import Path
 import struct
 import tempfile
+import threading
 import unittest
 import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
+from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
 from aurora_standalone.scene import Material, Scene, SceneError
 
 
@@ -116,6 +118,146 @@ class SceneModelTests(unittest.TestCase):
             save_project(path, name="House", scene=scene.to_dict())
             reopened = Scene.from_dict(load_project(path).scene)
         self.assertEqual("Foundation", next(iter(reopened.objects.values())).name)
+
+
+class OperationAndRecoveryTests(unittest.TestCase):
+    def test_allowlisted_operations_return_scene_results_and_undo_redo(self):
+        scene = Scene()
+        engine = OperationEngine(scene)
+        result = engine.execute("create_box", {"name": "Wall", "dimensions": (5, 0.3, 3)})
+        object_id = result.created_object_ids[0]
+        self.assertIn(object_id, scene.objects)
+        self.assertEqual(8, result.geometry["vertices"])
+
+        engine.execute("move_object", {"object_id": object_id, "delta": (0, 2, 0)})
+        self.assertEqual((0.0, 2.0, 0.0), scene.objects[object_id].position)
+        self.assertTrue(engine.undo())
+        self.assertEqual((0.0, 0.0, 0.0), scene.objects[object_id].position)
+        self.assertTrue(engine.redo())
+        self.assertEqual((0.0, 2.0, 0.0), scene.objects[object_id].position)
+
+    def test_protection_and_generation_guard_reject_stale_edits(self):
+        scene = Scene()
+        obj = scene.add_box("Approved roof", (4, 4, 1))
+        engine = OperationEngine(scene)
+        engine.protect(obj.id)
+        with self.assertRaisesRegex(OperationError, "protected"):
+            engine.execute("move_object", {"object_id": obj.id, "delta": (0, 0, 1)})
+        generation = engine.generation
+        engine.unprotect(obj.id)
+        engine.execute("move_object", {"object_id": obj.id, "delta": (0, 0, 1)})
+        with self.assertRaisesRegex(OperationError, "Scene changed"):
+            engine.execute(
+                "move_object", {"object_id": obj.id, "delta": (1, 0, 0)},
+                expected_generation=generation,
+            )
+
+    def test_component_protection_survives_scene_serialization(self):
+        scene = Scene()
+        obj = scene.add_box("Approved front", (4, 1, 3))
+        engine = OperationEngine(scene)
+        engine.protect(obj.id, "Approved front elevation")
+        reopened = Scene.from_dict(scene.to_dict())
+        self.assertEqual("Approved front elevation", reopened.protected_components[obj.id])
+        loaded_engine = OperationEngine(reopened)
+        with self.assertRaisesRegex(OperationError, "protected"):
+            loaded_engine.execute("move_object", {"object_id": obj.id, "delta": (1, 0, 0)})
+
+    def test_protection_is_enforced_against_registered_handler_changes(self):
+        scene = Scene()
+        obj = scene.add_box("Approved roof", (4, 4, 1))
+        engine = OperationEngine(scene)
+        engine.protect(obj.id)
+
+        def faulty_handler(target_scene, _parameters):
+            target_scene.objects[obj.id].name = "Changed behind the guard"
+            return (), {}
+
+        engine.register_operation("faulty_test", set(), set(), (), faulty_handler)
+        with self.assertRaisesRegex(OperationError, "protected component"):
+            engine.execute("faulty_test", {})
+        self.assertEqual("Approved roof", scene.objects[obj.id].name)
+
+    def test_batch_failure_rolls_back_prior_operations(self):
+        scene = Scene()
+        obj = scene.add_box("Existing", (1, 1, 1))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute_batch((
+                OperationRequest("move_object", {"object_id": obj.id, "delta": (3, 0, 0)}),
+                OperationRequest("move_vertex", {"object_id": obj.id, "vertex_index": 999, "delta": (1, 0, 0)}),
+            ))
+        self.assertEqual(before, scene.to_dict())
+        self.assertEqual(0, engine.generation)
+        self.assertFalse(engine.undo())
+
+    def test_cancelled_batch_and_out_of_band_edit_are_safe(self):
+        scene = Scene()
+        obj = scene.add_box("Existing", (1, 1, 1))
+        engine = OperationEngine(scene)
+        cancelled = threading.Event()
+        cancelled.set()
+        with self.assertRaisesRegex(OperationError, "cancelled"):
+            engine.execute_batch((OperationRequest("move_object", {
+                "object_id": obj.id, "delta": (1, 0, 0),
+            }),), cancel_event=cancelled)
+        self.assertEqual((0.0, 0.0, 0.0), scene.objects[obj.id].position)
+
+        engine.execute("move_object", {"object_id": obj.id, "delta": (1, 0, 0)})
+        scene.move_object(obj.id, (0, 1, 0))
+        with self.assertRaisesRegex(OperationError, "outside the operation engine"):
+            engine.undo()
+
+    def test_recovery_checkpoint_restore_and_atomic_file_round_trip(self):
+        scene = Scene()
+        obj = scene.add_box("Foundation", (10, 10, 1))
+        manager = RecoveryManager()
+        engine = OperationEngine(scene, recovery=manager)
+        checkpoint = manager.create(scene, "Foundation approved", protected=True)
+        engine.execute("move_object", {"object_id": obj.id, "delta": (0, 0, 5)})
+        engine.restore_checkpoint(checkpoint.checkpoint_id)
+        self.assertEqual((0.0, 0.0, 0.0), scene.objects[obj.id].position)
+        self.assertEqual("Foundation approved", manager.get(checkpoint.checkpoint_id).name)
+        with self.assertRaisesRegex(OperationError, "cannot be deleted"):
+            manager.delete(checkpoint.checkpoint_id)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "milestone.recovery.json"
+            manager.write(checkpoint.checkpoint_id, path)
+            reopened = RecoveryManager().load_file(path)
+            self.assertEqual(checkpoint.sha256, reopened.sha256)
+            corrupted = bytearray(path.read_bytes())
+            corrupted[-2] ^= 1
+            path.write_bytes(corrupted)
+            with self.assertRaises(OperationError):
+                RecoveryManager().load_file(path)
+
+    def test_unregistered_and_malformed_operations_are_rejected(self):
+        engine = OperationEngine(Scene())
+        with self.assertRaisesRegex(OperationError, "not registered"):
+            engine.execute("run_python", {"code": "pass"})
+        with self.assertRaisesRegex(OperationError, "Unsupported parameters"):
+            engine.execute("create_box", {"name": "Box", "dimensions": (1, 1, 1), "script": ""})
+
+    def test_scene_mutations_are_confined_to_engine_owner_thread(self):
+        scene = Scene()
+        obj = scene.add_box("Threaded", (1, 1, 1))
+        engine = OperationEngine(scene)
+        errors = []
+
+        def mutate_from_worker():
+            try:
+                engine.execute("move_object", {"object_id": obj.id, "delta": (1, 0, 0)})
+            except OperationError as exc:
+                errors.append(str(exc))
+
+        worker = threading.Thread(target=mutate_from_worker)
+        worker.start()
+        worker.join()
+        self.assertTrue(errors)
+        self.assertIn("owner thread", errors[0])
+        self.assertEqual((0.0, 0.0, 0.0), scene.objects[obj.id].position)
 
 
 class BlendInspectorTests(unittest.TestCase):

@@ -1,0 +1,551 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Bounded scene operations with validation, undo, and recovery checkpoints."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+from typing import Any, Callable, Iterable, Mapping
+import uuid
+
+from .scene import Scene, SceneError
+
+
+MAX_BATCH_OPERATIONS = 256
+MAX_HISTORY = 100
+MAX_CHECKPOINTS = 256
+MAX_CHECKPOINT_FILE_BYTES = 512 * 1024 * 1024
+
+
+class OperationError(ValueError):
+    """A registered operation was invalid, unsafe, or could not complete."""
+
+
+@dataclass(frozen=True)
+class OperationResult:
+    operation_id: str
+    generation: int
+    created_object_ids: tuple[str, ...]
+    geometry: Mapping[str, int]
+    details: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class OperationRequest:
+    operation_id: str
+    parameters: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    checkpoint_id: str
+    name: str
+    created_at: str
+    protected: bool
+    scene: Mapping[str, Any]
+    sha256: str
+
+
+@dataclass(frozen=True)
+class _OperationSpec:
+    required: frozenset[str]
+    optional: frozenset[str]
+    targets: tuple[str, ...]
+    handler: Callable[[Scene, Mapping[str, Any]], tuple[tuple[str, ...], Mapping[str, Any]]]
+
+
+def _canonical_json(value: Any) -> bytes:
+    try:
+        return json.dumps(
+            value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise OperationError(f"Operation data is not finite JSON: {exc}") from exc
+
+
+def _reject_nonfinite(value: str) -> None:
+    raise OperationError(f"Invalid non-finite value in checkpoint: {value}")
+
+
+class RecoveryManager:
+    """Keeps named immutable scene snapshots and can write one atomically."""
+
+    def __init__(self, *, max_checkpoints: int = MAX_CHECKPOINTS):
+        if type(max_checkpoints) is not int or max_checkpoints < 1:
+            raise ValueError("max_checkpoints must be a positive integer")
+        self.max_checkpoints = max_checkpoints
+        self._checkpoints: dict[str, Checkpoint] = {}
+
+    @property
+    def checkpoints(self) -> tuple[Checkpoint, ...]:
+        return tuple(sorted(self._checkpoints.values(), key=lambda item: item.created_at))
+
+    def create(self, scene: Scene, name: str, *, protected: bool = False) -> Checkpoint:
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 256:
+            raise OperationError("Checkpoint name must contain 1-256 characters")
+        if type(protected) is not bool:
+            raise OperationError("Checkpoint protection flag must be boolean")
+        if len(self._checkpoints) >= self.max_checkpoints:
+            raise OperationError("Checkpoint limit reached; remove an unprotected checkpoint first")
+        snapshot = scene.to_dict()
+        created = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        checkpoint = Checkpoint(
+            checkpoint_id=str(uuid.uuid4()),
+            name=name.strip(),
+            created_at=created,
+            protected=protected,
+            scene=snapshot,
+            sha256=hashlib.sha256(_canonical_json(snapshot)).hexdigest(),
+        )
+        self._checkpoints[checkpoint.checkpoint_id] = checkpoint
+        return checkpoint
+
+    def get(self, checkpoint_id: str) -> Checkpoint:
+        try:
+            return self._checkpoints[checkpoint_id]
+        except KeyError as exc:
+            raise OperationError(f"Unknown recovery checkpoint: {checkpoint_id}") from exc
+
+    def restore(self, scene: Scene, checkpoint_id: str) -> None:
+        checkpoint = self.get(checkpoint_id)
+        digest = hashlib.sha256(_canonical_json(checkpoint.scene)).hexdigest()
+        if digest != checkpoint.sha256:
+            raise OperationError("Recovery checkpoint integrity check failed")
+        try:
+            restored = Scene.from_dict(checkpoint.scene)
+        except (SceneError, TypeError) as exc:
+            raise OperationError(f"Recovery checkpoint scene is invalid: {exc}") from exc
+        _replace_scene(scene, restored)
+
+    def delete(self, checkpoint_id: str) -> None:
+        checkpoint = self.get(checkpoint_id)
+        if checkpoint.protected:
+            raise OperationError("Protected milestone checkpoints cannot be deleted")
+        del self._checkpoints[checkpoint_id]
+
+    def write(self, checkpoint_id: str, path: str | os.PathLike[str]) -> Path:
+        """Persist an explicitly selected checkpoint as one checksummed JSON file."""
+        checkpoint = self.get(checkpoint_id)
+        envelope = {
+            "format": "aurora-nexus-recovery",
+            "version": 1,
+            "checkpoint": {
+                "id": checkpoint.checkpoint_id,
+                "name": checkpoint.name,
+                "created_at": checkpoint.created_at,
+                "protected": checkpoint.protected,
+                "scene": checkpoint.scene,
+                "sha256": checkpoint.sha256,
+            },
+        }
+        payload = _canonical_json(envelope)
+        target = Path(path).expanduser().resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False) as stream:
+                temporary = stream.name
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+            temporary = None
+        except OSError as exc:
+            raise OperationError(f"Could not write recovery checkpoint: {exc}") from exc
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+        return target
+
+    def load_file(self, path: str | os.PathLike[str]) -> Checkpoint:
+        """Load and verify a checkpoint previously written by this manager."""
+        if len(self._checkpoints) >= self.max_checkpoints:
+            raise OperationError("Checkpoint limit reached; remove an unprotected checkpoint first")
+        source = Path(path).expanduser()
+        try:
+            with source.open("rb") as stream:
+                raw = stream.read(MAX_CHECKPOINT_FILE_BYTES + 1)
+        except OSError as exc:
+            raise OperationError(f"Could not read recovery checkpoint: {exc}") from exc
+        if len(raw) > MAX_CHECKPOINT_FILE_BYTES:
+            raise OperationError("Recovery checkpoint exceeds the file size limit")
+
+        def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+            result: dict[str, Any] = {}
+            for key, value in pairs:
+                if key in result:
+                    raise OperationError(f"Duplicate recovery JSON key: {key}")
+                result[key] = value
+            return result
+
+        try:
+            envelope = json.loads(
+                raw.decode("utf-8"),
+                parse_constant=_reject_nonfinite,
+                object_pairs_hook=reject_duplicates,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise OperationError(f"Recovery checkpoint is not valid UTF-8 JSON: {exc}") from exc
+        if not isinstance(envelope, dict) or envelope.get("format") != "aurora-nexus-recovery" or envelope.get("version") != 1:
+            raise OperationError("Unsupported recovery checkpoint format")
+        data = envelope.get("checkpoint")
+        if not isinstance(data, dict):
+            raise OperationError("Recovery checkpoint record is invalid")
+        checkpoint_id = data.get("id")
+        try:
+            checkpoint_id = str(uuid.UUID(checkpoint_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise OperationError("Recovery checkpoint ID is invalid") from exc
+        name, created_at, protected, snapshot, digest = (
+            data.get("name"), data.get("created_at"), data.get("protected"), data.get("scene"), data.get("sha256")
+        )
+        if not isinstance(name, str) or not name.strip() or len(name) > 256:
+            raise OperationError("Recovery checkpoint name is invalid")
+        if not isinstance(created_at, str) or not isinstance(protected, bool) or not isinstance(snapshot, dict):
+            raise OperationError("Recovery checkpoint metadata is invalid")
+        if not isinstance(digest, str) or len(digest) != 64:
+            raise OperationError("Recovery checkpoint SHA-256 is invalid")
+        actual_digest = hashlib.sha256(_canonical_json(snapshot)).hexdigest()
+        if actual_digest != digest:
+            raise OperationError("Recovery checkpoint integrity check failed")
+        try:
+            Scene.from_dict(snapshot)
+        except (SceneError, TypeError) as exc:
+            raise OperationError(f"Recovery checkpoint scene is invalid: {exc}") from exc
+        if checkpoint_id in self._checkpoints:
+            raise OperationError(f"Recovery checkpoint is already loaded: {checkpoint_id}")
+        checkpoint = Checkpoint(checkpoint_id, name.strip(), created_at, protected, snapshot, digest)
+        self._checkpoints[checkpoint_id] = checkpoint
+        return checkpoint
+
+
+def _replace_scene(target: Scene, source: Scene) -> None:
+    """Restore state in place so views holding the Scene keep a stable handle."""
+    target.objects = source.objects
+    target.materials = source.materials
+    target.protected_components = source.protected_components
+    target.active_object_id = source.active_object_id
+    target.units = source.units
+
+
+def _protected_fingerprint(scene: Scene) -> dict[str, tuple[str, bytes]]:
+    """Capture protected data so even a faulty registered handler cannot alter it."""
+    result: dict[str, tuple[str, bytes]] = {}
+    for component_id, label in scene.protected_components.items():
+        if component_id in scene.objects:
+            value = scene.objects[component_id].to_dict()
+        elif component_id in scene.materials:
+            value = scene.materials[component_id].to_dict()
+        else:
+            value = None
+        result[component_id] = (label, _canonical_json(value))
+    return result
+
+
+class OperationEngine:
+    """Executes only explicitly registered operations against one Aurora scene."""
+
+    def __init__(
+        self,
+        scene: Scene,
+        *,
+        recovery: RecoveryManager | None = None,
+        history_limit: int = MAX_HISTORY,
+    ):
+        if type(history_limit) is not int or history_limit < 1:
+            raise ValueError("history_limit must be a positive integer")
+        scene.validate()
+        self.scene = scene
+        self.recovery = recovery or RecoveryManager()
+        self.history_limit = history_limit
+        self.generation = 0
+        self._owner_thread_id = threading.get_ident()
+        self._undo: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+        self._redo: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+        self._specs: dict[str, _OperationSpec] = {}
+        self._register_builtins()
+
+    @property
+    def operation_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._specs))
+
+    @property
+    def protected_components(self) -> dict[str, str]:
+        return self.scene.protected_components
+
+    def protect(self, component_id: str, label: str | None = None) -> None:
+        self._require_owner_thread()
+        if component_id in self.scene.objects:
+            default = self.scene.objects[component_id].name
+        elif component_id in self.scene.materials:
+            default = self.scene.materials[component_id].name
+        else:
+            raise OperationError(f"Cannot protect unknown component: {component_id}")
+        if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > 256):
+            raise OperationError("Protection label must contain 1-256 characters")
+        value = label.strip() if label else default
+        if self.scene.protected_components.get(component_id) != value:
+            self.scene.protected_components[component_id] = value
+            self.generation += 1
+
+    def unprotect(self, component_id: str) -> None:
+        self._require_owner_thread()
+        if self.scene.protected_components.pop(component_id, None) is not None:
+            self.generation += 1
+
+    def execute(
+        self,
+        operation_id: str,
+        parameters: Mapping[str, Any],
+        *,
+        expected_generation: int | None = None,
+    ) -> OperationResult:
+        results = self.execute_batch(
+            (OperationRequest(operation_id, parameters),), expected_generation=expected_generation
+        )
+        return results[0]
+
+    def execute_batch(
+        self,
+        requests: Iterable[OperationRequest],
+        *,
+        expected_generation: int | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> tuple[OperationResult, ...]:
+        self._require_owner_thread()
+        from itertools import islice
+
+        try:
+            batch = tuple(islice(iter(requests), MAX_BATCH_OPERATIONS + 1))
+        except TypeError as exc:
+            raise OperationError("Operation batch must be an iterable of requests") from exc
+        if not batch or len(batch) > MAX_BATCH_OPERATIONS:
+            raise OperationError(f"A batch must contain 1-{MAX_BATCH_OPERATIONS} operations")
+        if expected_generation is not None and type(expected_generation) is not int:
+            raise OperationError("Expected scene generation must be an integer")
+        if expected_generation is not None and expected_generation != self.generation:
+            raise OperationError("Scene changed since this operation was prepared; review it again")
+        if cancel_event is not None and not isinstance(cancel_event, threading.Event):
+            raise OperationError("Cancellation token must be a threading Event")
+        validated: list[tuple[str, dict[str, Any]]] = []
+        for request in batch:
+            parameters = self._validate_request(request)
+            validated.append((request.operation_id, parameters))
+        before = self.scene.to_dict()
+        results: list[OperationResult] = []
+        try:
+            for operation_id, parameters in validated:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise OperationError("Operation batch cancelled; scene restored to its prior state")
+                self._check_protection(operation_id, parameters)
+                protected_before = _protected_fingerprint(self.scene)
+                created, details = self._specs[operation_id].handler(self.scene, parameters)
+                self.scene.validate()
+                if _protected_fingerprint(self.scene) != protected_before:
+                    raise OperationError("Operation rejected because it changed a protected component")
+                results.append(self._result(operation_id, created, details))
+        except BaseException as exc:
+            try:
+                _replace_scene(self.scene, Scene.from_dict(before))
+            except Exception as restore_exc:  # defensive: keep the original failure and report rollback failure
+                raise OperationError(f"Operation failed ({exc}); rollback also failed ({restore_exc})") from exc
+            if isinstance(exc, OperationError):
+                raise
+            if isinstance(exc, (SceneError, TypeError, ValueError, KeyError, IndexError, OverflowError)):
+                raise OperationError(f"Operation {operation_id!r} failed: {exc}") from exc
+            raise
+
+        after = self.scene.to_dict()
+        if before != after:
+            self.generation += 1
+            self._undo.append((f"{len(batch)} operation batch", before, after))
+            del self._undo[:-self.history_limit]
+            self._redo.clear()
+        return tuple(
+            OperationResult(item.operation_id, self.generation, item.created_object_ids, item.geometry, item.details)
+            for item in results
+        )
+
+    def undo(self) -> bool:
+        self._require_owner_thread()
+        if not self._undo:
+            return False
+        label, before, after = self._undo.pop()
+        current = self.scene.to_dict()
+        if current != after:
+            self._undo.append((label, before, after))
+            raise OperationError("Scene changed outside the operation engine; refusing unsafe undo")
+        _replace_scene(self.scene, Scene.from_dict(before))
+        self._redo.append((label, before, after))
+        self.generation += 1
+        return True
+
+    def redo(self) -> bool:
+        self._require_owner_thread()
+        if not self._redo:
+            return False
+        label, before, after = self._redo.pop()
+        if self.scene.to_dict() != before:
+            self._redo.append((label, before, after))
+            raise OperationError("Scene changed outside the operation engine; refusing unsafe redo")
+        _replace_scene(self.scene, Scene.from_dict(after))
+        self._undo.append((label, before, after))
+        self.generation += 1
+        return True
+
+    def restore_checkpoint(self, checkpoint_id: str) -> None:
+        """Checkpoint current state first, then restore the requested snapshot."""
+        self._require_owner_thread()
+        before = self.scene.to_dict()
+        self.recovery.create(self.scene, "Before checkpoint restore")
+        self.recovery.restore(self.scene, checkpoint_id)
+        after = self.scene.to_dict()
+        self.generation += 1
+        self._undo.append(("restore checkpoint", before, after))
+        del self._undo[:-self.history_limit]
+        self._redo.clear()
+
+    def _result(
+        self, operation_id: str, created: tuple[str, ...], details: Mapping[str, Any]
+    ) -> OperationResult:
+        geometry = {
+            "objects": len(self.scene.objects),
+            "vertices": sum(len(item.mesh.vertices) for item in self.scene.objects.values()),
+            "faces": sum(len(item.mesh.faces) for item in self.scene.objects.values()),
+        }
+        return OperationResult(operation_id, self.generation, created, geometry, dict(details))
+
+    def _require_owner_thread(self) -> None:
+        if threading.get_ident() != self._owner_thread_id:
+            raise OperationError(
+                "Scene operations must run on the engine's owner thread; queue AI/network results for that thread"
+            )
+
+    def _validate_request(self, request: OperationRequest) -> dict[str, Any]:
+        if not isinstance(request, OperationRequest) or not isinstance(request.parameters, Mapping):
+            raise OperationError("Each request must contain an operation ID and parameter object")
+        if not isinstance(request.operation_id, str) or request.operation_id not in self._specs:
+            raise OperationError(f"Operation is not registered: {request.operation_id!r}")
+        spec = self._specs[request.operation_id]
+        parameters = dict(request.parameters)
+        if any(not isinstance(key, str) for key in parameters):
+            raise OperationError("Operation parameter names must be strings")
+        missing = spec.required - parameters.keys()
+        extra = parameters.keys() - spec.required - spec.optional
+        if missing:
+            raise OperationError(f"Missing parameters for {request.operation_id}: {', '.join(sorted(missing))}")
+        if extra:
+            raise OperationError(f"Unsupported parameters for {request.operation_id}: {', '.join(sorted(extra))}")
+        _canonical_json(parameters)
+        return parameters
+
+    def _check_protection(self, operation_id: str, parameters: Mapping[str, Any]) -> None:
+        targets = {
+            parameters[key]
+            for key in self._specs[operation_id].targets
+            if isinstance(parameters.get(key), str)
+        }
+        blocked = sorted(targets & self.protected_components.keys())
+        if blocked:
+            label = self.protected_components[blocked[0]]
+            raise OperationError(f"Operation rejected: protected component {label!r} cannot be modified")
+
+    def register_operation(
+        self,
+        operation_id: str,
+        required_parameters: set[str],
+        optional_parameters: set[str],
+        targets: tuple[str, ...],
+        handler: Callable[[Scene, Mapping[str, Any]], tuple[tuple[str, ...], Mapping[str, Any]]],
+    ) -> None:
+        """Register trusted application code; AI requests can only name these IDs."""
+        self._require_owner_thread()
+        if operation_id in self._specs:
+            raise RuntimeError(f"Duplicate operation registration: {operation_id}")
+        if (
+            not isinstance(operation_id, str)
+            or not operation_id
+            or not operation_id.isascii()
+            or not operation_id[0].isalpha()
+            or not operation_id.replace("_", "").isalnum()
+        ):
+            raise ValueError("Operation IDs must be simple alphanumeric identifiers with underscores")
+        if not isinstance(required_parameters, set) or not isinstance(optional_parameters, set):
+            raise TypeError("Operation parameter declarations must be sets")
+        declared = required_parameters | optional_parameters
+        if any(not isinstance(key, str) or not key for key in declared):
+            raise ValueError("Operation parameter names must be non-empty strings")
+        if required_parameters & optional_parameters:
+            raise ValueError("An operation parameter cannot be both required and optional")
+        if not callable(handler):
+            raise TypeError("Operation handler must be callable application code")
+        if not isinstance(targets, tuple) or any(not isinstance(key, str) for key in targets):
+            raise TypeError("Protected target declarations must be a tuple of parameter names")
+        if not set(targets) <= declared:
+            raise ValueError("Protected target parameters must be declared operation parameters")
+        self._specs[operation_id] = _OperationSpec(
+            frozenset(required_parameters), frozenset(optional_parameters), targets, handler
+        )
+
+    def _register_builtins(self) -> None:
+        def create_box(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_box(args["name"], args["dimensions"])
+            return (obj.id,), {"object_name": obj.name}
+
+        def move(scene: Scene, args: Mapping[str, Any]):
+            scene.move_object(args["object_id"], args["delta"])
+            return (), {"object_id": args["object_id"]}
+
+        def rotate(scene: Scene, args: Mapping[str, Any]):
+            scene.rotate_object(args["object_id"], args["delta_degrees"])
+            return (), {"object_id": args["object_id"]}
+
+        def scale(scene: Scene, args: Mapping[str, Any]):
+            scene.scale_object(args["object_id"], args["factors"])
+            return (), {"object_id": args["object_id"]}
+
+        def move_vertex(scene: Scene, args: Mapping[str, Any]):
+            scene.move_vertex(args["object_id"], args["vertex_index"], args["delta"])
+            return (), {"object_id": args["object_id"], "vertex_index": args["vertex_index"]}
+
+        def parent(scene: Scene, args: Mapping[str, Any]):
+            scene.set_parent(args["object_id"], args["parent_id"])
+            return (), {"object_id": args["object_id"], "parent_id": args["parent_id"]}
+
+        def rename(scene: Scene, args: Mapping[str, Any]):
+            obj = scene._object(args["object_id"])
+            name = args["name"]
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 512:
+                raise OperationError("Object name must contain 1-512 characters")
+            obj.name = name.strip()
+            return (), {"object_id": obj.id, "name": obj.name}
+
+        def assign_material(scene: Scene, args: Mapping[str, Any]):
+            obj = scene._object(args["object_id"])
+            material_id = args["material_id"]
+            if material_id is not None and material_id not in scene.materials:
+                raise OperationError(f"Unknown material: {material_id}")
+            obj.material_id = material_id
+            return (), {"object_id": obj.id, "material_id": material_id}
+
+        for operation_id, required, optional, handler, targets in (
+            ("create_box", {"name", "dimensions"}, set(), create_box, ()),
+            ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
+            ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
+            ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
+            ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
+            ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
+            ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
+            ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),
+        ):
+            self.register_operation(operation_id, required, optional, targets, handler)
+

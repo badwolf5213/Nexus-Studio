@@ -175,6 +175,7 @@ class SceneObject:
 class Scene:
     objects: dict[str, SceneObject] = field(default_factory=dict)
     materials: dict[str, Material] = field(default_factory=dict)
+    protected_components: dict[str, str] = field(default_factory=dict)
     active_object_id: str | None = None
     units: str = "meters"
 
@@ -275,8 +276,8 @@ class Scene:
     def validate(self) -> None:
         if self.units != "meters":
             raise SceneError("This scene schema currently stores dimensions in meters")
-        if not isinstance(self.objects, dict) or not isinstance(self.materials, dict):
-            raise SceneError("Scene objects and materials must be maps")
+        if not all(isinstance(value, dict) for value in (self.objects, self.materials, self.protected_components)):
+            raise SceneError("Scene objects, materials, and protection records must be maps")
         if self.active_object_id is not None and self.active_object_id not in self.objects:
             raise SceneError("Active object does not exist")
         for object_id, obj in self.objects.items():
@@ -291,6 +292,11 @@ class Scene:
             if material_id != material.id:
                 raise SceneError("Material map key does not match its stable ID")
             material.validate()
+        for component_id, label in self.protected_components.items():
+            if component_id not in self.objects and component_id not in self.materials:
+                raise SceneError(f"Protected component does not exist: {component_id}")
+            if not isinstance(label, str) or not label.strip() or len(label) > 256:
+                raise SceneError("Protection labels must contain 1-256 characters")
         for object_id in self.objects:
             seen: set[str] = set()
             current: str | None = object_id
@@ -306,6 +312,7 @@ class Scene:
             "schema_version": 1,
             "units": self.units,
             "active_object_id": self.active_object_id,
+            "protected_components": dict(sorted(self.protected_components.items())),
             "objects": [self.objects[key].to_dict() for key in sorted(self.objects)],
             "materials": [self.materials[key].to_dict() for key in sorted(self.materials)],
         }
@@ -316,7 +323,14 @@ class Scene:
             raise SceneError("Unsupported Aurora scene schema")
         if not isinstance(data.get("objects", []), list) or not isinstance(data.get("materials", []), list):
             raise SceneError("Scene objects and materials must be lists")
-        scene = cls(units=data.get("units", "meters"), active_object_id=data.get("active_object_id"))
+        protected = data.get("protected_components", {})
+        if not isinstance(protected, dict):
+            raise SceneError("Protected components must be a map")
+        scene = cls(
+            units=data.get("units", "meters"),
+            active_object_id=data.get("active_object_id"),
+            protected_components=dict(protected),
+        )
         for item in data.get("materials", []):
             material = Material.from_dict(item)
             if material.id in scene.materials:
