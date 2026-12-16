@@ -1003,4 +1003,3 @@ def main(argv: list[str] | None = None) -> int:
     window = AuroraMainWindow()
     window.show()
     return application.exec()
-
