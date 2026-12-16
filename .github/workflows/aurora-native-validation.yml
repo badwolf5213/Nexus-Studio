@@ -102,9 +102,12 @@ jobs:
           }
           $memory = Get-CimInstance Win32_ComputerSystem
           $physicalGiB = [math]::Round($memory.TotalPhysicalMemory / 1GB, 1)
-          Write-Output "Physical memory: $physicalGiB GiB; private standard windows-2022 runners provide 8 GiB."
-          if ($memory.TotalPhysicalMemory -lt 8GB) {
-            throw 'The native build requires the 8 GiB memory baseline provided by a standard private windows-2022 runner.'
+          Write-Output "Physical memory: $physicalGiB GiB ($($memory.TotalPhysicalMemory) bytes); private standard windows-2022 runners provide 8 GB nominal RAM."
+          # Hosted runner memory reported by WMI can be slightly below 8 GiB
+          # because of platform reservations. Accept the standard 8 GB machine
+          # while still rejecting a materially undersized runner.
+          if ($memory.TotalPhysicalMemory -lt 7.5GB) {
+            throw 'The native build requires the standard 8 GB windows-2022 runner (at least 7.5 GiB exposed to Windows).'
           }
 
       - name: Retrieve exact pinned Windows libraries from official Blender mirrors
