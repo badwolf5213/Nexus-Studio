@@ -2,7 +2,7 @@
 
 ## Native validation progress — 2026-12-16
 
-The first authorized `windows-2022` native compile found and corrected three RNA builder API errors (`add_boolean` → `add_bool`; commits `02edbddc`, `3a43b9d2`). The next run retrieved and verified the pinned Release LFS dependencies and configured successfully, but Windows `makesrna.exe` crashed during RNA generation with an access violation; the compile and runtime validation did not complete. The manual workflow now runs an instrumented RNA-generation preflight before the full install build to identify the specific generation boundary and avoid a long cascade of unrelated compilation after the failure. See [BUILD_STATUS.md](BUILD_STATUS.md) and [TEST_RESULTS.md](TEST_RESULTS.md) for run links and runner measurements. Native runtime and graphical layout remain unvalidated. The macOS submodule worktree remains intentionally untouched.
+The first authorized `windows-2022` native compile found and corrected three RNA builder API errors (`add_boolean` → `add_bool`; commits `02edbddc`, `3a43b9d2`). A later run retrieved and verified the pinned Release LFS dependencies and configured successfully, but `makesrna.exe` returned an access violation during RNA generation; compilation and runtime validation did not complete. The instrumented preflight then exposed a missing DLL search path (`0xc0000135`) in its standalone invocation, which is now corrected to mirror CMake's Windows `PLATFORM_ENV_BUILD`. See [BUILD_STATUS.md](BUILD_STATUS.md) and [TEST_RESULTS.md](TEST_RESULTS.md) for run links and runner measurements. Native runtime and graphical layout remain unvalidated. The macOS submodule worktree remains intentionally untouched.
 
 ## Native Windows build infrastructure repair — 2026-12-15
 

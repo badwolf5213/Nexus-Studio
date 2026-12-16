@@ -318,7 +318,23 @@ jobs:
           if (!(Test-Path -LiteralPath $generator -PathType Leaf)) {
             throw "Native RNA generator is missing: $generator"
           }
-          cmake -E env $generator $dna $rnaOutput $publicOutput
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $installation = & $vswhere -latest -products '*' -version '[17.0,18.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or !$installation) { throw 'Could not locate MSVC for the RNA generator runtime path.' }
+          $toolset = Get-ChildItem (Join-Path $installation 'VC/Tools/MSVC') -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (!$toolset) { throw 'Could not locate the selected MSVC toolset for the RNA generator runtime path.' }
+          $libRoot = Join-Path $env:GITHUB_WORKSPACE 'lib\windows_x64'
+          $libraryRelativePaths = @(
+            'epoxy\bin', 'tbb\bin', 'OpenImageIO\bin', 'boost\lib', 'openexr\bin',
+            'imath\bin', 'shaderc\bin', 'opencolorio\bin', 'aom\bin', 'openjph\bin'
+          )
+          $buildPathEntries = @((Join-Path $toolset.FullName 'bin\Hostx64\x64'))
+          $buildPathEntries += @($libraryRelativePaths | ForEach-Object { Join-Path $libRoot $_ })
+          $buildPathEntries += $env:PATH
+          $buildPath = $buildPathEntries -join ';'
+          # Match PLATFORM_ENV_BUILD from build_files/cmake/platform/platform_win32.cmake;
+          # generated native tools need the pinned dependency and MSVC DLLs at process startup.
+          cmake -E env "PATH=$buildPath" $generator $dna $rnaOutput $publicOutput
           if ($LASTEXITCODE -ne 0) { throw "Native RNA generation failed with exit code $LASTEXITCODE." }
 
       - name: Compile and stage native engine for validation only
