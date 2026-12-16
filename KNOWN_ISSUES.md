@@ -1,5 +1,12 @@
 # Known issues
 
+## Standalone text and units — current limits (2026-12-16)
+
+- Font-based 3D text and meter/centimeter/inch input are source-implemented and passed focused offscreen validation. Text is stored as mesh geometry: font and wording edits require recreation, and the chosen local font is not packed into `.nexus`. Only the selected font's ordinary outline contours have been exercised; broader font/ligature/degenerate-outline coverage is pending.
+- The display-unit choice persists in the local application settings rather than the project file. Scene coordinates remain meters; a `.nexus` opened on another machine uses that machine's selected display preference until per-project unit metadata is added.
+- The current standalone material UI supports diffuse color and scene-level UV creation/transforms; image map import/assignment, bump/normal/specular editing, texture rendering and complete asset-preserving project editing are not yet migrated. Alice, Motion/rigging and animation are also not connected to this standalone shell.
+- These focused feature checks do not complete interactive GUI acceptance or make the standalone application ready for a test build. See `AURORA_STANDALONE_FOUNDATION.md` and `NEXT_STEPS.md`.
+
 ## Native Windows build infrastructure — current findings (2026-12-15)
 
 - The manual workflow was not dispatched. VSCodium's installed GitHub Actions workflow language support reports no editor Problems; no server-side validation or execution is claimed.

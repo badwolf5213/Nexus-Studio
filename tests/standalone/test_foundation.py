@@ -23,6 +23,7 @@ from aurora_standalone.operations import OperationEngine, OperationError, Operat
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.scene import Material, MeshData, Scene, SceneError
+from aurora_standalone.text_geometry import _cap_triangle_faces, _ring_groups
 from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
 from aurora_standalone.three_ds_io import ThreeDSFormatError, import_3ds
 from aurora_standalone.universal_import import UniversalImportError, import_asset
@@ -281,7 +282,52 @@ class ViewportProjectionTests(unittest.TestCase):
             pick_object(frame, math.nan, 20.0)
 
 
+class TextOutlineTests(unittest.TestCase):
+    def test_disconnected_glyph_caps_use_their_own_vertex_pairs(self):
+        self.assertEqual(
+            ((22, 24, 26), (27, 25, 23)),
+            _cap_triangle_faces(10, (1, 2, 3)),
+        )
+
+    def test_font_contours_separate_outer_holes_and_islands(self):
+        rings = [
+            [(0, 0), (10, 0), (10, 10), (0, 10)],
+            [(2, 2), (8, 2), (8, 8), (2, 8)],
+            [(4, 4), (6, 4), (6, 6), (4, 6)],
+            [(20, 0), (30, 0), (30, 10), (20, 10)],
+        ]
+        self.assertEqual([(0, [1]), (2, []), (3, [])], list(_ring_groups(rings)))
+
+
 class OperationAndRecoveryTests(unittest.TestCase):
+    def test_custom_mesh_operation_is_validated_and_reversible(self):
+        scene = Scene()
+        engine = OperationEngine(scene)
+        vertices = [(0, 0, 0), (1, 0, 0), (0, 0, 1),
+                    (0, 1, 0), (1, 1, 0), (0, 1, 1)]
+        faces = [(0, 2, 1), (3, 4, 5), (0, 1, 4, 3),
+                 (1, 2, 5, 4), (2, 0, 3, 5)]
+        result = engine.execute("create_custom_mesh", {
+            "name": "Generated text mesh", "vertices": vertices, "faces": faces,
+        })
+        object_id = result.created_object_ids[0]
+        self.assertEqual("Generated text mesh", scene.objects[object_id].name)
+        self.assertEqual({"objects": 1, "vertices": 6, "faces": 5}, result.geometry)
+        self.assertTrue(engine.undo())
+        self.assertNotIn(object_id, scene.objects)
+        self.assertTrue(engine.redo())
+        self.assertIn(object_id, scene.objects)
+
+    def test_custom_mesh_operation_rolls_back_invalid_geometry(self):
+        scene = Scene()
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute("create_custom_mesh", {
+                "name": "Invalid", "vertices": [(0, 0, 0)], "faces": [(0, 2, 3)],
+            })
+        self.assertEqual(before, scene.to_dict())
+
     def test_allowlisted_operations_return_scene_results_and_undo_redo(self):
         scene = Scene()
         engine = OperationEngine(scene)

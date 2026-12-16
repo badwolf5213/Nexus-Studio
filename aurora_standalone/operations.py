@@ -14,7 +14,7 @@ import threading
 from typing import Any, Callable, Iterable, Mapping
 import uuid
 
-from .scene import Material, Scene, SceneError
+from .scene import Material, MeshData, Scene, SceneError
 
 
 MAX_BATCH_OPERATIONS = 256
@@ -558,6 +558,16 @@ class OperationEngine:
             )
             return (obj.id,), {"object_name": obj.name}
 
+        def create_custom_mesh(scene: Scene, args: Mapping[str, Any]):
+            vertices, faces = args["vertices"], args["faces"]
+            if len(vertices) > 100_000 or len(faces) > 100_000:
+                raise OperationError("Custom mesh exceeds the standalone geometry safety limit")
+            if sum(len(face) for face in faces) > 600_000:
+                raise OperationError("Custom mesh has too many polygon corners")
+            mesh = MeshData(vertices, faces)
+            obj = scene.add_mesh(args["name"], mesh)
+            return (obj.id,), {"object_name": obj.name}
+
         def move(scene: Scene, args: Mapping[str, Any]):
             scene.move_object(args["object_id"], args["delta"])
             return (), {"object_id": args["object_id"]}
@@ -680,6 +690,7 @@ class OperationEngine:
             ("create_torus", {"name", "major_radius", "minor_radius"}, {"major_segments", "minor_segments"}, create_torus, ()),
             ("create_capsule", {"name", "radius", "height"}, {"segments", "hemisphere_rings"}, create_capsule, ()),
             ("create_sphere", {"name", "radius"}, {"segments", "rings"}, create_sphere, ()),
+            ("create_custom_mesh", {"name", "vertices", "faces"}, set(), create_custom_mesh, ()),
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
             ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),

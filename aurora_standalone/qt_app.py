@@ -8,12 +8,12 @@ import sys
 from pathlib import Path
 
 try:
-    from PySide6.QtCore import QPointF, Qt, QSignalBlocker
+    from PySide6.QtCore import QPointF, QSettings, Qt, QSignalBlocker
     from PySide6.QtGui import QAction, QColor, QPainter, QPen, QPolygonF
     from PySide6.QtWidgets import (
-        QApplication, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
+        QApplication, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
-        QMessageBox, QPushButton, QSpinBox, QTabWidget, QToolBar,
+        QMessageBox, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolBar,
         QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
 except ImportError as exc:  # pragma: no cover - requires optional desktop dependency
@@ -27,6 +27,7 @@ from .operations import OperationEngine, OperationRequest
 from .scene import Scene
 from .scene_project import load_scene_project, save_scene_project
 from .stl_io import export_stl
+from .text_geometry import create_text_mesh
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import pick_face, pick_object, project_scene, scene_bounds
@@ -192,6 +193,10 @@ class AuroraMainWindow(QMainWindow):
         self.dirty = False
         self._suspend_refresh = False
         self._last_generated_create_name = "Object"
+        self.settings = QSettings("Aurora Systems", "Aurora Nexus")
+        self.display_unit = str(self.settings.value("standalone/display_unit", "m"))
+        if self.display_unit not in {"m", "cm", "in"}:
+            self.display_unit = "m"
         self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
         self._build_viewport_center()
         self._build_scene_explorer()
@@ -199,6 +204,7 @@ class AuroraMainWindow(QMainWindow):
         self._build_alice_panel()
         self._build_toolbar()
         self._build_menus()
+        self._apply_display_unit_ranges()
         self.setStyleSheet(_STYLE)
         self.dirty = False
         self.statusBar().showMessage("Aurora standalone core • no Blender runtime", 5000)
@@ -217,6 +223,13 @@ class AuroraMainWindow(QMainWindow):
             button.setToolTip(f"Show {count} independent viewport{'s' if count > 1 else ''}")
             button.clicked.connect(lambda checked=False, n=count: self.set_view_count(n))
             controls.addWidget(button)
+        controls.addWidget(QLabel("Units"))
+        self.units_combo = QComboBox()
+        for label, unit in (("Meters (m)", "m"), ("Centimeters (cm)", "cm"), ("Inches (in)", "in")):
+            self.units_combo.addItem(label, unit)
+        self.units_combo.setCurrentIndex(self.units_combo.findData(self.display_unit))
+        self.units_combo.currentIndexChanged.connect(self.change_display_unit)
+        controls.addWidget(self.units_combo)
         maximize = QPushButton("Maximize Active")
         maximize.clicked.connect(self.maximize_active)
         restore = QPushButton("Restore Layout")
@@ -258,7 +271,11 @@ class AuroraMainWindow(QMainWindow):
         tabs = QTabWidget()
         tabs.setTabPosition(QTabWidget.TabPosition.North)
         tabs.addTab(self._create_page(), "Create")
-        tabs.addTab(self._modify_page(), "Modify")
+        modify_scroll = QScrollArea()
+        modify_scroll.setWidgetResizable(True)
+        modify_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        modify_scroll.setWidget(self._modify_page())
+        tabs.addTab(modify_scroll, "Modify")
         tabs.addTab(self._hierarchy_page(), "Hierarchy")
         tabs.addTab(self._notice_page("Animation, rigging, constraints and keyframes have not yet migrated to the standalone core."), "Motion")
         tabs.addTab(self._display_page(), "Display")
@@ -285,7 +302,9 @@ class AuroraMainWindow(QMainWindow):
         for axis, field in zip("XYZ", self.dimensions):
             field.setPrefix(f"{axis} ")
             row.addWidget(field)
-        form.addRow("Dimensions (m)", dims)
+        self.dimensions_label = QLabel()
+        self.dimensions_label.setText(f"Dimensions ({self.display_unit})")
+        form.addRow(self.dimensions_label, dims)
         layout.addLayout(form)
         box = QGroupBox("Standard Primitives")
         grid = QGridLayout(box)
@@ -298,6 +317,30 @@ class AuroraMainWindow(QMainWindow):
             button.clicked.connect(lambda checked=False, operation=op: self.create_primitive(operation))
             grid.addWidget(button, index // 2, index % 2)
         layout.addWidget(box)
+        text_group = QGroupBox("3D Text")
+        text_form = QFormLayout(text_group)
+        self.text_content = QLineEdit("Aurora Nexus")
+        self.text_object_name = QLineEdit("3D Text")
+        self.text_height = self._number(2.0, 0.001, 100_000.0)
+        self.text_depth = self._number(0.1, 0.001, 100_000.0)
+        self.font_path = QLineEdit()
+        self.font_path.setReadOnly(True)
+        font_row = QHBoxLayout()
+        font_row.addWidget(self.font_path, 1)
+        choose_font = QPushButton("Choose Font…")
+        choose_font.clicked.connect(self.choose_text_font)
+        font_row.addWidget(choose_font)
+        text_form.addRow("Text", self.text_content)
+        text_form.addRow("Object name", self.text_object_name)
+        text_form.addRow("Font file (.ttf/.otf)", font_row)
+        self.text_height_label = QLabel(f"Height ({self.display_unit})")
+        self.text_depth_label = QLabel(f"Depth ({self.display_unit})")
+        text_form.addRow(self.text_height_label, self.text_height)
+        text_form.addRow(self.text_depth_label, self.text_depth)
+        layout.addWidget(text_group)
+        create_text = QPushButton("Create 3D Text Mesh")
+        create_text.clicked.connect(self.create_text_object)
+        layout.addWidget(create_text)
         layout.addStretch(1)
         return page
 
@@ -305,10 +348,49 @@ class AuroraMainWindow(QMainWindow):
     def _number(value: float, minimum: float = -100_000.0, maximum: float = 100_000.0):
         field = QDoubleSpinBox()
         field.setRange(minimum, maximum)
-        field.setDecimals(3)
+        field.setDecimals(4)
         field.setSingleStep(0.1)
         field.setValue(value)
         return field
+
+    @staticmethod
+    def _unit_to_meters(unit: str) -> float:
+        return {"m": 1.0, "cm": 0.01, "in": 0.0254}[unit]
+
+    def change_display_unit(self, index: int):
+        new_unit = self.units_combo.itemData(index)
+        if new_unit not in {"m", "cm", "in"} or new_unit == self.display_unit:
+            return
+        old_factor = self._unit_to_meters(self.display_unit)
+        new_factor = self._unit_to_meters(new_unit)
+        display_ratio = old_factor / new_factor
+        self.display_unit = new_unit
+        self._apply_display_unit_ranges()
+        for field in self.dimensions:
+            field.setValue(field.value() * display_ratio)
+        for field in self.transform_fields["Position (m)"]:
+            field.setValue(field.value() * display_ratio)
+        for field in (self.face_distance, self.inset_amount,
+                      self.text_height, self.text_depth):
+            field.setValue(field.value() * display_ratio)
+        self.settings.setValue("standalone/display_unit", new_unit)
+        self.dimensions_label.setText(f"Dimensions ({new_unit})")
+        self.face_distance_label.setText(f"Extrude distance ({new_unit})")
+        self.inset_amount_label.setText(f"Inset amount ({new_unit})")
+        self.text_height_label.setText(f"Height ({new_unit})")
+        self.text_depth_label.setText(f"Depth ({new_unit})")
+        for group in self.transform_unit_boxes:
+            group.setTitle(f"Position ({new_unit})")
+        self.refresh_scene()
+
+    def _apply_display_unit_ranges(self):
+        factor = self._unit_to_meters(self.display_unit)
+        for field in self.dimensions + [self.text_height, self.text_depth]:
+            field.setRange(0.001 / factor, 100_000.0 / factor)
+        for field in self.transform_fields["Position (m)"]:
+            field.setRange(-100_000.0 / factor, 100_000.0 / factor)
+        self.face_distance.setRange(-100_000.0 / factor, 100_000.0 / factor)
+        self.inset_amount.setRange(0.001 / factor, 100_000.0 / factor)
 
     def _modify_page(self):
         page, layout = self._page_layout("Selected Object")
@@ -320,6 +402,7 @@ class AuroraMainWindow(QMainWindow):
         name_row.addWidget(rename)
         layout.addLayout(name_row)
         self.transform_fields: dict[str, list[QDoubleSpinBox]] = {}
+        self.transform_unit_boxes: list[QGroupBox] = []
         for label in ("Position (m)", "Rotation (°)", "Scale"):
             box = QGroupBox(label)
             row = QHBoxLayout(box)
@@ -330,6 +413,8 @@ class AuroraMainWindow(QMainWindow):
                     field.setRange(-1000.0, 1000.0)
                 row.addWidget(field)
             self.transform_fields[label] = fields
+            if label == "Position (m)":
+                self.transform_unit_boxes.append(box)
             layout.addWidget(box)
         apply_transform = QPushButton("Apply Numeric Transform")
         apply_transform.clicked.connect(self.apply_transform)
@@ -348,8 +433,10 @@ class AuroraMainWindow(QMainWindow):
         self.face_distance = self._number(0.25, -100_000.0, 100_000.0)
         self.inset_amount = self._number(0.1, 0.001, 100_000.0)
         face_form.addRow("Polygon index", self.face_index)
-        face_form.addRow("Extrude distance (m)", self.face_distance)
-        face_form.addRow("Inset amount (m)", self.inset_amount)
+        self.face_distance_label = QLabel(f"Extrude distance ({self.display_unit})")
+        self.inset_amount_label = QLabel(f"Inset amount ({self.display_unit})")
+        face_form.addRow(self.face_distance_label, self.face_distance)
+        face_form.addRow(self.inset_amount_label, self.inset_amount)
         layout.addLayout(face_form)
         face_buttons = QHBoxLayout()
         extrude = QPushButton("Extrude")
@@ -359,6 +446,57 @@ class AuroraMainWindow(QMainWindow):
         face_buttons.addWidget(extrude)
         face_buttons.addWidget(inset)
         layout.addLayout(face_buttons)
+        uv_group = QGroupBox("UV Mapping")
+        uv_layout = QVBoxLayout(uv_group)
+        uv_form = QFormLayout()
+        uv_name_row = QHBoxLayout()
+        self.uv_map_name = QLineEdit("UVMap_Aurora")
+        self.uv_axis = QComboBox()
+        for axis in ("X", "Y", "Z"):
+            self.uv_axis.addItem(axis, axis)
+        uv_name_row.addWidget(self.uv_map_name, 1)
+        uv_name_row.addWidget(self.uv_axis)
+        uv_form.addRow("Planar map / axis", uv_name_row)
+        self.uv_map_select = QComboBox()
+        uv_form.addRow("Active map", self.uv_map_select)
+        self.uv_scale = [self._number(1.0, -100_000.0, 100_000.0) for _ in range(2)]
+        self.uv_rotation = self._number(0.0)
+        self.uv_offset = [self._number(0.0) for _ in range(2)]
+        uv_form.addRow("Scale U / V", self._number_pair(self.uv_scale))
+        uv_form.addRow("Rotation (degrees)", self.uv_rotation)
+        uv_form.addRow("Offset U / V", self._number_pair(self.uv_offset))
+        uv_layout.addLayout(uv_form)
+        uv_buttons = QHBoxLayout()
+        create_uv = QPushButton("Create Planar UV")
+        create_uv.clicked.connect(self.create_planar_uv)
+        apply_uv = QPushButton("Apply UV Transform")
+        apply_uv.clicked.connect(self.apply_uv_transform)
+        uv_buttons.addWidget(create_uv)
+        uv_buttons.addWidget(apply_uv)
+        uv_layout.addLayout(uv_buttons)
+        layout.addWidget(uv_group)
+
+        material_group = QGroupBox("Traditional Material")
+        material_layout = QVBoxLayout(material_group)
+        self.material_name = QLineEdit("Material")
+        material_layout.addWidget(self.material_name)
+        self.material_select = QComboBox()
+        material_layout.addWidget(self.material_select)
+        material_buttons = QHBoxLayout()
+        create_material = QPushButton("Create & Assign")
+        create_material.clicked.connect(self.create_assign_material)
+        assign_material = QPushButton("Assign Selected")
+        assign_material.clicked.connect(self.assign_selected_material)
+        diffuse_color = QPushButton("Diffuse Color…")
+        diffuse_color.clicked.connect(self.choose_diffuse_color)
+        material_buttons.addWidget(create_material)
+        material_buttons.addWidget(assign_material)
+        material_layout.addLayout(material_buttons)
+        material_layout.addWidget(diffuse_color)
+        material_layout.addWidget(self._notice_label(
+            "Traditional diffuse color is active. Texture image/map import and assignment have not migrated yet."
+        ))
+        layout.addWidget(material_group)
         object_buttons = QHBoxLayout()
         duplicate = QPushButton("Duplicate")
         duplicate.clicked.connect(self.duplicate_active)
@@ -369,6 +507,16 @@ class AuroraMainWindow(QMainWindow):
         layout.addLayout(object_buttons)
         layout.addStretch(1)
         return page
+
+    @staticmethod
+    def _number_pair(fields):
+        widget = QWidget()
+        row = QHBoxLayout(widget)
+        row.setContentsMargins(0, 0, 0, 0)
+        for axis, field in zip(("U", "V"), fields):
+            field.setPrefix(f"{axis} ")
+            row.addWidget(field)
+        return widget
 
     def _hierarchy_page(self):
         page, layout = self._page_layout("Object Relationships")
@@ -562,7 +710,7 @@ class AuroraMainWindow(QMainWindow):
         self.selection_mode.setCurrentIndex(self.selection_mode.findData(mode))
         del mode_blocker
         if active:
-            for label, values in (("Position (m)", active.position),
+            for label, values in (("Position (m)", tuple(value / self._unit_to_meters(self.display_unit) for value in active.position)),
                                   ("Rotation (°)", active.rotation_degrees), ("Scale", active.scale)):
                 for field, value in zip(self.transform_fields[label], values):
                     field.setValue(value)
@@ -570,10 +718,37 @@ class AuroraMainWindow(QMainWindow):
             if self.scene.selection_mode == "face" and self.scene.selected_face_indices:
                 self.face_index.setValue(self.scene.selected_face_indices[0])
         self._sync_display_controls()
+        self._refresh_uv_controls(active)
+        self._refresh_material_controls(active)
         for canvas in self._canvases.values():
             canvas.update()
         self._suspend_refresh = False
         self.update_status()
+
+    def _refresh_uv_controls(self, active):
+        if not hasattr(self, "uv_map_select"):
+            return
+        blocker = QSignalBlocker(self.uv_map_select)
+        self.uv_map_select.clear()
+        if active is not None:
+            for map_name in active.mesh.uv_maps:
+                self.uv_map_select.addItem(map_name, map_name)
+            if active.mesh.active_uv_map:
+                self.uv_map_select.setCurrentIndex(self.uv_map_select.findData(active.mesh.active_uv_map))
+        self.uv_map_select.setEnabled(active is not None and self.uv_map_select.count() > 0)
+        del blocker
+
+    def _refresh_material_controls(self, active):
+        if not hasattr(self, "material_select"):
+            return
+        blocker = QSignalBlocker(self.material_select)
+        self.material_select.clear()
+        self.material_select.addItem("(No material)", None)
+        for material in self.scene.materials.values():
+            self.material_select.addItem(material.name, material.id)
+        index = self.material_select.findData(active.material_id) if active and active.material_id else 0
+        self.material_select.setCurrentIndex(max(0, index))
+        del blocker
 
     def _scene_tree_selection_changed(self):
         if self._suspend_refresh:
@@ -593,6 +768,75 @@ class AuroraMainWindow(QMainWindow):
             self.scene.selected_face_indices = []
             self.mark_dirty()
             self.refresh_scene()
+
+    def create_planar_uv(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a mesh object first.")
+            return
+        name = self.uv_map_name.text().strip()
+        if name:
+            self._run("create_planar_uv_map", {
+                "object_id": obj.id, "map_name": name, "axis": self.uv_axis.currentData(),
+            })
+
+    def apply_uv_transform(self):
+        obj = self.active_object()
+        map_name = self.uv_map_select.currentData()
+        if obj is None or map_name is None:
+            self.report_error("Select an object with a UV map first.")
+            return
+        self._run("transform_uv_map", {
+            "object_id": obj.id,
+            "map_name": map_name,
+            "scale": tuple(field.value() for field in self.uv_scale),
+            "rotation_degrees": self.uv_rotation.value(),
+            "offset": tuple(field.value() for field in self.uv_offset),
+        })
+
+    def create_assign_material(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select an object before creating a material.")
+            return
+        name = self.material_name.text().strip() or f"{obj.name} Material"
+        material = self._run("create_material", {
+            "name": name,
+            "diffuse_color": (0.45, 0.28, 0.13, 1.0),
+        })
+        if material is None:
+            return
+        assigned = self._run("assign_material", {
+            "object_id": obj.id,
+            "material_id": material.details["material_id"],
+        })
+        if assigned is None:
+            self.undo()
+
+    def assign_selected_material(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select an object first.")
+            return
+        self._run("assign_material", {
+            "object_id": obj.id,
+            "material_id": self.material_select.currentData(),
+        })
+
+    def choose_diffuse_color(self):
+        material_id = self.material_select.currentData()
+        if material_id is None or material_id not in self.scene.materials:
+            self.report_error("Select or create a material first.")
+            return
+        material = self.scene.materials[material_id]
+        current = QColor(*(round(component * 255) for component in material.diffuse_color))
+        color = QColorDialog.getColor(current, self, "Traditional Diffuse Color",
+                                      QColorDialog.ColorDialogOption.ShowAlphaChannel)
+        if color.isValid():
+            self._run("set_material_color", {
+                "material_id": material_id,
+                "diffuse_color": (color.redF(), color.greenF(), color.blueF(), color.alphaF()),
+            })
 
     def _run(self, operation_id: str, parameters: dict):
         if not self._ensure_editable():
@@ -620,7 +864,8 @@ class AuroraMainWindow(QMainWindow):
         entered_name = self.create_name.text().strip() or "Object"
         use_generated_name = entered_name in ("Object", self._last_generated_create_name)
         name = primitive.title() if use_generated_name else entered_name
-        x, y, z = (field.value() for field in self.dimensions)
+        factor = self._unit_to_meters(self.display_unit)
+        x, y, z = (field.value() * factor for field in self.dimensions)
         operations = {
             "box": ("create_box", {"name": name, "dimensions": (x, y, z)}),
             "plane": ("create_plane", {"name": name, "width": x, "depth": y}),
@@ -638,6 +883,34 @@ class AuroraMainWindow(QMainWindow):
                 self._last_generated_create_name = f"{primitive.title()}_{len(self.scene.objects) + 1:03}"
                 self.create_name.setText(self._last_generated_create_name)
 
+    def choose_text_font(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Choose a Font for 3D Text", "", "Font Files (*.ttf *.otf)"
+        )
+        if path:
+            self.font_path.setText(path)
+
+    def create_text_object(self):
+        if not self._ensure_editable():
+            return
+        if not self.font_path.text():
+            self.report_error("Choose a TrueType or OpenType font file first.")
+            return
+        factor = self._unit_to_meters(self.display_unit)
+        name = self.text_object_name.text().strip() or "3D Text"
+        try:
+            mesh = create_text_mesh(
+                self.font_path.text(), self.text_content.text(),
+                self.text_height.value() * factor, self.text_depth.value() * factor, name,
+            )
+            self._run("create_custom_mesh", {
+                "name": name,
+                "vertices": mesh.vertices,
+                "faces": mesh.faces,
+            })
+        except (OSError, ValueError) as exc:
+            self.report_error(f"Could not create 3D text: {exc}")
+
     def active_object(self):
         return self.scene.objects.get(self.scene.active_object_id)
 
@@ -648,7 +921,8 @@ class AuroraMainWindow(QMainWindow):
         if obj is None:
             self.report_error("Select an object first.")
             return
-        position = tuple(field.value() for field in self.transform_fields["Position (m)"])
+        factor = self._unit_to_meters(self.display_unit)
+        position = tuple(field.value() * factor for field in self.transform_fields["Position (m)"])
         rotation = tuple(field.value() for field in self.transform_fields["Rotation (°)"])
         scale = tuple(field.value() for field in self.transform_fields["Scale"])
         requests = []
@@ -703,14 +977,14 @@ class AuroraMainWindow(QMainWindow):
         if selection:
             obj, index = selection
             self._run("extrude_face", {"object_id": obj.id, "face_index": index,
-                                        "distance": self.face_distance.value()})
+                                        "distance": self.face_distance.value() * self._unit_to_meters(self.display_unit)})
 
     def inset_selected_face(self):
         selection = self._selected_face()
         if selection:
             obj, index = selection
             self._run("inset_face", {"object_id": obj.id, "face_index": index,
-                                      "amount": self.inset_amount.value()})
+                                      "amount": self.inset_amount.value() * self._unit_to_meters(self.display_unit)})
 
     def parent_selected(self):
         if not self._ensure_editable():

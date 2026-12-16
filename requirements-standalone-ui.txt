@@ -1,3 +1,6 @@
-# UI binding only; file/model/operation modules use the Python standard library.
-# Dynamic Qt deployment requires preserving the Qt/PySide license notices.
+# Optional UI and font-outline geometry dependencies; core project/import/operation modules use the standard library.
+# Dynamic Qt deployment must preserve Qt/PySide license notices.
 PySide6-Essentials==6.12.1
+# ISC triangulation library for extruded font outlines; NumPy is its buffer API.
+mapbox-earcut==2.1.0
+numpy==2.4.6
