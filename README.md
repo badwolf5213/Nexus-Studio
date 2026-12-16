@@ -1,84 +1,80 @@
 # Aurora Nexus
 
-**For approved routine Windows Alpha preview builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Aurora-Nexus/blob/main/ALPHA_BUILD_HOWTO.md).** The separate native engine validation workflow is manual-only and must not be dispatched without Nikki's authorization.
-
-The native `SPACE_AURORA` Modeling editor is the active interface architecture. Its command tabs, independent viewport workspace, collapsible Scene Explorer/Alice areas, View3D context routing and transcript-follow behavior are **implemented in source; native compilation and GUI validation remain pending**. The existing upstream-runtime preview does not contain this C++ editor. The manual native workflow preserves the pinned Windows dependency revision, selects and verifies Release LFS files (~2.21 GiB instead of ~6.97 GiB including Debug assets), fixes official mirror selection and reports actual runner disk capacity. GitHub documents standard private Windows runners as 2 vCPU/8 GiB RAM/14 GB SSD; current free scratch capacity and native build peak are unknown until a permitted workflow run. See [AURORA_MODELING_INTERFACE.md](AURORA_MODELING_INTERFACE.md) and [BUILD_STATUS.md](BUILD_STATUS.md). No build or workflow was started for this development pass.
-
+<p align="center">
+  <img src="build_files/aurora/branding/AN_Emblem.png" alt="Aurora Nexus emblem" width="150">
+</p>
+<p align="center">
+  <img src="build_files/aurora/branding/AN_Logo.png" alt="Aurora Nexus — Imagine it. Create it. Bring it to life." width="520">
+</p>
 
 **Imagine it. Create it. Bring it to life.**
 
-Aurora Nexus is an independent, AI-powered 3D creation studio developed by **Aurora Systems**, built upon the open-source Blender codebase and designed especially for virtual-world creators, builders, merchants and artists.
+Aurora Nexus is an AI-assisted 3D creation studio in development by **Aurora Systems** for virtual-world creators, builders, merchants, and artists.
 
-Our goal is to bring modeling, texturing, scripting, animation, asset management and virtual-world export into one cohesive creative environment, with Alice as an integrated AI assistant.
+## Standalone direction
 
-## Development focus
+Aurora Nexus is being redesigned as a **standalone application**. The target application owns its interface, scene and project data, viewport, modeling tools, and native `.nexus` project format. It must run without installing, bundling, linking, or calling Blender.
 
-Aurora Nexus uses the owner-provided `AN_Emblem.png` for its application and
-interface icon artwork, and `AN_Logo.png` for the startup splash and full
-wordmark. See [AURORA_BRANDING.md](AURORA_BRANDING.md).
+The repository's `Nexus-Development` branch contains the standalone prototype. The legacy application on `main` remains a temporary feature and behavior reference during migration; it is not the runtime for the standalone app.
 
-| Area | Scope |
-| --- | --- |
-| Alice AI | Docked, session-local conversation UI with ChatGPT plan, local AI and explicitly authorized API providers; validated scene-edit modes and project memory |
-| Modeling and architecture | Creative modeling controls, protected world-space alignment and even distribution, shift-additive component selection, vertex/edge editing and centroid-pivot transforms, boundary filling, transactional polygon inset/extrusion, UV-preserving vertex/polygon deletion and normal flipping, mesh weld-by-distance, architectural building tools and reusable components |
-| Modeling workspace | Native Aurora command editor with horizontal tabs, separate Alice area, Scene Explorer and four independent View3D areas; native runtime validation is pending |
-| Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
-| Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
-| Live Mesh | Opt-in authenticated local Viewer preview with manual and debounced automatic static-mesh updates; full rig, texture and plugin support remains in development |
-| Avatar Studio | Checkpointed setup from local versioned skeletons, BVH import and project animation previews; body/clothing workflows remain in development |
-| Asset Library | Reusable meshes, textures, sounds, animations and project assets |
-| Project recovery | Project versioning, backups and recovery-first workflows |
-| LSL Script Editor | Scripting tools for OpenSimulator and compatible virtual worlds |
-| OpenSim integration | OAR/IAR workflows and native asset pipeline development |
-| Performance | Mesh and asset analysis, optimization and export diagnostics |
-| Creator migration | Workflows for creators moving from 3ds Max and other modeling tools |
-| GitHub integration | Repository access and project development workflows |
-| Aurora interface | Aurora Nexus branding, Aurora Midnight theme and integrated studio tools |
+## Current progress
 
-These areas describe the development scope, not a certification that every feature is finished or production-ready. Avatar and clothing workflows remain partially implemented; see the Avatar Studio roadmap.
+The standalone foundation is a functional technical prototype, not a feature-complete release. The current source includes:
 
-Standalone development is tracked in [AURORA_STANDALONE_FOUNDATION.md](AURORA_STANDALONE_FOUNDATION.md). The source prototype has a PySide6 desktop shell, Aurora-owned GLSL/OpenGL viewport rendering, one-to-four saved viewports, basic mesh creation/editing, versioned `.nexus` save/open, Blender-free import paths including a limited `.blend` mesh reader, user-selected TrueType/OpenType font extrusion, and meter/centimeter/inch display. On 2026-12-16, 82 standalone source tests passed and a local one-folder Windows executable was built with pinned PyInstaller/Pillow dependencies. The bundled executable launched and GPU-rendered a box in the actual Aurora Midnight interface on this machine; it does not package or call a Blender runtime. This is a first technical prototype build, not a feature-complete Alpha: high-poly performance has not been qualified, and Alice/authentication, animation, modifier stack, transform gizmos, texture rendering and much of the legacy application remain unmigrated. See the foundation status for exact test limits and the local build procedure. Existing Aurora features remain in the current application until their standalone replacements are migrated and validated.
+- A PySide6 desktop shell with Aurora Midnight styling, a Scene Explorer, dockable command and Alice areas, and one-to-four viewport layouts.
+- An Aurora-owned GLSL/OpenGL viewport with per-view navigation state, selection, primitive creation, numeric transforms, and initial mesh-edit operations.
+- A versioned `.nexus` project container with scene data, packed assets, integrity checks, and atomic saves.
+- Initial modeling operations, undo/redo transactions, protected components, and explicit recovery checkpoints.
+- Early Blender-free import readers for formats including `.blend`, `.dae`, `.gltf`/`.glb`, `.ma`, `.obj`, `.stl`, and `.3ds`. Support varies by format and is limited; see the foundation report.
+- Traditional diffuse, bump/normal, and specular map data in the scene model. Texture display and full material workflows are not complete.
+- User-selected TrueType/OpenType font extrusion into editable mesh geometry.
+- An opt-in local Live Mesh sender prototype for the Aurora Viewer. Full Viewer interoperability and several mesh/material features remain unverified.
 
-## Alice AI
+The foundation report records **82 passing source tests** and a local Windows prototype executable that launched and rendered a small mesh through OpenGL. The shell was visually checked in its one-, two-, three-, and four-viewport layouts. These checks do not establish production performance, full project round-trip reliability, feature parity, or compatibility across machines and graphics drivers. The packaged executable is a local test build, not a current distribution.
 
-Alice is intended to help creators develop, refine and troubleshoot their work directly within Aurora Nexus.
+## Artwork
 
-The preferred authentication design is official Sign in with ChatGPT where supported and authorized, with manual API-key configuration as an optional alternative. Separately billed API usage must not be enabled automatically without explicit user consent. Live authentication, permissions and service compatibility require verification.
+The owner-provided artwork in `build_files/aurora/branding` is canonical:
 
-## Project status
+- `AN_Emblem.png` — application, window, and interface icon.
+- `AN_Logo.png` — full wordmark and tagline for startup and larger presentations.
+- `AN_Logo.jpg` — alternate supplied copy.
 
-Aurora Nexus development has moved from the original Blender fork's development branch into this dedicated repository.
+The application uses the emblem for its icon and the full logo for its startup screen. See [AURORA_BRANDING.md](AURORA_BRANDING.md).
 
-- **Development branches:** `main` retains the current Blender-based application; `Nexus-Development` holds the separate Blender-free product foundation
-- **Current phase:** standalone architecture proof of concept; the current application remains the feature reference while Aurora-owned project and scene foundations are developed
-- **Release status:** pre-release; no production-ready installer is claimed
+## Run the standalone shell from source
 
-Alpha 1.0.8 interface work now includes a native `SPACE_AURORA` editor, a routed modeling-operation path, Alice send/scroll behavior, and Scene Explorer collapse/reopen controls. These changes await native build and GUI verification. The established upstream-runtime preview workflow cannot include that C++ editor, so it is not evidence or a delivery path for this interface. No new package, installer or release has been generated. See [the interface status](AURORA_MODELING_INTERFACE.md) for exact limits and the separate native-build gate.
+Use Python 3.11 in an isolated environment. From the repository root:
 
-Universal Model Import uses Blender-native operators where available and bundles upstream implementations for Autodesk `.max`, `.3ds` and Maya ASCII `.ma`. STEP import remains blocked on a verified redistributable runtime. The Update Manager discovers releases asynchronously; installation stays locked until production signing and the update lifecycle are ready. See the [Universal Import status](AURORA_UNIVERSAL_IMPORT.md) and [Updater status](AURORA_UPDATER.md).
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-standalone-ui.txt
+.\.venv\Scripts\python.exe -m aurora_standalone
+```
 
-The native Windows application build, independent updater build, installer, isolated installation and interactive acceptance checks have not been completed for this source state. Build and GUI verification depend on Windows build tools and an isolated test environment. No production-ready installer or verified updater is claimed.
+The UI dependencies are pinned. For a local one-folder Windows test build, see [build_files/standalone/build-standalone.ps1](build_files/standalone/build-standalone.ps1). That script builds a test executable; it does not produce a signed installer or release.
 
-## Development resources
+## Work still underway
 
-- [Alice Live Creation Engine roadmap](ALICE_LIVE_CREATION_ENGINE.md)
-- [Avatar, Clothing and Animation Studio roadmap](AURORA_AVATAR_STUDIO.md)
-- [Universal Model Import and Migration](AURORA_UNIVERSAL_IMPORT.md)
-- [Update Manager and Updater](AURORA_UPDATER.md)
-- [Aurora Nexus repository](https://github.com/badwolf5213/Aurora-Nexus)
-- [Aurora Nexus issue tracker](https://github.com/badwolf5213/Aurora-Nexus/issues)
-- [Aurora Systems](https://github.com/badwolf5213/Aurora_Systems)
+The standalone app does not yet replace the legacy application. Major work remains on Alice and authentication, Motion and animation, texture rendering, modifier stacks, transform gizmos, complete import/export parity, avatar/clothing workflows, automatic recovery, and production-scale scene performance. Some implemented operations and import paths have source tests only or still need interactive runtime validation.
 
-Aurora Nexus inherits much of Blender's native build infrastructure. The [upstream build handbook](https://developer.blender.org/docs/handbook/building_blender/) and [developer documentation](https://developer.blender.org/docs/) remain useful technical references; Aurora-specific configuration and dependencies may differ.
+The native project format is an evolving prototype schema. The standalone Blender-file reader imports a limited subset of stored mesh data; it does not evaluate Blender modifiers or provide general Blender feature compatibility. No Blender runtime is used by the standalone reader.
 
-## Attribution and licensing
+See [AURORA_STANDALONE_FOUNDATION.md](AURORA_STANDALONE_FOUNDATION.md) for architecture, verified behavior, constraints, and migration requirements. Other project documents:
 
-Aurora Nexus is an independent derivative of [Blender](https://www.blender.org/), made possible by the work of the Blender Foundation and its worldwide contributor community. It is not an official Blender Foundation product.
+- [Branding and artwork](AURORA_BRANDING.md)
+- [Alice live-creation roadmap](ALICE_LIVE_CREATION_ENGINE.md)
+- [Avatar, clothing, and animation roadmap](AURORA_AVATAR_STUDIO.md)
+- [Universal model import](AURORA_UNIVERSAL_IMPORT.md)
+- [Updater design](AURORA_UPDATER.md)
+- [Aurora Viewer Live Mesh requirements](AURORA_LIVE_MESH.md)
 
-The inherited Blender codebase is licensed under the GNU General Public License, version 3, with individual files and third-party components subject to their applicable licenses. Existing copyright notices, license terms and attribution must be preserved. See the repository's license files and [Blender licensing information](https://www.blender.org/about/license/) for details.
+## Project and licensing
+
+Development of the standalone prototype is on `Nexus-Development`. Existing features should remain in the legacy application until their standalone replacements are implemented and validated. See [the development branch](https://github.com/badwolf5213/Aurora-Nexus/tree/Nexus-Development) for current source.
+
+This repository includes code inherited from Blender as well as Aurora-specific work and third-party components. Preserve existing notices and follow the applicable license for each part; consult the repository license files and [Blender's licensing information](https://www.blender.org/about/license/). Aurora Nexus is an independent project, not an official Blender Foundation product.
 
 ---
 
 **Aurora Nexus | Developed by Aurora Systems**
-
-Imagine it. Create it. Bring it to life.
