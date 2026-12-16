@@ -27,6 +27,7 @@ from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
 from aurora_standalone.three_ds_io import ThreeDSFormatError, import_3ds
 from aurora_standalone.universal_import import UniversalImportError, import_asset
 from aurora_standalone.viewport import ViewportError, ViewportLayout
+from aurora_standalone.viewport_render import ViewportRenderError, pick_object, project_scene
 
 
 def _minimal_blend() -> bytes:
@@ -219,6 +220,62 @@ class SceneModelTests(unittest.TestCase):
         layout.set_visible_count(1)
         with self.assertRaises(ViewportError):
             layout.maximize(top.viewport_id)
+
+
+class ViewportProjectionTests(unittest.TestCase):
+    def test_projects_all_four_saved_view_directions_and_grid(self):
+        scene = Scene()
+        scene.add_box("Model", (2.0, 2.0, 2.0))
+        layout = ViewportLayout()
+        frames = [project_scene(scene, viewport, 320, 240) for viewport in layout.viewports]
+        self.assertEqual(["Top", "Front", "Left", "Perspective"], [frame.view_name for frame in frames])
+        self.assertTrue(all(len(frame.faces) == 6 for frame in frames))
+        self.assertTrue(all(frame.grid for frame in frames))
+        self.assertTrue(all(frame.width == 320 and frame.height == 240 for frame in frames))
+
+    def test_selection_and_occlusion_aware_object_picking(self):
+        scene = Scene()
+        rear = scene.add_box("Rear", (2.0, 2.0, 2.0))
+        front = scene.add_box("Front", (2.0, 2.0, 2.0))
+        front.position = (0.0, 0.0, 2.0)
+        viewport = ViewportLayout().viewports[0]
+        frame = project_scene(scene, viewport, 200, 200)
+        self.assertEqual(front.id, pick_object(frame, 100.0, 100.0))
+        self.assertEqual({rear.id, front.id}, {face.object_id for face in frame.faces})
+        self.assertTrue(any(face.selected and face.object_id == front.id for face in frame.faces))
+
+    def test_parent_transform_is_applied_and_disabled_grid_is_empty(self):
+        scene = Scene()
+        parent = scene.add_box("Assembly", (1.0, 1.0, 1.0))
+        child = scene.add_box("Part", (1.0, 1.0, 1.0))
+        parent.position = (5.0, 0.0, 0.0)
+        scene.set_parent(child.id, parent.id)
+        viewport = ViewportLayout().viewports[0]
+        viewport.grid_visible = False
+        frame = project_scene(scene, viewport, 200, 200)
+        child_faces = [face for face in frame.faces if face.object_id == child.id]
+        self.assertTrue(child_faces)
+        self.assertTrue(all(min(point[0] for point in face.points) > 140 for face in child_faces))
+        self.assertEqual((), frame.grid)
+
+    def test_overlay_setting_hides_selection_without_hiding_geometry(self):
+        scene = Scene()
+        scene.add_box("Model", (2.0, 2.0, 2.0))
+        viewport = ViewportLayout().viewports[0]
+        viewport.overlays_visible = False
+        frame = project_scene(scene, viewport, 200, 200)
+        self.assertTrue(frame.faces)
+        self.assertFalse(any(face.selected for face in frame.faces))
+        self.assertEqual((), frame.edges)
+
+    def test_invalid_render_dimensions_and_pick_coordinates_are_rejected(self):
+        scene = Scene()
+        viewport = ViewportLayout().viewports[0]
+        with self.assertRaises(ViewportRenderError):
+            project_scene(scene, viewport, 0, 100)
+        frame = project_scene(scene, viewport, 100, 100)
+        with self.assertRaises(ViewportRenderError):
+            pick_object(frame, math.nan, 20.0)
 
 
 class OperationAndRecoveryTests(unittest.TestCase):

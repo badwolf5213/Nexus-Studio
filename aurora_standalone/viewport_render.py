@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Renderer-independent projection of Aurora scene geometry into view frames.
+
+The desktop shell can paint these primitive frame records using its selected UI
+toolkit. This module deliberately has no Blender, Qt, OpenGL, or Tk dependency.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from typing import Iterable
+
+from .scene import Scene, SceneObject, Vec3
+from .viewport import ViewportState
+
+
+class ViewportRenderError(ValueError):
+    """Invalid dimensions or non-finite render geometry."""
+
+
+@dataclass(frozen=True)
+class ProjectedLine:
+    start: tuple[float, float]
+    end: tuple[float, float]
+    color: tuple[int, int, int]
+    width: float = 1.0
+    kind: str = "grid"
+
+
+@dataclass(frozen=True)
+class ProjectedFace:
+    points: tuple[tuple[float, float], ...]
+    depth: float
+    color: tuple[int, int, int]
+    object_id: str
+    face_index: int
+    selected: bool = False
+
+
+@dataclass(frozen=True)
+class ViewportFrame:
+    width: int
+    height: int
+    view_name: str
+    background: tuple[int, int, int]
+    grid: tuple[ProjectedLine, ...]
+    faces: tuple[ProjectedFace, ...]
+    edges: tuple[ProjectedLine, ...]
+
+
+@dataclass(frozen=True)
+class _Camera:
+    position: Vec3
+    right: Vec3
+    up: Vec3
+    forward: Vec3
+    perspective: bool
+    pixels_per_unit: float
+    focal_pixels: float
+
+
+_BACKGROUND = (27, 33, 43)
+_GRID = (57, 67, 81)
+_AXIS_X = (174, 74, 78)
+_AXIS_Y = (76, 151, 103)
+_AXIS_Z = (81, 135, 190)
+_EDGE = (20, 25, 32)
+_SELECTION = (36, 207, 193)
+
+
+def _normalize(vector: Vec3) -> Vec3:
+    length = math.sqrt(sum(component * component for component in vector))
+    if length <= 1e-15 or not math.isfinite(length):
+        raise ViewportRenderError("Camera or surface direction is degenerate")
+    return tuple(component / length for component in vector)  # type: ignore[return-value]
+
+
+_LIGHT = _normalize((0.35, -0.45, 0.82))
+
+
+def _dot(left: Vec3, right: Vec3) -> float:
+    return sum(a * b for a, b in zip(left, right))
+
+
+def _cross(left: Vec3, right: Vec3) -> Vec3:
+    return (
+        left[1] * right[2] - left[2] * right[1],
+        left[2] * right[0] - left[0] * right[2],
+        left[0] * right[1] - left[1] * right[0],
+    )
+
+
+def _add(left: Vec3, right: Vec3) -> Vec3:
+    return tuple(a + b for a, b in zip(left, right))  # type: ignore[return-value]
+
+
+def _sub(left: Vec3, right: Vec3) -> Vec3:
+    return tuple(a - b for a, b in zip(left, right))  # type: ignore[return-value]
+
+
+def _scale(vector: Vec3, scalar: float) -> Vec3:
+    return tuple(value * scalar for value in vector)  # type: ignore[return-value]
+
+
+def _identity() -> tuple[tuple[float, ...], ...]:
+    return ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
+            (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+
+
+def _matrix_multiply(left, right):
+    return tuple(tuple(sum(left[row][k] * right[k][column] for k in range(4))
+                       for column in range(4)) for row in range(4))
+
+
+def _local_matrix(obj: SceneObject):
+    rx, ry, rz = (math.radians(value) for value in obj.rotation_degrees)
+    cx, sx = math.cos(rx), math.sin(rx)
+    cy, sy = math.cos(ry), math.sin(ry)
+    cz, sz = math.cos(rz), math.sin(rz)
+    # XYZ Euler, applied to column vectors: Rz * Ry * Rx.
+    rotation = (
+        (cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx),
+        (sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx),
+        (-sy, cy * sx, cy * cx),
+    )
+    scale = obj.scale
+    linear = tuple(tuple(rotation[row][column] * scale[column] for column in range(3))
+                   for row in range(3))
+    return (
+        (*linear[0], obj.position[0]),
+        (*linear[1], obj.position[1]),
+        (*linear[2], obj.position[2]),
+        (0.0, 0.0, 0.0, 1.0),
+    )
+
+
+def _world_matrices(scene: Scene):
+    matrices = {}
+    visiting = set()
+
+    def resolve(object_id: str, depth: int = 0):
+        if object_id in matrices:
+            return matrices[object_id]
+        if depth > 256:
+            raise ViewportRenderError("Object hierarchy exceeds the 256-level viewport limit")
+        if object_id in visiting:
+            raise ViewportRenderError("Object hierarchy contains a parent cycle")
+        obj = scene.objects[object_id]
+        visiting.add(object_id)
+        local = _local_matrix(obj)
+        parent = resolve(obj.parent_id, depth + 1) if obj.parent_id else _identity()
+        world = _matrix_multiply(parent, local)
+        visiting.remove(object_id)
+        matrices[object_id] = world
+        return world
+
+    for object_id in scene.objects:
+        resolve(object_id)
+    return matrices
+
+
+def _transform_point(matrix, point: Vec3) -> Vec3:
+    x, y, z = point
+    result = (
+        matrix[0][0] * x + matrix[0][1] * y + matrix[0][2] * z + matrix[0][3],
+        matrix[1][0] * x + matrix[1][1] * y + matrix[1][2] * z + matrix[1][3],
+        matrix[2][0] * x + matrix[2][1] * y + matrix[2][2] * z + matrix[2][3],
+    )
+    if not all(math.isfinite(value) for value in result):
+        raise ViewportRenderError("Object transform produced non-finite geometry")
+    return result
+
+
+def _camera(viewport: ViewportState, width: int, height: int) -> _Camera:
+    target = viewport.target
+    scale = min(width, height) / viewport.distance
+    if viewport.view_type == "top":
+        right, up, forward = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)
+        position = (target[0], target[1], target[2] + viewport.distance)
+    elif viewport.view_type == "front":
+        right, up, forward = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0)
+        position = (target[0], target[1] - viewport.distance, target[2])
+    elif viewport.view_type == "left":
+        right, up, forward = (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)
+        position = (target[0] - viewport.distance, target[1], target[2])
+    elif viewport.view_type == "perspective":
+        azimuth, elevation = (math.radians(value) for value in viewport.orbit_degrees)
+        # Keep a useful default three-quarter view until the user orbits it.
+        if abs(azimuth) < 1e-9 and abs(elevation) < 1e-9:
+            azimuth, elevation = math.radians(-45.0), math.radians(30.0)
+        elevation = min(math.radians(89.0), max(math.radians(-89.0), elevation))
+        direction = (
+            math.cos(elevation) * math.cos(azimuth),
+            math.cos(elevation) * math.sin(azimuth),
+            math.sin(elevation),
+        )
+        position = _add(target, _scale(direction, viewport.distance))
+        forward = _normalize(_sub(target, position))
+        right = _normalize(_cross(forward, (0.0, 0.0, 1.0)))
+        up = _normalize(_cross(right, forward))
+        focal = height * 0.5 / math.tan(math.radians(45.0) * 0.5)
+        return _Camera(position, right, up, forward, True, scale, focal)
+    else:
+        raise ViewportRenderError(f"Unsupported view type: {viewport.view_type!r}")
+    return _Camera(position, right, up, forward, False, scale, 0.0)
+
+
+def _project(point: Vec3, camera: _Camera, width: int, height: int):
+    relative = _sub(point, camera.position)
+    depth = _dot(relative, camera.forward)
+    if camera.perspective:
+        if depth <= 1e-5:
+            return None
+        factor = camera.focal_pixels / depth
+    else:
+        factor = camera.pixels_per_unit
+    x = width * 0.5 + _dot(relative, camera.right) * factor
+    y = height * 0.5 - _dot(relative, camera.up) * factor
+    if not math.isfinite(x) or not math.isfinite(y) or not math.isfinite(depth):
+        raise ViewportRenderError("Projection produced non-finite viewport coordinates")
+    return (x, y), depth
+
+
+def _color(diffuse_color, shading: str, normal: Vec3):
+    rgb = tuple(max(0, min(255, round(component * 255))) for component in diffuse_color[:3])
+    if shading == "material":
+        return rgb
+    illumination = 0.28 + 0.72 * max(0.0, _dot(normal, _LIGHT))
+    return tuple(max(0, min(255, round(component * illumination))) for component in rgb)
+
+
+def _face_normal(points: list[Vec3]) -> Vec3:
+    nx = ny = nz = 0.0
+    for current, following in zip(points, points[1:] + points[:1]):
+        nx += (current[1] - following[1]) * (current[2] + following[2])
+        ny += (current[2] - following[2]) * (current[0] + following[0])
+        nz += (current[0] - following[0]) * (current[1] + following[1])
+    length = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if length <= 1e-15 or not math.isfinite(length):
+        return (0.0, 0.0, 1.0)
+    return (nx / length, ny / length, nz / length)
+
+
+def _grid(camera: _Camera, viewport: ViewportState, width: int, height: int):
+    if not viewport.grid_visible:
+        return ()
+    target = viewport.target
+    span = max(1.0, min(50.0, viewport.distance * 0.5))
+    divisions = min(50, max(4, math.ceil(span * 2.0)))
+    step = max(0.1, math.ceil((span * 2.0 / divisions) * 10.0) / 10.0)
+    count = min(100, math.ceil(span / step))
+    lines = []
+    for index in range(-count, count + 1):
+        offset = index * step
+        for axis in (0, 1):
+            if viewport.view_type in ("top", "perspective"):
+                start = (target[0] - span, target[1] + offset, target[2]) if axis == 0 else (target[0] + offset, target[1] - span, target[2])
+                end = (target[0] + span, target[1] + offset, target[2]) if axis == 0 else (target[0] + offset, target[1] + span, target[2])
+                color = _AXIS_X if axis == 0 and index == 0 else _AXIS_Y if axis == 1 and index == 0 else _GRID
+            elif viewport.view_type == "front":
+                start = (target[0] - span, target[1], target[2] + offset) if axis == 0 else (target[0] + offset, target[1], target[2] - span)
+                end = (target[0] + span, target[1], target[2] + offset) if axis == 0 else (target[0] + offset, target[1], target[2] + span)
+                color = _AXIS_X if axis == 0 and index == 0 else _AXIS_Z if axis == 1 and index == 0 else _GRID
+            else:  # left view, horizontal axis is world Y
+                start = (target[0], target[1] - span, target[2] + offset) if axis == 0 else (target[0], target[1] + offset, target[2] - span)
+                end = (target[0], target[1] + span, target[2] + offset) if axis == 0 else (target[0], target[1] + offset, target[2] + span)
+                color = _AXIS_Y if axis == 0 and index == 0 else _AXIS_Z if axis == 1 and index == 0 else _GRID
+            first, last = _project(start, camera, width, height), _project(end, camera, width, height)
+            if first is not None and last is not None:
+                lines.append(ProjectedLine(first[0], last[0], color, 1.4 if index == 0 else 1.0))
+    return tuple(lines)
+
+
+def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int) -> ViewportFrame:
+    """Project a validated scene into painter-friendly faces and grid lines."""
+    if type(width) is not int or type(height) is not int or width < 1 or height < 1:
+        raise ViewportRenderError("Viewport dimensions must be positive integers")
+    scene.validate()
+    viewport.validate()
+    camera = _camera(viewport, width, height)
+    matrices = _world_matrices(scene)
+    faces = []
+    edges = []
+    selected_objects = set(scene.selected_object_ids)
+    if scene.active_object_id is not None:
+        selected_objects.add(scene.active_object_id)
+    for obj in scene.objects.values():
+        if obj.id in scene.protected_components:
+            # Protection changes edit permissions, not rendering visibility.
+            pass
+        world_vertices = [_transform_point(matrices[obj.id], point) for point in obj.mesh.vertices]
+        material = scene.materials.get(obj.material_id) if obj.material_id else None
+        base_color = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)
+        is_selected = viewport.overlays_visible and obj.id in selected_objects
+        for face_index, face in enumerate(obj.mesh.faces):
+            source_points = [world_vertices[index] for index in face]
+            projected = [_project(point, camera, width, height) for point in source_points]
+            if any(point is None for point in projected):
+                continue
+            normal = _face_normal(source_points)
+            selected_face = (viewport.overlays_visible and scene.component_object_id == obj.id
+                             and face_index in scene.selected_face_indices)
+            color = _SELECTION if selected_face else _color(base_color, viewport.shading, normal)
+            faces.append(ProjectedFace(
+                tuple(item[0] for item in projected if item is not None),
+                sum(item[1] for item in projected if item is not None) / len(projected),
+                color, obj.id, face_index, selected_face or is_selected,
+            ))
+            if viewport.shading == "wireframe":
+                for start, end in zip(projected, projected[1:] + projected[:1]):
+                    edges.append(ProjectedLine(start[0], end[0], _SELECTION if is_selected else _EDGE,
+                                               1.7 if is_selected else 1.0, "mesh"))
+        if is_selected and viewport.shading != "wireframe":
+            for start_index, end_index in obj.mesh.edges:
+                start = _project(world_vertices[start_index], camera, width, height)
+                end = _project(world_vertices[end_index], camera, width, height)
+                if start is not None and end is not None:
+                    edges.append(ProjectedLine(start[0], end[0], _SELECTION, 1.4, "selection"))
+    faces.sort(key=lambda face: face.depth, reverse=True)
+    return ViewportFrame(width, height, viewport.view_type.title(), _BACKGROUND,
+                         _grid(camera, viewport, width, height), tuple(faces), tuple(edges))
+
+
+def _point_in_polygon(point: tuple[float, float], polygon: Iterable[tuple[float, float]]) -> bool:
+    x, y = point
+    points = tuple(polygon)
+    inside = False
+    previous = points[-1]
+    for current in points:
+        x0, y0 = previous
+        x1, y1 = current
+        if (y0 > y) != (y1 > y):
+            crossing = (x1 - x0) * (y - y0) / (y1 - y0) + x0
+            if x < crossing:
+                inside = not inside
+        previous = current
+    return inside
+
+
+def pick_object(frame: ViewportFrame, x: float, y: float) -> str | None:
+    """Return the frontmost projected mesh object under a viewport point."""
+    if not math.isfinite(x) or not math.isfinite(y):
+        raise ViewportRenderError("Pick point must be finite")
+    hits = [face for face in frame.faces if _point_in_polygon((x, y), face.points)]
+    if not hits:
+        return None
+    return min(hits, key=lambda face: face.depth).object_id
