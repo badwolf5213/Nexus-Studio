@@ -443,6 +443,43 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(80, sum(engine.undo() for _ in range(82)))
         self.assertEqual(2, len(scene.objects))
 
+    def test_connected_element_selection_expands_by_shared_edges_and_undoes(self):
+        scene = Scene()
+        obj = scene.add_mesh("Element selection", MeshData(
+            [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+             (2, 1, 0), (4, 0, 0), (5, 0, 0), (4.5, 1, 0)],
+            [(0, 1, 2, 3), (2, 1, 4), (5, 6, 7)],
+        ))
+        scene.set_component_selection(obj.id, "face", [0])
+        engine = OperationEngine(scene)
+        result = engine.execute("select_connected_element", {
+            "object_id": obj.id, "face_indices": [0],
+        })
+        self.assertEqual([0, 1], result.details["face_indices"])
+        self.assertEqual([0, 1], scene.selected_face_indices)
+        self.assertTrue(engine.undo())
+        self.assertEqual([0], scene.selected_face_indices)
+
+    def test_open_border_selection_and_nonmanifold_rejection(self):
+        scene = Scene()
+        obj = scene.add_plane("Open panel", 2, 1)
+        engine = OperationEngine(scene)
+        result = engine.execute("select_open_boundaries", {"object_id": obj.id})
+        self.assertEqual(4, result.details["selected_count"])
+        self.assertEqual("edge", scene.selection_mode)
+        self.assertEqual([(0, 1), (0, 3), (1, 2), (2, 3)], scene.selected_edges)
+        self.assertTrue(engine.undo())
+        self.assertEqual("object", scene.selection_mode)
+
+        nonmanifold = scene.add_mesh("Non-manifold", MeshData(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1)],
+            [(0, 1, 2), (1, 0, 3), (0, 1, 4)],
+        ))
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute("select_open_boundaries", {"object_id": nonmanifold.id})
+        self.assertEqual(before, scene.to_dict())
+
     def test_bridge_selected_boundary_loops_creates_uv_mapped_manifold_quads_and_undo(self):
         scene = Scene()
         mesh = MeshData(

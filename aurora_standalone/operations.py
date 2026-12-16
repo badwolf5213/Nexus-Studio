@@ -750,6 +750,16 @@ class OperationEngine:
                                            else len(scene.selected_vertex_indices or scene.selected_edges
                                                     or scene.selected_face_indices))}
 
+        def select_connected_element(scene: Scene, args: Mapping[str, Any]):
+            indices = scene.select_connected_element(args["object_id"], args["face_indices"])
+            return (), {"object_id": args["object_id"], "face_indices": indices,
+                        "selected_count": len(indices)}
+
+        def select_open_boundaries(scene: Scene, args: Mapping[str, Any]):
+            edges = scene.select_open_boundary_edges(args["object_id"])
+            return (), {"object_id": args["object_id"],
+                        "edges": [list(edge) for edge in edges], "selected_count": len(edges)}
+
         def parent(scene: Scene, args: Mapping[str, Any]):
             scene.set_parent(args["object_id"], args["parent_id"])
             return (), {"object_id": args["object_id"], "parent_id": args["parent_id"]}
@@ -919,6 +929,8 @@ class OperationEngine:
             ("apply_selection_set", {"name"}, set(), apply_selection_set, ()),
             ("delete_selection_set", {"name"}, set(), delete_selection_set, ()),
             ("invert_selection", set(), set(), invert_selection, ()),
+            ("select_connected_element", {"object_id", "face_indices"}, set(), select_connected_element, ()),
+            ("select_open_boundaries", {"object_id"}, set(), select_open_boundaries, ()),
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
             ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),

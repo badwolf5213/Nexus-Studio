@@ -863,6 +863,16 @@ class AuroraMainWindow(QMainWindow):
         delete_vertices = QPushButton("Delete Selected Vertices and Attached Polygons")
         delete_vertices.clicked.connect(self.delete_selected_vertices)
         vertex_layout.addWidget(delete_vertices)
+        select_element = QPushButton("Select Connected Element")
+        select_element.setToolTip(
+            "Expand selected polygons across shared mesh edges to their connected surface element."
+        )
+        select_element.clicked.connect(self.select_connected_element)
+        vertex_layout.addWidget(select_element)
+        select_borders = QPushButton("Select Open Borders")
+        select_borders.setToolTip("Select every mesh edge used by exactly one polygon.")
+        select_borders.clicked.connect(self.select_open_borders)
+        vertex_layout.addWidget(select_borders)
         fill_boundary = QPushButton("Fill Selected Boundary")
         fill_boundary.clicked.connect(self.fill_selected_boundary)
         vertex_layout.addWidget(fill_boundary)
@@ -1836,6 +1846,31 @@ class AuroraMainWindow(QMainWindow):
         if result is not None:
             count = len(result.details.get("bridge_face_indices", ()))
             self.statusBar().showMessage(f"Bridged boundaries with {count} polygons", 4000)
+
+    def select_connected_element(self):
+        obj = self.active_object()
+        faces = list(self.scene.selected_face_indices)
+        if obj is None or self.scene.selection_mode != "face" or not faces:
+            self.report_error("Select one or more polygons in Polygon mode first.")
+            return
+        result = self._run("select_connected_element", {
+            "object_id": obj.id, "face_indices": faces,
+        })
+        if result is not None:
+            count = result.details["selected_count"]
+            self.statusBar().showMessage(f"Selected connected element ({count} polygons)", 4000)
+
+    def select_open_borders(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a mesh object before selecting its open borders.")
+            return
+        result = self._run("select_open_boundaries", {"object_id": obj.id})
+        if result is not None:
+            count = result.details["selected_count"]
+            message = (f"Selected {count} open border edge{'s' if count != 1 else ''}"
+                       if count else "Mesh has no open borders")
+            self.statusBar().showMessage(message, 4000)
 
     def transform_selected_components(self):
         obj = self.active_object()

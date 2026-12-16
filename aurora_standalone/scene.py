@@ -1857,6 +1857,46 @@ class Scene:
             indices = sorted(available - selected)
         self.set_component_selection(object_id, self.selection_mode, indices)
 
+    def select_connected_element(self, object_id: str, seed_face_indices: list[int]) -> list[int]:
+        """Select polygons connected to the seed polygons through shared edges."""
+        mesh = self._object(object_id).mesh
+        if not isinstance(seed_face_indices, list) or not seed_face_indices:
+            raise SceneError("Select at least one polygon to find its connected element")
+        if any(type(index) is not int or not 0 <= index < len(mesh.faces) for index in seed_face_indices):
+            raise SceneError("Element seed polygon index is outside the mesh")
+        if len(set(seed_face_indices)) != len(seed_face_indices):
+            raise SceneError("Element seed selection contains duplicates")
+        edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
+        for face_index, face in enumerate(mesh.faces):
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge_faces[(min(start, end), max(start, end))].append(face_index)
+        adjacency: dict[int, set[int]] = defaultdict(set)
+        for faces in edge_faces.values():
+            for face_index in faces:
+                adjacency[face_index].update(other for other in faces if other != face_index)
+        connected = set(seed_face_indices)
+        pending = list(seed_face_indices)
+        while pending:
+            for neighbor in adjacency[pending.pop()] - connected:
+                connected.add(neighbor)
+                pending.append(neighbor)
+        result = sorted(connected)
+        self.set_component_selection(object_id, "face", result)
+        return result
+
+    def select_open_boundary_edges(self, object_id: str) -> list[tuple[int, int]]:
+        """Select mesh edges used by exactly one polygon."""
+        mesh = self._object(object_id).mesh
+        edge_uses: dict[tuple[int, int], int] = defaultdict(int)
+        for face in mesh.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge_uses[(min(start, end), max(start, end))] += 1
+        if any(count > 2 for count in edge_uses.values()):
+            raise SceneError("Cannot identify mesh borders while non-manifold edges are present")
+        result = sorted(edge for edge, count in edge_uses.items() if count == 1)
+        self.set_component_selection(object_id, "edge", result)
+        return result
+
     def _object(self, object_id: str) -> SceneObject:
         try:
             return self.objects[object_id]
