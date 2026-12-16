@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import gzip
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -227,10 +228,10 @@ class OperationAndRecoveryTests(unittest.TestCase):
             manager.write(checkpoint.checkpoint_id, path)
             reopened = RecoveryManager().load_file(path)
             self.assertEqual(checkpoint.sha256, reopened.sha256)
-            corrupted = bytearray(path.read_bytes())
-            corrupted[-2] ^= 1
-            path.write_bytes(corrupted)
-            with self.assertRaises(OperationError):
+            envelope = json.loads(path.read_text(encoding="utf-8"))
+            envelope["checkpoint"]["sha256"] = "0" * 64
+            path.write_text(json.dumps(envelope), encoding="utf-8")
+            with self.assertRaisesRegex(OperationError, "integrity check"):
                 RecoveryManager().load_file(path)
 
     def test_unregistered_and_malformed_operations_are_rejected(self):

@@ -62,11 +62,21 @@ On a clean Windows machine with no Blender installation or Blender runtime files
 
 ## Open technical decisions
 
-- Select UI, viewport/rendering, and mesh-editing technologies after a license/build feasibility review and a small vertical proof of concept.
+- Prove the UI and viewport stack on the target laptop before locking dependencies; current recommendation is recorded below.
 - Define the `.nexus` container internals and project asset-packing rules.
 - Design and validate the Blender-free `.blend` import/conversion path; this is a required feature, not an optional compatibility decision.
 - Confirm the exact Aurora Nexus Live Mesh sender interface against the Viewer protocol; change the Viewer only if its current receiver requires it.
 - Confirm the first-release operating-system support target.
+
+## UI and viewport technology decision — recommendation, proof still required
+
+Use **C++ with Qt Widgets for the desktop shell** and an **Aurora-owned viewport renderer behind a narrow backend interface**. Use `QMainWindow`/dock widgets for the resizable 3ds Max-style command panel, Scene Explorer, and Alice; use a horizontal tab bar inside the command dock. Use distinct OpenGL widget areas for the one-to-four viewports, with each viewport holding its own camera, shading, grid, and overlay state. The scene model, operation engine, file formats, and modeling algorithms stay independent of Qt and OpenGL so either layer can be replaced without changing project data.
+
+Qt 6.12 is a reasonable first pinned candidate because it is an LTS release with documented Windows 10 1809+ and Windows 11 x64 support using MSVC 2022, and the current Qt release table lists standard support through 2031-09-30. Qt's `QMainWindow` supplies menus, toolbars, status bar, and dock areas; `QOpenGLWidget` is designed for integrated rendering and can be used for separate viewports, provided the widgets use compatible OpenGL formats. Sources: [Qt Windows configurations](https://doc.qt.io/qt-6/windows.html), [Qt release support table](https://doc.qt.io/qt-6/qt-releases.html), [Qt main-window classes](https://doc.qt.io/qt-6/mainwindow.html), and [QOpenGLWidget](https://doc.qt.io/qt-6/qopenglwidget.html).
+
+The no-cost Qt open-source route is compatible with Aurora's open-source application, but distribution must include the exact Qt license notices and corresponding Qt source, preserve users' rights to replace/relink Qt libraries, and pass a per-module/third-party license audit. Dynamic linking is the sensible deployment choice. Do not add modules until their license is checked; the Qt licensing list identifies some modules as GPL-only, and Qt's own documentation recommends tracking third-party component licenses. See [Qt's LGPL/GPL obligations](https://www.qt.io/development/open-source-lgpl-obligations) and [Qt module licensing](https://doc.qt.io/qt-6/licensing.html).
+
+This is a technology recommendation, not a validated implementation. Qt's Windows OpenGL path uses the system's OpenGL implementation; Qt 6 does not provide the old ANGLE fallback for `QOpenGLWidget`. The laptop has AMD Radeon 780M and NVIDIA GeForce RTX 5050 Laptop graphics, but no OpenGL-context probe has been run. The vertical proof must check startup and context creation on both available adapters, test high-DPI behavior, and confirm four independent viewport state. Do not install Qt or a compiler just to perform this design pass. Until that proof succeeds, keep the renderer backend abstract and the selection reversible.
 
 ## Current implementation status — 2026-12-16
 

@@ -119,7 +119,7 @@ class RecoveryManager:
             raise OperationError("Recovery checkpoint integrity check failed")
         try:
             restored = Scene.from_dict(checkpoint.scene)
-        except (SceneError, TypeError) as exc:
+        except (SceneError, TypeError, RecursionError) as exc:
             raise OperationError(f"Recovery checkpoint scene is invalid: {exc}") from exc
         _replace_scene(scene, restored)
 
@@ -195,7 +195,12 @@ class RecoveryManager:
             )
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             raise OperationError(f"Recovery checkpoint is not valid UTF-8 JSON: {exc}") from exc
-        if not isinstance(envelope, dict) or envelope.get("format") != "aurora-nexus-recovery" or envelope.get("version") != 1:
+        if (
+            not isinstance(envelope, dict)
+            or envelope.get("format") != "aurora-nexus-recovery"
+            or type(envelope.get("version")) is not int
+            or envelope.get("version") != 1
+        ):
             raise OperationError("Unsupported recovery checkpoint format")
         data = envelope.get("checkpoint")
         if not isinstance(data, dict):
@@ -212,6 +217,12 @@ class RecoveryManager:
             raise OperationError("Recovery checkpoint name is invalid")
         if not isinstance(created_at, str) or not isinstance(protected, bool) or not isinstance(snapshot, dict):
             raise OperationError("Recovery checkpoint metadata is invalid")
+        try:
+            timestamp = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise OperationError("Recovery checkpoint timestamp is invalid") from exc
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise OperationError("Recovery checkpoint timestamp must include a timezone")
         if not isinstance(digest, str) or len(digest) != 64:
             raise OperationError("Recovery checkpoint SHA-256 is invalid")
         actual_digest = hashlib.sha256(_canonical_json(snapshot)).hexdigest()
@@ -219,7 +230,7 @@ class RecoveryManager:
             raise OperationError("Recovery checkpoint integrity check failed")
         try:
             Scene.from_dict(snapshot)
-        except (SceneError, TypeError) as exc:
+        except (SceneError, TypeError, RecursionError) as exc:
             raise OperationError(f"Recovery checkpoint scene is invalid: {exc}") from exc
         if checkpoint_id in self._checkpoints:
             raise OperationError(f"Recovery checkpoint is already loaded: {checkpoint_id}")
@@ -548,4 +559,3 @@ class OperationEngine:
             ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),
         ):
             self.register_operation(operation_id, required, optional, targets, handler)
-
