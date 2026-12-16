@@ -257,12 +257,34 @@ jobs:
 
       - name: Install CMake 3.31.7
         run: |
-          python -m pip install --disable-pip-version-check cmake==3.31.7
-          $cmakeVersion = cmake --version
+          # PyPI does not publish the pinned 3.31.7 wheel. Retrieve the official
+          # Kitware release archive and checksum list instead of accepting an
+          # image-provided CMake (which may be a different patch release).
+          $release = 'https://github.com/Kitware/CMake/releases/download/v3.31.7'
+          $archiveName = 'cmake-3.31.7-windows-x86_64.zip'
+          $checksumName = 'cmake-3.31.7-SHA-256.txt'
+          $archive = Join-Path $env:RUNNER_TEMP $archiveName
+          $checksumFile = Join-Path $env:RUNNER_TEMP $checksumName
+          Invoke-WebRequest -Uri "$release/$checksumName" -OutFile $checksumFile
+          Invoke-WebRequest -Uri "$release/$archiveName" -OutFile $archive
+          $checksumEntry = Get-Content -LiteralPath $checksumFile | Where-Object { $_ -match "\s\*?$([regex]::Escape($archiveName))\s*$" } | Select-Object -First 1
+          if (!$checksumEntry -or $checksumEntry -notmatch '^([0-9a-fA-F]{64})\s+\*?') {
+            throw "Official Kitware checksum list does not contain a valid SHA-256 for $archiveName."
+          }
+          $expectedHash = $Matches[1].ToLowerInvariant()
+          $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) { throw "CMake archive SHA-256 mismatch: expected $expectedHash, got $actualHash." }
+          $cmakeRoot = Join-Path $env:RUNNER_TEMP 'cmake-3.31.7'
+          Expand-Archive -LiteralPath $archive -DestinationPath $cmakeRoot -Force
+          $cmakeBin = Join-Path $cmakeRoot 'cmake-3.31.7-windows-x86_64/bin'
+          $cmakeExe = Join-Path $cmakeBin 'cmake.exe'
+          if (!(Test-Path -LiteralPath $cmakeExe)) { throw 'Verified CMake archive did not contain the expected executable.' }
+          $cmakeVersion = & $cmakeExe --version
           $cmakeVersion | ForEach-Object { Write-Output $_ }
           if ($LASTEXITCODE -ne 0 -or $cmakeVersion[0] -notmatch '^cmake version 3\.31\.7$') {
             throw "Required CMake 3.31.7 installation failed; received $($cmakeVersion[0])."
           }
+          $cmakeBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Configure native Aurora engine
         run: |

@@ -1,8 +1,14 @@
 # Build status
 
+## Native Windows validation attempt — 2026-12-15
+
+The authorized manual workflow run [49689192669](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49689192669) reached dependency setup. The standard `windows-2022` runner accepted the 7.5-GiB memory guard, removed the unrelated Android SDK, retrieved the exact Windows library pin `877c39f494ea17402a1d9ce8cc078bddb754cc74`, and passed LFS integrity verification. It also passed the MSVC/Windows SDK checks. Configuration and compilation did not start: PyPI does not publish `cmake==3.31.7`; pip left the runner's CMake 3.31.6 executable on PATH and the version gate correctly stopped the job.
+
+The CMake step now retrieves the exact Kitware v3.31.7 Windows x64 ZIP and official SHA-256 list, verifies the archive hash before extraction, then prepends only that verified executable to PATH. This source correction has not yet been exercised by a workflow. There is no compilation or runtime test result yet. The workflow remains manual-only and has no package, installer or release step.
+
 ## Native Windows build infrastructure — 2026-12-15
 
-The manual-only workflow remains undispatched. GitHub Actions extension 0.34.0 in VSCodium recognized the file as a GitHub Actions workflow and reported no Problems; this validates editor/schema diagnostics only, not GitHub's server parser or execution.
+Historical pre-dispatch assessment; superseded by the attempt recorded above. GitHub Actions extension 0.34.0 in VSCodium recognized the workflow and reported no Problems; this validates editor/schema diagnostics only, not server execution.
 
 The Windows dependency pin remains exactly `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Source inspection counted 1,260 LFS objects (6.97 GiB total). A Release-only checkout excludes 556 debug/symbol objects (about 4.76 GiB) and verifies all selected objects with Git LFS integrity checks. The remaining Release LFS payload is about 2.21 GiB. The workflow limits LFS transfer concurrency, removes the verified duplicate LFS cache after checkout, and computes the transfer floor dynamically. Release-only CMake configuration is selected; Debug libraries and Debug runtime installation are not requested.
 
