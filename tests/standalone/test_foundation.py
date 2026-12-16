@@ -16,6 +16,7 @@ import zipfile
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
 from aurora_standalone.collada_io import ColladaImportError, import_collada
+from aurora_standalone.gltf_io import GltfImportError, import_gltf
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
@@ -1056,6 +1057,69 @@ class ColladaImportTests(unittest.TestCase):
             path.write_text('<!DOCTYPE COLLADA [<!ENTITY x "unsafe">]><COLLADA/>', encoding="utf-8")
             with self.assertRaisesRegex(ColladaImportError, "DTD and entity"):
                 import_collada(path, scene)
+            self.assertEqual(before, set(scene.objects))
+
+
+class GltfImportTests(unittest.TestCase):
+    def test_repository_gltf_fixture_imports_mesh_instances_without_blender(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "io_tests" / "gltf" / "import" / "test_import.gltf"
+        if not fixture.is_file():
+            self.skipTest("glTF repository fixture is not present in this checkout")
+        scene = Scene()
+        result = import_gltf(fixture, scene)
+        dispatched = import_asset(fixture, Scene())
+        self.assertEqual(2, len(result.object_ids))
+        self.assertEqual("gltf", dispatched.format)
+        self.assertGreater(sum(len(scene.objects[item].mesh.faces) for item in result.object_ids), 0)
+        self.assertTrue(any("skins" in warning for warning in result.warnings))
+
+    def test_glb_binary_mesh_import_and_y_up_transform(self):
+        document = {
+            "asset": {"version": "2.0"},
+            "buffers": [{"byteLength": 66}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                {"buffer": 0, "byteOffset": 36, "byteLength": 24},
+                {"buffer": 0, "byteOffset": 60, "byteLength": 6},
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+                {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"},
+                {"bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR"},
+            ],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2}]}],
+            "nodes": [{"name": "Placed", "mesh": 0, "translation": [1, 2, 3]}],
+            "scenes": [{"nodes": [0]}], "scene": 0,
+        }
+        binary = struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+        binary += struct.pack("<6f", 0, 0, 1, 0, 0, 1)
+        binary += struct.pack("<3H", 0, 1, 2)
+        binary += b"\0" * ((-len(binary)) % 4)
+        json_chunk = json.dumps(document, separators=(",", ":")).encode("utf-8")
+        json_chunk += b" " * ((-len(json_chunk)) % 4)
+        payload = b"glTF" + struct.pack("<II", 2, 12 + 8 + len(json_chunk) + 8 + len(binary))
+        payload += struct.pack("<I4s", len(json_chunk), b"JSON") + json_chunk
+        payload += struct.pack("<I4s", len(binary), b"BIN\0") + binary
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "mesh.glb"
+            path.write_bytes(payload)
+            scene = Scene()
+            result = import_gltf(path, scene)
+            dispatched = import_asset(path, Scene())
+        mesh = scene.objects[result.object_ids[0]].mesh
+        self.assertEqual("Placed", scene.objects[result.object_ids[0]].name)
+        self.assertEqual((1.0, -3.0, 2.0), mesh.vertices[0])
+        self.assertEqual("UVMap", mesh.active_uv_map)
+        self.assertEqual("glb", dispatched.format)
+
+    def test_external_buffer_path_traversal_is_rejected_without_scene_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "unsafe.gltf"
+            path.write_text(json.dumps({"asset": {"version": "2.0"}, "buffers": [{"byteLength": 4, "uri": "../outside.bin"}]}), encoding="utf-8")
+            scene = Scene()
+            before = set(scene.objects)
+            with self.assertRaisesRegex(GltfImportError, "escapes its project directory"):
+                import_gltf(path, scene)
             self.assertEqual(before, set(scene.objects))
 
 

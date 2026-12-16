@@ -4,7 +4,7 @@ The active work is on the separate `Nexus-Development` branch. Do not continue t
 
 1. Build the first usable UI/viewport vertical slice around the existing scene model, operation/recovery engine, `.nexus` container, and standalone importer dispatcher. It must create, select, transform, edit, save, and reopen a mesh project.
 2. Prove the chosen Qt/OpenGL path on the development hardware without installing a large toolchain or enabling system-wide virtualization as part of this source-only pass. Keep the renderer backend replaceable until that proof is available.
-3. Expand standalone import coverage after the existing `.blend`, DAE, OBJ, STL, and 3DS foundation. Required work remains for Zstandard packaging and broad `.blend` compatibility, plus FBX, MAX, Maya ASCII, STEP/STP, GLTF/GLB, and existing Aurora-specific import/export workflows.
+3. Expand standalone import coverage after the existing `.blend`, DAE, glTF/GLB, OBJ, STL, and 3DS foundation. Required work remains for Zstandard packaging and broad `.blend` compatibility, plus FBX, MAX, Maya ASCII, STEP/STP, and existing Aurora-specific import/export workflows.
 4. Inventory the existing Aurora feature set and migrate each feature onto Aurora-owned project, scene, asset, provider, recovery, and UI services without removing the current Blender-based reference implementation.
 5. Review the local Northern Lights Grid Viewer Live Mesh sender/receiver contract and licensing, then implement an Aurora-owned sender/export path. Keep all live-region use separately authorized.
 6. Do not declare a first standalone test build ready until the GUI, viewport, `.nexus` save/reopen, basic modeling, and feature integration are wired into one launchable application. Do not run paid or unapproved build workflows.
