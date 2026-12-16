@@ -18,6 +18,7 @@ from aurora_standalone.operations import OperationEngine, OperationError, Operat
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.scene import Material, MeshData, Scene, SceneError
+from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
 from aurora_standalone.viewport import ViewportError, ViewportLayout
 
 
@@ -663,6 +664,56 @@ f 1/1/1 2/2/1 5/5/1
             path.write_bytes(b"#" + b"x" * (1024 * 1024))
             with self.assertRaisesRegex(ObjFormatError, "line longer"):
                 import_obj(path, scene)
+        self.assertEqual(before, scene.to_dict())
+        self.assertIn(existing.id, scene.objects)
+
+
+class StlInterchangeTests(unittest.TestCase):
+    def test_ascii_stl_imports_facets_and_recalculates_normals(self):
+        source = """\
+solid triangle
+facet normal 0 0 1
+outer loop
+vertex 0 0 0
+vertex 1 0 0
+vertex 0 1 0
+endloop
+endfacet
+endsolid triangle
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "triangle.stl"
+            path.write_text(source, encoding="utf-8")
+            scene = Scene()
+            object_id = import_stl(path, scene)
+        mesh = scene.objects[object_id].mesh
+        self.assertEqual(3, len(mesh.vertices))
+        self.assertEqual([(0, 1, 2)], mesh.faces)
+
+    def test_binary_stl_export_and_import_round_trip_transformed_mesh(self):
+        scene = Scene()
+        source = scene.add_box("Block", (2, 2, 2))
+        source.position = (3.0, 1.0, -2.0)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "block.stl"
+            export_stl(path, scene)
+            raw = path.read_bytes()
+            self.assertEqual(12, struct.unpack_from("<I", raw, 80)[0])
+            restored = Scene()
+            object_id = import_stl(path, restored)
+        imported = restored.objects[object_id]
+        self.assertEqual(12, len(imported.mesh.faces))
+        self.assertEqual((2.0, 0.0, -3.0), imported.mesh.vertices[0])
+
+    def test_malformed_stl_does_not_change_existing_scene(self):
+        scene = Scene()
+        existing = scene.add_box("Existing", (1, 1, 1))
+        before = scene.to_dict()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bad.stl"
+            path.write_text("solid bad\nfacet normal 0 0 1\nvertex 0 0 0\nendfacet\n", encoding="utf-8")
+            with self.assertRaises(StlFormatError):
+                import_stl(path, scene)
         self.assertEqual(before, scene.to_dict())
         self.assertIn(existing.id, scene.objects)
 
