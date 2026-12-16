@@ -9,11 +9,11 @@ from pathlib import Path
 
 try:
     from PySide6.QtCore import QPointF, QSettings, Qt, QSignalBlocker, QTimer
-    from PySide6.QtGui import QAction, QColor, QPainter, QPen, QPolygonF
+    from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
     from PySide6.QtWidgets import (
         QApplication, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
-        QMessageBox, QPushButton, QScrollArea, QSpinBox, QTabWidget, QToolBar,
+        QMessageBox, QPushButton, QScrollArea, QSpinBox, QSplashScreen, QTabWidget, QToolBar,
         QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
 except ImportError as exc:  # pragma: no cover - requires optional desktop dependency
@@ -1398,6 +1398,33 @@ def main(argv: list[str] | None = None) -> int:
     application = QApplication(argv if argv is not None else sys.argv)
     application.setApplicationName("Aurora Nexus")
     application.setOrganizationName("Aurora Systems")
+    branding_candidates = (
+        Path(sys.executable).resolve().parent / "nexus-art",
+        Path(__file__).resolve().parents[1] / "build_files" / "aurora" / "branding",
+    )
+    branding_dir = next((directory for directory in branding_candidates
+                         if (directory / "AN_Emblem.png").is_file()), None)
+    splash = None
+    if branding_dir is not None:
+        icon = QIcon(str(branding_dir / "AN_Emblem.png"))
+        application.setWindowIcon(icon)
+        logo = QPixmap(str(branding_dir / "AN_Logo.png"))
+        if not logo.isNull():
+            splash_pixmap = QPixmap(1400, 560)
+            splash_pixmap.fill(QColor("#090c16"))
+            fitted_logo = logo.scaled(1280, 500, Qt.AspectRatioMode.KeepAspectRatio,
+                                      Qt.TransformationMode.SmoothTransformation)
+            painter = QPainter(splash_pixmap)
+            painter.drawPixmap((splash_pixmap.width() - fitted_logo.width()) // 2,
+                               (splash_pixmap.height() - fitted_logo.height()) // 2, fitted_logo)
+            painter.end()
+            splash = QSplashScreen(splash_pixmap)
+            splash.show()
+            application.processEvents()
     window = AuroraMainWindow()
+    if branding_dir is not None:
+        window.setWindowIcon(QIcon(str(branding_dir / "AN_Emblem.png")))
     window.show()
+    if splash is not None:
+        splash.finish(window)
     return application.exec()

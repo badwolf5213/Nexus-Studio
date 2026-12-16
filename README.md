@@ -13,6 +13,10 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 
 ## Development focus
 
+Aurora Nexus uses the owner-provided `AN_Emblem.png` for its application and
+interface icon artwork, and `AN_Logo.png` for the startup splash and full
+wordmark. See [AURORA_BRANDING.md](AURORA_BRANDING.md).
+
 | Area | Scope |
 | --- | --- |
 | Alice AI | Docked, session-local conversation UI with ChatGPT plan, local AI and explicitly authorized API providers; validated scene-edit modes and project memory |
