@@ -648,6 +648,13 @@ class OperationEngine:
                 "center_face_index": center_face,
             }
 
+        def triangulate_faces(scene: Scene, args: Mapping[str, Any]):
+            result = scene.triangulate_faces(args["object_id"], args["face_indices"])
+            return (), {"object_id": args["object_id"],
+                        "triangulated_faces": {str(index): list(indices)
+                                               for index, indices in result.items()},
+                        "selected_count": len(scene.selected_face_indices)}
+
         def delete_mesh_faces(scene: Scene, args: Mapping[str, Any]):
             removed_faces, removed_edges = scene.delete_faces(args["object_id"], args["face_indices"])
             return (), {"object_id": args["object_id"], "deleted_faces": removed_faces,
@@ -938,6 +945,7 @@ class OperationEngine:
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("extrude_faces", {"object_id", "face_indices", "distance"}, set(), extrude_faces, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
+            ("triangulate_faces", {"object_id", "face_indices"}, set(), triangulate_faces, ("object_id",)),
             ("solidify_mesh", {"object_id", "thickness"}, set(), solidify_mesh, ("object_id",)),
             ("bevel_mesh", {"object_id", "width"}, set(), bevel_mesh, ("object_id",)),
             ("delete_mesh_faces", {"object_id", "face_indices"}, set(), delete_mesh_faces, ("object_id",)),

@@ -757,6 +757,150 @@ class MeshData:
                                for left, right in zip(chain, chain[1:]))
         return tuple(index for indices in split_vertices.values() for index in indices), tuple(sorted(split_edges))
 
+    def triangulate_faces(self, face_indices: list[int]) -> dict[int, tuple[int, ...]]:
+        """Triangulate selected simple planar polygons with ear clipping and preserve UV corners."""
+        if not isinstance(face_indices, list) or not face_indices:
+            raise SceneError("Select one or more polygons to triangulate")
+        if any(type(index) is not int or not 0 <= index < len(self.faces) for index in face_indices):
+            raise SceneError("Triangulation polygon index is outside the mesh")
+        if len(set(face_indices)) != len(face_indices):
+            raise SceneError("Triangulation selection contains duplicate polygons")
+        selected = sorted(face_indices)
+        candidate_faces = list(self.faces)
+        candidate_uv_maps = {name: [list(uvs) for uvs in faces] for name, faces in self.uv_maps.items()}
+        result: dict[int, tuple[int, ...]] = {}
+        work_count = 0
+
+        for face_index in selected:
+            face = self.faces[face_index]
+            if len(face) == 3:
+                result[face_index] = (face_index,)
+                continue
+            if len(face) > 1024:
+                raise SceneError("Triangulation is limited to polygons with at most 1,024 corners")
+            points = [self.vertices[index] for index in face]
+            nx = ny = nz = 0.0
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            normal_length = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if not math.isfinite(normal_length) or normal_length <= 1e-12:
+                raise SceneError(f"Cannot triangulate degenerate polygon {face_index}")
+            normal = (nx / normal_length, ny / normal_length, nz / normal_length)
+            origin = points[0]
+            extent = max(
+                max(point[axis] for point in points) - min(point[axis] for point in points)
+                for axis in range(3)
+            )
+            tolerance = max(1e-9, extent * 1e-6)
+            if any(abs(sum((point[axis] - origin[axis]) * normal[axis] for axis in range(3))) > tolerance
+                   for point in points[1:]):
+                raise SceneError(f"Cannot triangulate non-planar polygon {face_index}")
+            reference = (1.0, 0.0, 0.0) if abs(normal[0]) < 0.9 else (0.0, 1.0, 0.0)
+            axis_u = (reference[1] * normal[2] - reference[2] * normal[1],
+                      reference[2] * normal[0] - reference[0] * normal[2],
+                      reference[0] * normal[1] - reference[1] * normal[0])
+            axis_length = math.sqrt(sum(value * value for value in axis_u))
+            axis_u = tuple(value / axis_length for value in axis_u)
+            axis_v = (normal[1] * axis_u[2] - normal[2] * axis_u[1],
+                      normal[2] * axis_u[0] - normal[0] * axis_u[2],
+                      normal[0] * axis_u[1] - normal[1] * axis_u[0])
+            projected = [
+                (sum((point[axis] - origin[axis]) * axis_u[axis] for axis in range(3)),
+                 sum((point[axis] - origin[axis]) * axis_v[axis] for axis in range(3)))
+                for point in points
+            ]
+
+            def cross2(a, b, c):
+                return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+            def on_segment(a, b, point):
+                return (min(a[0], b[0]) - tolerance <= point[0] <= max(a[0], b[0]) + tolerance
+                        and min(a[1], b[1]) - tolerance <= point[1] <= max(a[1], b[1]) + tolerance)
+
+            area = sum(a[0] * b[1] - b[0] * a[1]
+                       for a, b in zip(projected, projected[1:] + projected[:1]))
+            if not math.isfinite(area) or abs(area) <= tolerance * tolerance:
+                raise SceneError(f"Cannot triangulate zero-area polygon {face_index}")
+            orientation = 1.0 if area > 0.0 else -1.0
+            corner_count = len(projected)
+            for first in range(corner_count):
+                a, b = projected[first], projected[(first + 1) % corner_count]
+                for second in range(first + 1, corner_count):
+                    if second == first or second == (first + 1) % corner_count:
+                        continue
+                    if first == (second + 1) % corner_count:
+                        continue
+                    c, d = projected[second], projected[(second + 1) % corner_count]
+                    work_count += 1
+                    if work_count > 2_000_000:
+                        raise SceneError("Selected polygons are too complex to triangulate safely")
+                    abc, abd = cross2(a, b, c), cross2(a, b, d)
+                    cda, cdb = cross2(c, d, a), cross2(c, d, b)
+                    if ((abc * abd < 0.0 and cda * cdb < 0.0)
+                            or (abs(abc) <= tolerance and on_segment(a, b, c))
+                            or (abs(abd) <= tolerance and on_segment(a, b, d))
+                            or (abs(cda) <= tolerance and on_segment(c, d, a))
+                            or (abs(cdb) <= tolerance and on_segment(c, d, b))):
+                        raise SceneError(f"Cannot triangulate self-intersecting polygon {face_index}")
+
+            remaining = list(range(corner_count))
+            triangles: list[tuple[int, int, int]] = []
+            while len(remaining) > 3:
+                found_ear = False
+                for position, current in enumerate(remaining):
+                    previous = remaining[position - 1]
+                    following = remaining[(position + 1) % len(remaining)]
+                    if orientation * cross2(projected[previous], projected[current], projected[following]) <= tolerance:
+                        continue
+                    contains_point = False
+                    for other in remaining:
+                        if other in {previous, current, following}:
+                            continue
+                        work_count += 1
+                        if work_count > 2_000_000:
+                            raise SceneError("Selected polygons are too complex to triangulate safely")
+                        signs = (
+                            orientation * cross2(projected[previous], projected[current], projected[other]),
+                            orientation * cross2(projected[current], projected[following], projected[other]),
+                            orientation * cross2(projected[following], projected[previous], projected[other]),
+                        )
+                        if all(value >= -tolerance for value in signs):
+                            contains_point = True
+                            break
+                    if contains_point:
+                        continue
+                    triangles.append((previous, current, following))
+                    del remaining[position]
+                    found_ear = True
+                    break
+                if not found_ear:
+                    raise SceneError(f"Polygon {face_index} has no valid triangulation ear")
+            triangles.append(tuple(remaining))
+            if any(abs(cross2(projected[a], projected[b], projected[c])) <= tolerance
+                   for a, b, c in triangles):
+                raise SceneError(f"Triangulation would create a zero-area triangle in polygon {face_index}")
+
+            generated_faces = [tuple(face[corner] for corner in triangle) for triangle in triangles]
+            candidate_faces[face_index] = generated_faces[0]
+            generated_indices = [face_index]
+            for new_face in generated_faces[1:]:
+                generated_indices.append(len(candidate_faces))
+                candidate_faces.append(new_face)
+            result[face_index] = tuple(generated_indices)
+            for name, uv_faces in candidate_uv_maps.items():
+                original_uvs = self.uv_maps[name][face_index]
+                generated_uvs = [[original_uvs[corner] for corner in triangle] for triangle in triangles]
+                uv_faces[face_index] = generated_uvs[0]
+                uv_faces.extend(generated_uvs[1:])
+
+        candidate = MeshData(list(self.vertices), candidate_faces, candidate_uv_maps, self.active_uv_map)
+        candidate.validate()
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        return result
+
     def inset_face(self, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         """Inset a convex polygon in its plane; concave or collapsed results fail safely."""
         if type(face_index) is not int or not 0 <= face_index < len(self.faces):
@@ -1749,6 +1893,12 @@ class Scene:
 
     def inset_face(self, object_id: str, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         return self._object(object_id).mesh.inset_face(face_index, amount)
+
+    def triangulate_faces(self, object_id: str, face_indices: list[int]) -> dict[int, tuple[int, ...]]:
+        result = self._object(object_id).mesh.triangulate_faces(face_indices)
+        triangulated = sorted({index for indices in result.values() for index in indices})
+        self.set_component_selection(object_id, "face", triangulated)
+        return result
 
     def solidify_mesh(self, object_id: str, thickness: float) -> None:
         self._object(object_id).mesh.solidify(thickness)

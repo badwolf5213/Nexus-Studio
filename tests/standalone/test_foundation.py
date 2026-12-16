@@ -651,6 +651,75 @@ class OperationAndRecoveryTests(unittest.TestCase):
                 })
             self.assertEqual(before, scene.to_dict())
 
+    def test_concave_polygon_triangulation_preserves_uvs_and_undo(self):
+        scene = Scene()
+        mesh = MeshData(
+            [(0, 0, 0), (2, 0, 0), (2, 2, 0), (1, 1, 0), (0, 2, 0)],
+            [(0, 1, 2, 3, 4)],
+            {"UVMap": [[(0, 0), (2, 0), (2, 2), (1, 1), (0, 2)]],
+             "Detail": [[(0.1, 0.2), (0.7, 0.1), (0.9, 0.8), (0.5, 0.5), (0.2, 0.9)]]},
+            "UVMap",
+        )
+        obj = scene.add_mesh("Concave triangulation", mesh)
+        scene.set_component_selection(obj.id, "face", [0])
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        result = engine.execute("triangulate_faces", {
+            "object_id": obj.id, "face_indices": [0],
+        })
+        mesh = scene.objects[obj.id].mesh
+        indices = result.details["triangulated_faces"]["0"]
+        self.assertEqual(3, len(indices))
+        self.assertEqual(indices, scene.selected_face_indices)
+        self.assertEqual(3, len(mesh.faces))
+        self.assertTrue(all(len(face) == 3 for face in mesh.faces))
+        self.assertEqual(3, len(mesh.uv_maps["UVMap"]))
+        self.assertEqual(3, len(mesh.uv_maps["Detail"]))
+        self.assertTrue(all(len(face) == len(uvs) == 3
+                            for name in mesh.uv_maps for face, uvs in zip(mesh.faces, mesh.uv_maps[name])))
+        twice_area = 0.0
+        for face in mesh.faces:
+            a, b, c = (mesh.vertices[index] for index in face)
+            twice_area += abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        self.assertAlmostEqual(6.0, twice_area)
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_triangulation_rejects_self_intersecting_polygon_atomically(self):
+        scene = Scene()
+        obj = scene.add_mesh("Invalid polygon", MeshData(
+            [(0, 0, 0), (3, 2, 0), (0, 3, 0), (2, 0, 0)], [(0, 1, 2, 3)],
+        ))
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            OperationEngine(scene).execute("triangulate_faces", {
+                "object_id": obj.id, "face_indices": [0],
+            })
+        self.assertEqual(before, scene.to_dict())
+
+    def test_triangulation_handles_multiple_selected_polygons_in_one_undo_step(self):
+        scene = Scene()
+        obj = scene.add_mesh("Multi-face triangulation", MeshData(
+            [(0, 0, 0), (2, 0, 0), (2, 2, 0), (1, 1, 0), (0, 2, 0),
+             (4, 0, 0), (5, 0, 0), (5, 1, 0), (4, 1, 0)],
+            [(0, 1, 2, 3, 4), (5, 6, 7, 8)],
+            {"UVMap": [[(0, 0), (1, 0), (1, 1), (.5, .5), (0, 1)],
+                       [(0, 0), (1, 0), (1, 1), (0, 1)]]},
+            "UVMap",
+        ))
+        scene.set_component_selection(obj.id, "face", [0, 1])
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        result = engine.execute("triangulate_faces", {
+            "object_id": obj.id, "face_indices": [0, 1],
+        })
+        self.assertEqual(5, len(scene.objects[obj.id].mesh.faces))
+        self.assertEqual(5, result.details["selected_count"])
+        self.assertEqual(5, len(scene.selected_face_indices))
+        self.assertEqual(5, len(scene.objects[obj.id].mesh.uv_maps["UVMap"]))
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
     def test_shell_operation_thickens_open_surfaces_and_preserves_uvs_with_undo(self):
         scene = Scene()
         plane = scene.add_plane("Open panel", 2.0, 1.0)

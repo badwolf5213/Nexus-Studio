@@ -807,6 +807,10 @@ class AuroraMainWindow(QMainWindow):
         inset.clicked.connect(self.inset_selected_face)
         face_buttons.addWidget(extrude)
         face_buttons.addWidget(inset)
+        triangulate = QPushButton("Triangulate")
+        triangulate.setToolTip("Split selected planar polygons into triangles while preserving their UV corners.")
+        triangulate.clicked.connect(self.triangulate_selected_faces)
+        face_buttons.addWidget(triangulate)
         delete_faces = QPushButton("Delete Polygons")
         delete_faces.clicked.connect(self.delete_selected_faces)
         face_buttons.addWidget(delete_faces)
@@ -1759,6 +1763,18 @@ class AuroraMainWindow(QMainWindow):
             "inset_face", "amount",
             self.inset_amount.value() * self._unit_to_meters(self.display_unit),
         )
+
+    def triangulate_selected_faces(self):
+        selection = self._selected_faces(require_disconnected=False)
+        if selection is None:
+            return
+        obj, indices = selection
+        result = self._run("triangulate_faces", {
+            "object_id": obj.id, "face_indices": indices,
+        })
+        if result is not None:
+            count = result.details["selected_count"]
+            self.statusBar().showMessage(f"Triangulated selection into {count} polygons", 4000)
 
     def delete_selected_faces(self):
         selection = self._selected_faces(require_disconnected=False)
