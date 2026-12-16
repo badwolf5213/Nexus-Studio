@@ -233,9 +233,14 @@ jobs:
           $toolset = Get-ChildItem (Join-Path $installation 'VC/Tools/MSVC') -Directory | Sort-Object Name -Descending | Select-Object -First 1
           if (!$toolset) { throw 'MSVC compiler toolset directory is missing.' }
           $cl = Join-Path $toolset.FullName 'bin/Hostx64/x64/cl.exe'
-          $compilerInfo = & $cl /Bv 2>&1
+          $probeSource = Join-Path $env:RUNNER_TEMP 'aurora-msvc-version-probe.c'
+          Set-Content -LiteralPath $probeSource -Value 'int aurora_compiler_probe(void) { return 0; }' -Encoding ascii
+          # cl /Bv without an input emits the version but exits with D8003.
+          # /Zs validates a tiny temporary C source without producing an object.
+          $compilerInfo = & $cl /Bv /nologo /Zs $probeSource 2>&1
+          $compilerExitCode = $LASTEXITCODE
           $compilerInfo | ForEach-Object { Write-Output $_ }
-          if ($LASTEXITCODE -ne 0) { throw 'MSVC compiler version probe failed.' }
+          if ($compilerExitCode -ne 0) { throw "MSVC compiler version probe failed with exit code $compilerExitCode." }
           $compilerMatch = [regex]::Match(($compilerInfo -join "`n"), '19\.(\d+)\.(\d+)')
           if (!$compilerMatch.Success) { throw 'Could not identify the MSVC compiler version from cl /Bv.' }
           $compilerVersion = [version]::Parse("19.$($compilerMatch.Groups[1].Value).$($compilerMatch.Groups[2].Value)")
