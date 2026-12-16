@@ -1031,6 +1031,30 @@ class Scene:
                 self.selected_edges = sorted(remapped_edges & candidate.edges)
         return len(removed_faces), len(old_edges - candidate.edges)
 
+    def flip_face_winding(self, object_id: str, face_indices: list[int]) -> int:
+        """Reverse polygon normals and retain UV coordinates at their matching corners."""
+        obj = self._object(object_id)
+        if not isinstance(face_indices, list) or not face_indices:
+            raise SceneError("Select one or more polygons to flip")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.faces) for index in face_indices):
+            raise SceneError("Selected polygon index is outside the mesh")
+        if len(set(face_indices)) != len(face_indices):
+            raise SceneError("Polygon selection contains duplicates")
+
+        selected = set(face_indices)
+        candidate = MeshData(
+            list(obj.mesh.vertices),
+            [tuple(reversed(face)) if index in selected else face
+             for index, face in enumerate(obj.mesh.faces)],
+            {name: [list(reversed(uv_face)) if index in selected else list(uv_face)
+                    for index, uv_face in enumerate(uv_faces)]
+             for name, uv_faces in obj.mesh.uv_maps.items()},
+            obj.mesh.active_uv_map,
+        )
+        candidate.validate()
+        obj.mesh = candidate
+        return len(selected)
+
     def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
         obj = self._object(object_id)
         if not isinstance(map_name, str) or not map_name.strip() or len(map_name.strip()) > 256:

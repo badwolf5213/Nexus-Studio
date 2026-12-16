@@ -490,6 +490,9 @@ class AuroraMainWindow(QMainWindow):
         delete_faces = QPushButton("Delete Polygons")
         delete_faces.clicked.connect(self.delete_selected_faces)
         face_buttons.addWidget(delete_faces)
+        flip_faces = QPushButton("Flip Normals")
+        flip_faces.clicked.connect(self.flip_selected_faces)
+        face_buttons.addWidget(flip_faces)
         layout.addLayout(face_buttons)
         weld_group = QGroupBox("Editable Mesh")
         weld_layout = QFormLayout(weld_group)
@@ -1216,6 +1219,18 @@ class AuroraMainWindow(QMainWindow):
         if result is not None:
             removed = result.details.get("deleted_faces", 0)
             self.statusBar().showMessage(f"Deleted {removed} polygon{'s' if removed != 1 else ''}", 4000)
+
+    def flip_selected_faces(self):
+        selection = self._selected_faces(require_disconnected=False)
+        if selection is None:
+            return
+        obj, indices = selection
+        result = self._run("flip_face_winding", {
+            "object_id": obj.id, "face_indices": indices,
+        })
+        if result is not None:
+            flipped = result.details.get("flipped_faces", 0)
+            self.statusBar().showMessage(f"Flipped winding on {flipped} polygon{'s' if flipped != 1 else ''}", 4000)
 
     def weld_active_mesh(self):
         obj = self.active_object()

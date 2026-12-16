@@ -624,6 +624,10 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "deleted_faces": removed_faces,
                        "removed_edges": removed_edges}
 
+        def flip_face_winding(scene: Scene, args: Mapping[str, Any]):
+            count = scene.flip_face_winding(args["object_id"], args["face_indices"])
+            return (), {"object_id": args["object_id"], "flipped_faces": count}
+
         def create_uv_map(scene: Scene, args: Mapping[str, Any]):
             scene.create_planar_uv_map(
                 args["object_id"], args["map_name"], args.get("axis", "Z")
@@ -820,6 +824,7 @@ class OperationEngine:
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
             ("delete_mesh_faces", {"object_id", "face_indices"}, set(), delete_mesh_faces, ("object_id",)),
+            ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color"}, create_material, ()),
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),

@@ -20,7 +20,7 @@ wordmark. See [AURORA_BRANDING.md](AURORA_BRANDING.md).
 | Area | Scope |
 | --- | --- |
 | Alice AI | Docked, session-local conversation UI with ChatGPT plan, local AI and explicitly authorized API providers; validated scene-edit modes and project memory |
-| Modeling and architecture | Creative modeling controls, protected world-space alignment and even distribution, shift-additive component selection, vertex/edge editing, transactional polygon inset/extrusion, UV-preserving polygon deletion, mesh weld-by-distance, architectural building tools and reusable components |
+| Modeling and architecture | Creative modeling controls, protected world-space alignment and even distribution, shift-additive component selection, vertex/edge editing, transactional polygon inset/extrusion, UV-preserving polygon deletion and normal flipping, mesh weld-by-distance, architectural building tools and reusable components |
 | Modeling workspace | Native Aurora command editor with horizontal tabs, separate Alice area, Scene Explorer and four independent View3D areas; native runtime validation is pending |
 | Texture Studio | Traditional diffuse textures, bump/normal and specular maps, with virtual-world material workflows |
 | Virtual-world exports | Static, rigged and fitted COLLADA (DAE), OpenSim preflight and asset validation |
