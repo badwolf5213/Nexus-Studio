@@ -678,6 +678,85 @@ class MeshData:
         ))
         return tuple(range(first_side_face, len(self.faces))), top_edges
 
+    def subdivide_edges(
+        self, selected_edges: list[tuple[int, int]], segments: int,
+    ) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
+        """Split selected edges into equal segments and interpolate every UV corner."""
+        if not isinstance(selected_edges, list) or not selected_edges:
+            raise SceneError("Select one or more edges to subdivide")
+        if type(segments) is not int or not 2 <= segments <= 64:
+            raise SceneError("Edge subdivision must create 2-64 segments per edge")
+        available = self.edges
+        normalized: list[tuple[int, int]] = []
+        for edge in selected_edges:
+            if not isinstance(edge, (tuple, list)) or len(edge) != 2:
+                raise SceneError("Each subdivision edge must contain two vertex indices")
+            if any(type(index) is not int or not 0 <= index < len(self.vertices) for index in edge):
+                raise SceneError("Subdivision edge references a missing vertex")
+            key = (min(edge), max(edge))
+            if key[0] == key[1] or key not in available:
+                raise SceneError("Subdivision edge does not exist in the mesh")
+            normalized.append(key)
+        if len(set(normalized)) != len(normalized):
+            raise SceneError("Subdivision selection contains duplicate edges")
+        new_vertex_count = len(normalized) * (segments - 1)
+        if len(self.vertices) + new_vertex_count > 2_000_000:
+            raise SceneError("Subdivision would exceed the two-million-vertex safety limit")
+
+        split_vertices: dict[tuple[int, int], tuple[int, ...]] = {}
+        candidate_vertices = list(self.vertices)
+        for start, end in normalized:
+            point_start, point_end = self.vertices[start], self.vertices[end]
+            inserted = []
+            for step in range(1, segments):
+                factor = step / segments
+                inserted.append(len(candidate_vertices))
+                candidate_vertices.append(tuple(
+                    point_start[axis] + (point_end[axis] - point_start[axis]) * factor
+                    for axis in range(3)
+                ))
+            split_vertices[(start, end)] = tuple(inserted)
+
+        candidate_faces: list[tuple[int, ...]] = []
+        candidate_uv_maps: dict[str, list[list[Vec2]]] = {name: [] for name in self.uv_maps}
+        for face_index, face in enumerate(self.faces):
+            new_face: list[int] = []
+            new_uvs: dict[str, list[Vec2]] = {name: [] for name in self.uv_maps}
+            for corner, (start, end) in enumerate(zip(face, face[1:] + face[:1])):
+                new_face.append(start)
+                next_corner = (corner + 1) % len(face)
+                for name, uv_faces in self.uv_maps.items():
+                    new_uvs[name].append(uv_faces[face_index][corner])
+                key = (min(start, end), max(start, end))
+                inserted = split_vertices.get(key)
+                if inserted is None:
+                    continue
+                directed_inserted = inserted if start < end else tuple(reversed(inserted))
+                for inserted_index, vertex_index in enumerate(directed_inserted, start=1):
+                    factor = inserted_index / segments
+                    new_face.append(vertex_index)
+                    for name, uv_faces in self.uv_maps.items():
+                        start_uv, end_uv = uv_faces[face_index][corner], uv_faces[face_index][next_corner]
+                        new_uvs[name].append(tuple(
+                            start_uv[channel] + (end_uv[channel] - start_uv[channel]) * factor
+                            for channel in range(2)
+                        ))
+            candidate_faces.append(tuple(new_face))
+            for name in self.uv_maps:
+                candidate_uv_maps[name].append(new_uvs[name])
+
+        candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        split_edges = []
+        for start, end in normalized:
+            chain = (start,) + split_vertices[(start, end)] + (end,)
+            split_edges.extend((min(left, right), max(left, right))
+                               for left, right in zip(chain, chain[1:]))
+        return tuple(index for indices in split_vertices.values() for index in indices), tuple(sorted(split_edges))
+
     def inset_face(self, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         """Inset a convex polygon in its plane; concave or collapsed results fail safely."""
         if type(face_index) is not int or not 0 <= face_index < len(self.faces):
@@ -1811,6 +1890,13 @@ class Scene:
         face_indices, top_edges = self._object(object_id).mesh.extrude_boundary_edges(edges, delta)
         self.set_component_selection(object_id, "edge", list(top_edges))
         return face_indices, top_edges
+
+    def subdivide_edges(
+        self, object_id: str, edges: list[tuple[int, int]], segments: int,
+    ) -> tuple[tuple[int, ...], tuple[tuple[int, int], ...]]:
+        vertex_indices, split_edges = self._object(object_id).mesh.subdivide_edges(edges, segments)
+        self.set_component_selection(object_id, "edge", list(split_edges))
+        return vertex_indices, split_edges
 
     def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
         obj = self._object(object_id)

@@ -691,6 +691,16 @@ class OperationEngine:
                         "top_edges": [list(edge) for edge in top_edges],
                         "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
 
+        def subdivide_edges(scene: Scene, args: Mapping[str, Any]):
+            vertex_indices, split_edges = scene.subdivide_edges(
+                args["object_id"], args["edges"], args["segments"]
+            )
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"],
+                        "created_vertex_indices": list(vertex_indices),
+                        "split_edges": [list(edge) for edge in split_edges],
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
         def flip_face_winding(scene: Scene, args: Mapping[str, Any]):
             count = scene.flip_face_winding(args["object_id"], args["face_indices"])
             return (), {"object_id": args["object_id"], "flipped_faces": count}
@@ -935,6 +945,7 @@ class OperationEngine:
             ("fill_mesh_boundary", {"object_id", "edges"}, set(), fill_mesh_boundary, ("object_id",)),
             ("bridge_mesh_boundaries", {"object_id", "edges"}, set(), bridge_mesh_boundaries, ("object_id",)),
             ("extrude_boundary_edges", {"object_id", "edges", "delta"}, set(), extrude_boundary_edges, ("object_id",)),
+            ("subdivide_edges", {"object_id", "edges", "segments"}, set(), subdivide_edges, ("object_id",)),
             ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color"}, create_material, ()),

@@ -610,6 +610,47 @@ class OperationAndRecoveryTests(unittest.TestCase):
                 engine.execute("extrude_boundary_edges", parameters)
             self.assertEqual(before, scene.to_dict())
 
+    def test_edge_subdivision_interpolates_each_uv_map_and_is_reversible(self):
+        scene = Scene()
+        obj = scene.add_box("Subdivision fixture", (2, 2, 2))
+        obj.mesh.uv_maps["Detail"] = [
+            [(2.0, 2.0), (4.0, 2.0), (4.0, 6.0), (2.0, 6.0)]
+            for _ in obj.mesh.faces
+        ]
+        scene.set_component_selection(obj.id, "edge", [(0, 1)])
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        result = engine.execute("subdivide_edges", {
+            "object_id": obj.id, "edges": [(0, 1)], "segments": 3,
+        })
+        mesh = scene.objects[obj.id].mesh
+        self.assertEqual(10, len(mesh.vertices))
+        self.assertEqual(2, len(result.details["created_vertex_indices"]))
+        self.assertEqual(3, len(result.details["split_edges"]))
+        self.assertEqual(list(map(tuple, result.details["split_edges"])), scene.selected_edges)
+        self.assertEqual(28, sum(len(face) for face in mesh.faces))
+        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["Detail"]))
+        self.assertTrue(all(len(face) == len(uvs) for name in mesh.uv_maps
+                            for face, uvs in zip(mesh.faces, mesh.uv_maps[name])))
+        self.assertEqual(6, len(mesh.faces[0]))
+        self.assertAlmostEqual(2.0 / 3.0, mesh.uv_maps["UVMap"][0][-2][1])
+        self.assertAlmostEqual(14.0 / 3.0, mesh.uv_maps["Detail"][0][-2][1])
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_edge_subdivision_rejects_invalid_selection_and_segment_counts(self):
+        scene = Scene()
+        obj = scene.add_box("Subdivision validation", (2, 2, 2))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        for edge, segments in (((100, 101), 2), ((0, 1), 1), ((0, 1), 65)):
+            with self.assertRaises(OperationError):
+                engine.execute("subdivide_edges", {
+                    "object_id": obj.id, "edges": [edge], "segments": segments,
+                })
+            self.assertEqual(before, scene.to_dict())
+
     def test_shell_operation_thickens_open_surfaces_and_preserves_uvs_with_undo(self):
         scene = Scene()
         plane = scene.add_plane("Open panel", 2.0, 1.0)

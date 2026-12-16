@@ -880,6 +880,20 @@ class AuroraMainWindow(QMainWindow):
         select_borders.setToolTip("Select every mesh edge used by exactly one polygon.")
         select_borders.clicked.connect(self.select_open_borders)
         vertex_layout.addWidget(select_borders)
+        subdivision_row = QHBoxLayout()
+        self.edge_subdivision_segments = QSpinBox()
+        self.edge_subdivision_segments.setRange(2, 64)
+        self.edge_subdivision_segments.setValue(2)
+        self.edge_subdivision_segments.setToolTip("Number of resulting segments on each selected edge")
+        subdivision_row.addWidget(QLabel("Edge segments"))
+        subdivision_row.addWidget(self.edge_subdivision_segments)
+        vertex_layout.addLayout(subdivision_row)
+        subdivide_edges = QPushButton("Subdivide Selected Edges")
+        subdivide_edges.setToolTip(
+            "Split selected edges evenly, interpolate face UVs, and select the resulting edge chains."
+        )
+        subdivide_edges.clicked.connect(self.subdivide_selected_edges)
+        vertex_layout.addWidget(subdivide_edges)
         extrude_boundary = QPushButton("Extrude Selected Boundary Edges")
         extrude_boundary.setToolTip(
             "Create UV-mapped wall faces from closed open-edge loops using the X, Y, and Z offsets above."
@@ -1910,6 +1924,20 @@ class AuroraMainWindow(QMainWindow):
             message = (f"Selected {count} open border edge{'s' if count != 1 else ''}"
                        if count else "Mesh has no open borders")
             self.statusBar().showMessage(message, 4000)
+
+    def subdivide_selected_edges(self):
+        obj = self.active_object()
+        edges = list(self.scene.selected_edges)
+        if obj is None or self.scene.selection_mode != "edge" or not edges:
+            self.report_error("Select one or more edges in Edge mode first.")
+            return
+        result = self._run("subdivide_edges", {
+            "object_id": obj.id, "edges": edges,
+            "segments": self.edge_subdivision_segments.value(),
+        })
+        if result is not None:
+            count = len(result.details["created_vertex_indices"])
+            self.statusBar().showMessage(f"Subdivided edges; created {count} vertices", 4000)
 
     def transform_selected_components(self):
         obj = self.active_object()

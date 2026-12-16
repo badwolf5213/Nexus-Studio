@@ -22,7 +22,7 @@ The repository's `Nexus-Development` branch contains the standalone prototype. T
 The standalone foundation is a functional technical prototype, not a feature-complete release. The current source includes:
 
 - A PySide6 desktop shell with Aurora Midnight styling, a Scene Explorer, dockable command and Alice areas, and one-to-four viewport layouts.
-- An Aurora-owned GLSL/OpenGL viewport with per-view navigation state, selection, primitive creation, numeric transforms, and initial mesh-edit operations.
+- An Aurora-owned GLSL/OpenGL viewport with per-view navigation state, selection, primitive creation, numeric transforms, and editable mesh operations including bridge, boundary extrusion, edge subdivision with UV interpolation, vertex merge, shell, and bevel.
 - A versioned `.nexus` project container with scene data, packed assets, integrity checks, and atomic saves.
 - Initial modeling operations, undo/redo transactions, protected components, and explicit recovery checkpoints.
 - Early Blender-free import readers for formats including `.blend`, `.dae`, `.gltf`/`.glb`, `.ma`, `.obj`, `.stl`, and `.3ds`. Support varies by format and is limited; see the foundation report.
@@ -30,7 +30,7 @@ The standalone foundation is a functional technical prototype, not a feature-com
 - User-selected TrueType/OpenType font extrusion into editable mesh geometry.
 - An opt-in local Live Mesh sender prototype for the Aurora Viewer. Full Viewer interoperability and several mesh/material features remain unverified.
 
-The foundation report records **82 passing source tests** and a local Windows prototype executable that launched and rendered a small mesh through OpenGL. The shell was visually checked in its one-, two-, three-, and four-viewport layouts. These checks do not establish production performance, full project round-trip reliability, feature parity, or compatibility across machines and graphics drivers. The packaged executable is a local test build, not a current distribution.
+The foundation report records **104 passing standalone source tests**. Headless Qt checks cover recent mesh-edit controls and undo; those controls have not yet received a visual desktop review. An earlier local Windows prototype executable launched and rendered a small mesh through OpenGL, and its shell was visually checked in one-, two-, three-, and four-viewport layouts. That executable predates the recent modeling tools and is not current for them. These checks do not establish production performance, full project round-trip reliability, feature parity, or compatibility across machines and graphics drivers. No current executable package is available for this source milestone.
 
 ## Artwork
 
