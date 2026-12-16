@@ -15,7 +15,9 @@ import zipfile
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
-from aurora_standalone.scene import Material, Scene, SceneError
+from aurora_standalone.scene_project import load_scene_project, save_scene_project
+from aurora_standalone.scene import Material, MeshData, Scene, SceneError
+from aurora_standalone.viewport import ViewportError, ViewportLayout
 
 
 def _minimal_blend() -> bytes:
@@ -120,6 +122,95 @@ class SceneModelTests(unittest.TestCase):
             reopened = Scene.from_dict(load_project(path).scene)
         self.assertEqual("Foundation", next(iter(reopened.objects.values())).name)
 
+    def test_uv_maps_are_per_face_corner_data_and_backward_compatible(self):
+        scene = Scene()
+        obj = scene.add_box("UV box", (2, 4, 6))
+        self.assertEqual("UVMap", obj.mesh.active_uv_map)
+        self.assertEqual(6, len(obj.mesh.uv_maps["UVMap"]))
+        self.assertEqual(4, len(obj.mesh.uv_maps["UVMap"][0]))
+        legacy_mesh = MeshData.from_dict({
+            "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+            "faces": [[0, 1, 2]],
+        })
+        self.assertEqual({}, legacy_mesh.uv_maps)
+
+    def test_typed_scene_project_round_trip_packs_material_texture(self):
+        scene = Scene()
+        material = scene.add_material(
+            Material(name="Oak", texture_maps={"diffuse": "oak-diffuse"})
+        )
+        obj = scene.add_box("Door", (1.0, 0.2, 2.0))
+        obj.material_id = material.id
+        scene.protected_components[obj.id] = "Approved door design"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "door.nexus"
+            save_scene_project(
+                path,
+                name="Door study",
+                scene=scene,
+                assets={"oak-diffuse": b"image bytes"},
+                media_types={"oak-diffuse": "image/png"},
+            )
+            reopened = load_scene_project(path)
+            self.assertEqual("Approved door design", reopened.scene.protected_components[obj.id])
+            self.assertEqual(material.id, reopened.scene.objects[obj.id].material_id)
+            self.assertEqual({"diffuse": "oak-diffuse"}, reopened.scene.materials[material.id].texture_maps)
+            self.assertEqual(b"image bytes", reopened.metadata.read_asset("oak-diffuse"))
+
+    def test_typed_scene_project_rejects_unpacked_texture_reference(self):
+        scene = Scene()
+        scene.add_material(Material(name="Missing image", texture_maps={"diffuse": "missing"}))
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(NexusFormatError, "missing from the project"):
+                save_scene_project(
+                    Path(directory) / "invalid.nexus", name="Invalid", scene=scene
+                )
+
+    def test_viewport_layouts_keep_four_independent_view_states(self):
+        layout = ViewportLayout()
+        top, front, left, perspective = layout.viewports
+        self.assertEqual(("top", "front", "left", "perspective"), tuple(
+            state.view_type for state in layout.viewports
+        ))
+        self.assertEqual(4, len(layout.visible_viewport_ids))
+        layout.set_visible_count(1)
+        self.assertEqual((perspective.viewport_id,), layout.visible_viewport_ids[:1])
+        top.shading = "wireframe"
+        top.orbit_degrees = (15, 25)
+        layout.set_visible_count(2)
+        layout.set_active(front.viewport_id)
+        layout.maximize()
+        self.assertEqual((front.viewport_id,), layout.visible_viewport_ids)
+        layout.restore_layout()
+        self.assertEqual((front.viewport_id, perspective.viewport_id), layout.visible_viewport_ids)
+        layout.set_visible_count(4)
+        reopened = ViewportLayout.from_dict(layout.to_dict())
+        self.assertEqual("wireframe", reopened.viewports[0].shading)
+        self.assertEqual((15.0, 25.0), reopened.viewports[0].orbit_degrees)
+        self.assertEqual(left.viewport_id, reopened.viewports[2].viewport_id)
+
+    def test_viewport_state_survives_nexus_save_and_reopen(self):
+        scene = Scene()
+        scene.add_box("Model", (1, 1, 1))
+        layout = ViewportLayout()
+        layout.viewports[0].grid_visible = False
+        layout.viewports[2].shading = "material"
+        layout.set_visible_count(3)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "views.nexus"
+            save_scene_project(path, name="Views", scene=scene, viewport_layout=layout)
+            reopened = load_scene_project(path)
+        self.assertEqual(3, reopened.viewport_layout.visible_count)
+        self.assertFalse(reopened.viewport_layout.viewports[0].grid_visible)
+        self.assertEqual("material", reopened.viewport_layout.viewports[2].shading)
+
+    def test_layout_rejects_invalid_viewport_maximization(self):
+        layout = ViewportLayout()
+        top = layout.viewports[0]
+        layout.set_visible_count(1)
+        with self.assertRaises(ViewportError):
+            layout.maximize(top.viewport_id)
+
 
 class OperationAndRecoveryTests(unittest.TestCase):
     def test_allowlisted_operations_return_scene_results_and_undo_redo(self):
@@ -136,6 +227,39 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertEqual((0.0, 0.0, 0.0), scene.objects[object_id].position)
         self.assertTrue(engine.redo())
         self.assertEqual((0.0, 2.0, 0.0), scene.objects[object_id].position)
+
+    def test_extrude_face_creates_cap_and_side_geometry(self):
+        scene = Scene()
+        obj = scene.add_box("Tower block", (2, 2, 1))
+        engine = OperationEngine(scene)
+        result = engine.execute("extrude_face", {
+            "object_id": obj.id, "face_index": 1, "distance": 2.0,
+        })
+        extruded = scene.objects[obj.id].mesh
+        self.assertEqual(12, len(extruded.vertices))
+        self.assertEqual(11, len(extruded.faces))
+        self.assertEqual(6, result.details["cap_face_index"])
+        self.assertEqual(4, len(result.details["side_face_indices"]))
+        self.assertEqual(2.5, max(vertex[2] for vertex in extruded.vertices))
+        self.assertEqual(11, len(extruded.uv_maps["UVMap"]))
+        self.assertTrue(engine.undo())
+        self.assertEqual(8, len(scene.objects[obj.id].mesh.vertices))
+        self.assertEqual(6, len(scene.objects[obj.id].mesh.faces))
+
+    def test_planar_uv_operation_creates_per_corner_coordinates(self):
+        scene = Scene()
+        obj = scene.add_box("UV object", (2, 3, 4))
+        engine = OperationEngine(scene)
+        result = engine.execute("create_planar_uv_map", {
+            "object_id": obj.id, "map_name": "Front projection", "axis": "Y",
+        })
+        mesh = scene.objects[obj.id].mesh
+        self.assertEqual("Front projection", mesh.active_uv_map)
+        self.assertEqual(24, result.details["uv_loops"])
+        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["Front projection"]))
+        for face, coordinates in zip(mesh.faces, mesh.uv_maps["Front projection"]):
+            self.assertEqual(len(face), len(coordinates))
+            self.assertTrue(all(0.0 <= component <= 1.0 for uv in coordinates for component in uv))
 
     def test_protection_and_generation_guard_reject_stale_edits(self):
         scene = Scene()

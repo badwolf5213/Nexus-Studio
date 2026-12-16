@@ -11,6 +11,7 @@ import uuid
 
 Vec3 = tuple[float, float, float]
 Vec4 = tuple[float, float, float, float]
+Vec2 = tuple[float, float]
 _MAP_ROLES = frozenset({"diffuse", "bump", "normal", "specular", "alpha"})
 
 
@@ -34,6 +35,8 @@ def _vector(value: Any, size: int, label: str) -> tuple[float, ...]:
 class MeshData:
     vertices: list[Vec3]
     faces: list[tuple[int, ...]]
+    uv_maps: dict[str, list[list[Vec2]]] = field(default_factory=dict)
+    active_uv_map: str | None = None
 
     def validate(self) -> None:
         for vertex_index, vertex in enumerate(self.vertices):
@@ -41,13 +44,85 @@ class MeshData:
         for face_index, face in enumerate(self.faces):
             if len(face) < 3:
                 raise SceneError(f"Face {face_index} has fewer than three vertices")
-            if len(set(face)) < 3:
-                raise SceneError(f"Face {face_index} repeats too few distinct vertices")
+            if len(set(face)) != len(face):
+                raise SceneError(f"Face {face_index} repeats a vertex index")
             if any(type(index) is not int or index < 0 or index >= len(self.vertices) for index in face):
                 raise SceneError(f"Face {face_index} references a missing vertex")
+        if not isinstance(self.uv_maps, dict):
+            raise SceneError("Mesh UV maps must be a map")
+        for name, face_uvs in self.uv_maps.items():
+            if not isinstance(name, str) or not name or len(name) > 256:
+                raise SceneError("UV map names must contain 1-256 characters")
+            if not isinstance(face_uvs, list) or len(face_uvs) != len(self.faces):
+                raise SceneError(f"UV map {name!r} must contain coordinates for every face")
+            for face_index, (face, coordinates) in enumerate(zip(self.faces, face_uvs)):
+                if not isinstance(coordinates, list) or len(coordinates) != len(face):
+                    raise SceneError(f"UV map {name!r} has an invalid loop count on face {face_index}")
+                for uv in coordinates:
+                    _vector(uv, 2, f"UV map {name!r} coordinate")
+        if self.active_uv_map is not None and self.active_uv_map not in self.uv_maps:
+            raise SceneError("Active UV map does not exist")
+
+    def extrude_face(self, face_index: int, distance: float) -> tuple[int, ...]:
+        """Extrude one polygon along its Newell normal, adding cap and side faces."""
+        if type(face_index) is not int or not 0 <= face_index < len(self.faces):
+            raise SceneError("Face index is outside the mesh")
+        distance = _number(distance, "Extrusion distance")
+        if distance == 0.0:
+            raise SceneError("Extrusion distance must be non-zero")
+        face = self.faces[face_index]
+        points = [self.vertices[index] for index in face]
+        nx = ny = nz = 0.0
+        for current, following in zip(points, points[1:] + points[:1]):
+            nx += (current[1] - following[1]) * (current[2] + following[2])
+            ny += (current[2] - following[2]) * (current[0] + following[0])
+            nz += (current[0] - following[0]) * (current[1] + following[1])
+        length = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if not math.isfinite(length) or length <= 1e-12:
+            raise SceneError("Cannot extrude a degenerate or zero-area face")
+        normal = (nx / length, ny / length, nz / length)
+
+        candidate_vertices = list(self.vertices)
+        duplicate: dict[int, int] = {}
+        for index, point in zip(face, points):
+            duplicate[index] = len(candidate_vertices)
+            candidate_vertices.append(tuple(
+                point[axis] + normal[axis] * distance for axis in range(3)
+            ))
+        candidate_faces = list(self.faces)
+        candidate_faces.append(tuple(duplicate[index] for index in face))
+        for current, following in zip(face, face[1:] + face[:1]):
+            candidate_faces.append((current, following, duplicate[following], duplicate[current]))
+
+        candidate_uv_maps: dict[str, list[list[Vec2]]] = {}
+        for map_name, face_uvs in self.uv_maps.items():
+            uv_faces = [list(coords) for coords in face_uvs]
+            uv_faces.append(list(face_uvs[face_index]))
+            for current, following in zip(face, face[1:] + face[:1]):
+                edge_length = math.dist(self.vertices[current], self.vertices[following])
+                uv_faces.append([
+                    (0.0, 0.0), (edge_length, 0.0),
+                    (edge_length, distance), (0.0, distance),
+                ])
+            candidate_uv_maps[map_name] = uv_faces
+        candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        self.active_uv_map = candidate.active_uv_map
+        return tuple(range(len(self.faces) - len(face) - 1, len(self.faces)))
 
     def to_dict(self) -> dict[str, Any]:
-        return {"vertices": [list(v) for v in self.vertices], "faces": [list(f) for f in self.faces]}
+        return {
+            "vertices": [list(v) for v in self.vertices],
+            "faces": [list(f) for f in self.faces],
+            "uv_maps": {
+                name: [[list(uv) for uv in face] for face in face_uvs]
+                for name, face_uvs in sorted(self.uv_maps.items())
+            },
+            "active_uv_map": self.active_uv_map,
+        }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> MeshData:
@@ -62,7 +137,19 @@ class MeshData:
             if not isinstance(face, list):
                 raise SceneError("Mesh face must be a list of vertex indices")
             faces.append(tuple(face))
-        mesh = cls(vertices, faces)
+        raw_uv_maps = data.get("uv_maps", {})
+        if not isinstance(raw_uv_maps, dict):
+            raise SceneError("Mesh UV maps must be a map")
+        uv_maps: dict[str, list[list[Vec2]]] = {}
+        for name, map_data in raw_uv_maps.items():
+            if not isinstance(map_data, list):
+                raise SceneError(f"UV map {name!r} must be a list")
+            uv_maps[name] = [
+                [_vector(uv, 2, f"UV map {name!r} coordinate") for uv in face_data]
+                if isinstance(face_data, list) else face_data
+                for face_data in map_data
+            ]
+        mesh = cls(vertices, faces, uv_maps, data.get("active_uv_map"))
         mesh.validate()
         return mesh
 
@@ -202,7 +289,9 @@ class Scene:
             (0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
             (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
         ]
-        obj = SceneObject(str(uuid.uuid4()), name, MeshData(vertices, faces))
+        square_uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+        mesh = MeshData(vertices, faces, {"UVMap": [list(square_uvs) for _ in faces]}, "UVMap")
+        obj = SceneObject(str(uuid.uuid4()), name, mesh)
         self.objects[obj.id] = obj
         self.active_object_id = obj.id
         return obj
@@ -248,6 +337,40 @@ class Scene:
         obj.mesh.vertices[vertex_index] = _vector(
             (x + dx, y + dy, z + dz), 3, "Resulting vertex position"
         )  # type: ignore[assignment]
+
+    def extrude_face(self, object_id: str, face_index: int, distance: float) -> tuple[int, ...]:
+        return self._object(object_id).mesh.extrude_face(face_index, distance)
+
+    def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
+        obj = self._object(object_id)
+        if not isinstance(map_name, str) or not map_name.strip() or len(map_name.strip()) > 256:
+            raise SceneError("UV map name must contain 1-256 characters")
+        axis = axis.upper() if isinstance(axis, str) else ""
+        if axis not in {"X", "Y", "Z"}:
+            raise SceneError("Planar UV projection axis must be X, Y, or Z")
+        name = map_name.strip()
+        if name in obj.mesh.uv_maps:
+            raise SceneError(f"UV map already exists: {name}")
+        coordinate_axes = {"X": (1, 2), "Y": (0, 2), "Z": (0, 1)}[axis]
+        indices = [index for face in obj.mesh.faces for index in face]
+        if not indices:
+            raise SceneError("Cannot project UVs for a mesh with no faces")
+        minima = [min(obj.mesh.vertices[index][coord] for index in indices) for coord in coordinate_axes]
+        maxima = [max(obj.mesh.vertices[index][coord] for index in indices) for coord in coordinate_axes]
+        ranges = [high - low for low, high in zip(minima, maxima)]
+        if any(value <= 0.0 or not math.isfinite(value) for value in ranges):
+            raise SceneError("Planar UV projection requires non-zero mesh extent on both projected axes")
+        obj.mesh.uv_maps[name] = [
+            [
+                (
+                    (obj.mesh.vertices[index][coordinate_axes[0]] - minima[0]) / ranges[0],
+                    (obj.mesh.vertices[index][coordinate_axes[1]] - minima[1]) / ranges[1],
+                )
+                for index in face
+            ]
+            for face in obj.mesh.faces
+        ]
+        obj.mesh.active_uv_map = name
 
     def set_parent(self, object_id: str, parent_id: str | None) -> None:
         obj = self._object(object_id)

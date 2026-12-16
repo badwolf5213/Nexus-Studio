@@ -528,6 +528,27 @@ class OperationEngine:
             scene.move_vertex(args["object_id"], args["vertex_index"], args["delta"])
             return (), {"object_id": args["object_id"], "vertex_index": args["vertex_index"]}
 
+        def extrude_face(scene: Scene, args: Mapping[str, Any]):
+            generated_faces = scene.extrude_face(
+                args["object_id"], args["face_index"], args["distance"]
+            )
+            return (), {
+                "object_id": args["object_id"],
+                "cap_face_index": generated_faces[0],
+                "side_face_indices": list(generated_faces[1:]),
+            }
+
+        def create_uv_map(scene: Scene, args: Mapping[str, Any]):
+            scene.create_planar_uv_map(
+                args["object_id"], args["map_name"], args.get("axis", "Z")
+            )
+            mesh = scene._object(args["object_id"]).mesh
+            return (), {
+                "object_id": args["object_id"],
+                "map_name": mesh.active_uv_map,
+                "uv_loops": sum(len(face) for face in mesh.uv_maps[mesh.active_uv_map]),
+            }
+
         def parent(scene: Scene, args: Mapping[str, Any]):
             scene.set_parent(args["object_id"], args["parent_id"])
             return (), {"object_id": args["object_id"], "parent_id": args["parent_id"]}
@@ -554,6 +575,8 @@ class OperationEngine:
             ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
+            ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
+            ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
             ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),
