@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 try:
-    from PySide6.QtCore import QPointF, QSettings, Qt, QSignalBlocker
+    from PySide6.QtCore import QPointF, QSettings, Qt, QSignalBlocker, QTimer
     from PySide6.QtGui import QAction, QColor, QPainter, QPen, QPolygonF
     from PySide6.QtWidgets import (
         QApplication, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
@@ -26,6 +26,7 @@ from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .scene import Scene
 from .scene_project import load_scene_project, save_scene_project
+from .live_mesh import LiveMeshClient, LiveMeshError, build_snapshot
 from .stl_io import export_stl
 from .text_geometry import create_text_mesh
 from .universal_import import import_asset
@@ -197,6 +198,7 @@ class AuroraMainWindow(QMainWindow):
         self.created_at: str | None = None
         self._project_assets: dict[str, bytes] = {}
         self._project_media_types: dict[str, str] = {}
+        self._live_mesh_client: LiveMeshClient | None = None
         self._read_only_assets = False
         self.dirty = False
         self._suspend_refresh = False
@@ -212,6 +214,9 @@ class AuroraMainWindow(QMainWindow):
         self._build_alice_panel()
         self._build_toolbar()
         self._build_menus()
+        self._live_mesh_status_timer = QTimer(self)
+        self._live_mesh_status_timer.timeout.connect(self._refresh_live_mesh_status)
+        self._live_mesh_status_timer.start(500)
         self._apply_display_unit_ranges()
         self.setStyleSheet(_STYLE)
         self.dirty = False
@@ -574,12 +579,77 @@ class AuroraMainWindow(QMainWindow):
             button = QPushButton(label)
             button.clicked.connect(callback)
             layout.addWidget(button)
+        live_mesh_group = QGroupBox("Aurora Viewer Live Mesh Preview")
+        live_mesh_layout = QVBoxLayout(live_mesh_group)
+        live_mesh_layout.addWidget(self._notice_label(
+            "Local preview only. Select mesh objects, then start the loopback connection. "
+            "This early sender transfers static geometry, UVs, and diffuse color; rigs, texture images, and multiple materials are not implemented yet."
+        ))
+        self.live_mesh_status = QLabel("Stopped")
+        self.live_mesh_status.setWordWrap(True)
+        live_mesh_layout.addWidget(self.live_mesh_status)
+        live_mesh_buttons = QHBoxLayout()
+        self.live_mesh_start_button = QPushButton("Start Preview")
+        self.live_mesh_start_button.clicked.connect(self.start_live_mesh)
+        self.live_mesh_send_button = QPushButton("Send Update")
+        self.live_mesh_send_button.clicked.connect(self.send_live_mesh_update)
+        self.live_mesh_stop_button = QPushButton("Stop")
+        self.live_mesh_stop_button.clicked.connect(self.stop_live_mesh)
+        for button in (self.live_mesh_start_button, self.live_mesh_send_button, self.live_mesh_stop_button):
+            live_mesh_buttons.addWidget(button)
+        live_mesh_layout.addLayout(live_mesh_buttons)
+        layout.addWidget(live_mesh_group)
         layout.addWidget(self._notice_label(
             "Available standalone formats: BLEND mesh subset, DAE, glTF/GLB, MA mesh subset, OBJ, STL and 3DS. "
             "MAX, FBX and STEP are not yet available in this shell."
         ))
         layout.addStretch(1)
         return page
+
+    def start_live_mesh(self):
+        if self._live_mesh_client is not None:
+            self.report_error("A Live Mesh session is already running.")
+            return
+        port, accepted = QInputDialog.getInt(self, "Start Live Mesh Preview", "Aurora Viewer port:",
+                                             17655, 1, 65535)
+        if not accepted:
+            return
+        try:
+            # Validate/build before opening the local connection, so invalid
+            # selection never starts an apparently active sender.
+            snapshot = build_snapshot(self.scene, revision=1)
+            client = LiveMeshClient(port)
+            client.submit(snapshot)
+            self._live_mesh_client = client
+            self._refresh_live_mesh_status()
+        except (LiveMeshError, OSError) as exc:
+            self.report_error(str(exc))
+
+    def send_live_mesh_update(self):
+        if self._live_mesh_client is None:
+            self.report_error("Start a Live Mesh preview first.")
+            return
+        try:
+            snapshot = build_snapshot(self.scene)
+            self._live_mesh_client.submit(snapshot)
+            self.statusBar().showMessage("Live Mesh update queued", 3000)
+        except LiveMeshError as exc:
+            self.report_error(str(exc))
+
+    def stop_live_mesh(self):
+        client, self._live_mesh_client = self._live_mesh_client, None
+        if client is not None:
+            client.close()
+        self._refresh_live_mesh_status()
+
+    def _refresh_live_mesh_status(self):
+        if not hasattr(self, "live_mesh_status"):
+            return
+        running = self._live_mesh_client is not None
+        self.live_mesh_status.setText(self._live_mesh_client.status if running else "Stopped")
+        self.live_mesh_start_button.setEnabled(not running)
+        self.live_mesh_send_button.setEnabled(running)
+        self.live_mesh_stop_button.setEnabled(running)
 
     @staticmethod
     def _notice_label(message: str):
@@ -1294,6 +1364,7 @@ class AuroraMainWindow(QMainWindow):
 
     def closeEvent(self, event):  # noqa: N802
         if self._confirm_discard():
+            self.stop_live_mesh()
             event.accept()
         else:
             event.ignore()

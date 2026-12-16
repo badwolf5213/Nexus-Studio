@@ -2,31 +2,65 @@
 
 ## Requirement
 
-Live Mesh is a required feature of the standalone Aurora Nexus application. The workflow must integrate with Aurora Viewer and the user's virtual world. It requires both:
+Live Mesh is a required Blender-free workflow between Aurora Nexus, the local
+Aurora Viewer, and the user's virtual world. Preview updates are local to the
+Viewer until the user separately chooses Viewer upload or placement actions.
+Aurora Nexus must never contact a live region as part of mesh preview.
 
-- Aurora Nexus support for creating, updating and managing Live Mesh content.
-- A first-class Aurora Nexus Live Mesh connector, comparable to the existing Blender add-on. Add or change a Viewer-side plugin only if the Viewer extension architecture requires it.
+## Implementation status
 
-All existing Aurora Nexus creation features remain in scope. Live Mesh support must not require Blender at runtime.
+**Partially implemented in source; Viewer interoperability and runtime behavior
+are unverified.** `aurora_standalone/live_mesh.py` implements an Aurora-owned
+static-mesh exporter and authenticated loopback sender. The Utilities tab has
+Start Preview, Send Update, and Stop controls. The user selects the desired
+objects and starts a connection to the Viewer (default port 17655). Updates are
+explicit; edits do not yet auto-sync. The sender retries a local connection and
+reports the receiver response in the panel.
 
-## Status
+The sender uses the Viewer receiver protocol observed in the read-only local
+`NLG-Veiwer` checkout at commit `5b30a0fc`: `AURBLD2\n`, the 64-byte session
+token stored under the Viewer user's local data folder, newline-delimited
+protocol-1 capability response, and little-endian length-prefixed JSON mesh
+snapshots. It connects only to `127.0.0.1`; it does not open a network listener
+or send data to a grid. It checks the static-mesh and packed-geometry features
+before sending, and bounds the transfer to 32 objects, 600,000 triangle
+corners, and the Viewer 64 MiB frame limit. Geometry uses packed finite float
+records and includes object rotation/scale, UV coordinates when present, object
+diffuse color, and selected parent offsets.
 
-**Not started.** A read-only review of the local `NLG-Veiwer` clone at `5b30a0fc` found that the Viewer already implements the Live Mesh receiver and bundles a Blender-side sender add-on. No Aurora Nexus connector or Live Mesh integration has been added or validated in this repository. The NLG-Veiwer worktree was clean during inspection and was not modified.
+The current connector supports static mesh previews only. It does not yet send
+rigs/skin weights, image textures, multiple material surfaces, or automatic
+change notifications. Polygons are fan-triangulated, which is suitable for the
+current primitive and extruded text meshes but may be wrong for concave faces.
+Stopping the sender closes its connection; use the Viewer Live Mesh **Stop and
+remove** control to clear an already received local preview. Successful JSON
+source generation is not evidence that the Viewer accepted or rendered the
+mesh.
 
-## Initial architecture findings
+## Viewer and licensing findings
 
-- The Viewer receives Live Mesh over an opt-in loopback TCP connection. The sender presents a per-session token before the Viewer returns protocol version, supported joints, transfer limits and negotiated capabilities.
-- The current wire format carries bounded mesh snapshots, with optional image/material data and features such as static meshes, object links and compressed geometry.
-- `NLG-Veiwer/blender/aurora_live/client.py` contains transport/encoding logic that does not import `bpy`, making it a candidate for protocol reference or careful adaptation, subject to license review.
-- Blender-specific scene capture and conversion live elsewhere in the add-on and must be replaced with an Aurora-owned scene exporter for the standalone application.
-- The Viewer may already accept a compatible sender without Viewer-side changes. Confirm the intended extension point and whether an additional Viewer plugin is actually needed before implementation.
+The local Viewer has a receiver and bundles a GPL-3.0-or-later Blender sender
+extension. The standalone implementation was written against the receiver's
+documented/inspected wire contract; it does not import or copy the Blender
+extension. No Viewer source changes or separate Viewer plugin appear necessary
+for the static preview path. This remains subject to local-runtime validation
+against the exact Viewer build Nikki uses. Both local repository worktrees were
+left unchanged by this implementation.
 
-## Required investigation before implementation
+## Required next work
 
-1. Review the sender add-on's license and identify which transport/encoding pieces can be reused or must be reimplemented.
-2. Confirm the Live Mesh wire protocol, capability negotiation, mesh/material data, update semantics, permissions, and version compatibility from the Viewer implementation and tests.
-3. Define an Aurora-owned scene-export interface and Live Mesh connector without Blender APIs.
-4. Confirm whether the Viewer needs a separate plugin or whether its existing receiver supports the Aurora connector directly.
-5. Build and validate both sides with local or synthetic data before any live-world testing.
+1. Validate token-path discovery and handshake with a synthetic local receiver,
+   then with the user's Viewer after the standalone shell can be launched.
+2. Add robust polygon triangulation and per-face material batching.
+3. Stream project image assets and traditional diffuse/normal/bump/specular
+   maps using the receiver's verified material/image schema.
+4. Add incremental/automatic update scheduling with cancellation and status,
+   while keeping user control over what is synchronized.
+5. Add rig, joint, weight and inverse-bind export after Aurora's standalone rig
+   model is available.
+6. Validate linksets, texture handling, static objects and rigged avatars using
+   synthetic/local Viewer data. Only separately authorized Viewer actions may
+   upload assets or affect a live region.
 
-Do not claim compatibility beyond the reviewed protocol or invent unsupported behavior. Do not connect to or modify live regions without explicit authorization.
+No standalone package, Viewer connection, live-region operation, or runtime
+validation was performed for this milestone.
