@@ -13,6 +13,7 @@ import unittest
 import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
+from aurora_standalone.blend_io import BlendImportError, import_blend
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
@@ -891,6 +892,62 @@ class BlendInspectorTests(unittest.TestCase):
             else:
                 with self.assertRaises(BlendFileError):
                     inspect_blend_file(path)
+
+
+class BlendImportTests(unittest.TestCase):
+    def test_repository_fixture_imports_mesh_and_uvs_without_blender(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "compositor" / "color" / "node_utility_blackbody.blend"
+        if not fixture.is_file():
+            self.skipTest("Blender source test fixture is not present in this checkout")
+        scene = Scene()
+        result = import_blend(fixture, scene)
+        self.assertEqual(1, len(result.object_ids))
+        cube = scene.objects[result.object_ids[0]]
+        self.assertEqual("Cube", cube.name)
+        self.assertEqual(8, len(cube.mesh.vertices))
+        self.assertEqual(6, len(cube.mesh.faces))
+        self.assertEqual("UVMap", cube.mesh.active_uv_map)
+        self.assertEqual(24, sum(len(face) for face in cube.mesh.uv_maps["UVMap"]))
+        self.assertTrue(any("Modifiers are not evaluated" in warning for warning in result.warnings))
+
+    def test_gzip_wrapped_repository_fixture_imports(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "compositor" / "color" / "node_utility_blackbody.blend"
+        if not fixture.is_file():
+            self.skipTest("Blender source test fixture is not present in this checkout")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "compressed.blend"
+            with fixture.open("rb") as source, gzip.open(path, "wb") as target:
+                while chunk := source.read(1024 * 1024):
+                    target.write(chunk)
+            scene = Scene()
+            result = import_blend(path, scene)
+            self.assertEqual(1, len(result.object_ids))
+            self.assertEqual("Cube", scene.objects[result.object_ids[0]].name)
+
+    def test_unsupported_blend_does_not_mutate_scene(self):
+        scene = Scene()
+        original = scene.add_box("Existing", (1.0, 1.0, 1.0))
+        before = set(scene.objects)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "no-mesh.blend"
+            path.write_bytes(_minimal_blend())
+            with self.assertRaisesRegex(BlendImportError, "SDNA schema"):
+                import_blend(path, scene)
+        self.assertEqual(before, set(scene.objects))
+        self.assertIn(original.id, scene.objects)
+
+    def test_zstandard_payload_reports_optional_dependency_without_scene_change(self):
+        scene = Scene()
+        before = set(scene.objects)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "compressed.blend"
+            path.write_bytes(b"\x28\xb5\x2f\xfdfixture")
+            try:
+                import zstandard  # noqa: F401
+            except ImportError:
+                with self.assertRaisesRegex(BlendImportError, "optional zstandard decoder"):
+                    import_blend(path, scene)
+                self.assertEqual(before, set(scene.objects))
 
 
 if __name__ == "__main__":

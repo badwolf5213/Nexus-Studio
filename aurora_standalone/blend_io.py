@@ -1,0 +1,478 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Bounded, read-only polygon mesh import from Blender project files.
+
+This imports stored mesh datablocks and object transforms. It does not run
+Blender, evaluate modifiers, load external libraries, or execute embedded
+scripts. See ``_vendor`` for the upstream SDNA reader attribution.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import gzip
+import math
+import os
+from pathlib import Path
+import struct
+import tempfile
+from typing import BinaryIO
+
+from .scene import MeshData, Scene, SceneError
+from ._vendor import blendfile
+
+
+MAX_BLEND_FILE_BYTES = 1024 * 1024 * 1024
+MAX_BLEND_BLOCKS = 2_000_000
+MAX_BLEND_OBJECTS = 100_000
+MAX_BLEND_VERTICES = 2_000_000
+MAX_BLEND_FACES = 2_000_000
+MAX_BLEND_LOOPS = 12_000_000
+MAX_NAME_BYTES = 512
+ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+GZIP_MAGIC = b"\x1f\x8b"
+
+
+class BlendImportError(ValueError):
+    """A .blend file is malformed, exceeds limits, or has unsupported geometry."""
+
+
+@dataclass(frozen=True)
+class BlendImportResult:
+    object_ids: tuple[str, ...]
+    warnings: tuple[str, ...]
+
+
+def _bounded_payload(path: Path, limit: int) -> tuple[BinaryIO, bool]:
+    """Return a seekable file handle, spooling compressed data under a hard cap."""
+    source = path.open("rb")
+    magic = source.read(4)
+    source.seek(0)
+    if not (magic.startswith(GZIP_MAGIC) or magic == ZSTD_MAGIC):
+        if source.seek(0, os.SEEK_END) > limit:
+            source.close()
+            raise BlendImportError(".blend file exceeds the 1 GiB input limit")
+        source.seek(0)
+        return source, False
+
+    source.close()
+    if path.stat().st_size > limit:
+        raise BlendImportError("Compressed .blend file exceeds the 1 GiB input limit")
+    compressed = None
+    if magic.startswith(GZIP_MAGIC):
+        decompressor = gzip.open(path, "rb")
+    else:
+        try:
+            import zstandard
+        except ImportError as exc:
+            raise BlendImportError(
+                "This .blend file uses Zstandard compression. Install the optional zstandard "
+                "decoder to import it; Blender is never launched as a fallback."
+            ) from exc
+        compressed = path.open("rb")
+        decompressor = zstandard.ZstdDecompressor().stream_reader(compressed)
+
+    temporary = tempfile.TemporaryFile(mode="w+b")
+    total = 0
+    try:
+        while chunk := decompressor.read(1024 * 1024):
+            total += len(chunk)
+            if total > limit:
+                raise BlendImportError("Decompressed .blend file exceeds the 1 GiB safety limit")
+            temporary.write(chunk)
+        temporary.seek(0)
+        return temporary, True
+    except Exception:
+        temporary.close()
+        raise
+    finally:
+        decompressor.close()
+        if compressed is not None:
+            compressed.close()
+
+
+def _validate_blocks(handle: BinaryIO) -> None:
+    """Preflight block boundaries and count before the vendored SDNA parser runs."""
+    handle.seek(0, os.SEEK_END)
+    file_size = handle.tell()
+    handle.seek(0)
+    header = handle.read(12)
+    if len(header) != 12 or not header.startswith(b"BLENDER"):
+        raise BlendImportError("Unsupported .blend header; expected a classic Blender file")
+    pointer_tag, endian_tag = header[7:8], header[8:9]
+    if pointer_tag not in (b"-", b"_") or endian_tag not in (b"v", b"V"):
+        raise BlendImportError("This .blend header version is not supported by the standalone mesh reader")
+    endian = "<" if endian_tag == b"v" else ">"
+    block_header = struct.Struct(endian + ("4sIQII" if pointer_tag == b"-" else "4sIIII"))
+    offset = 12
+    has_dna = False
+    dna_location = None
+    count = 0
+    found_end = False
+    while offset + block_header.size <= file_size:
+        handle.seek(offset)
+        raw = handle.read(block_header.size)
+        code, size, _address, _sdna, block_count = block_header.unpack(raw)
+        code = code.partition(b"\0")[0]
+        offset += block_header.size
+        count += 1
+        if count > MAX_BLEND_BLOCKS:
+            raise BlendImportError(".blend file exceeds the 2,000,000 data-block limit")
+        if size > file_size - offset:
+            raise BlendImportError(".blend block extends beyond the file boundary")
+        if code == b"DNA1":
+            has_dna = True
+            if size > 64 * 1024 * 1024:
+                raise BlendImportError(".blend SDNA schema exceeds the 64 MiB safety limit")
+            dna_location = (offset, size)
+        if code == b"ENDB":
+            if size:
+                raise BlendImportError("Invalid non-empty .blend ENDB block")
+            found_end = True
+            break
+        if block_count > MAX_BLEND_VERTICES + MAX_BLEND_FACES + MAX_BLEND_OBJECTS:
+            raise BlendImportError(".blend block declares an excessive element count")
+        offset += size
+    if not found_end or not has_dna:
+        raise BlendImportError(".blend file is truncated or missing its DNA schema/end marker")
+    assert dna_location is not None
+    _validate_dna(handle, *dna_location, pointer_size=8 if pointer_tag == b"-" else 4, endian=endian)
+    handle.seek(0)
+
+
+def _validate_dna(handle: BinaryIO, offset: int, size: int, *, pointer_size: int, endian: str) -> None:
+    """Bound SDNA counts and indices before passing the schema to the upstream reader."""
+    handle.seek(offset)
+    data = handle.read(size)
+    cursor = 0
+
+    def take(count: int) -> bytes:
+        nonlocal cursor
+        if count < 0 or cursor + count > len(data):
+            raise BlendImportError("Truncated or malformed .blend SDNA schema")
+        result = data[cursor:cursor + count]
+        cursor += count
+        return result
+
+    def expect(marker: bytes) -> None:
+        if take(len(marker)) != marker:
+            raise BlendImportError(f".blend SDNA schema is missing {marker.decode('ascii')} marker")
+
+    def uint() -> int:
+        return struct.unpack(endian + "I", take(4))[0]
+
+    def ushort() -> int:
+        return struct.unpack(endian + "H", take(2))[0]
+
+    def align4() -> None:
+        take((-cursor) & 3)
+
+    def strings(count: int) -> list[bytes]:
+        if count < 1 or count > 100_000:
+            raise BlendImportError(".blend SDNA declares an unsafe string count")
+        result = []
+        for _ in range(count):
+            end = data.find(b"\0", cursor)
+            if end < cursor or end - cursor > 4096:
+                raise BlendImportError(".blend SDNA contains a missing or oversized name")
+            result.append(take(end - cursor + 1)[:-1])
+        return result
+
+    expect(b"SDNA")
+    expect(b"NAME")
+    names = strings(uint())
+    align4()
+    expect(b"TYPE")
+    types = strings(uint())
+    align4()
+    expect(b"TLEN")
+    type_sizes = [ushort() for _ in types]
+    align4()
+    expect(b"STRC")
+    struct_count = uint()
+    if struct_count < 1 or struct_count > 100_000:
+        raise BlendImportError(".blend SDNA declares an unsafe structure count")
+    field_total = 0
+    for _ in range(struct_count):
+        type_index, fields = struct.unpack(endian + "HH", take(4))
+        if type_index >= len(types):
+            raise BlendImportError(".blend SDNA structure references an invalid type")
+        field_total += fields
+        if field_total > 1_000_000:
+            raise BlendImportError(".blend SDNA declares too many structure fields")
+        for _field in range(fields):
+            field_type, field_name = struct.unpack(endian + "HH", take(4))
+            if field_type >= len(types) or field_name >= len(names):
+                raise BlendImportError(".blend SDNA field references an invalid type or name")
+            # Reject impossible offsets before the vendored reader calculates them.
+            field_label = names[field_name]
+            arrays = [int(value) for value in __import__("re").findall(rb"\[([0-9]+)\]", field_label)]
+            multiplier = math.prod(arrays) if arrays else 1
+            is_pointer = field_label.startswith((b"*", b"(*"))
+            field_bytes = (pointer_size if is_pointer else type_sizes[field_type]) * multiplier
+            if field_bytes > type_sizes[type_index]:
+                raise BlendImportError(".blend SDNA field exceeds its declared structure size")
+    if cursor > len(data):
+        raise BlendImportError(".blend SDNA schema is truncated")
+
+
+def _pointer(block, path: tuple[bytes, ...]) -> int:
+    try:
+        result = block.get(path, default=0)
+    except (KeyError, ValueError, AssertionError, IndexError) as exc:
+        raise BlendImportError(f"Missing or invalid .blend field {path!r}") from exc
+    if not isinstance(result, int) or result < 0:
+        raise BlendImportError(f"Invalid .blend pointer in field {path!r}")
+    return result
+
+
+def _data_block(file, address: int, label: str):
+    if not address:
+        return None
+    data = file.find_block_from_offset(address)
+    if data is None or data.size < 0 or data.size > MAX_BLEND_FILE_BYTES:
+        raise BlendImportError(f"Invalid .blend data pointer for {label}")
+    return data
+
+
+def _array(block, name: bytes, count: int) -> list[float]:
+    try:
+        values = block.get(name)
+    except (KeyError, ValueError, AssertionError, IndexError, struct.error) as exc:
+        raise BlendImportError(f"Malformed .blend array {name.decode('ascii', 'replace')}") from exc
+    if not isinstance(values, (list, tuple)) or len(values) != count:
+        raise BlendImportError(f"Unexpected .blend array size for {name.decode('ascii', 'replace')}")
+    if any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in values):
+        raise BlendImportError(".blend geometry contains a non-finite value")
+    return [float(value) for value in values]
+
+
+def _custom_layer(file, mesh, custom_data_name: bytes, layer_name: str):
+    pointer = _pointer(mesh, (custom_data_name, b"layers"))
+    layers = _data_block(file, pointer, custom_data_name.decode("ascii"))
+    if layers is None:
+        return None
+    if layers.count < 0 or layers.count > 4096:
+        raise BlendImportError(".blend mesh has an unsafe custom-data layer count")
+    for index in range(layers.count):
+        try:
+            name = layers.get((b"name",), base_index=index)
+            data_pointer = layers.get((b"data",), base_index=index)
+        except (KeyError, ValueError, AssertionError, IndexError) as exc:
+            raise BlendImportError("Malformed .blend custom-data layer") from exc
+        if name == layer_name:
+            return _data_block(file, data_pointer, layer_name)
+    return None
+
+
+def _read_mesh(file, mesh_block) -> MeshData:
+    vertex_count = mesh_block.get((b"totvert",), default=0)
+    loop_count = mesh_block.get((b"totloop",), default=0)
+    face_count = mesh_block.get((b"totpoly",), default=0)
+    if any(type(value) is not int or value < 0 for value in (vertex_count, loop_count, face_count)):
+        raise BlendImportError(".blend mesh has invalid geometry counts")
+    if vertex_count > MAX_BLEND_VERTICES or face_count > MAX_BLEND_FACES or loop_count > MAX_BLEND_LOOPS:
+        raise BlendImportError(".blend mesh exceeds standalone import geometry limits")
+    if not vertex_count or not face_count or loop_count < face_count * 3:
+        raise BlendImportError(".blend mesh has no polygon geometry or invalid loop counts")
+
+    # Blender 3.x+ stores mesh elements in CustomData layers. The named
+    # position, .corner_vert, and optional UV layers are stable serialized data.
+    positions = _custom_layer(file, mesh_block, b"vdata", "position")
+    corner_vertices = _custom_layer(file, mesh_block, b"ldata", ".corner_vert")
+    offsets_address = _pointer(mesh_block, (b"poly_offset_indices",))
+    offsets_block = _data_block(file, offsets_address, "polygon offsets")
+    if positions is None or corner_vertices is None or offsets_block is None:
+        raise BlendImportError(".blend mesh is missing required position, corner, or polygon data")
+    if positions.count != vertex_count or corner_vertices.count != loop_count:
+        raise BlendImportError(".blend custom-data layer sizes do not match mesh counts")
+    if offsets_block.size != (face_count + 1) * 4:
+        raise BlendImportError(".blend polygon-offset data has an unexpected size")
+
+    # Read per-element fields directly; the reader's array path handles fixed
+    # C arrays, while CustomData vec3f elements are separate structs.
+    vertices = []
+    for index in range(vertex_count):
+        try:
+            point = tuple(positions.get((axis,), base_index=index) for axis in (b"x", b"y", b"z"))
+        except (KeyError, ValueError, AssertionError, IndexError) as exc:
+            raise BlendImportError("Unsupported .blend position layer layout") from exc
+        if any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in point):
+            raise BlendImportError(".blend geometry contains a non-finite vertex")
+        vertices.append(tuple(float(value) for value in point))
+
+    old_position = file.handle.tell()
+    try:
+        file.handle.seek(offsets_block.file_offset)
+        offsets_bytes = file.handle.read(offsets_block.size)
+    finally:
+        file.handle.seek(old_position)
+    offsets = struct.unpack(reader_endian(file) + "i" * (face_count + 1), offsets_bytes)
+    if offsets[0] != 0 or offsets[-1] != loop_count or any(a > b for a, b in zip(offsets, offsets[1:])):
+        raise BlendImportError(".blend polygon offsets are inconsistent")
+    indices = [corner_vertices.get((b"i",), base_index=index) for index in range(loop_count)]
+    faces = []
+    for index in range(face_count):
+        face = tuple(indices[offsets[index]:offsets[index + 1]])
+        if len(face) < 3 or any(type(vertex) is not int or not 0 <= vertex < vertex_count for vertex in face):
+            raise BlendImportError(f".blend polygon {index} has invalid vertex indices")
+        faces.append(face)
+
+    mesh = MeshData(vertices, faces)
+    uv_data, uv_name = _first_uv_layer(file, mesh_block)
+    if uv_data is not None:
+        if uv_data.count != loop_count:
+            raise BlendImportError(".blend UV layer size does not match mesh loops")
+        loop_uvs = []
+        for index in range(loop_count):
+            try:
+                uv = (uv_data.get((b"x",), base_index=index), uv_data.get((b"y",), base_index=index))
+            except (KeyError, ValueError, AssertionError, IndexError) as exc:
+                raise BlendImportError("Unsupported .blend UV layer layout") from exc
+            if any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in uv):
+                raise BlendImportError(".blend UV layer contains a non-finite coordinate")
+            loop_uvs.append((float(uv[0]), float(uv[1])))
+        mesh.uv_maps[uv_name] = [loop_uvs[offsets[i]:offsets[i + 1]] for i in range(face_count)]
+        mesh.active_uv_map = uv_name
+    try:
+        mesh.validate()
+    except SceneError as exc:
+        raise BlendImportError(f"Imported .blend mesh is invalid: {exc}") from exc
+    return mesh
+
+
+def reader_endian(file) -> str:
+    return file.header.endian_str.decode("ascii")
+
+
+def _first_uv_layer(file, mesh):
+    pointer = _pointer(mesh, (b"ldata", b"layers"))
+    layers = _data_block(file, pointer, "loop custom data")
+    if layers is None:
+        return None, ""
+    if layers.count < 0 or layers.count > 4096:
+        raise BlendImportError(".blend mesh has an unsafe custom-data layer count")
+    for index in range(layers.count):
+        try:
+            layer_type = layers.get((b"type",), base_index=index)
+            name = layers.get((b"name",), base_index=index)
+            data_pointer = layers.get((b"data",), base_index=index)
+        except (KeyError, ValueError, AssertionError, IndexError) as exc:
+            raise BlendImportError("Malformed .blend UV layer metadata") from exc
+        if layer_type == 49:
+            if not isinstance(name, str) or not name or len(name) > MAX_NAME_BYTES:
+                raise BlendImportError(".blend UV layer has an invalid name")
+            return _data_block(file, data_pointer, name), name
+    return None, ""
+
+
+def _name(block) -> str:
+    try:
+        name = block.get((b"id", b"name"), default="Object")
+    except (KeyError, ValueError, AssertionError, IndexError) as exc:
+        raise BlendImportError(".blend object has an invalid name field") from exc
+    if not isinstance(name, str):
+        raise BlendImportError(".blend object name is not valid text")
+    # Blender ID names contain a two-character datablock prefix (OB, ME, ...).
+    name = name[2:] if len(name) >= 2 else name
+    name = name.strip() or "Object"
+    if len(name.encode("utf-8")) > MAX_NAME_BYTES or any(ord(char) < 32 for char in name):
+        raise BlendImportError(".blend object name exceeds the safe name limit")
+    return name
+
+
+def _transform(block, field: bytes, *, euler_degrees: bool = False) -> tuple[float, float, float]:
+    values = _array(block, field, 3)
+    if euler_degrees:
+        values = [math.degrees(value) for value in values]
+    return tuple(values)  # type: ignore[return-value]
+
+
+def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResult:
+    """Import stored polygon mesh objects from a .blend file without Blender."""
+    source = Path(path).expanduser()
+    try:
+        if not source.is_file():
+            raise BlendImportError(".blend source file does not exist")
+        handle, close_handle = _bounded_payload(source, MAX_BLEND_FILE_BYTES)
+        try:
+            _validate_blocks(handle)
+            reader = blendfile.BlendFile(handle)
+            reader.filepath_orig = str(source)
+            reader.is_compressed = close_handle
+        except Exception as exc:
+            handle.close()
+            if isinstance(exc, BlendImportError):
+                raise
+            raise BlendImportError(f"Could not read .blend project structure: {exc}") from exc
+    except BlendImportError:
+        raise
+    except (OSError, EOFError, gzip.BadGzipFile) as exc:
+        raise BlendImportError(f"Could not open .blend file: {exc}") from exc
+    except Exception as exc:
+        raise BlendImportError(f"Could not safely parse .blend file: {exc}") from exc
+
+    prepared: list[tuple[object, MeshData]] = []
+    warnings: list[str] = []
+    try:
+        if len(reader.blocks) > MAX_BLEND_BLOCKS:
+            raise BlendImportError(".blend file contains too many data blocks")
+        mesh_blocks = {block.addr_old: block for block in reader.find_blocks_from_code(b"ME")}
+        object_blocks = reader.find_blocks_from_code(b"OB")
+        if len(object_blocks) > MAX_BLEND_OBJECTS:
+            raise BlendImportError(".blend file contains too many objects")
+        for obj in object_blocks:
+            data_pointer = _pointer(obj, (b"data",))
+            mesh_block = mesh_blocks.get(data_pointer)
+            if mesh_block is None:
+                continue
+            prepared.append((obj, _read_mesh(reader, mesh_block)))
+        if not prepared:
+            raise BlendImportError(".blend file contains no supported polygon mesh objects")
+
+        # Validate every imported transform before touching the destination.
+        staged_objects = []
+        for obj, mesh in prepared:
+            position = _transform(obj, b"loc")
+            rotation = _transform(obj, b"rot", euler_degrees=True)
+            scale = _transform(obj, b"size")
+            if any(component == 0.0 for component in scale):
+                raise BlendImportError(".blend object has a zero scale component")
+            staged_objects.append((obj, mesh, _name(obj), position, rotation, scale))
+
+        # Fully parse and validate before mutating the destination scene.
+        candidate = Scene.from_dict(scene.to_dict())
+        created = []
+        object_ids_by_address: dict[int, str] = {}
+        for obj, mesh, name, position, rotation, scale in staged_objects:
+            target = candidate.add_mesh(name, mesh)
+            target.position = position
+            target.rotation_degrees = rotation
+            target.scale = scale
+            object_ids_by_address[obj.addr_old] = target.id
+            created.append(target.id)
+        unsupported_parent = False
+        for obj, _mesh, _name_value, _position, _rotation, _scale in staged_objects:
+            parent_pointer = _pointer(obj, (b"parent",))
+            if parent_pointer and parent_pointer in object_ids_by_address:
+                candidate.objects[object_ids_by_address[obj.addr_old]].parent_id = object_ids_by_address[parent_pointer]
+            elif parent_pointer:
+                unsupported_parent = True
+        if any(len(uv_mesh.uv_maps) == 0 for _obj, uv_mesh in prepared):
+            warnings.append("Some imported meshes have no active UVMap; additional UV layers are not imported")
+        warnings.extend((
+            "Only stored polygon mesh geometry, object transforms, mesh-object parent links, and the first UV layer are imported.",
+            "Modifiers are not evaluated; materials, textures, curves, armatures, animation, linked libraries, and collection state are not imported.",
+        ))
+        if unsupported_parent:
+            warnings.append("Parent relationships to non-mesh or otherwise unimported objects are omitted")
+        candidate.validate()
+        for object_id in created:
+            scene.objects[object_id] = candidate.objects[object_id]
+        # Imports do not change the user's active object or existing selection.
+        return BlendImportResult(tuple(created), tuple(warnings))
+    except BlendImportError:
+        raise
+    except (KeyError, ValueError, TypeError, OverflowError, struct.error, AssertionError) as exc:
+        raise BlendImportError(f"Invalid or unsupported .blend mesh data: {exc}") from exc
+    finally:
+        reader.close()
