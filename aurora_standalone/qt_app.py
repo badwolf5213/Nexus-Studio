@@ -866,6 +866,12 @@ class AuroraMainWindow(QMainWindow):
         fill_boundary = QPushButton("Fill Selected Boundary")
         fill_boundary.clicked.connect(self.fill_selected_boundary)
         vertex_layout.addWidget(fill_boundary)
+        bridge_boundaries = QPushButton("Bridge Selected Boundaries")
+        bridge_boundaries.setToolTip(
+            "Connect exactly two equally sized open boundary loops on the active mesh."
+        )
+        bridge_boundaries.clicked.connect(self.bridge_selected_boundaries)
+        vertex_layout.addWidget(bridge_boundaries)
         transform_form = QFormLayout()
         self.vertex_scale_fields = [self._number(1.0, -1000.0, 1000.0) for _ in range(3)]
         self.vertex_rotation_fields = [self._number(0.0, -36_000.0, 36_000.0) for _ in range(3)]
@@ -1819,6 +1825,17 @@ class AuroraMainWindow(QMainWindow):
             self.statusBar().showMessage(
                 f"Filled boundary as polygon {result.details['face_index']}", 4000
             )
+
+    def bridge_selected_boundaries(self):
+        obj = self.active_object()
+        edges = list(self.scene.selected_edges)
+        if obj is None or self.scene.selection_mode != "edge" or not edges:
+            self.report_error("Select two open boundary loops in Edge mode first.")
+            return
+        result = self._run("bridge_mesh_boundaries", {"object_id": obj.id, "edges": edges})
+        if result is not None:
+            count = len(result.details.get("bridge_face_indices", ()))
+            self.statusBar().showMessage(f"Bridged boundaries with {count} polygons", 4000)
 
     def transform_selected_components(self):
         obj = self.active_object()

@@ -443,6 +443,58 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertEqual(80, sum(engine.undo() for _ in range(82)))
         self.assertEqual(2, len(scene.objects))
 
+    def test_bridge_selected_boundary_loops_creates_uv_mapped_manifold_quads_and_undo(self):
+        scene = Scene()
+        mesh = MeshData(
+            [(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0),
+             (-1, -1, 2), (1, -1, 2), (1, 1, 2), (-1, 1, 2)],
+            [(0, 3, 2, 1), (4, 5, 6, 7)],
+            {"UVMap": [[(0, 0), (0, 1), (1, 1), (1, 0)],
+                       [(0, 0), (1, 0), (1, 1), (0, 1)]]},
+            "UVMap",
+        )
+        obj = scene.add_mesh("Bridge fixture", mesh)
+        boundary_edges = [(0, 1), (1, 2), (2, 3), (3, 0),
+                          (4, 5), (5, 6), (6, 7), (7, 4)]
+        scene.set_component_selection(obj.id, "edge", boundary_edges)
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+
+        result = engine.execute("bridge_mesh_boundaries", {
+            "object_id": obj.id, "edges": boundary_edges,
+        })
+
+        self.assertEqual(4, len(result.details["bridge_face_indices"]))
+        self.assertEqual("face", scene.selection_mode)
+        self.assertEqual(list(result.details["bridge_face_indices"]), scene.selected_face_indices)
+        self.assertEqual(len(obj.mesh.faces), len(obj.mesh.uv_maps["UVMap"]))
+        edge_uses = {}
+        for face in obj.mesh.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge_uses.setdefault((min(start, end), max(start, end)), []).append((start, end))
+        self.assertTrue(all(len(uses) == 2 and uses[0] == uses[1][::-1]
+                            for uses in edge_uses.values()))
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_bridge_rejects_unequal_boundary_loops_without_changing_scene(self):
+        scene = Scene()
+        mesh = MeshData(
+            [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+             (2, 0, 1), (3, 0, 1), (2.5, 2, 1)],
+            [(0, 3, 2, 1), (4, 5, 6)],
+        )
+        obj = scene.add_mesh("Unequal loop fixture", mesh)
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute("bridge_mesh_boundaries", {
+                "object_id": obj.id,
+                "edges": [(0, 1), (1, 2), (2, 3), (3, 0),
+                          (4, 5), (5, 6), (6, 4)],
+            })
+        self.assertEqual(before, scene.to_dict())
+
     def test_shell_operation_thickens_open_surfaces_and_preserves_uvs_with_undo(self):
         scene = Scene()
         plane = scene.add_plane("Open panel", 2.0, 1.0)

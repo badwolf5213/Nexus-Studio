@@ -471,6 +471,132 @@ class MeshData:
         self.uv_maps = candidate.uv_maps
         return len(candidate.faces) - 1
 
+    def bridge_boundaries(self, selected_edges: list[tuple[int, int]]) -> tuple[int, ...]:
+        """Bridge two equally sized open boundary loops with UV-mapped quads."""
+        if not isinstance(selected_edges, list) or len(selected_edges) < 6:
+            raise SceneError("Select two boundary loops with at least three edges each")
+        edge_faces: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
+        for face in self.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge_faces[(min(start, end), max(start, end))].append((start, end))
+
+        directed = []
+        normalized = set()
+        for edge in selected_edges:
+            if not isinstance(edge, (tuple, list)) or len(edge) != 2:
+                raise SceneError("Each bridge edge must contain two vertex indices")
+            if any(type(index) is not int or not 0 <= index < len(self.vertices) for index in edge):
+                raise SceneError("Bridge edge references a missing vertex")
+            start, end = edge
+            key = (min(start, end), max(start, end))
+            if start == end or key in normalized:
+                raise SceneError("Bridge selection contains a degenerate or duplicate edge")
+            uses = edge_faces.get(key, ())
+            if len(uses) != 1:
+                raise SceneError("Bridge only accepts existing open-boundary edges")
+            normalized.add(key)
+            directed.append(uses[0])
+
+        neighbors: dict[int, set[int]] = defaultdict(set)
+        for start, end in directed:
+            neighbors[start].add(end)
+            neighbors[end].add(start)
+        if any(len(adjacent) != 2 for adjacent in neighbors.values()):
+            raise SceneError("Bridge edges must form exactly two closed, unbranched loops")
+
+        components = []
+        unseen = set(neighbors)
+        while unseen:
+            root = min(unseen)
+            stack = [root]
+            component = set()
+            while stack:
+                vertex = stack.pop()
+                if vertex in component:
+                    continue
+                component.add(vertex)
+                stack.extend(neighbors[vertex] - component)
+            unseen -= component
+            components.append(component)
+        if len(components) != 2:
+            raise SceneError("Bridge requires exactly two separate boundary loops")
+        if any(len(component) < 3 for component in components):
+            raise SceneError("Each bridge loop needs at least three vertices")
+        if len(components[0]) != len(components[1]):
+            raise SceneError("Bridge loops must have the same number of vertices")
+        if len(components[0]) > 1024:
+            raise SceneError("Bridge loops are limited to 1,024 vertices for safe alignment")
+
+        directed_set = set(directed)
+        loops = []
+        for component in components:
+            start = min(component)
+            first = min(neighbors[start])
+            loop = [start, first]
+            while len(loop) <= len(component):
+                previous, current = loop[-2], loop[-1]
+                following = next(vertex for vertex in neighbors[current] if vertex != previous)
+                if following == start:
+                    break
+                if following in loop:
+                    raise SceneError("Bridge selection does not form a simple boundary loop")
+                loop.append(following)
+            if len(loop) != len(component) or (loop[-1], start) not in directed_set:
+                if all((loop[(index + 1) % len(loop)], loop[index]) in directed_set
+                       for index in range(len(loop))):
+                    loop.reverse()
+                else:
+                    raise SceneError("Boundary loop winding is inconsistent")
+            if any((loop[index], loop[(index + 1) % len(loop)]) not in directed_set
+                   for index in range(len(loop))):
+                raise SceneError("Boundary loop winding is inconsistent")
+            loops.append(loop)
+
+        loop_a, loop_b = loops
+        reverse_b = list(reversed(loop_b))
+        best_offset = min(
+            range(len(loop_a)),
+            key=lambda offset: sum(
+                math.dist(
+                    self.vertices[loop_a[index]],
+                    self.vertices[reverse_b[(index + offset) % len(loop_a)]],
+                ) ** 2
+                for index in range(len(loop_a))
+            ),
+        )
+        loop_b = [reverse_b[(index + best_offset) % len(loop_a)] for index in range(len(loop_a))]
+
+        def cumulative_lengths(loop):
+            cumulative = [0.0]
+            for index in range(len(loop)):
+                cumulative.append(cumulative[-1] + math.dist(
+                    self.vertices[loop[index]], self.vertices[loop[(index + 1) % len(loop)]]
+                ))
+            if cumulative[-1] <= 1e-12:
+                raise SceneError("Bridge loop has zero perimeter")
+            return [value / cumulative[-1] for value in cumulative]
+
+        uv_a, uv_b = cumulative_lengths(loop_a), cumulative_lengths(loop_b)
+        faces = list(self.faces)
+        bridge_faces = []
+        uv_bridge = []
+        for index in range(len(loop_a)):
+            following = (index + 1) % len(loop_a)
+            a0, a1 = loop_a[index], loop_a[following]
+            b0, b1 = loop_b[index], loop_b[following]
+            bridge_faces.append((a1, a0, b0, b1))
+            uv_bridge.append([(uv_a[following], 0.0), (uv_a[index], 0.0),
+                              (uv_b[index], 1.0), (uv_b[following], 1.0)])
+        faces.extend(bridge_faces)
+        uv_maps = {}
+        for name, old_uvs in self.uv_maps.items():
+            uv_maps[name] = [list(coords) for coords in old_uvs] + [list(coords) for coords in uv_bridge]
+        candidate = MeshData(list(self.vertices), faces, uv_maps, self.active_uv_map)
+        candidate.validate()
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        return tuple(range(len(self.faces) - len(bridge_faces), len(self.faces)))
+
     def inset_face(self, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         """Inset a convex polygon in its plane; concave or collapsed results fail safely."""
         if type(face_index) is not int or not 0 <= face_index < len(self.faces):
@@ -1533,6 +1659,12 @@ class Scene:
         face_index = self._object(object_id).mesh.fill_boundary(edges)
         self.set_component_selection(object_id, "face", [face_index])
         return face_index
+
+    def bridge_boundaries(self, object_id: str, edges: list[tuple[int, int]]) -> tuple[int, ...]:
+        face_indices = self._object(object_id).mesh.bridge_boundaries(edges)
+        # The bridge changes topology, so replace the edge selection with the new faces.
+        self.set_component_selection(object_id, "face", list(face_indices))
+        return face_indices
 
     def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
         obj = self._object(object_id)
