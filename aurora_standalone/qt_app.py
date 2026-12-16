@@ -10,7 +10,7 @@ from pathlib import Path
 
 try:
     from PySide6.QtCore import QObject, QPointF, QRunnable, QSettings, QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot
-    from PySide6.QtGui import QAction, QColor, QIcon, QMatrix4x4, QPainter, QPen, QPixmap, QPolygonF, QSurfaceFormat
+    from PySide6.QtGui import QAction, QColor, QIcon, QMatrix4x4, QPainter, QPen, QPixmap, QPolygonF, QSurfaceFormat, QVector4D
     from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
     from PySide6.QtWidgets import (
@@ -125,12 +125,14 @@ class ViewportCanvas(QOpenGLWidget):
                 attribute vec4 a_color;
                 uniform mat4 u_mvp;
                 uniform int u_lighting;
+                uniform int u_override_color;
+                uniform vec4 u_color;
                 varying vec4 v_color;
                 void main() {
                     gl_Position = u_mvp * vec4(a_position, 1.0);
                     float light = u_lighting == 0 ? 1.0 :
                         (0.30 + 0.70 * max(0.0, dot(normalize(a_normal), normalize(vec3(0.35, -0.45, 0.82)))));
-                    v_color = vec4(a_color.rgb * light, a_color.a);
+                    v_color = u_override_color == 0 ? vec4(a_color.rgb * light, a_color.a) : u_color;
                 }
             """
             fragment = "varying vec4 v_color; void main() { gl_FragColor = v_color; }"
@@ -177,7 +179,7 @@ class ViewportCanvas(QOpenGLWidget):
             if self._geometry_signature != geometry_signature:
                 self._geometry = geometry
                 self._geometry_signature = geometry_signature
-            triangle_buffer, edge_buffer, point_buffer = self.window._gpu_buffers_for(
+            triangle_buffer, selected_edge_buffer, regular_edge_buffer, point_buffer = self.window._gpu_buffers_for(
                 geometry_signature, geometry, self._upload
             )
             grid_signature = (self.state.view_type, self.state.grid_visible,
@@ -204,7 +206,12 @@ class ViewportCanvas(QOpenGLWidget):
                 self._program.setUniformValue("u_lighting", 0)
             if self._geometry.edge_vertices:
                 self._gl.glDepthFunc(0x0203)  # GL_LEQUAL keeps coplanar selection edges visible
-                self._draw(edge_buffer, self._geometry.edge_vertices, 7, 0x0001, 0, 0, 3)
+                if self._geometry.regular_edges:
+                    self._draw(regular_edge_buffer, len(self._geometry.regular_edges) // 12,
+                               3, 0x0001, 0, 0, 0, (0.10, 0.13, 0.17, 1.0))
+                if self._geometry.selected_edges:
+                    self._draw(selected_edge_buffer, len(self._geometry.selected_edges) // 12,
+                               3, 0x0001, 0, 0, 0, (0.14, 0.82, 0.76, 1.0))
                 self._gl.glDepthFunc(0x0201)  # restore GL_LESS for the next frame's geometry
             if self._geometry.point_vertices:
                 self._gl.glPointSize(7.0)
@@ -222,9 +229,13 @@ class ViewportCanvas(QOpenGLWidget):
         buffer.allocate(data, len(data))
         buffer.release()
 
-    def _draw(self, buffer, count, stride_floats, mode, position_offset, normal_offset, color_offset):
+    def _draw(self, buffer, count, stride_floats, mode, position_offset, normal_offset,
+              color_offset, uniform_color=None):
         stride = stride_floats * 4
         self._program.bind()
+        self._program.setUniformValue("u_override_color", int(uniform_color is not None))
+        if uniform_color is not None:
+            self._program.setUniformValue("u_color", QVector4D(*uniform_color))
         buffer.bind()
         for location in (0, 1, 2):
             self._program.enableAttributeArray(location)
@@ -233,7 +244,10 @@ class ViewportCanvas(QOpenGLWidget):
             self._program.setAttributeBuffer(1, 0x1406, normal_offset * 4, 3, stride)
         else:
             self._program.setAttributeBuffer(1, 0x1406, position_offset * 4, 3, stride)
-        self._program.setAttributeBuffer(2, 0x1406, color_offset * 4, 4, stride)
+        if stride_floats >= 7:
+            self._program.setAttributeBuffer(2, 0x1406, color_offset * 4, 4, stride)
+        else:
+            self._program.disableAttributeArray(2)
         self._gl.glDrawArrays(mode, 0, count)
         for location in (0, 1, 2):
             self._program.disableAttributeArray(location)
@@ -480,9 +494,10 @@ class AuroraMainWindow(QMainWindow):
         for old_key in tuple(self._gpu_shared_buffers):
             if old_key[0] != key[0]:
                 self._destroy_shared_buffers(self._gpu_shared_buffers.pop(old_key))
-        buffers = tuple(QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer) for _ in range(3))
+        buffers = tuple(QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer) for _ in range(4))
         try:
-            for buffer, data in zip(buffers, (geometry.triangles, geometry.edges, geometry.points)):
+            for buffer, data in zip(buffers, (geometry.triangles, geometry.selected_edges,
+                                              geometry.regular_edges, geometry.points)):
                 if not buffer.create():
                     raise RuntimeError("OpenGL could not allocate shared scene geometry")
                 buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
@@ -678,7 +693,8 @@ class AuroraMainWindow(QMainWindow):
             field.setValue(field.value() * display_ratio)
         for field in self.transform_fields["Position (m)"]:
             field.setValue(field.value() * display_ratio)
-        for field in (self.face_distance, self.inset_amount, self.weld_distance,
+        for field in (self.face_distance, self.inset_amount, self.weld_distance, self.shell_thickness,
+                      self.bevel_width,
                       *getattr(self, "vertex_delta_fields", []), self.text_height, self.text_depth):
             field.setValue(field.value() * display_ratio)
         self.settings.setValue("standalone/display_unit", new_unit)
@@ -686,6 +702,8 @@ class AuroraMainWindow(QMainWindow):
         self.face_distance_label.setText(f"Extrude distance ({new_unit})")
         self.inset_amount_label.setText(f"Inset amount ({new_unit})")
         self.weld_distance_label.setText(f"Weld distance ({new_unit})")
+        self.shell_thickness_label.setText(f"Total thickness ({new_unit})")
+        self.bevel_width_label.setText(f"Bevel width ({new_unit})")
         if hasattr(self, "vertex_delta_label"):
             self.vertex_delta_label.setText(f"Move selected vertices / edge endpoints ({new_unit})")
         self.text_height_label.setText(f"Height ({new_unit})")
@@ -703,6 +721,8 @@ class AuroraMainWindow(QMainWindow):
         self.face_distance.setRange(-100_000.0 / factor, 100_000.0 / factor)
         self.inset_amount.setRange(0.001 / factor, 100_000.0 / factor)
         self.weld_distance.setRange(0.000001 / factor, 100_000.0 / factor)
+        self.shell_thickness.setRange(0.000001 / factor, 100_000.0 / factor)
+        self.bevel_width.setRange(0.000001 / factor, 100_000.0 / factor)
         for field in getattr(self, "vertex_delta_fields", []):
             field.setRange(-100_000.0 / factor, 100_000.0 / factor)
 
@@ -743,6 +763,32 @@ class AuroraMainWindow(QMainWindow):
         self.selection_mode.currentIndexChanged.connect(self._set_selection_mode)
         selection_row.addWidget(self.selection_mode)
         layout.addLayout(selection_row)
+        selection_sets = QGroupBox("Selection Sets")
+        selection_set_layout = QVBoxLayout(selection_sets)
+        self.selection_set_name = QLineEdit("Selection Set")
+        self.selection_set_name.setMaxLength(128)
+        self.selection_set_name.setToolTip(
+            "Save the current object selection or the current vertex, edge, or polygon selection."
+        )
+        selection_set_layout.addWidget(self.selection_set_name)
+        self.selection_set_combo = QComboBox()
+        self.selection_set_combo.setToolTip("Saved object and mesh-component selections in this project")
+        selection_set_layout.addWidget(self.selection_set_combo)
+        selection_set_buttons = QHBoxLayout()
+        save_selection_set = QPushButton("Save Set")
+        save_selection_set.clicked.connect(self.save_selection_set)
+        apply_selection_set = QPushButton("Select Set")
+        apply_selection_set.clicked.connect(self.apply_selection_set)
+        delete_selection_set = QPushButton("Delete Set")
+        delete_selection_set.clicked.connect(self.delete_selection_set)
+        for button in (save_selection_set, apply_selection_set, delete_selection_set):
+            selection_set_buttons.addWidget(button)
+        selection_set_layout.addLayout(selection_set_buttons)
+        invert_selection = QPushButton("Invert Selection")
+        invert_selection.setToolTip("Invert the current object, vertex, edge, or polygon selection")
+        invert_selection.clicked.connect(self.invert_selection)
+        selection_set_layout.addWidget(invert_selection)
+        layout.addWidget(selection_sets)
         face_form = QFormLayout()
         self.face_index = QSpinBox()
         self.face_index.setRange(0, 2_000_000)
@@ -768,8 +814,29 @@ class AuroraMainWindow(QMainWindow):
         flip_faces.clicked.connect(self.flip_selected_faces)
         face_buttons.addWidget(flip_faces)
         layout.addLayout(face_buttons)
+        shell_group = QGroupBox("Shell / Solidify")
+        shell_layout = QFormLayout(shell_group)
+        self.shell_thickness = self._number(0.05, 0.000001, 100_000.0)
+        self.shell_thickness_label = QLabel(f"Total thickness ({self.display_unit})")
+        shell_layout.addRow(self.shell_thickness_label, self.shell_thickness)
+        shell_button = QPushButton("Add Shell")
+        shell_button.setToolTip(
+            "Create inner and outer surfaces and close open boundaries. Check for self-intersections after thickening."
+        )
+        shell_button.clicked.connect(self.solidify_active_mesh)
+        shell_layout.addRow(shell_button)
+        layout.addWidget(shell_group)
         weld_group = QGroupBox("Editable Mesh")
         weld_layout = QFormLayout(weld_group)
+        self.bevel_width = self._number(0.05, 0.000001, 100_000.0)
+        self.bevel_width_label = QLabel(f"Bevel width ({self.display_unit})")
+        weld_layout.addRow(self.bevel_width_label, self.bevel_width)
+        bevel_button = QPushButton("Bevel All Edges (1 Segment)")
+        bevel_button.setToolTip(
+            "Destructively bevel every edge on a closed, consistently wound manifold mesh."
+        )
+        bevel_button.clicked.connect(self.bevel_active_mesh)
+        weld_layout.addRow(bevel_button)
         self.weld_distance = self._number(0.001, 0.000001, 100_000.0)
         self.weld_distance_label = QLabel(f"Weld distance ({self.display_unit})")
         weld_layout.addRow(self.weld_distance_label, self.weld_distance)
@@ -1282,6 +1349,7 @@ class AuroraMainWindow(QMainWindow):
         self._sync_display_controls()
         self._refresh_uv_controls(active)
         self._refresh_material_controls(active)
+        self._refresh_selection_set_controls()
         for canvas in self._canvases.values():
             canvas.update()
         self._suspend_refresh = False
@@ -1313,6 +1381,44 @@ class AuroraMainWindow(QMainWindow):
         index = self.material_select.findData(active.material_id) if active and active.material_id else 0
         self.material_select.setCurrentIndex(max(0, index))
         del blocker
+
+    def _refresh_selection_set_controls(self):
+        if not hasattr(self, "selection_set_combo"):
+            return
+        current = self.selection_set_combo.currentData()
+        blocker = QSignalBlocker(self.selection_set_combo)
+        self.selection_set_combo.clear()
+        for name in sorted(self.scene.selection_sets, key=str.casefold):
+            self.selection_set_combo.addItem(name, name)
+        if current is not None:
+            index = self.selection_set_combo.findData(current)
+            if index >= 0:
+                self.selection_set_combo.setCurrentIndex(index)
+        del blocker
+
+    def save_selection_set(self):
+        name = self.selection_set_name.text().strip()
+        if not name:
+            self.report_error("Enter a name for this selection set.")
+            return
+        self._run("save_selection_set", {"name": name})
+
+    def apply_selection_set(self):
+        name = self.selection_set_combo.currentData()
+        if name is None:
+            self.report_error("Choose a saved selection set first.")
+            return
+        self._run("apply_selection_set", {"name": name})
+
+    def delete_selection_set(self):
+        name = self.selection_set_combo.currentData()
+        if name is None:
+            self.report_error("Choose a saved selection set first.")
+            return
+        self._run("delete_selection_set", {"name": name})
+
+    def invert_selection(self):
+        self._run("invert_selection", {})
 
     def _scene_tree_selection_changed(self):
         if self._suspend_refresh:
@@ -1622,6 +1728,22 @@ class AuroraMainWindow(QMainWindow):
         if result is not None:
             removed = result.details.get("deleted_faces", 0)
             self.statusBar().showMessage(f"Deleted {removed} polygon{'s' if removed != 1 else ''}", 4000)
+
+    def solidify_active_mesh(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a mesh object before adding a shell.")
+            return
+        thickness = self.shell_thickness.value() * self._unit_to_meters(self.display_unit)
+        self._run("solidify_mesh", {"object_id": obj.id, "thickness": thickness})
+
+    def bevel_active_mesh(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a mesh object before beveling edges.")
+            return
+        width = self.bevel_width.value() * self._unit_to_meters(self.display_unit)
+        self._run("bevel_mesh", {"object_id": obj.id, "width": width})
 
     def flip_selected_faces(self):
         selection = self._selected_faces(require_disconnected=False)

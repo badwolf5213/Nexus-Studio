@@ -18,7 +18,7 @@ from .scene import Material, MeshData, Scene, SceneError
 
 
 MAX_BATCH_OPERATIONS = 256
-MAX_HISTORY = 100
+MAX_HISTORY = 80
 MAX_CHECKPOINTS = 256
 MAX_CHECKPOINT_FILE_BYTES = 512 * 1024 * 1024
 
@@ -251,6 +251,7 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     target.selected_vertex_indices = source.selected_vertex_indices
     target.selected_edges = source.selected_edges
     target.selected_face_indices = source.selected_face_indices
+    target.selection_sets = source.selection_sets
     target.units = source.units
 
 
@@ -645,6 +646,18 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "deleted_faces": removed_faces,
                        "removed_edges": removed_edges}
 
+        def solidify_mesh(scene: Scene, args: Mapping[str, Any]):
+            scene.solidify_mesh(args["object_id"], args["thickness"])
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "vertices": len(mesh.vertices),
+                        "faces": len(mesh.faces), "thickness": args["thickness"]}
+
+        def bevel_mesh(scene: Scene, args: Mapping[str, Any]):
+            scene.bevel_mesh(args["object_id"], args["width"])
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "vertices": len(mesh.vertices),
+                        "faces": len(mesh.faces), "width": args["width"], "segments": 1}
+
         def delete_mesh_vertices(scene: Scene, args: Mapping[str, Any]):
             vertices, faces = scene.delete_vertices(args["object_id"], args["vertex_indices"])
             return (), {"object_id": args["object_id"], "deleted_vertices": vertices,
@@ -707,6 +720,28 @@ class OperationEngine:
                 "mode": scene.selection_mode,
                 "selected_count": len(args["indices"]),
             }
+
+        def save_selection_set(scene: Scene, args: Mapping[str, Any]):
+            scene.save_selection_set(args["name"])
+            return (), {"name": args["name"], "mode": scene.selection_mode}
+
+        def apply_selection_set(scene: Scene, args: Mapping[str, Any]):
+            scene.apply_selection_set(args["name"])
+            return (), {"name": args["name"], "mode": scene.selection_mode,
+                        "selected_count": (len(scene.selected_object_ids) if scene.selection_mode == "object"
+                                           else len(scene.selected_vertex_indices or scene.selected_edges
+                                                    or scene.selected_face_indices))}
+
+        def delete_selection_set(scene: Scene, args: Mapping[str, Any]):
+            scene.delete_selection_set(args["name"])
+            return (), {"name": args["name"]}
+
+        def invert_selection(scene: Scene, args: Mapping[str, Any]):
+            scene.invert_selection()
+            return (), {"mode": scene.selection_mode,
+                        "selected_count": (len(scene.selected_object_ids) if scene.selection_mode == "object"
+                                           else len(scene.selected_vertex_indices or scene.selected_edges
+                                                    or scene.selected_face_indices))}
 
         def parent(scene: Scene, args: Mapping[str, Any]):
             scene.set_parent(args["object_id"], args["parent_id"])
@@ -858,6 +893,8 @@ class OperationEngine:
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("extrude_faces", {"object_id", "face_indices", "distance"}, set(), extrude_faces, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
+            ("solidify_mesh", {"object_id", "thickness"}, set(), solidify_mesh, ("object_id",)),
+            ("bevel_mesh", {"object_id", "width"}, set(), bevel_mesh, ("object_id",)),
             ("delete_mesh_faces", {"object_id", "face_indices"}, set(), delete_mesh_faces, ("object_id",)),
             ("delete_mesh_vertices", {"object_id", "vertex_indices"}, set(), delete_mesh_vertices, ("object_id",)),
             ("fill_mesh_boundary", {"object_id", "edges"}, set(), fill_mesh_boundary, ("object_id",)),
@@ -870,6 +907,10 @@ class OperationEngine:
             ("set_active_object", {"object_id"}, set(), set_active_object, ()),
             ("select_objects", {"object_ids", "active_object_id"}, set(), select_objects, ()),
             ("select_components", {"object_id", "mode", "indices"}, set(), select_components, ()),
+            ("save_selection_set", {"name"}, set(), save_selection_set, ()),
+            ("apply_selection_set", {"name"}, set(), apply_selection_set, ()),
+            ("delete_selection_set", {"name"}, set(), delete_selection_set, ()),
+            ("invert_selection", set(), set(), invert_selection, ()),
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
             ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),

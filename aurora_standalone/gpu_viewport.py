@@ -11,6 +11,7 @@ from __future__ import annotations
 from array import array
 from dataclasses import dataclass
 import math
+from struct import iter_unpack, pack
 
 from .scene import Scene, Vec3
 from .viewport_render import _face_normal, _transform_point, _world_matrices
@@ -21,10 +22,29 @@ from .viewport import ViewportState
 class GpuMeshGeometry:
     triangles: bytes
     triangle_vertices: int
-    edges: bytes
+    selected_edges: bytes
+    regular_edges: bytes
     edge_vertices: int
     points: bytes
     point_vertices: int
+
+    @property
+    def edges(self) -> bytes:
+        """Return the legacy interleaved edge stream for external callers.
+
+        The interactive renderer uses position-only streams and uniform colors
+        to avoid storing the same edge color for every endpoint.
+        """
+        if not self.edge_vertices:
+            return b""
+        result = bytearray(self.edge_vertices * 7 * 4)
+        offset = 0
+        for stream, color in ((self.regular_edges, (0.10, 0.13, 0.17, 1.0)),
+                              (self.selected_edges, (0.14, 0.82, 0.76, 1.0))):
+            for (x, y, z) in iter_unpack("<3f", stream):
+                result[offset:offset + 28] = pack("<7f", x, y, z, *color)
+                offset += 28
+        return bytes(result)
 
 
 @dataclass(frozen=True)
@@ -125,7 +145,8 @@ def build_mesh_geometry(
         scene.validate()
     viewport.validate()
     triangles = array("f")
-    edges = array("f")
+    selected_edges = array("f")
+    regular_edges = array("f")
     points = array("f")
     matrices = _world_matrices(scene)
     selected_ids = set(scene.selected_object_ids)
@@ -137,8 +158,8 @@ def build_mesh_geometry(
     def put_vertex(target: array, position: Vec3, normal: Vec3, color):
         target.extend((*position, *normal, *color))
 
-    def put_edge(target: array, first: Vec3, second: Vec3, color):
-        target.extend((*first, *color, *second, *color))
+    def put_edge(target: array, first: Vec3, second: Vec3):
+        target.extend((*first, *second))
 
     for obj in scene.objects.values():
         world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
@@ -156,16 +177,17 @@ def build_mesh_geometry(
                     for index in tri:
                         put_vertex(triangles, polygon[index], normal, tint)
         if viewport.shading == "wireframe" or selected:
-            edge_tint = selection if selected else edge_color
+            edge_stream = selected_edges if selected else regular_edges
             for start, end in obj.mesh.edges:
-                put_edge(edges, world[start], world[end], edge_tint)
+                put_edge(edge_stream, world[start], world[end])
         if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
             for index, point in enumerate(world):
                 tint = selection if index in scene.selected_vertex_indices else (0.88, 0.94, 0.96, 1.0)
                 points.extend((*point, *tint))
 
+    edge_vertices = (len(selected_edges) + len(regular_edges)) // 3
     return GpuMeshGeometry(triangles.tobytes(), len(triangles) // 10,
-                           edges.tobytes(), len(edges) // 7,
+                           selected_edges.tobytes(), regular_edges.tobytes(), edge_vertices,
                            points.tobytes(), len(points) // 7)
 
 

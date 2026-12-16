@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
+import hashlib
+import json
 import math
 from typing import Any, Mapping
 import uuid
@@ -18,6 +20,14 @@ _MAP_ROLES = frozenset({"diffuse", "bump", "normal", "specular", "alpha"})
 
 class SceneError(ValueError):
     """Invalid scene data or an invalid modeling operation."""
+
+
+def _topology_fingerprint(mesh: MeshData) -> str:
+    payload = json.dumps(
+        {"vertices": len(mesh.vertices), "faces": mesh.faces},
+        separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _number(value: Any, label: str) -> float:
@@ -73,6 +83,240 @@ class MeshData:
             not isinstance(self.active_uv_map, str) or self.active_uv_map not in self.uv_maps
         ):
             raise SceneError("Active UV map does not exist")
+
+    def solidify(self, thickness: float) -> None:
+        """Add inner and outer surfaces, closing open boundaries with side walls."""
+        thickness = _number(thickness, "Shell thickness")
+        if thickness <= 0.0:
+            raise SceneError("Shell thickness must be greater than zero")
+        if not self.faces:
+            raise SceneError("Cannot shell a mesh without polygons")
+
+        edge_occurrences: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
+        normal_sums: dict[int, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
+        for face_index, face in enumerate(self.faces):
+            points = [self.vertices[index] for index in face]
+            nx = ny = nz = 0.0
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            length = math.sqrt(nx * nx + ny * ny + nz * nz)
+            if not math.isfinite(length) or length <= 1e-12:
+                raise SceneError(f"Cannot shell degenerate polygon {face_index}")
+            for vertex_index in face:
+                normal_sums[vertex_index][0] += nx
+                normal_sums[vertex_index][1] += ny
+                normal_sums[vertex_index][2] += nz
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge_occurrences[(min(start, end), max(start, end))].append((start, end))
+
+        boundary_edges = []
+        for occurrences in edge_occurrences.values():
+            if len(occurrences) > 2:
+                raise SceneError("Cannot shell non-manifold edges shared by more than two polygons")
+            if len(occurrences) == 2:
+                if occurrences[0] != occurrences[1][::-1]:
+                    raise SceneError("Cannot shell adjacent polygons with inconsistent winding")
+            else:
+                boundary_edges.append(occurrences[0])
+
+        outer_vertices = []
+        inner_vertices = []
+        half = thickness * 0.5
+        for index, point in enumerate(self.vertices):
+            normal = normal_sums.get(index)
+            if normal is None:
+                outer_vertices.append(point)
+                inner_vertices.append(point)
+                continue
+            length = math.sqrt(sum(component * component for component in normal))
+            if not math.isfinite(length) or length <= 1e-12:
+                raise SceneError(f"Cannot determine a stable shell normal at vertex {index}")
+            unit_normal = tuple(component / length for component in normal)
+            outer_vertices.append(tuple(point[axis] + unit_normal[axis] * half for axis in range(3)))
+            inner_vertices.append(tuple(point[axis] - unit_normal[axis] * half for axis in range(3)))
+
+        vertex_count = len(self.vertices)
+        vertices = outer_vertices + inner_vertices
+        faces = list(self.faces)
+        faces.extend(tuple(index + vertex_count for index in reversed(face)) for face in self.faces)
+        side_faces = []
+        side_uvs = []
+        for start, end in boundary_edges:
+            side_faces.append((start, start + vertex_count, end + vertex_count, end))
+            edge_length = math.dist(self.vertices[start], self.vertices[end])
+            side_uvs.append([(0.0, 0.0), (0.0, thickness),
+                             (edge_length, thickness), (edge_length, 0.0)])
+        faces.extend(side_faces)
+
+        uv_maps = {}
+        for name, old_uv_faces in self.uv_maps.items():
+            copied = [list(coords) for coords in old_uv_faces]
+            copied.extend([list(coords) for coords in old_uv_faces])
+            copied.extend([list(coords) for coords in side_uvs])
+            uv_maps[name] = copied
+        candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        self.active_uv_map = candidate.active_uv_map
+
+    def bevel_all_edges(self, width: float) -> None:
+        """Make a single-segment bevel on every edge of a closed manifold mesh."""
+        width = _number(width, "Bevel width")
+        if width <= 0.0:
+            raise SceneError("Bevel width must be greater than zero")
+        if not self.faces:
+            raise SceneError("Cannot bevel a mesh without polygons")
+
+        edge_occurrences: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
+        incident_edges: dict[int, set[tuple[int, int]]] = defaultdict(set)
+        incident_faces: dict[int, list[int]] = defaultdict(list)
+        face_normals = []
+        minimum_edge_length = math.inf
+        for face_index, face in enumerate(self.faces):
+            points = [self.vertices[index] for index in face]
+            nx = ny = nz = 0.0
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            if math.sqrt(nx * nx + ny * ny + nz * nz) <= 1e-12:
+                raise SceneError(f"Cannot bevel degenerate polygon {face_index}")
+            face_normals.append((nx, ny, nz))
+            for start, end in zip(face, face[1:] + face[:1]):
+                key = (min(start, end), max(start, end))
+                edge_occurrences[key].append((face_index, start, end))
+                incident_edges[start].add(key)
+                incident_edges[end].add(key)
+                incident_faces[start].append(face_index)
+                minimum_edge_length = min(minimum_edge_length, math.dist(self.vertices[start], self.vertices[end]))
+        if any(len(occurrences) != 2 for occurrences in edge_occurrences.values()):
+            raise SceneError("This bevel operation requires a closed two-manifold mesh")
+        if any(occurrences[0][1:] != occurrences[1][1:][::-1]
+               for occurrences in edge_occurrences.values()):
+            raise SceneError("Cannot bevel a mesh with inconsistent polygon winding")
+        if width >= minimum_edge_length * 0.5:
+            raise SceneError("Bevel width must be less than half the shortest mesh edge")
+        if any(len(edges) < 3 for edges in incident_edges.values()):
+            raise SceneError("Bevel needs at least three edges around every mesh vertex")
+
+        vertices = []
+        cut_ids: dict[tuple[int, tuple[int, int], int], int] = {}
+        for edge, occurrences in edge_occurrences.items():
+            start, end = edge
+            start_point, end_point = self.vertices[start], self.vertices[end]
+            edge_length = math.dist(start_point, end_point)
+            if edge_length <= 1e-12:
+                raise SceneError("Cannot bevel a zero-length edge")
+            for face_index, _, _ in occurrences:
+                for vertex, other in ((start, end), (end, start)):
+                    point = self.vertices[vertex]
+                    target = self.vertices[other]
+                    cut_ids[(face_index, edge, vertex)] = len(vertices)
+                    vertices.append(tuple(
+                        point[axis] + (target[axis] - point[axis]) * width / edge_length
+                        for axis in range(3)
+                    ))
+
+        faces = []
+        face_uv_coordinates: dict[str, list[list[Vec2]]] = {}
+        for name, old_uvs in self.uv_maps.items():
+            face_uv_coordinates[name] = []
+        for face_index, face in enumerate(self.faces):
+            inset = []
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge = (min(start, end), max(start, end))
+                inset.extend((cut_ids[(face_index, edge, start)], cut_ids[(face_index, edge, end)]))
+            faces.append(tuple(inset))
+            for name, old_uvs in self.uv_maps.items():
+                uv_face = old_uvs[face_index]
+                inset_uv = []
+                for corner, (start, end) in enumerate(zip(face, face[1:] + face[:1])):
+                    next_corner = (corner + 1) % len(face)
+                    length = math.dist(self.vertices[start], self.vertices[end])
+                    amount = width / length
+                    a, b = uv_face[corner], uv_face[next_corner]
+                    inset_uv.extend((
+                        (a[0] + (b[0] - a[0]) * amount, a[1] + (b[1] - a[1]) * amount),
+                        (b[0] + (a[0] - b[0]) * amount, b[1] + (a[1] - b[1]) * amount),
+                    ))
+                face_uv_coordinates[name].append(inset_uv)
+
+        for edge, occurrences in edge_occurrences.items():
+            first, second = occurrences
+            face_a, start, end = first
+            face_b = second[0]
+            a_start = cut_ids[(face_a, edge, start)]
+            a_end = cut_ids[(face_a, edge, end)]
+            b_end = cut_ids[(face_b, edge, end)]
+            b_start = cut_ids[(face_b, edge, start)]
+            faces.append((a_start, a_end, b_end, b_start))
+            edge_length = math.dist(self.vertices[start], self.vertices[end])
+            for name in face_uv_coordinates:
+                face_uv_coordinates[name].append([(0.0, 0.0), (edge_length, 0.0),
+                                                  (edge_length, width), (0.0, width)])
+
+        for vertex, edges_at_vertex in incident_edges.items():
+            edge_faces = {}
+            for edge in edges_at_vertex:
+                edge_faces[edge] = [occurrence[0] for occurrence in edge_occurrences[edge]]
+            face_neighbors: dict[int, list[int]] = defaultdict(list)
+            for adjacent_faces in edge_faces.values():
+                left, right = adjacent_faces
+                face_neighbors[left].append(right)
+                face_neighbors[right].append(left)
+            start_face = min(face_neighbors)
+            ordered_pairs = []
+            previous_face = None
+            current_face = start_face
+            visited = set()
+            while current_face not in visited:
+                visited.add(current_face)
+                choices = sorted(face for face in face_neighbors[current_face] if face != previous_face)
+                if not choices:
+                    raise SceneError("Could not order the faces around a bevel corner")
+                next_face = choices[0]
+                shared_edge = next(edge for edge, adjacent in edge_faces.items()
+                                   if set(adjacent) == {current_face, next_face})
+                ordered_pairs.extend((cut_ids[(current_face, shared_edge, vertex)],
+                                      cut_ids[(next_face, shared_edge, vertex)]))
+                previous_face, current_face = current_face, next_face
+                if current_face == start_face:
+                    break
+            if current_face != start_face or len(visited) != len(face_neighbors):
+                raise SceneError("Bevel requires a single manifold face ring around each vertex")
+            points = [vertices[index] for index in ordered_pairs]
+            nx = ny = nz = 0.0
+            for current, following in zip(points, points[1:] + points[:1]):
+                nx += (current[1] - following[1]) * (current[2] + following[2])
+                ny += (current[2] - following[2]) * (current[0] + following[0])
+                nz += (current[0] - following[0]) * (current[1] + following[1])
+            expected = tuple(sum(face_normals[index][axis] for index in set(incident_faces[vertex]))
+                             for axis in range(3))
+            if nx * expected[0] + ny * expected[1] + nz * expected[2] < 0:
+                ordered_pairs.reverse()
+            faces.append(tuple(ordered_pairs))
+            for name in face_uv_coordinates:
+                axis = max(range(3), key=lambda index: abs((nx, ny, nz)[index]))
+                projected = [tuple(point[index] for index in range(3) if index != axis)
+                             for point in (vertices[index] for index in ordered_pairs)]
+                low = tuple(min(point[index] for point in projected) for index in range(2))
+                span = tuple(max(point[index] for point in projected) - low[index] for index in range(2))
+                face_uv_coordinates[name].append([
+                    tuple((point[index] - low[index]) / span[index] if span[index] > 1e-12 else 0.5
+                          for index in range(2))
+                    for point in projected
+                ])
+
+        candidate = MeshData(vertices, faces, face_uv_coordinates, self.active_uv_map)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        self.active_uv_map = candidate.active_uv_map
 
     def extrude_face(self, face_index: int, distance: float) -> tuple[int, ...]:
         """Extrude one polygon along its Newell normal, adding cap and side faces."""
@@ -759,6 +1003,7 @@ class Scene:
     selected_vertex_indices: list[int] = field(default_factory=list)
     selected_edges: list[tuple[int, int]] = field(default_factory=list)
     selected_face_indices: list[int] = field(default_factory=list)
+    selection_sets: dict[str, dict[str, Any]] = field(default_factory=dict)
     units: str = "meters"
 
     def add_material(self, material: Material | None = None) -> Material:
@@ -1312,6 +1557,12 @@ class Scene:
     def inset_face(self, object_id: str, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         return self._object(object_id).mesh.inset_face(face_index, amount)
 
+    def solidify_mesh(self, object_id: str, thickness: float) -> None:
+        self._object(object_id).mesh.solidify(thickness)
+
+    def bevel_mesh(self, object_id: str, width: float) -> None:
+        self._object(object_id).mesh.bevel_all_edges(width)
+
     def delete_faces(self, object_id: str, face_indices: list[int]) -> tuple[int, int]:
         """Remove selected polygons and orphaned vertices without losing UV corner data."""
         obj = self._object(object_id)
@@ -1540,7 +1791,86 @@ class Scene:
         self.selected_vertex_indices = vertices
         self.selected_edges = edges
         self.selected_face_indices = faces
-        self.active_object_id = object_id
+
+    def save_selection_set(self, name: str) -> None:
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 128:
+            raise SceneError("Selection set name must contain 1-128 characters")
+        name = name.strip()
+        if self.selection_mode == "object":
+            if not self.selected_object_ids:
+                raise SceneError("Select one or more objects before saving an object selection set")
+            record = {
+                "mode": "object",
+                "object_ids": list(self.selected_object_ids),
+                "active_object_id": self.active_object_id,
+            }
+        else:
+            object_id = self.component_object_id
+            if object_id is None:
+                raise SceneError("Select mesh components before saving a component selection set")
+            indices = {
+                "vertex": list(self.selected_vertex_indices),
+                "edge": [list(edge) for edge in self.selected_edges],
+                "face": list(self.selected_face_indices),
+            }[self.selection_mode]
+            if not indices:
+                raise SceneError("Select one or more mesh components before saving a selection set")
+            record = {
+                "mode": self.selection_mode,
+                "object_id": object_id,
+                "topology_hash": _topology_fingerprint(self.objects[object_id].mesh),
+                "indices": indices,
+            }
+        self.selection_sets[name] = record
+
+    def apply_selection_set(self, name: str) -> None:
+        record = self.selection_sets.get(name)
+        if record is None:
+            raise SceneError(f"Unknown selection set: {name}")
+        mode = record["mode"]
+        if mode == "object":
+            object_ids = record["object_ids"]
+            missing = [object_id for object_id in object_ids if object_id not in self.objects]
+            if missing:
+                raise SceneError("Selection set references objects that are no longer in the scene")
+            self.set_object_selection(object_ids, record["active_object_id"])
+            return
+        object_id = record["object_id"]
+        obj = self.objects.get(object_id)
+        if obj is None:
+            raise SceneError("Selection set object is no longer in the scene")
+        if _topology_fingerprint(obj.mesh) != record["topology_hash"]:
+            raise SceneError("Mesh topology changed since this component selection set was saved")
+        self.set_component_selection(object_id, mode, record["indices"])
+
+    def delete_selection_set(self, name: str) -> None:
+        if name not in self.selection_sets:
+            raise SceneError(f"Unknown selection set: {name}")
+        del self.selection_sets[name]
+
+    def invert_selection(self) -> None:
+        if self.selection_mode == "object":
+            selected = set(self.selected_object_ids)
+            object_ids = [object_id for object_id in self.objects if object_id not in selected]
+            self.set_object_selection(object_ids, object_ids[0] if object_ids else None)
+            return
+        object_id = self.component_object_id
+        if object_id is None or object_id not in self.objects:
+            raise SceneError("Select a mesh object before inverting component selection")
+        mesh = self.objects[object_id].mesh
+        if self.selection_mode == "vertex":
+            available = set(range(len(mesh.vertices)))
+            selected = set(self.selected_vertex_indices)
+            indices = sorted(available - selected)
+        elif self.selection_mode == "edge":
+            available = set(mesh.edges)
+            selected = set(self.selected_edges)
+            indices = sorted(available - selected)
+        else:
+            available = set(range(len(mesh.faces)))
+            selected = set(self.selected_face_indices)
+            indices = sorted(available - selected)
+        self.set_component_selection(object_id, self.selection_mode, indices)
 
     def _object(self, object_id: str) -> SceneObject:
         try:
@@ -1557,8 +1887,10 @@ class Scene:
     def validate(self) -> None:
         if self.units != "meters":
             raise SceneError("This scene schema currently stores dimensions in meters")
-        if not all(isinstance(value, dict) for value in (self.objects, self.materials, self.protected_components)):
-            raise SceneError("Scene objects, materials, and protection records must be maps")
+        if not all(isinstance(value, dict) for value in (
+            self.objects, self.materials, self.protected_components, self.selection_sets
+        )):
+            raise SceneError("Scene objects, materials, protection, and selection sets must be maps")
         if self.active_object_id is not None and self.active_object_id not in self.objects:
             raise SceneError("Active object does not exist")
         if (
@@ -1631,6 +1963,41 @@ class Scene:
                 raise SceneError(f"Protected component does not exist: {component_id}")
             if not isinstance(label, str) or not label.strip() or len(label) > 256:
                 raise SceneError("Protection labels must contain 1-256 characters")
+        for name, record in self.selection_sets.items():
+            if not isinstance(name, str) or not name.strip() or len(name) > 128:
+                raise SceneError("Selection set names must contain 1-128 characters")
+            if not isinstance(record, dict) or record.get("mode") not in {"object", "vertex", "edge", "face"}:
+                raise SceneError("Selection set has an unsupported record")
+            mode = record["mode"]
+            if mode == "object":
+                object_ids = record.get("object_ids")
+                active_id = record.get("active_object_id")
+                if (not isinstance(object_ids, list) or not object_ids
+                        or any(not isinstance(item, str) for item in object_ids)
+                        or len(set(object_ids)) != len(object_ids)
+                        or (active_id is not None and active_id not in object_ids)):
+                    raise SceneError("Object selection set contains invalid object IDs")
+                continue
+            object_id = record.get("object_id")
+            topology_hash = record.get("topology_hash")
+            indices = record.get("indices")
+            if (not isinstance(object_id, str) or not isinstance(topology_hash, str)
+                    or len(topology_hash) != 64
+                    or any(character not in "0123456789abcdef" for character in topology_hash)
+                    or not isinstance(indices, list) or not indices):
+                raise SceneError("Component selection set is incomplete")
+            if mode in {"vertex", "face"} and any(type(index) is not int or index < 0 for index in indices):
+                raise SceneError("Component selection set indices must be nonnegative integers")
+            if mode == "edge" and any(
+                not isinstance(edge, list) or len(edge) != 2
+                or any(type(index) is not int or index < 0 for index in edge)
+                or edge[0] >= edge[1]
+                for edge in indices
+            ):
+                raise SceneError("Component selection set edges are invalid")
+            canonical = [tuple(edge) for edge in indices] if mode == "edge" else indices
+            if len(set(canonical)) != len(canonical):
+                raise SceneError("Component selection set contains duplicates")
         for object_id in self.objects:
             seen: set[str] = set()
             current: str | None = object_id
@@ -1654,6 +2021,7 @@ class Scene:
                 "edges": [list(edge) for edge in self.selected_edges],
                 "face_indices": list(self.selected_face_indices),
             },
+            "selection_sets": self.selection_sets,
             "protected_components": dict(sorted(self.protected_components.items())),
             "objects": [self.objects[key].to_dict() for key in sorted(self.objects)],
             "materials": [self.materials[key].to_dict() for key in sorted(self.materials)],
@@ -1668,6 +2036,9 @@ class Scene:
         protected = data.get("protected_components", {})
         if not isinstance(protected, dict):
             raise SceneError("Protected components must be a map")
+        selection_sets = data.get("selection_sets", {})
+        if not isinstance(selection_sets, dict):
+            raise SceneError("Selection sets must be a map")
         selection = data.get("selection", {})
         if not isinstance(selection, Mapping):
             raise SceneError("Scene selection must be an object")
@@ -1683,6 +2054,7 @@ class Scene:
             selected_vertex_indices=selection.get("vertex_indices", []),
             selected_edges=[tuple(edge) for edge in selected_edges],
             selected_face_indices=selection.get("face_indices", []),
+            selection_sets=selection_sets,
             protected_components=dict(protected),
         )
         for item in data.get("materials", []):

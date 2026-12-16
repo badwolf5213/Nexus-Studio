@@ -310,6 +310,23 @@ class ViewportProjectionTests(unittest.TestCase):
         self.assertEqual(0, buffers.triangle_vertices)
         self.assertEqual(24, buffers.edge_vertices)
 
+    def test_gpu_edge_streams_use_position_only_storage_and_preserve_legacy_view(self):
+        scene = Scene()
+        box = scene.add_box("Wireframe storage", (1.0, 1.0, 1.0))
+        viewport = ViewportLayout().viewports[0]
+        viewport.shading = "wireframe"
+        scene.set_object_selection([])
+        geometry = build_mesh_geometry(scene, viewport)
+        self.assertEqual(0, len(geometry.selected_edges))
+        self.assertEqual(24 * 3 * 4, len(geometry.regular_edges))
+        self.assertEqual(24 * 7 * 4, len(geometry.edges))
+
+        scene.set_object_selection([box.id], box.id)
+        selected = build_mesh_geometry(scene, viewport)
+        self.assertEqual(24 * 3 * 4, len(selected.selected_edges))
+        self.assertEqual(0, len(selected.regular_edges))
+        self.assertEqual(24 * 7 * 4, len(selected.edges))
+
     def test_projects_all_four_saved_view_directions_and_grid(self):
         scene = Scene()
         scene.add_box("Model", (2.0, 2.0, 2.0))
@@ -417,6 +434,92 @@ class TextOutlineTests(unittest.TestCase):
 
 
 class OperationAndRecoveryTests(unittest.TestCase):
+    def test_default_undo_history_retains_exactly_eighty_operations(self):
+        scene = Scene()
+        engine = OperationEngine(scene)
+        self.assertEqual(80, engine.history_limit)
+        for index in range(82):
+            engine.execute("create_plane", {"name": f"Plane {index}", "width": 1, "depth": 1})
+        self.assertEqual(80, sum(engine.undo() for _ in range(82)))
+        self.assertEqual(2, len(scene.objects))
+
+    def test_shell_operation_thickens_open_surfaces_and_preserves_uvs_with_undo(self):
+        scene = Scene()
+        plane = scene.add_plane("Open panel", 2.0, 1.0)
+        engine = OperationEngine(scene)
+        original = scene.to_dict()
+        result = engine.execute("solidify_mesh", {"object_id": plane.id, "thickness": 0.1})
+        mesh = scene.objects[plane.id].mesh
+        self.assertEqual(8, result.geometry["vertices"])
+        self.assertEqual(6, len(mesh.faces))
+        self.assertEqual(6, len(mesh.uv_maps["UVMap"]))
+        edge_uses = {}
+        for face in mesh.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge = (min(start, end), max(start, end))
+                edge_uses[edge] = edge_uses.get(edge, 0) + 1
+        self.assertTrue(all(count == 2 for count in edge_uses.values()))
+        self.assertTrue(engine.undo())
+        self.assertEqual(original, scene.to_dict())
+
+    def test_shell_operation_thickens_closed_surface_without_open_edges(self):
+        scene = Scene()
+        cube = scene.add_box("Closed shell", (2, 2, 2))
+        OperationEngine(scene).execute("solidify_mesh", {"object_id": cube.id, "thickness": 0.1})
+        mesh = scene.objects[cube.id].mesh
+        self.assertEqual(16, len(mesh.vertices))
+        self.assertEqual(12, len(mesh.faces))
+        edge_uses = {}
+        for face in mesh.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge = (min(start, end), max(start, end))
+                edge_uses[edge] = edge_uses.get(edge, 0) + 1
+        self.assertEqual({2}, set(edge_uses.values()))
+
+    def test_shell_rejects_inconsistent_winding_without_partial_changes(self):
+        scene = Scene()
+        obj = scene.add_box("Bad winding", (1, 1, 1))
+        obj.mesh.faces[0] = tuple(reversed(obj.mesh.faces[0]))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute("solidify_mesh", {"object_id": obj.id, "thickness": 0.1})
+        self.assertEqual(before, scene.to_dict())
+
+    def test_single_segment_bevel_builds_manifold_edges_and_uvs_with_undo(self):
+        scene = Scene()
+        obj = scene.add_box("Beveled cube", (2, 2, 2))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        result = engine.execute("bevel_mesh", {"object_id": obj.id, "width": 0.1})
+        mesh = scene.objects[obj.id].mesh
+        self.assertEqual(48, len(mesh.vertices))
+        self.assertEqual(26, len(mesh.faces))
+        self.assertEqual(1, result.details["segments"])
+        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+        edge_uses = {}
+        for face in mesh.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge = (min(start, end), max(start, end))
+                edge_uses[edge] = edge_uses.get(edge, 0) + 1
+        self.assertEqual({2}, set(edge_uses.values()))
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_bevel_rejects_open_surface_and_excessive_width_safely(self):
+        scene = Scene()
+        panel = scene.add_plane("Open panel", 1, 1)
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute("bevel_mesh", {"object_id": panel.id, "width": 0.1})
+        self.assertEqual(before, scene.to_dict())
+        cube = scene.add_box("Small cube", (1, 1, 1))
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute("bevel_mesh", {"object_id": cube.id, "width": 0.6})
+        self.assertEqual(before, scene.to_dict())
+
     def test_custom_mesh_operation_is_validated_and_reversible(self):
         scene = Scene()
         engine = OperationEngine(scene)
@@ -695,6 +798,42 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertEqual("face", reopened.selection_mode)
         self.assertEqual(first.id, reopened.component_object_id)
         self.assertEqual([1, 3], reopened.selected_face_indices)
+
+    def test_named_object_and_component_selection_sets_round_trip_and_invert(self):
+        scene = Scene()
+        first = scene.add_box("First", (1, 1, 1))
+        second = scene.add_box("Second", (1, 1, 1))
+        third = scene.add_box("Third", (1, 1, 1))
+        engine = OperationEngine(scene)
+        engine.execute("select_objects", {"object_ids": [first.id, second.id],
+                                          "active_object_id": second.id})
+        engine.execute("save_selection_set", {"name": "Building shell"})
+        engine.execute("invert_selection", {})
+        self.assertEqual([third.id], scene.selected_object_ids)
+        engine.execute("apply_selection_set", {"name": "Building shell"})
+        self.assertEqual([first.id, second.id], scene.selected_object_ids)
+        self.assertEqual(second.id, scene.active_object_id)
+
+        engine.execute("select_components", {"object_id": first.id, "mode": "face", "indices": [0, 3]})
+        engine.execute("save_selection_set", {"name": "Front faces"})
+        engine.execute("invert_selection", {})
+        self.assertEqual(4, len(scene.selected_face_indices))
+        engine.execute("apply_selection_set", {"name": "Front faces"})
+        self.assertEqual([0, 3], scene.selected_face_indices)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "selection-sets.nexus"
+            save_scene_project(path, name="Named selections", scene=scene)
+            reopened = load_scene_project(path).scene
+        self.assertEqual(scene.selection_sets, reopened.selection_sets)
+
+    def test_component_selection_set_refuses_changed_topology(self):
+        scene = Scene()
+        obj = scene.add_box("Mesh", (1, 1, 1))
+        scene.set_component_selection(obj.id, "face", [0])
+        scene.save_selection_set("Face")
+        obj.mesh.faces[0] = tuple(reversed(obj.mesh.faces[0]))
+        with self.assertRaises(SceneError):
+            scene.apply_selection_set("Face")
 
     def test_invalid_component_selection_is_atomic(self):
         scene = Scene()
