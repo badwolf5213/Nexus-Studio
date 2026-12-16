@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+from collections import defaultdict
 from typing import Any, Mapping
 import uuid
 
@@ -267,6 +268,85 @@ class MeshData:
         self.faces = candidate.faces
         self.uv_maps = candidate.uv_maps
         return tuple(ring_indices), central_face_index
+
+    def weld_by_distance(self, distance: float) -> tuple[list[int], int]:
+        """Merge nearby vertices while preserving face-corner UV coordinates.
+
+        The lowest-index vertex in each connected proximity cluster survives.
+        The candidate topology is validated before replacing this mesh. A weld
+        that would repeat a vertex within a polygon is rejected atomically.
+        """
+        distance = _number(distance, "Weld distance")
+        if distance <= 0.0:
+            raise SceneError("Weld distance must be greater than zero")
+        count = len(self.vertices)
+        if count > 2_000_000:
+            raise SceneError("Weld-by-distance is limited to meshes with at most 2,000,000 vertices")
+        if count < 2:
+            return list(range(count)), 0
+
+        parent = list(range(count))
+
+        def root(index: int) -> int:
+            while parent[index] != index:
+                parent[index] = parent[parent[index]]
+                index = parent[index]
+            return index
+
+        def union(left: int, right: int) -> None:
+            left_root, right_root = root(left), root(right)
+            if left_root != right_root:
+                parent[max(left_root, right_root)] = min(left_root, right_root)
+
+        bins: dict[tuple[int, int, int], list[int]] = defaultdict(list)
+        distance_squared = distance * distance
+        comparisons = 0
+        comparison_limit = min(50_000_000, max(1_000_000, count * 128))
+        for index, point in enumerate(self.vertices):
+            scaled = tuple(component / distance for component in point)
+            if any(not math.isfinite(component) for component in scaled):
+                raise SceneError("Weld distance is too small for the mesh coordinate range")
+            cell = tuple(math.floor(component) for component in scaled)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        neighbor = (cell[0] + dx, cell[1] + dy, cell[2] + dz)
+                        for other in bins.get(neighbor, ()):
+                            comparisons += 1
+                            if comparisons > comparison_limit:
+                                raise SceneError("Weld search is too dense; use a smaller tolerance or simplify the mesh")
+                            if sum((point[axis] - self.vertices[other][axis]) ** 2 for axis in range(3)) <= distance_squared:
+                                union(index, other)
+            bins[cell].append(index)
+
+        remap: dict[int, int] = {}
+        new_vertices: list[Vec3] = []
+        old_to_new: list[int] = []
+        for index in range(count):
+            representative = root(index)
+            if representative not in remap:
+                remap[representative] = len(new_vertices)
+                new_vertices.append(self.vertices[representative])
+            old_to_new.append(remap[representative])
+        welded = count - len(new_vertices)
+        if not welded:
+            return old_to_new, 0
+
+        new_faces = [tuple(old_to_new[index] for index in face) for face in self.faces]
+        for face_index, face in enumerate(new_faces):
+            if len(set(face)) != len(face):
+                raise SceneError(
+                    f"Weld distance would collapse polygon {face_index}; lower the tolerance and retry"
+                )
+        candidate = MeshData(new_vertices, new_faces,
+                             {name: [list(face_uv) for face_uv in uv_faces]
+                              for name, uv_faces in self.uv_maps.items()}, self.active_uv_map)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        self.active_uv_map = candidate.active_uv_map
+        return old_to_new, welded
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -853,6 +933,20 @@ class Scene:
         obj.mesh.vertices[vertex_index] = _vector(
             (x + dx, y + dy, z + dz), 3, "Resulting vertex position"
         )  # type: ignore[assignment]
+
+    def weld_vertices(self, object_id: str, distance: float) -> int:
+        obj = self._object(object_id)
+        old_to_new, welded = obj.mesh.weld_by_distance(distance)
+        if welded and self.component_object_id == object_id:
+            if self.selection_mode == "vertex":
+                self.selected_vertex_indices = sorted({old_to_new[index] for index in self.selected_vertex_indices})
+            elif self.selection_mode == "edge":
+                remapped = {
+                    tuple(sorted((old_to_new[left], old_to_new[right])))
+                    for left, right in self.selected_edges if old_to_new[left] != old_to_new[right]
+                }
+                self.selected_edges = sorted(remapped)
+        return welded
 
     def extrude_face(self, object_id: str, face_index: int, distance: float) -> tuple[int, ...]:
         return self._object(object_id).mesh.extrude_face(face_index, distance)

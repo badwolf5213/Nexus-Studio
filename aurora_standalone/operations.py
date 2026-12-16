@@ -585,6 +585,10 @@ class OperationEngine:
             scene.move_vertex(args["object_id"], args["vertex_index"], args["delta"])
             return (), {"object_id": args["object_id"], "vertex_index": args["vertex_index"]}
 
+        def weld_vertices(scene: Scene, args: Mapping[str, Any]):
+            welded = scene.weld_vertices(args["object_id"], args["distance"])
+            return (), {"object_id": args["object_id"], "welded_vertices": welded}
+
         def extrude_face(scene: Scene, args: Mapping[str, Any]):
             generated_faces = scene.extrude_face(
                 args["object_id"], args["face_index"], args["distance"]
@@ -795,6 +799,7 @@ class OperationEngine:
             ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
+            ("weld_vertices", {"object_id", "distance"}, set(), weld_vertices, ("object_id",)),
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),

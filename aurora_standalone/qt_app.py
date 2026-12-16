@@ -383,13 +383,14 @@ class AuroraMainWindow(QMainWindow):
             field.setValue(field.value() * display_ratio)
         for field in self.transform_fields["Position (m)"]:
             field.setValue(field.value() * display_ratio)
-        for field in (self.face_distance, self.inset_amount,
+        for field in (self.face_distance, self.inset_amount, self.weld_distance,
                       self.text_height, self.text_depth):
             field.setValue(field.value() * display_ratio)
         self.settings.setValue("standalone/display_unit", new_unit)
         self.dimensions_label.setText(f"Dimensions ({new_unit})")
         self.face_distance_label.setText(f"Extrude distance ({new_unit})")
         self.inset_amount_label.setText(f"Inset amount ({new_unit})")
+        self.weld_distance_label.setText(f"Weld distance ({new_unit})")
         self.text_height_label.setText(f"Height ({new_unit})")
         self.text_depth_label.setText(f"Depth ({new_unit})")
         for group in self.transform_unit_boxes:
@@ -404,6 +405,7 @@ class AuroraMainWindow(QMainWindow):
             field.setRange(-100_000.0 / factor, 100_000.0 / factor)
         self.face_distance.setRange(-100_000.0 / factor, 100_000.0 / factor)
         self.inset_amount.setRange(0.001 / factor, 100_000.0 / factor)
+        self.weld_distance.setRange(0.000001 / factor, 100_000.0 / factor)
 
     def _modify_page(self):
         page, layout = self._page_layout("Selected Object")
@@ -459,6 +461,15 @@ class AuroraMainWindow(QMainWindow):
         face_buttons.addWidget(extrude)
         face_buttons.addWidget(inset)
         layout.addLayout(face_buttons)
+        weld_group = QGroupBox("Editable Mesh")
+        weld_layout = QFormLayout(weld_group)
+        self.weld_distance = self._number(0.001, 0.000001, 100_000.0)
+        self.weld_distance_label = QLabel(f"Weld distance ({self.display_unit})")
+        weld_layout.addRow(self.weld_distance_label, self.weld_distance)
+        weld = QPushButton("Weld by Distance")
+        weld.clicked.connect(self.weld_active_mesh)
+        weld_layout.addRow(weld)
+        layout.addWidget(weld_group)
         uv_group = QGroupBox("UV Mapping")
         uv_layout = QVBoxLayout(uv_group)
         uv_form = QFormLayout()
@@ -1106,6 +1117,22 @@ class AuroraMainWindow(QMainWindow):
             obj, index = selection
             self._run("inset_face", {"object_id": obj.id, "face_index": index,
                                       "amount": self.inset_amount.value() * self._unit_to_meters(self.display_unit)})
+
+    def weld_active_mesh(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a mesh object before welding vertices.")
+            return
+        result = self._run("weld_vertices", {
+            "object_id": obj.id,
+            "distance": self.weld_distance.value() * self._unit_to_meters(self.display_unit),
+        })
+        if result is not None:
+            welded = result.details.get("welded_vertices", 0)
+            if welded:
+                self.statusBar().showMessage(f"Welded {welded} vertices", 4000)
+            else:
+                self.statusBar().showMessage("No vertices were within the weld distance", 4000)
 
     def parent_selected(self):
         if not self._ensure_editable():
