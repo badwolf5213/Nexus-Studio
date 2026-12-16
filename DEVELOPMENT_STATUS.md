@@ -2,7 +2,7 @@
 
 ## Standalone product direction and Live Mesh requirement — 2026-12-16
 
-The target is a standalone Aurora Nexus application that does not require or call Blender at runtime, with an Aurora-owned, 3ds Max-inspired interface. All existing Aurora features must be retained through migration. Live Mesh is now a must-have: Aurora Nexus will need its own Live Mesh workflow and a matching Aurora Viewer plugin, analogous to the existing Blender integration. This feature is **Not started**. Inspect the current Blender plugin and Aurora Viewer extension API/protocol before implementation; do not infer protocol behavior or perform live-world operations without explicit authorization. See [AURORA_LIVE_MESH.md](AURORA_LIVE_MESH.md).
+The target is a standalone Aurora Nexus application that does not require or call Blender at runtime, with an Aurora-owned, 3ds Max-inspired interface. All existing Aurora features must be retained through migration. Live Mesh is a must-have. Read-only inspection of the local NLG Viewer clone (`5b30a0fc`) found its loopback Live Mesh receiver and bundled Blender-side sender add-on. An Aurora-owned sender/exporter is required; a separate Viewer plugin may not be necessary if the existing receiver accepts the same protocol. Live Mesh remains **Not started**. Review sender licensing and validate protocol compatibility before implementation; do not perform live-world operations without explicit authorization. See [AURORA_LIVE_MESH.md](AURORA_LIVE_MESH.md).
 
 ## Native validation progress — 2026-12-16
 
