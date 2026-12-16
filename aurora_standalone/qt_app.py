@@ -10,7 +10,9 @@ from pathlib import Path
 
 try:
     from PySide6.QtCore import QObject, QPointF, QRunnable, QSettings, QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot
-    from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+    from PySide6.QtGui import QAction, QColor, QIcon, QMatrix4x4, QPainter, QPen, QPixmap, QPolygonF, QSurfaceFormat
+    from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram
+    from PySide6.QtOpenGLWidgets import QOpenGLWidget
     from PySide6.QtWidgets import (
         QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
@@ -33,6 +35,7 @@ from .text_geometry import create_text_mesh
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import pick_edge, pick_face, pick_object, pick_vertex, project_scene, scene_bounds
+from .gpu_viewport import build_mesh_buffers, view_projection
 
 
 _STYLE = """
@@ -89,8 +92,8 @@ def _color(rgb: tuple[int, int, int]) -> QColor:
     return QColor(*rgb)
 
 
-class ViewportCanvas(QWidget):
-    """Qt painter adapter for renderer-independent viewport frame data."""
+class ViewportCanvas(QOpenGLWidget):
+    """GPU-rasterized viewport with the CPU painter retained as a safe fallback."""
 
     def __init__(self, window: AuroraMainWindow, state: ViewportState):
         super().__init__()
@@ -101,8 +104,153 @@ class ViewportCanvas(QWidget):
         self._drag_button = Qt.MouseButton.NoButton
         self._last = QPointF()
         self._frame = None
+        self._program = None
+        self._gl = None
+        self._gpu_ready = False
+        self._gpu_error = ""
+        self._render_signature = None
+        self._buffers = None
+        self._grid_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
+        self._triangle_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
+        self._edge_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
+        self._point_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
 
-    def paintEvent(self, event):  # noqa: N802 - Qt callback name
+    def initializeGL(self):  # noqa: N802
+        try:
+            self._gl = self.context().functions()
+            self._gl.initializeOpenGLFunctions()
+            self._program = QOpenGLShaderProgram(self)
+            vertex = """
+                attribute vec3 a_position;
+                attribute vec3 a_normal;
+                attribute vec4 a_color;
+                uniform mat4 u_mvp;
+                uniform int u_lighting;
+                varying vec4 v_color;
+                void main() {
+                    gl_Position = u_mvp * vec4(a_position, 1.0);
+                    float light = u_lighting == 0 ? 1.0 :
+                        (0.30 + 0.70 * max(0.0, dot(normalize(a_normal), normalize(vec3(0.35, -0.45, 0.82)))));
+                    v_color = vec4(a_color.rgb * light, a_color.a);
+                }
+            """
+            fragment = "varying vec4 v_color; void main() { gl_FragColor = v_color; }"
+            if not self._program.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Vertex, vertex):
+                raise RuntimeError(self._program.log())
+            if not self._program.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Fragment, fragment):
+                raise RuntimeError(self._program.log())
+            self._program.bindAttributeLocation("a_position", 0)
+            self._program.bindAttributeLocation("a_normal", 1)
+            self._program.bindAttributeLocation("a_color", 2)
+            if not self._program.link():
+                raise RuntimeError(self._program.log())
+            for buffer in (self._grid_buffer, self._triangle_buffer, self._edge_buffer, self._point_buffer):
+                if not buffer.create():
+                    raise RuntimeError("OpenGL could not allocate viewport buffers")
+                buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
+            self.context().aboutToBeDestroyed.connect(self._cleanup_gl)
+            self._gpu_ready = True
+        except Exception as exc:  # Driver/API failures must not prevent project access.
+            self._gpu_error = str(exc) or type(exc).__name__
+            self._gpu_ready = False
+
+    def resizeGL(self, width: int, height: int):  # noqa: N802
+        if self._gl is not None:
+            self._gl.glViewport(0, 0, max(1, width), max(1, height))
+
+    @Slot()
+    def _cleanup_gl(self):
+        if self.context() is None or not self.context().isValid():
+            return
+        self.makeCurrent()
+        for buffer in (self._grid_buffer, self._triangle_buffer, self._edge_buffer, self._point_buffer):
+            if buffer.isCreated():
+                buffer.destroy()
+        if self._program is not None:
+            self._program.removeAllShaders()
+        self.doneCurrent()
+        self._gpu_ready = False
+
+    def paintGL(self):  # noqa: N802
+        if not self._gpu_ready:
+            self._paint_cpu_fallback()
+            return
+        try:
+            signature = (self.window._scene_generation, self.state.shading,
+                         self.state.grid_visible, self.state.overlays_visible)
+            if self._render_signature != signature:
+                self._buffers = build_mesh_buffers(self.window.scene, self.state)
+                for buffer, data in ((self._grid_buffer, self._buffers.grid),
+                                     (self._triangle_buffer, self._buffers.triangles),
+                                     (self._edge_buffer, self._buffers.edges),
+                                     (self._point_buffer, self._buffers.points)):
+                    self._upload(buffer, data)
+                self._render_signature = signature
+            self._gl.glClearColor(27 / 255, 33 / 255, 43 / 255, 1.0)
+            self._gl.glClear(0x00004000 | 0x00000100)
+            self._gl.glEnable(0x0B71)  # depth test
+            self._gl.glDisable(0x0B44)  # keep open surfaces visible from either side
+            matrix = view_projection(self.state, max(1, self.width()), max(1, self.height()))
+            self._program.bind()
+            self._program.setUniformValue("u_mvp", QMatrix4x4(*sum(matrix, ())))
+            self._program.setUniformValue("u_lighting", 0)
+            if self._buffers.grid_vertices:
+                self._gl.glDisable(0x0B71)  # grid is a background guide, not an occluder
+                self._draw(self._grid_buffer, self._buffers.grid_vertices, 7, 0x0001, 0, 0, 3)
+                self._gl.glEnable(0x0B71)
+            if self.state.shading != "wireframe" and self._buffers.triangle_vertices:
+                self._program.setUniformValue("u_lighting", 0 if self.state.shading == "material" else 1)
+                self._draw(self._triangle_buffer, self._buffers.triangle_vertices, 10, 0x0004, 0, 3, 6)
+                self._program.setUniformValue("u_lighting", 0)
+            if self._buffers.edge_vertices:
+                self._gl.glDepthFunc(0x0203)  # GL_LEQUAL keeps coplanar selection edges visible
+                self._draw(self._edge_buffer, self._buffers.edge_vertices, 7, 0x0001, 0, 0, 3)
+                self._gl.glDepthFunc(0x0201)  # restore GL_LESS for the next frame's geometry
+            if self._buffers.point_vertices:
+                self._gl.glPointSize(7.0)
+                self._draw(self._point_buffer, self._buffers.point_vertices, 7, 0x0000, 0, 0, 3)
+            self._program.release()
+            self._draw_labels()
+        except Exception as exc:
+            self._gpu_error = str(exc) or type(exc).__name__
+            self._gpu_ready = False
+            self._paint_cpu_fallback()
+
+    @staticmethod
+    def _upload(buffer: QOpenGLBuffer, data: bytes):
+        buffer.bind()
+        buffer.allocate(data, len(data))
+        buffer.release()
+
+    def _draw(self, buffer, count, stride_floats, mode, position_offset, normal_offset, color_offset):
+        stride = stride_floats * 4
+        self._program.bind()
+        buffer.bind()
+        for location in (0, 1, 2):
+            self._program.enableAttributeArray(location)
+        self._program.setAttributeBuffer(0, 0x1406, position_offset * 4, 3, stride)
+        if stride_floats == 10:
+            self._program.setAttributeBuffer(1, 0x1406, normal_offset * 4, 3, stride)
+        else:
+            self._program.setAttributeBuffer(1, 0x1406, position_offset * 4, 3, stride)
+        self._program.setAttributeBuffer(2, 0x1406, color_offset * 4, 4, stride)
+        self._gl.glDrawArrays(mode, 0, count)
+        for location in (0, 1, 2):
+            self._program.disableAttributeArray(location)
+        buffer.release()
+
+    def _draw_labels(self):
+        painter = QPainter(self)
+        painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
+        painter.setPen(QColor("#d8e9ed"))
+        painter.drawText(15, 23, self.state.view_type.upper())
+        if self.window.layout.active_viewport_id == self.state.viewport_id:
+            painter.setPen(QPen(QColor("#39c9b7"), 2))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
+        painter.end()
+
+    def _paint_cpu_fallback(self):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         try:
@@ -128,6 +276,9 @@ class ViewportCanvas(QWidget):
             painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
             painter.setPen(QColor("#d8e9ed"))
             painter.drawText(15, 23, frame.view_name.upper())
+            if self._gpu_error:
+                painter.setPen(QColor("#e6b96f"))
+                painter.drawText(10, 44, "OpenGL unavailable; CPU fallback")
             if self.window.layout.active_viewport_id == self.state.viewport_id:
                 painter.setPen(QPen(QColor("#39c9b7"), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -254,6 +405,7 @@ class AuroraMainWindow(QMainWindow):
         self.display_unit = str(self.settings.value("standalone/display_unit", "m"))
         if self.display_unit not in {"m", "cm", "in"}:
             self.display_unit = "m"
+        self._scene_generation = 0
         self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
         self._build_viewport_center()
         self._build_scene_explorer()
@@ -1011,6 +1163,7 @@ class AuroraMainWindow(QMainWindow):
     def refresh_scene(self):
         if self._suspend_refresh:
             return
+        self._scene_generation += 1
         self._suspend_refresh = True
         blocker = QSignalBlocker(self.explorer)
         self.explorer.clear()
@@ -1841,6 +1994,13 @@ class AuroraMainWindow(QMainWindow):
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Request a broadly supported desktop OpenGL profile before Qt creates any
+    # viewport contexts. The shader path intentionally targets GLSL 1.20.
+    surface_format = QSurfaceFormat()
+    surface_format.setRenderableType(QSurfaceFormat.RenderableType.OpenGL)
+    surface_format.setVersion(2, 1)
+    surface_format.setDepthBufferSize(24)
+    QSurfaceFormat.setDefaultFormat(surface_format)
     application = QApplication(argv if argv is not None else sys.argv)
     application.setApplicationName("Aurora Nexus")
     application.setOrganizationName("Aurora Systems")

@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""CPU-side preparation for Aurora's OpenGL viewport buffers.
+
+Mesh projection and rasterization stay on the GPU.  This module only expands
+the editable scene into flat-shaded triangle, edge and component-point streams
+when scene geometry or selection changes.
+"""
+
+from __future__ import annotations
+
+from array import array
+from dataclasses import dataclass
+import math
+
+from .scene import Scene, Vec3
+from .viewport_render import _face_normal, _transform_point, _world_matrices
+from .viewport import ViewportState
+
+
+@dataclass(frozen=True)
+class GpuMeshBuffers:
+    grid: bytes
+    grid_vertices: int
+    triangles: bytes
+    triangle_vertices: int
+    edges: bytes
+    edge_vertices: int
+    points: bytes
+    point_vertices: int
+
+
+def _cross2(a, b, c) -> float:
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def _triangulate(points: list[Vec3]) -> list[tuple[int, int, int]]:
+    """Ear-clip a simple planar polygon after dropping its dominant normal axis."""
+    if len(points) == 3:
+        return [(0, 1, 2)]
+    normal = _face_normal(points)
+    axis = max(range(3), key=lambda index: abs(normal[index]))
+    projected = [tuple(point[index] for index in range(3) if index != axis) for point in points]
+    area = sum(projected[index][0] * projected[(index + 1) % len(points)][1]
+               - projected[(index + 1) % len(points)][0] * projected[index][1]
+               for index in range(len(points)))
+    if abs(area) <= 1e-14:
+        return [(0, index, index + 1) for index in range(1, len(points) - 1)]
+    winding = 1.0 if area > 0 else -1.0
+    remaining = list(range(len(points)))
+    result = []
+    guard = len(points) * len(points)
+    while len(remaining) > 3 and guard:
+        guard -= 1
+        clipped = False
+        for cursor, current in enumerate(remaining):
+            previous = remaining[cursor - 1]
+            following = remaining[(cursor + 1) % len(remaining)]
+            if winding * _cross2(projected[previous], projected[current], projected[following]) <= 1e-12:
+                continue
+            inside = False
+            for candidate in remaining:
+                if candidate in (previous, current, following):
+                    continue
+                signs = (winding * _cross2(projected[previous], projected[current], projected[candidate]),
+                         winding * _cross2(projected[current], projected[following], projected[candidate]),
+                         winding * _cross2(projected[following], projected[previous], projected[candidate]))
+                if min(signs) >= -1e-12:
+                    inside = True
+                    break
+            if inside:
+                continue
+            result.append((previous, current, following))
+            del remaining[cursor]
+            clipped = True
+            break
+        if not clipped:
+            # Malformed/self-intersecting polygons are still shown; validation
+            # tools can report their topology without hiding the whole object.
+            return [(0, index, index + 1) for index in range(1, len(points) - 1)]
+    if len(remaining) == 3:
+        result.append(tuple(remaining))
+    return result
+
+
+def build_mesh_buffers(scene: Scene, viewport: ViewportState) -> GpuMeshBuffers:
+    """Prepare world-space mesh streams; no camera projection happens here."""
+    scene.validate()
+    viewport.validate()
+    triangles = array("f")
+    edges = array("f")
+    points = array("f")
+    grid = array("f")
+    matrices = _world_matrices(scene)
+    selected_ids = set(scene.selected_object_ids)
+    if scene.active_object_id:
+        selected_ids.add(scene.active_object_id)
+    selection = (0.14, 0.82, 0.76, 1.0)
+    edge_color = (0.10, 0.13, 0.17, 1.0)
+
+    def put_vertex(target: array, position: Vec3, normal: Vec3, color):
+        target.extend((*position, *normal, *color))
+
+    def put_edge(target: array, first: Vec3, second: Vec3, color):
+        target.extend((*first, *color, *second, *color))
+
+    if viewport.grid_visible:
+        span = max(1.0, min(50.0, viewport.distance * 0.5))
+        divisions = min(50, max(4, math.ceil(span * 2.0)))
+        step = max(0.1, math.ceil((span * 2.0 / divisions) * 10.0) / 10.0)
+        count = min(100, math.ceil(span / step))
+        for index in range(-count, count + 1):
+            offset = index * step
+            if viewport.view_type in ("top", "perspective"):
+                first = ((viewport.target[0] - span, viewport.target[1] + offset, viewport.target[2]),
+                         (viewport.target[0] + offset, viewport.target[1] - span, viewport.target[2]))
+                second = ((viewport.target[0] + span, viewport.target[1] + offset, viewport.target[2]),
+                          (viewport.target[0] + offset, viewport.target[1] + span, viewport.target[2]))
+                colors = ((0.68, 0.29, 0.31, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0),
+                          (0.25, 0.59, 0.40, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0))
+            elif viewport.view_type == "front":
+                first = ((viewport.target[0] - span, viewport.target[1], viewport.target[2] + offset),
+                         (viewport.target[0] + offset, viewport.target[1], viewport.target[2] - span))
+                second = ((viewport.target[0] + span, viewport.target[1], viewport.target[2] + offset),
+                          (viewport.target[0] + offset, viewport.target[1], viewport.target[2] + span))
+                colors = ((0.68, 0.29, 0.31, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0),
+                          (0.32, 0.53, 0.75, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0))
+            else:
+                first = ((viewport.target[0], viewport.target[1] - span, viewport.target[2] + offset),
+                         (viewport.target[0], viewport.target[1] + offset, viewport.target[2] - span))
+                second = ((viewport.target[0], viewport.target[1] + span, viewport.target[2] + offset),
+                          (viewport.target[0], viewport.target[1] + offset, viewport.target[2] + span))
+                colors = ((0.25, 0.59, 0.40, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0),
+                          (0.32, 0.53, 0.75, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0))
+            put_edge(grid, first[0], second[0], colors[0])
+            put_edge(grid, first[1], second[1], colors[1])
+
+    for obj in scene.objects.values():
+        world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
+        material = scene.materials.get(obj.material_id) if obj.material_id else None
+        base = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)
+        selected = viewport.overlays_visible and obj.id in selected_ids
+        for face_index, face in enumerate(obj.mesh.faces):
+            polygon = [world[index] for index in face]
+            normal = _face_normal(polygon)
+            tint = (selection if viewport.overlays_visible
+                    and scene.component_object_id == obj.id
+                    and face_index in scene.selected_face_indices else base)
+            for tri in _triangulate(polygon):
+                for index in tri:
+                    put_vertex(triangles, polygon[index], normal, tint)
+        if viewport.shading == "wireframe" or selected:
+            edge_tint = selection if selected else edge_color
+            for start, end in obj.mesh.edges:
+                put_edge(edges, world[start], world[end], edge_tint)
+        if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
+            for index, point in enumerate(world):
+                tint = selection if index in scene.selected_vertex_indices else (0.88, 0.94, 0.96, 1.0)
+                points.extend((*point, *tint))
+
+    return GpuMeshBuffers(grid.tobytes(), len(grid) // 7,
+                          triangles.tobytes(), len(triangles) // 10,
+                          edges.tobytes(), len(edges) // 7,
+                          points.tobytes(), len(points) // 7)
+
+
+def view_projection(viewport: ViewportState, width: int, height: int):
+    """Return a row-major 4x4 clip matrix matching the standalone CPU view."""
+    from .viewport_render import _camera, _dot
+
+    camera = _camera(viewport, width, height)
+    right, up, forward, position = camera.right, camera.up, camera.forward, camera.position
+    view = (
+        (*right, -_dot(right, position)),
+        (*up, -_dot(up, position)),
+        (*tuple(-value for value in forward), _dot(forward, position)),
+        (0.0, 0.0, 0.0, 1.0),
+    )
+    near, far = 0.01, max(100_000.0, viewport.distance * 1000.0)
+    if camera.perspective:
+        f = 1.0 / math.tan(math.radians(45.0) * 0.5)
+        aspect = max(1, width) / max(1, height)
+        projection = (
+            (f / aspect, 0.0, 0.0, 0.0),
+            (0.0, f, 0.0, 0.0),
+            (0.0, 0.0, -(far + near) / (far - near), -(2.0 * far * near) / (far - near)),
+            (0.0, 0.0, -1.0, 0.0),
+        )
+    else:
+        scale = min(width, height) / viewport.distance
+        half_width, half_height = width / (2.0 * scale), height / (2.0 * scale)
+        projection = (
+            (1.0 / half_width, 0.0, 0.0, 0.0),
+            (0.0, 1.0 / half_height, 0.0, 0.0),
+            (0.0, 0.0, -2.0 / (far - near), -(far + near) / (far - near)),
+            (0.0, 0.0, 0.0, 1.0),
+        )
+    return tuple(tuple(sum(projection[row][k] * view[k][col] for k in range(4))
+                       for col in range(4)) for row in range(4))
