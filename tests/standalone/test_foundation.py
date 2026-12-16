@@ -668,6 +668,17 @@ f 1/1/1 2/2/1 5/5/1
         self.assertEqual(before, scene.to_dict())
         self.assertIn(existing.id, scene.objects)
 
+    def test_repository_obj_fixture_imports(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "modeling" / "geometry_nodes" / "import" / "data_files" / "icosphere.obj"
+        if not fixture.is_file():
+            self.skipTest("OBJ importer fixture is not present in this checkout")
+        scene = Scene()
+        result = import_obj(fixture, scene)
+        self.assertEqual(1, len(result.object_ids))
+        mesh = scene.objects[result.object_ids[0]].mesh
+        self.assertEqual(12, len(mesh.vertices))
+        self.assertEqual(20, len(mesh.faces))
+
 
 class StlInterchangeTests(unittest.TestCase):
     def test_ascii_stl_imports_facets_and_recalculates_normals(self):
@@ -717,6 +728,22 @@ endsolid triangle
                 import_stl(path, scene)
         self.assertEqual(before, scene.to_dict())
         self.assertIn(existing.id, scene.objects)
+
+    def test_repository_ascii_and_binary_stl_fixtures_import(self):
+        root = Path(__file__).resolve().parents[2]
+        fixtures = (
+            (root / "tests" / "files" / "io_tests" / "stl" / "non_uniform_scale.stl", 140, 252),
+            (root / "tests" / "files" / "modeling" / "geometry_nodes" / "import" / "data_files" / "icosphere.stl", 12, 20),
+        )
+        for path, vertex_count, face_count in fixtures:
+            with self.subTest(path=path.name):
+                if not path.is_file():
+                    self.skipTest("STL importer fixture is not present in this checkout")
+                scene = Scene()
+                object_id = import_stl(path, scene)
+                mesh = scene.objects[object_id].mesh
+                self.assertEqual(vertex_count, len(mesh.vertices))
+                self.assertEqual(face_count, len(mesh.faces))
 
 
 class ThreeDSInterchangeTests(unittest.TestCase):
