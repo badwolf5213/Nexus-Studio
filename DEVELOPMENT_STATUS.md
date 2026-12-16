@@ -2,7 +2,7 @@
 
 ## Native validation progress — 2026-12-16
 
-The latest authorized native run [49715611712](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49715611712) passed pinned dependency retrieval/integrity, toolchain setup, and CMake configuration. `makesrna` still crashes while defining the first `SpaceAurora` enum property (`active_tab`); compilation and runtime tests remain blocked. The RNA builder chain has been split into traced calls to localize the exact failing API operation. Packaging remains on hold. The macOS submodule modification remains untouched.
+The latest completed run [49717455847](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49717455847) passed pinned dependency retrieval/integrity, toolchain setup, and CMake configuration, then localized the `makesrna` crash to the Aurora enum `items()` call. The fixed-size `Span` arrays mistakenly contained null-identifier sentinels, which the builder dereferenced; those entries are removed. The root-cause correction awaits compilation in the one follow-up run requested by Nikki. Native runtime validation and packaging remain pending. The macOS submodule modification remains untouched.
 
 Authorized run [49711931375](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49711931375) confirms the official pinned Release LFS objects pass integrity checks, the standard runner toolchain/configuration work, and `makesrna.exe` builds. The generator then exposed a missing trailing separator in the early preflight's DNA directory argument; the preflight is corrected to append the native separator and verify the DNA header. The full native engine/runtime has not completed yet. See `TEST_RESULTS.md` and `BUILD_STATUS.md`.
 

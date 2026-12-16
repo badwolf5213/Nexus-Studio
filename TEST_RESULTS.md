@@ -1,6 +1,6 @@
 # Test results
 
-- Native validation [run 49715611712](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49715611712): pinned Windows LFS object retrieval/integrity, toolchain checks, dependency setup, and CMake configuration passed. RNA generation failed with an access violation at `SpaceAurora.active_tab`, before the following property was reached. Exact source builder substep was not yet visible; `rna_space.cc` now traces add-enum, SDNA, enum items, metadata, and update calls separately. Full compilation and all native runtime tests were skipped. No package or installer was produced.
+- Native validation [run 49717455847](https://github.com/badwolf5213/Aurora-Nexus/actions/runs/49717455847): exact pinned Windows LFS retrieval/integrity, toolchain setup, and CMake configuration passed. The method-level trace showed `add_enum()` and SDNA setup succeeded, then `items()` raised an access violation. Root cause: fixed-size enum arrays supplied as `Span` included a null-identifier C terminator, while the Span builder iterates all entries and dereferences every identifier. Removed the invalid sentinels from `command_tabs` and `editor_modes`. This fix has not yet been compiled; one follow-up native validation run is authorized. No runtime tests or package were produced by #11.
 
 ## Authorized native compilation — runs 49691157112 and 49698776230
 

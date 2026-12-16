@@ -9622,6 +9622,8 @@ static void rna_space_aurora_trace(const char *stage)
 
 static void rna_def_space_aurora(BlenderRNA *brna)
 {
+  /* RNA builder `items()` receives a length-delimited Span, not a null-terminated C array.
+   * Every entry must therefore have a valid identifier, including the final array element. */
   static const EnumPropertyItem command_tabs[] = {
       {0, "CREATE", ICON_ADD, "Create", "Create objects and assemblies"},
       {1, "MODIFY", ICON_MODIFIER, "Modify", "Edit geometry and modifiers"},
@@ -9629,13 +9631,11 @@ static void rna_def_space_aurora(BlenderRNA *brna)
       {3, "MOTION", ICON_KEY_HLT, "Motion", "Animation and rigging tools"},
       {4, "DISPLAY", ICON_HIDE_OFF, "Display", "Visibility and viewport display controls"},
       {5, "UTILITIES", ICON_PREFERENCES, "Utilities", "Aurora Nexus creation utilities"},
-      {0, nullptr, 0, nullptr, nullptr},
   };
   static const EnumPropertyItem editor_modes[] = {
       {0, "COMMAND", 0, "Command Panel", "Aurora Nexus modeling command panel"},
       {1, "ALICE", ICON_EVENT_A, "Alice", "Alice conversation and creation status"},
       {2, "SCENE_EXPLORER", ICON_OUTLINER, "Scene Explorer", "Reopen the collapsed Scene Explorer"},
-      {0, nullptr, 0, nullptr, nullptr},
   };
 
   rna_space_aurora_trace("register struct");
