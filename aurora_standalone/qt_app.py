@@ -487,6 +487,9 @@ class AuroraMainWindow(QMainWindow):
         inset.clicked.connect(self.inset_selected_face)
         face_buttons.addWidget(extrude)
         face_buttons.addWidget(inset)
+        delete_faces = QPushButton("Delete Polygons")
+        delete_faces.clicked.connect(self.delete_selected_faces)
+        face_buttons.addWidget(delete_faces)
         layout.addLayout(face_buttons)
         weld_group = QGroupBox("Editable Mesh")
         weld_layout = QFormLayout(weld_group)
@@ -1146,7 +1149,7 @@ class AuroraMainWindow(QMainWindow):
         if obj and QMessageBox.question(self, "Delete Object", f"Delete {obj.name!r}?") == QMessageBox.StandardButton.Yes:
             self._run("delete_object", {"object_id": obj.id})
 
-    def _selected_faces(self):
+    def _selected_faces(self, *, require_disconnected: bool = True):
         obj = self.active_object()
         if obj is None:
             self.report_error("Select a polygon mesh first.")
@@ -1158,7 +1161,7 @@ class AuroraMainWindow(QMainWindow):
         if any(not 0 <= index < len(obj.mesh.faces) for index in indices):
             self.report_error("The selected object has no polygon at that index.")
             return None
-        if len(indices) > 1:
+        if require_disconnected and len(indices) > 1:
             used_vertices: set[int] = set()
             for index in indices:
                 vertices = set(obj.mesh.faces[index])
@@ -1201,6 +1204,18 @@ class AuroraMainWindow(QMainWindow):
             "inset_face", "amount",
             self.inset_amount.value() * self._unit_to_meters(self.display_unit),
         )
+
+    def delete_selected_faces(self):
+        selection = self._selected_faces(require_disconnected=False)
+        if selection is None:
+            return
+        obj, indices = selection
+        result = self._run("delete_mesh_faces", {
+            "object_id": obj.id, "face_indices": indices,
+        })
+        if result is not None:
+            removed = result.details.get("deleted_faces", 0)
+            self.statusBar().showMessage(f"Deleted {removed} polygon{'s' if removed != 1 else ''}", 4000)
 
     def weld_active_mesh(self):
         obj = self.active_object()

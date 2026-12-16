@@ -986,6 +986,51 @@ class Scene:
     def inset_face(self, object_id: str, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         return self._object(object_id).mesh.inset_face(face_index, amount)
 
+    def delete_faces(self, object_id: str, face_indices: list[int]) -> tuple[int, int]:
+        """Remove selected polygons and orphaned vertices without losing UV corner data."""
+        obj = self._object(object_id)
+        if not isinstance(face_indices, list) or not face_indices:
+            raise SceneError("Select one or more polygons to delete")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.faces) for index in face_indices):
+            raise SceneError("Selected polygon index is outside the mesh")
+        if len(set(face_indices)) != len(face_indices):
+            raise SceneError("Polygon deletion selection contains duplicates")
+
+        removed_faces = set(face_indices)
+        retained_indices = [index for index in range(len(obj.mesh.faces)) if index not in removed_faces]
+        retained_faces = [obj.mesh.faces[index] for index in retained_indices]
+        used_vertices = sorted({vertex for face in retained_faces for vertex in face})
+        vertex_remap = {old_index: new_index for new_index, old_index in enumerate(used_vertices)}
+        candidate = MeshData(
+            [obj.mesh.vertices[index] for index in used_vertices],
+            [tuple(vertex_remap[index] for index in face) for face in retained_faces],
+            {name: [list(uv_faces[index]) for index in retained_indices]
+             for name, uv_faces in obj.mesh.uv_maps.items()},
+            obj.mesh.active_uv_map,
+        )
+        candidate.validate()
+
+        old_edges = obj.mesh.edges
+        obj.mesh = candidate
+        if self.component_object_id == object_id:
+            if self.selection_mode == "face":
+                self.selected_face_indices = [
+                    new_index for new_index, old_index in enumerate(retained_indices)
+                    if old_index in self.selected_face_indices
+                ]
+            elif self.selection_mode == "vertex":
+                self.selected_vertex_indices = sorted({
+                    vertex_remap[index] for index in self.selected_vertex_indices if index in vertex_remap
+                })
+            elif self.selection_mode == "edge":
+                remapped_edges = {
+                    tuple(sorted((vertex_remap[left], vertex_remap[right])))
+                    for left, right in self.selected_edges
+                    if left in vertex_remap and right in vertex_remap
+                }
+                self.selected_edges = sorted(remapped_edges & candidate.edges)
+        return len(removed_faces), len(old_edges - candidate.edges)
+
     def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
         obj = self._object(object_id)
         if not isinstance(map_name, str) or not map_name.strip() or len(map_name.strip()) > 256:
