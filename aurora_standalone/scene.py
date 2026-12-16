@@ -38,6 +38,14 @@ class MeshData:
     uv_maps: dict[str, list[list[Vec2]]] = field(default_factory=dict)
     active_uv_map: str | None = None
 
+    @property
+    def edges(self) -> set[tuple[int, int]]:
+        result: set[tuple[int, int]] = set()
+        for face in self.faces:
+            for current, following in zip(face, face[1:] + face[:1]):
+                result.add((min(current, following), max(current, following)))
+        return result
+
     def validate(self) -> None:
         for vertex_index, vertex in enumerate(self.vertices):
             _vector(vertex, 3, f"Vertex {vertex_index}")
@@ -266,6 +274,12 @@ class Scene:
     materials: dict[str, Material] = field(default_factory=dict)
     protected_components: dict[str, str] = field(default_factory=dict)
     active_object_id: str | None = None
+    selected_object_ids: list[str] = field(default_factory=list)
+    selection_mode: str = "object"
+    component_object_id: str | None = None
+    selected_vertex_indices: list[int] = field(default_factory=list)
+    selected_edges: list[tuple[int, int]] = field(default_factory=list)
+    selected_face_indices: list[int] = field(default_factory=list)
     units: str = "meters"
 
     def add_material(self, material: Material | None = None) -> Material:
@@ -471,6 +485,12 @@ class Scene:
         obj = SceneObject(str(uuid.uuid4()), name.strip(), mesh)
         self.objects[obj.id] = obj
         self.active_object_id = obj.id
+        self.selected_object_ids = [obj.id]
+        self.selection_mode = "object"
+        self.component_object_id = None
+        self.selected_vertex_indices = []
+        self.selected_edges = []
+        self.selected_face_indices = []
         return obj
 
     def move_object(self, object_id: str, delta: Vec3) -> None:
@@ -563,8 +583,71 @@ class Scene:
         obj.parent_id = parent_id
 
     def set_active(self, object_id: str | None) -> None:
-        if object_id is not None:
+        self.set_object_selection([object_id] if object_id is not None else [], object_id)
+
+    def set_object_selection(self, object_ids: list[str], active_object_id: str | None = None) -> None:
+        if not isinstance(object_ids, list) or any(not isinstance(item, str) for item in object_ids):
+            raise SceneError("Object selection must be a list of object IDs")
+        if len(set(object_ids)) != len(object_ids):
+            raise SceneError("Object selection contains duplicate IDs")
+        for object_id in object_ids:
             self._object(object_id)
+        if active_object_id is not None and active_object_id not in object_ids:
+            raise SceneError("Active object must be included in the selection")
+        self.selected_object_ids = list(object_ids)
+        self.active_object_id = active_object_id
+        self.selection_mode = "object"
+        self.component_object_id = None
+        self.selected_vertex_indices = []
+        self.selected_edges = []
+        self.selected_face_indices = []
+
+    def set_component_selection(
+        self, object_id: str, mode: str, indices: list[int] | list[tuple[int, int]]
+    ) -> None:
+        obj = self._object(object_id)
+        if not isinstance(mode, str) or mode not in {"vertex", "edge", "face"}:
+            raise SceneError("Component selection mode must be vertex, edge, or face")
+        if not isinstance(indices, list):
+            raise SceneError("Component indices must be a list")
+        vertices: list[int] = []
+        edges: list[tuple[int, int]] = []
+        faces: list[int] = []
+        if mode == "vertex":
+            if any(type(index) is not int or not 0 <= index < len(obj.mesh.vertices) for index in indices):
+                raise SceneError("Selected vertex index is outside the mesh")
+            if len(set(indices)) != len(indices):
+                raise SceneError("Vertex selection contains duplicates")
+            vertices = list(indices)
+        elif mode == "face":
+            if any(type(index) is not int or not 0 <= index < len(obj.mesh.faces) for index in indices):
+                raise SceneError("Selected face index is outside the mesh")
+            if len(set(indices)) != len(indices):
+                raise SceneError("Face selection contains duplicates")
+            faces = list(indices)
+        else:
+            available = obj.mesh.edges
+            for edge in indices:
+                if not isinstance(edge, (tuple, list)) or len(edge) != 2:
+                    raise SceneError("Selected edge must contain two vertex indices")
+                if any(type(index) is not int for index in edge):
+                    raise SceneError("Selected edge indices must be integers")
+                normalized = (min(edge), max(edge))
+                if normalized not in available:
+                    raise SceneError("Selected edge does not exist in the mesh")
+                edges.append(normalized)
+            if len(set(edges)) != len(edges):
+                raise SceneError("Edge selection contains duplicates")
+        selected_objects = list(self.selected_object_ids)
+        if object_id not in selected_objects:
+            selected_objects.append(object_id)
+        self.selected_object_ids = selected_objects
+        self.active_object_id = object_id
+        self.selection_mode = mode
+        self.component_object_id = object_id
+        self.selected_vertex_indices = vertices
+        self.selected_edges = edges
+        self.selected_face_indices = faces
         self.active_object_id = object_id
 
     def _object(self, object_id: str) -> SceneObject:
@@ -586,6 +669,59 @@ class Scene:
             raise SceneError("Scene objects, materials, and protection records must be maps")
         if self.active_object_id is not None and self.active_object_id not in self.objects:
             raise SceneError("Active object does not exist")
+        if (
+            not isinstance(self.selected_object_ids, list)
+            or any(not isinstance(item, str) for item in self.selected_object_ids)
+        ):
+            raise SceneError("Selected object IDs must be a list of strings")
+        if len(set(self.selected_object_ids)) != len(self.selected_object_ids):
+            raise SceneError("Selected object IDs must be a unique list")
+        if any(object_id not in self.objects for object_id in self.selected_object_ids):
+            raise SceneError("Selection references a missing object")
+        if self.active_object_id is not None and self.active_object_id not in self.selected_object_ids:
+            raise SceneError("Active object must be selected")
+        if not isinstance(self.selection_mode, str) or self.selection_mode not in {"object", "vertex", "edge", "face"}:
+            raise SceneError("Unsupported scene selection mode")
+        if not isinstance(self.selected_vertex_indices, list) or not isinstance(self.selected_edges, list) or not isinstance(self.selected_face_indices, list):
+            raise SceneError("Selected component collections must be lists")
+        if self.selection_mode == "object":
+            if self.component_object_id is not None or any((self.selected_vertex_indices, self.selected_edges, self.selected_face_indices)):
+                raise SceneError("Object selection cannot retain component selections")
+        else:
+            if (
+                not isinstance(self.component_object_id, str)
+                or self.component_object_id not in self.objects
+                or self.active_object_id != self.component_object_id
+            ):
+                raise SceneError("Component selection target is missing or inactive")
+            if self.component_object_id not in self.selected_object_ids:
+                raise SceneError("Component selection target must remain selected")
+            component_mesh = self.objects[self.component_object_id].mesh
+            if self.selection_mode == "vertex" and (self.selected_edges or self.selected_face_indices):
+                raise SceneError("Vertex selection contains other component modes")
+            if self.selection_mode == "edge" and (self.selected_vertex_indices or self.selected_face_indices):
+                raise SceneError("Edge selection contains other component modes")
+            if self.selection_mode == "face" and (self.selected_vertex_indices or self.selected_edges):
+                raise SceneError("Face selection contains other component modes")
+            if self.selection_mode == "vertex" and any(
+                type(index) is not int or not 0 <= index < len(component_mesh.vertices)
+                for index in self.selected_vertex_indices
+            ):
+                raise SceneError("Selected vertex index is outside the mesh")
+            if self.selection_mode == "edge" and any(
+                not isinstance(edge, tuple)
+                or len(edge) != 2
+                or any(type(index) is not int for index in edge)
+                or edge != (min(edge), max(edge))
+                or edge not in component_mesh.edges
+                for edge in self.selected_edges
+            ):
+                raise SceneError("Selected edge does not exist in the mesh")
+            if self.selection_mode == "face" and any(
+                type(index) is not int or not 0 <= index < len(component_mesh.faces)
+                for index in self.selected_face_indices
+            ):
+                raise SceneError("Selected face index is outside the mesh")
         for object_id, obj in self.objects.items():
             if object_id != obj.id:
                 raise SceneError("Scene object map key does not match its stable ID")
@@ -618,6 +754,14 @@ class Scene:
             "schema_version": 1,
             "units": self.units,
             "active_object_id": self.active_object_id,
+            "selection": {
+                "object_ids": list(self.selected_object_ids),
+                "mode": self.selection_mode,
+                "component_object_id": self.component_object_id,
+                "vertex_indices": list(self.selected_vertex_indices),
+                "edges": [list(edge) for edge in self.selected_edges],
+                "face_indices": list(self.selected_face_indices),
+            },
             "protected_components": dict(sorted(self.protected_components.items())),
             "objects": [self.objects[key].to_dict() for key in sorted(self.objects)],
             "materials": [self.materials[key].to_dict() for key in sorted(self.materials)],
@@ -632,9 +776,21 @@ class Scene:
         protected = data.get("protected_components", {})
         if not isinstance(protected, dict):
             raise SceneError("Protected components must be a map")
+        selection = data.get("selection", {})
+        if not isinstance(selection, Mapping):
+            raise SceneError("Scene selection must be an object")
+        selected_edges = selection.get("edges", [])
+        if not isinstance(selected_edges, list):
+            raise SceneError("Selected edges must be a list")
         scene = cls(
             units=data.get("units", "meters"),
             active_object_id=data.get("active_object_id"),
+            selected_object_ids=selection.get("object_ids", [data.get("active_object_id")] if data.get("active_object_id") else []),
+            selection_mode=selection.get("mode", "object"),
+            component_object_id=selection.get("component_object_id"),
+            selected_vertex_indices=selection.get("vertex_indices", []),
+            selected_edges=[tuple(edge) for edge in selected_edges],
+            selected_face_indices=selection.get("face_indices", []),
             protected_components=dict(protected),
         )
         for item in data.get("materials", []):

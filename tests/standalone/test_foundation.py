@@ -328,6 +328,45 @@ class OperationAndRecoveryTests(unittest.TestCase):
                 "material_id": material_id, "diffuse_color": (0.1, 0.1, 0.1, 1),
             })
 
+    def test_object_vertex_edge_and_face_selection_persist(self):
+        scene = Scene()
+        first = scene.add_box("First", (1, 1, 1))
+        second = scene.add_box("Second", (1, 1, 1))
+        engine = OperationEngine(scene)
+        engine.execute("select_objects", {
+            "object_ids": [first.id, second.id], "active_object_id": second.id,
+        })
+        self.assertEqual([first.id, second.id], scene.selected_object_ids)
+        engine.execute("select_components", {
+            "object_id": first.id, "mode": "vertex", "indices": [0, 7],
+        })
+        self.assertEqual([0, 7], scene.selected_vertex_indices)
+        engine.execute("select_components", {
+            "object_id": first.id, "mode": "edge", "indices": [[0, 1]],
+        })
+        self.assertEqual([(0, 1)], scene.selected_edges)
+        engine.execute("select_components", {
+            "object_id": first.id, "mode": "face", "indices": [1, 3],
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "selection.nexus"
+            save_scene_project(path, name="Selection", scene=scene)
+            reopened = load_scene_project(path).scene
+        self.assertEqual("face", reopened.selection_mode)
+        self.assertEqual(first.id, reopened.component_object_id)
+        self.assertEqual([1, 3], reopened.selected_face_indices)
+
+    def test_invalid_component_selection_is_atomic(self):
+        scene = Scene()
+        obj = scene.add_box("Mesh", (1, 1, 1))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute("select_components", {
+                "object_id": obj.id, "mode": "vertex", "indices": [99],
+            })
+        self.assertEqual(before, scene.to_dict())
+
     def test_protection_and_generation_guard_reject_stale_edits(self):
         scene = Scene()
         obj = scene.add_box("Approved roof", (4, 4, 1))

@@ -600,6 +600,18 @@ class OperationEngine:
             scene.set_active(args["object_id"])
             return (), {"active_object_id": args["object_id"]}
 
+        def select_objects(scene: Scene, args: Mapping[str, Any]):
+            scene.set_object_selection(args["object_ids"], args["active_object_id"])
+            return (), {"selected_object_ids": list(scene.selected_object_ids)}
+
+        def select_components(scene: Scene, args: Mapping[str, Any]):
+            scene.set_component_selection(args["object_id"], args["mode"], args["indices"])
+            return (), {
+                "object_id": args["object_id"],
+                "mode": scene.selection_mode,
+                "selected_count": len(args["indices"]),
+            }
+
         def parent(scene: Scene, args: Mapping[str, Any]):
             scene.set_parent(args["object_id"], args["parent_id"])
             return (), {"object_id": args["object_id"], "parent_id": args["parent_id"]}
@@ -637,6 +649,8 @@ class OperationEngine:
             ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
             ("transform_uv_map", {"object_id", "map_name"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_map, ("object_id",)),
             ("set_active_object", {"object_id"}, set(), set_active_object, ()),
+            ("select_objects", {"object_ids", "active_object_id"}, set(), select_objects, ()),
+            ("select_components", {"object_id", "mode", "indices"}, set(), select_components, ()),
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
             ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),
