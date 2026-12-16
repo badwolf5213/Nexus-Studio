@@ -1126,7 +1126,7 @@ class GltfImportTests(unittest.TestCase):
 
 class MayaAsciiImportTests(unittest.TestCase):
     @staticmethod
-    def _write_triangle(directory: str, *, transform: str = "") -> Path:
+    def _write_triangle(directory: str, *, transform: str = "", with_uvs: bool = False) -> Path:
         source = '''//Maya ASCII
 currentUnit -l cm -a deg -t film;
 createNode transform -n "Triangle";
@@ -1138,6 +1138,14 @@ setAttr ".fc[0:0]" -type "polyFaces" f 3 0 1 2;
         path = Path(directory) / "triangle.ma"
         path.write_text(source.replace('createNode transform -n "Triangle";',
                                         f'createNode transform -n "Triangle";\n{transform}'), encoding="utf-8")
+        if with_uvs:
+            content = path.read_text(encoding="utf-8")
+            content = content.replace(
+                'setAttr ".fc[0:0]" -type "polyFaces" f 3 0 1 2;',
+                'setAttr ".uvst[0].uvsn" -type "string" "map1";\n'
+                'setAttr -s 3 ".uvst[0].uvsp[0:2]" 0 0 1 0 0 1;\n'
+                'setAttr ".fc[0:0]" -type "polyFaces" f 3 0 1 2 mu 0 3 0 1 2;')
+            path.write_text(content, encoding="utf-8")
         return path
 
     def test_imports_mesh_and_dispatches_without_blender(self):
@@ -1152,6 +1160,15 @@ setAttr ".fc[0:0]" -type "polyFaces" f 3 0 1 2;
         self.assertEqual((2.0, -0.0, 0.0), mesh.vertices[1])
         self.assertEqual([(0, 1, 2)], mesh.faces)
         self.assertEqual("ma", dispatched.format)
+
+    def test_imports_first_uv_set_as_per_corner_coordinates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_triangle(directory, with_uvs=True)
+            scene = Scene()
+            result = import_maya_ascii(path, scene)
+        mesh = scene.objects[result.object_ids[0]].mesh
+        self.assertEqual("map1", mesh.active_uv_map)
+        self.assertEqual([[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]], mesh.uv_maps["map1"])
 
     def test_rejects_invalid_mesh_without_changing_scene(self):
         with tempfile.TemporaryDirectory() as directory:
