@@ -52,6 +52,11 @@ QGroupBox { border: 1px solid #30424c; margin-top: 10px; padding-top: 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #53c8ba; }
 """
 
+# Embedded project media is kept in memory so a scene edit can be saved without
+# dropping textures. Keep this UI-side working set bounded until project assets
+# are streamed directly between archives.
+_MAX_EDITABLE_PROJECT_ASSET_BYTES = 512 * 1024 * 1024
+
 
 def _color(rgb: tuple[int, int, int]) -> QColor:
     return QColor(*rgb)
@@ -190,6 +195,9 @@ class AuroraMainWindow(QMainWindow):
         self.project_path: Path | None = None
         self.project_id: str | None = None
         self.created_at: str | None = None
+        self._project_assets: dict[str, bytes] = {}
+        self._project_media_types: dict[str, str] = {}
+        self._read_only_assets = False
         self.dirty = False
         self._suspend_refresh = False
         self._last_generated_create_name = "Object"
@@ -854,8 +862,8 @@ class AuroraMainWindow(QMainWindow):
     def _ensure_editable(self) -> bool:
         if getattr(self, "_read_only_assets", False):
             self.report_error(
-                "This project contains embedded media the standalone shell cannot yet preserve. "
-                "Save a separate copy without editing this source project."
+                "This project contains more than 512 MiB of embedded media, above the current in-memory edit limit. "
+                "It is open read-only so its assets cannot be lost."
             )
             return False
         return True
@@ -1066,7 +1074,7 @@ class AuroraMainWindow(QMainWindow):
 
     def import_model(self):
         if getattr(self, "_read_only_assets", False):
-            self.report_error("This project is read-only until embedded asset round-trip support is migrated.")
+            self.report_error("This project is read-only because its embedded media exceeds the current 512 MiB edit limit.")
             return
         path, _ = QFileDialog.getOpenFileName(self, "Import Model", "",
             "Supported Models (*.blend *.dae *.gltf *.glb *.ma *.obj *.stl *.3ds)")
@@ -1141,6 +1149,8 @@ class AuroraMainWindow(QMainWindow):
         self.scene = Scene()
         self.layout = ViewportLayout()
         self.engine = OperationEngine(self.scene)
+        self._project_assets = {}
+        self._project_media_types = {}
         self._read_only_assets = False
         self.command_dock.setEnabled(True)
         self.explorer_dock.setEnabled(True)
@@ -1163,16 +1173,34 @@ class AuroraMainWindow(QMainWindow):
             return
         try:
             opened = load_scene_project(path)
-            if opened.metadata.assets:
-                QMessageBox.warning(self, "Embedded Assets Not Yet Editable",
-                    "This standalone shell can open scene and viewport data, but embedded asset preservation is "
-                    "not yet integrated. The project will be opened read-only until asset round-trip support exists.")
-                self._read_only_assets = True
-            else:
-                self._read_only_assets = False
+            project_assets: dict[str, bytes] = {}
+            project_media_types: dict[str, str] = {}
+            asset_bytes = 0
+            read_only_reason = None
+            for asset_id, record in opened.metadata.assets.items():
+                asset_bytes += record.size
+                if asset_bytes > _MAX_EDITABLE_PROJECT_ASSET_BYTES:
+                    read_only_reason = (
+                        "This project contains more than 512 MiB of embedded media. "
+                        "The current desktop editor keeps large asset sets read-only to avoid excessive memory use."
+                    )
+                    break
+                project_assets[asset_id] = opened.metadata.read_asset(
+                    asset_id,
+                    max_bytes=_MAX_EDITABLE_PROJECT_ASSET_BYTES,
+                )
+                project_media_types[asset_id] = record.media_type
+            if read_only_reason:
+                QMessageBox.warning(self, "Large Embedded Asset Set",
+                    read_only_reason + " The source project is left unchanged.")
+                project_assets = {}
+                project_media_types = {}
             self.scene = opened.scene
             self.layout = opened.viewport_layout
             self.engine = OperationEngine(self.scene)
+            self._project_assets = project_assets
+            self._project_media_types = project_media_types
+            self._read_only_assets = read_only_reason is not None
             unit_index = self.units_combo.findData(opened.display_unit)
             if unit_index >= 0:
                 self.units_combo.setCurrentIndex(unit_index)
@@ -1204,15 +1232,20 @@ class AuroraMainWindow(QMainWindow):
         return self._save_to(Path(path))
 
     def _save_to(self, path: Path):
-        if getattr(self, "_read_only_assets", False):
-            self.report_error("Saving this project is disabled until embedded asset round-trip support is migrated.")
+        if self._read_only_assets:
+            self.report_error(
+                "Saving is disabled for this large-asset project to protect its embedded media. "
+                "Streaming asset preservation is not yet implemented."
+            )
             return False
         try:
             if path.suffix.casefold() != ".nexus":
                 path = path.with_suffix(".nexus")
             project = save_scene_project(path, name=path.stem, scene=self.scene, project_id=self.project_id,
                                          created_at=self.created_at, viewport_layout=self.layout,
-                                         display_unit=self.display_unit)
+                                         display_unit=self.display_unit,
+                                         assets=self._project_assets,
+                                         media_types=self._project_media_types)
             self.project_path = path
             self.project_id = project.project_id
             self.created_at = project.created_at
