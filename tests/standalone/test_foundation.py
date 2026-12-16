@@ -15,6 +15,7 @@ import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
+from aurora_standalone.collada_io import ColladaImportError, import_collada
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
@@ -1011,6 +1012,51 @@ class UniversalStandaloneImportTests(unittest.TestCase):
             with self.assertRaisesRegex(UniversalImportError, "not implemented"):
                 import_asset(path, scene)
         self.assertEqual(before, set(scene.objects))
+
+
+class ColladaImportTests(unittest.TestCase):
+    def _write_dae(self, directory, primitive="""<triangles count="1"><input semantic="VERTEX" source="#vertices" offset="0"/><input semantic="TEXCOORD" source="#uv" offset="1" set="0"/><p>0 0 1 1 2 2</p></triangles>"""):
+        path = Path(directory) / "scene.dae"
+        path.write_text(f'''<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset><unit name="half meter" meter="0.5"/><up_axis>Y_UP</up_axis></asset>
+  <library_geometries><geometry id="geometry" name="Triangle"><mesh>
+    <source id="positions"><float_array id="position-data" count="9">0 0 0 2 0 0 0 0 2</float_array><technique_common><accessor source="#position-data" count="3" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+    <source id="uv"><float_array id="uv-data" count="6">0 0 1 0 0 1</float_array><technique_common><accessor source="#uv-data" count="3" stride="2"><param name="S" type="float"/><param name="T" type="float"/></accessor></technique_common></source>
+    <vertices id="vertices"><input semantic="POSITION" source="#positions"/></vertices>{primitive}
+  </mesh></geometry></library_geometries>
+  <library_visual_scenes><visual_scene id="scene"><node id="node" name="Placed Triangle"><translate>1 2 3</translate><instance_geometry url="#geometry"/></node></visual_scene></library_visual_scenes>
+  <scene><instance_visual_scene url="#scene"/></scene>
+</COLLADA>''', encoding="utf-8")
+        return path
+
+    def test_triangle_import_keeps_uvs_and_bakes_units_axis_and_node_translation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_dae(directory)
+            scene = Scene()
+            result = import_collada(path, scene)
+            dispatched = import_asset(path, Scene())
+        self.assertEqual(1, len(result.object_ids))
+        imported = scene.objects[result.object_ids[0]]
+        self.assertEqual("Placed Triangle", imported.name)
+        self.assertEqual((0.5, -1.5, 1.0), imported.mesh.vertices[0])
+        self.assertEqual((1.5, -1.5, 1.0), imported.mesh.vertices[1])
+        self.assertEqual("UVMap", imported.mesh.active_uv_map)
+        self.assertEqual([(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], imported.mesh.uv_maps["UVMap"][0])
+        self.assertEqual("dae", dispatched.format)
+
+    def test_polylist_imports_ngons_and_dtd_is_rejected_atomically(self):
+        primitive = """<polylist count="1"><input semantic="VERTEX" source="#vertices" offset="0"/><vcount>3</vcount><p>0 1 2</p></polylist>"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._write_dae(directory, primitive)
+            scene = Scene()
+            result = import_collada(path, scene)
+            self.assertEqual(3, len(scene.objects[result.object_ids[0]].mesh.faces[0]))
+            before = set(scene.objects)
+            path.write_text('<!DOCTYPE COLLADA [<!ENTITY x "unsafe">]><COLLADA/>', encoding="utf-8")
+            with self.assertRaisesRegex(ColladaImportError, "DTD and entity"):
+                import_collada(path, scene)
+            self.assertEqual(before, set(scene.objects))
 
 
 if __name__ == "__main__":
