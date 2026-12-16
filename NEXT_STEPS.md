@@ -1,9 +1,13 @@
-# Next steps
-1. Review and commit the manual artifact-only workflow; use GitHub Desktop to push it to `main`, then manually dispatch the workflow and download the portable artifact. Do not use the full release workflow for this test build.
-2. Nikki will verify the downloaded artifact checksum, extract it separately, and run the bundled native `blender.exe` herself. This is not an installer or production release.
-3. The Windows x64 submodule checkout returned HTTP 502 from Blender's LFS endpoint; the Actions job must confirm the pinned library retrieval and LFS integrity.
-4. Importer runtime coverage and updater handoff/startup health rollback remain unfinished. STEP remains blocked on a redistributable CAD dependency.
-5. A commercial Inno Setup license is still required before compiling an installer. No push, live grid operation, live Rain operation or public release is authorized by this workflow.
+# Next steps — standalone product migration
+
+The active work is on the separate `Nexus-Development` branch. Do not continue the historical Blender-runtime packaging sequence below as if it were the current product direction. The user's goal is an Aurora-owned application that installs and runs without Blender, follows 3ds Max workflows, saves `.nexus` projects, retains existing Aurora features, and supports one-to-four viewports. Live Mesh with Northern Lights Grid Viewer is also required.
+
+1. Build the first usable UI/viewport vertical slice around the existing scene model, operation/recovery engine, `.nexus` container, and standalone importer dispatcher. It must create, select, transform, edit, save, and reopen a mesh project.
+2. Prove the chosen Qt/OpenGL path on the development hardware without installing a large toolchain or enabling system-wide virtualization as part of this source-only pass. Keep the renderer backend replaceable until that proof is available.
+3. Expand standalone import coverage after the existing `.blend`, OBJ, STL, and 3DS foundation. Required work remains for Zstandard packaging and broad `.blend` compatibility, plus DAE, FBX, MAX, Maya ASCII, STEP/STP, GLTF/GLB, and existing Aurora-specific import/export workflows.
+4. Inventory the existing Aurora feature set and migrate each feature onto Aurora-owned project, scene, asset, provider, recovery, and UI services without removing the current Blender-based reference implementation.
+5. Review the local Northern Lights Grid Viewer Live Mesh sender/receiver contract and licensing, then implement an Aurora-owned sender/export path. Keep all live-region use separately authorized.
+6. Do not declare a first standalone test build ready until the GUI, viewport, `.nexus` save/reopen, basic modeling, and feature integration are wired into one launchable application. Do not run paid or unapproved build workflows.
 
 The undated notes below and dated entries later in this file are historical progress context. `MODULE_STATUS.md` and the current prioritized list above are authoritative for present status.
 
