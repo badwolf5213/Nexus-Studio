@@ -1711,7 +1711,7 @@ void RNA_api_ui_layout(rna::StructBuilder srna)
       .label("")
       .description("Hint describing the expected value when empty")
       .never_null(false);
-  func.add_boolean("submit_on_enter")
+  func.add_bool("submit_on_enter")
       .label("Submit on Enter")
       .description("Submit the text box on Enter while preserving Shift+Enter for a new line")
       .default_value(false);
