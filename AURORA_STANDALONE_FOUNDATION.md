@@ -68,6 +68,18 @@ On a clean Windows machine with no Blender installation or Blender runtime files
 - Confirm the exact Aurora Nexus Live Mesh sender interface against the Viewer protocol; change the Viewer only if its current receiver requires it.
 - Confirm the first-release operating-system support target.
 
-## Status
+## Current implementation status — 2026-12-16
 
-Planning baseline recorded. Standalone core, `.nexus` serialization, custom UI shell, and native modeling engine are **Not started**. No standalone implementation or build has been claimed.
+Work is being developed on the separate `Nexus-Development` branch. The existing Blender application on `main` remains the behavior and feature reference; this prototype does not replace it or change the preview packaging route.
+
+| Area | State | Evidence / limits |
+|---|---|---|
+| `.nexus` container foundation | Implemented in source | `aurora_standalone/project_format.py` writes one ZIP64 file with versioned manifest, scene JSON, content-addressed assets, size and SHA-256 checks, atomic replacement, safe archive-member validation, and no extraction on open. It is a prototype schema, not yet a migration-stable public format. |
+| Aurora-owned scene data | Implemented in source | `aurora_standalone/scene.py` models stable object/material IDs, polygon meshes, metric dimensions, transforms, parenting, active selection, and traditional diffuse/bump/normal/specular/alpha map references. It currently has a box primitive and basic object/vertex transforms; this is not a production modeling engine. |
+| `.blend` compatibility | Partially implemented | `aurora_standalone/blend_file.py` inspects headers and block tables without Blender. It parses an actual repository Blender 4.5 fixture and synthetic historic/v1 files. It does **not** decode SDNA or reconstruct scene data. The repository test corpus contains 2,207 `.blend` fixtures: 1,733 Zstandard-compressed, 172 gzip-compressed, and 302 uncompressed. Zstandard files require an independently packaged decoder; no Blender fallback is used. |
+| UI shell, viewport and modeling engine | Not started | UI/rendering/mesh-editing technology has not been selected. No GUI or renderer was launched. |
+| Import/export migration and feature parity | Not started | Existing Aurora feature implementations have not yet been ported to standalone services/adapters. They remain in the existing application. |
+| Live Mesh | Not started | Protocol and sender licensing review is still required; no Viewer or grid operation was made. |
+| Local validation | Source-validated | Standard-library `unittest` coverage passes for the current container, scene model, synthetic file headers and real `.blend` container fixture. This does not validate a GUI, renderer, migration compatibility, performance or release build. |
+
+The first proof is deliberately limited to file and scene foundations. Continue with a native operation/recovery transaction design and technology/license feasibility review before building the application shell. Do not promise feature parity until each existing workflow is migrated and validated.

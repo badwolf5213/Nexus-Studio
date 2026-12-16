@@ -32,6 +32,8 @@ Our goal is to bring modeling, texturing, scripting, animation, asset management
 
 These areas describe the development scope, not a certification that every feature is finished or production-ready. Avatar and clothing workflows remain partially implemented; see the Avatar Studio roadmap.
 
+Standalone development begins in [AURORA_STANDALONE_FOUNDATION.md](AURORA_STANDALONE_FOUNDATION.md). Its first source prototype provides a versioned `.nexus` container, an Aurora-owned basic scene model, and Blender-free inspection of `.blend` file containers. It does not yet provide a GUI, viewport, full mesh editor, or reconstruction of `.blend` scene contents. Existing Aurora features remain in the current application until standalone replacements are migrated and validated.
+
 ## Alice AI
 
 Alice is intended to help creators develop, refine and troubleshoot their work directly within Aurora Nexus.
@@ -42,8 +44,8 @@ The preferred authentication design is official Sign in with ChatGPT where suppo
 
 Aurora Nexus development has moved from the original Blender fork's development branch into this dedicated repository.
 
-- **Development branch:** `main`
-- **Current phase:** native interface implementation and manual-only Windows native validation preparation; compile and graphical verification remain pending
+- **Development branches:** `main` retains the current Blender-based application; `Nexus-Development` holds the separate Blender-free product foundation
+- **Current phase:** standalone architecture proof of concept; the current application remains the feature reference while Aurora-owned project and scene foundations are developed
 - **Release status:** pre-release; no production-ready installer is claimed
 
 Alpha 1.0.8 interface work now includes a native `SPACE_AURORA` editor, a routed modeling-operation path, Alice send/scroll behavior, and Scene Explorer collapse/reopen controls. These changes await native build and GUI verification. The established upstream-runtime preview workflow cannot include that C++ editor, so it is not evidence or a delivery path for this interface. No new package, installer or release has been generated. See [the interface status](AURORA_MODELING_INTERFACE.md) for exact limits and the separate native-build gate.

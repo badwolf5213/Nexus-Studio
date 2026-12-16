@@ -1,0 +1,331 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Small Blender-free scene model for the Aurora standalone foundation."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+from typing import Any, Mapping
+import uuid
+
+
+Vec3 = tuple[float, float, float]
+Vec4 = tuple[float, float, float, float]
+_MAP_ROLES = frozenset({"diffuse", "bump", "normal", "specular", "alpha"})
+
+
+class SceneError(ValueError):
+    """Invalid scene data or an invalid modeling operation."""
+
+
+def _number(value: Any, label: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise SceneError(f"{label} must be a finite number")
+    return float(value)
+
+
+def _vector(value: Any, size: int, label: str) -> tuple[float, ...]:
+    if not isinstance(value, (tuple, list)) or len(value) != size:
+        raise SceneError(f"{label} must contain {size} numbers")
+    return tuple(_number(component, label) for component in value)
+
+
+@dataclass
+class MeshData:
+    vertices: list[Vec3]
+    faces: list[tuple[int, ...]]
+
+    def validate(self) -> None:
+        for vertex_index, vertex in enumerate(self.vertices):
+            _vector(vertex, 3, f"Vertex {vertex_index}")
+        for face_index, face in enumerate(self.faces):
+            if len(face) < 3:
+                raise SceneError(f"Face {face_index} has fewer than three vertices")
+            if len(set(face)) < 3:
+                raise SceneError(f"Face {face_index} repeats too few distinct vertices")
+            if any(type(index) is not int or index < 0 or index >= len(self.vertices) for index in face):
+                raise SceneError(f"Face {face_index} references a missing vertex")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"vertices": [list(v) for v in self.vertices], "faces": [list(f) for f in self.faces]}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> MeshData:
+        if not isinstance(data, Mapping):
+            raise SceneError("Mesh data must be an object")
+        vertices = [_vector(v, 3, "Vertex") for v in data.get("vertices", [])]
+        faces_data = data.get("faces", [])
+        if not isinstance(faces_data, list):
+            raise SceneError("Mesh faces must be a list")
+        faces: list[tuple[int, ...]] = []
+        for face in faces_data:
+            if not isinstance(face, list):
+                raise SceneError("Mesh face must be a list of vertex indices")
+            faces.append(tuple(face))
+        mesh = cls(vertices, faces)
+        mesh.validate()
+        return mesh
+
+
+@dataclass
+class Material:
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    name: str = "Material"
+    diffuse_color: Vec4 = (0.8, 0.8, 0.8, 1.0)
+    texture_maps: dict[str, str] = field(default_factory=dict)
+
+    def validate(self) -> None:
+        try:
+            uuid.UUID(self.id)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise SceneError("Material ID must be a UUID") from exc
+        if not isinstance(self.name, str) or not self.name or len(self.name) > 512:
+            raise SceneError("Material name must contain 1-512 characters")
+        color = _vector(self.diffuse_color, 4, "Diffuse color")
+        if any(value < 0.0 or value > 1.0 for value in color):
+            raise SceneError("Diffuse color components must be between 0 and 1")
+        if not isinstance(self.texture_maps, dict):
+            raise SceneError("Traditional texture maps must be a map")
+        for role, asset_id in self.texture_maps.items():
+            if role not in _MAP_ROLES or not isinstance(asset_id, str) or not asset_id:
+                raise SceneError(f"Invalid traditional texture map assignment: {role!r}")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "diffuse_color": list(self.diffuse_color),
+            "texture_maps": dict(self.texture_maps),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Material:
+        if not isinstance(data, Mapping):
+            raise SceneError("Material data must be an object")
+        material = cls(
+            id=data.get("id", ""),
+            name=data.get("name", ""),
+            diffuse_color=_vector(data.get("diffuse_color"), 4, "Diffuse color"),
+            texture_maps=data.get("texture_maps", {}),
+        )
+        material.validate()
+        return material
+
+
+@dataclass
+class SceneObject:
+    id: str
+    name: str
+    mesh: MeshData
+    position: Vec3 = (0.0, 0.0, 0.0)
+    rotation_degrees: Vec3 = (0.0, 0.0, 0.0)
+    scale: Vec3 = (1.0, 1.0, 1.0)
+    material_id: str | None = None
+    parent_id: str | None = None
+
+    def validate(self) -> None:
+        try:
+            uuid.UUID(self.id)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise SceneError("Object ID must be a UUID") from exc
+        if not isinstance(self.name, str) or not self.name or len(self.name) > 512:
+            raise SceneError("Object name must contain 1-512 characters")
+        self.mesh.validate()
+        _vector(self.position, 3, "Object position")
+        _vector(self.rotation_degrees, 3, "Object rotation")
+        scale = _vector(self.scale, 3, "Object scale")
+        if any(component == 0.0 for component in scale):
+            raise SceneError("Object scale components must be non-zero")
+        if self.parent_id is not None and not isinstance(self.parent_id, str):
+            raise SceneError("Parent ID must be a string or null")
+        if self.material_id is not None and not isinstance(self.material_id, str):
+            raise SceneError("Material ID must be a string or null")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "mesh": self.mesh.to_dict(),
+            "position": list(self.position),
+            "rotation_degrees": list(self.rotation_degrees),
+            "scale": list(self.scale),
+            "material_id": self.material_id,
+            "parent_id": self.parent_id,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SceneObject:
+        if not isinstance(data, Mapping):
+            raise SceneError("Scene object must be an object")
+        obj = cls(
+            id=data.get("id", ""),
+            name=data.get("name", ""),
+            mesh=MeshData.from_dict(data.get("mesh", {})),
+            position=_vector(data.get("position", (0, 0, 0)), 3, "Object position"),
+            rotation_degrees=_vector(data.get("rotation_degrees", (0, 0, 0)), 3, "Object rotation"),
+            scale=_vector(data.get("scale", (1, 1, 1)), 3, "Object scale"),
+            material_id=data.get("material_id"),
+            parent_id=data.get("parent_id"),
+        )
+        obj.validate()
+        return obj
+
+
+@dataclass
+class Scene:
+    objects: dict[str, SceneObject] = field(default_factory=dict)
+    materials: dict[str, Material] = field(default_factory=dict)
+    active_object_id: str | None = None
+    units: str = "meters"
+
+    def add_material(self, material: Material | None = None) -> Material:
+        material = material or Material()
+        material.validate()
+        if material.id in self.materials:
+            raise SceneError(f"Duplicate material ID: {material.id}")
+        self.materials[material.id] = material
+        return material
+
+    def add_box(self, name: str, dimensions: Vec3) -> SceneObject:
+        width, depth, height = _vector(dimensions, 3, "Box dimensions")
+        if not isinstance(name, str) or not name or len(name) > 512:
+            raise SceneError("Object name must contain 1-512 characters")
+        if any(component <= 0.0 for component in (width, depth, height)):
+            raise SceneError("Box dimensions must be greater than zero")
+        x, y, z = width / 2.0, depth / 2.0, height / 2.0
+        vertices: list[Vec3] = [
+            (-x, -y, -z), (x, -y, -z), (x, y, -z), (-x, y, -z),
+            (-x, -y, z), (x, -y, z), (x, y, z), (-x, y, z),
+        ]
+        faces = [
+            (0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
+            (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
+        ]
+        obj = SceneObject(str(uuid.uuid4()), name, MeshData(vertices, faces))
+        self.objects[obj.id] = obj
+        self.active_object_id = obj.id
+        return obj
+
+    def move_object(self, object_id: str, delta: Vec3) -> None:
+        obj = self._object(object_id)
+        dx, dy, dz = _vector(delta, 3, "Move delta")
+        obj.position = _vector(
+            (obj.position[0] + dx, obj.position[1] + dy, obj.position[2] + dz),
+            3,
+            "Resulting object position",
+        )  # type: ignore[assignment]
+
+    def rotate_object(self, object_id: str, delta_degrees: Vec3) -> None:
+        obj = self._object(object_id)
+        dx, dy, dz = _vector(delta_degrees, 3, "Rotation delta")
+        obj.rotation_degrees = _vector(
+            tuple(current + delta for current, delta in zip(obj.rotation_degrees, (dx, dy, dz))),
+            3,
+            "Resulting object rotation",
+        )  # type: ignore[assignment]
+
+    def scale_object(self, object_id: str, factors: Vec3) -> None:
+        obj = self._object(object_id)
+        factors = _vector(factors, 3, "Scale factors")
+        if any(value == 0.0 for value in factors):
+            raise SceneError("Scale factors must be non-zero")
+        result = _vector(
+            tuple(current * factor for current, factor in zip(obj.scale, factors)),
+            3,
+            "Resulting object scale",
+        )
+        if any(value == 0.0 for value in result):
+            raise SceneError("Resulting object scale components must be non-zero")
+        obj.scale = result  # type: ignore[assignment]
+
+    def move_vertex(self, object_id: str, vertex_index: int, delta: Vec3) -> None:
+        obj = self._object(object_id)
+        if type(vertex_index) is not int or not 0 <= vertex_index < len(obj.mesh.vertices):
+            raise SceneError("Vertex index is outside the mesh")
+        dx, dy, dz = _vector(delta, 3, "Vertex move")
+        x, y, z = obj.mesh.vertices[vertex_index]
+        obj.mesh.vertices[vertex_index] = _vector(
+            (x + dx, y + dy, z + dz), 3, "Resulting vertex position"
+        )  # type: ignore[assignment]
+
+    def set_parent(self, object_id: str, parent_id: str | None) -> None:
+        obj = self._object(object_id)
+        if parent_id is not None:
+            self._object(parent_id)
+            if parent_id == object_id:
+                raise SceneError("An object cannot be parented to itself")
+            ancestor = parent_id
+            while ancestor is not None:
+                if ancestor == object_id:
+                    raise SceneError("Parenting would create a hierarchy cycle")
+                ancestor = self.objects[ancestor].parent_id
+        obj.parent_id = parent_id
+
+    def set_active(self, object_id: str | None) -> None:
+        if object_id is not None:
+            self._object(object_id)
+        self.active_object_id = object_id
+
+    def _object(self, object_id: str) -> SceneObject:
+        try:
+            return self.objects[object_id]
+        except KeyError as exc:
+            raise SceneError(f"Unknown scene object: {object_id}") from exc
+
+    def validate(self) -> None:
+        if self.units != "meters":
+            raise SceneError("This scene schema currently stores dimensions in meters")
+        if not isinstance(self.objects, dict) or not isinstance(self.materials, dict):
+            raise SceneError("Scene objects and materials must be maps")
+        if self.active_object_id is not None and self.active_object_id not in self.objects:
+            raise SceneError("Active object does not exist")
+        for object_id, obj in self.objects.items():
+            if object_id != obj.id:
+                raise SceneError("Scene object map key does not match its stable ID")
+            obj.validate()
+            if obj.material_id is not None and obj.material_id not in self.materials:
+                raise SceneError(f"Object references missing material: {obj.material_id}")
+            if obj.parent_id is not None and obj.parent_id not in self.objects:
+                raise SceneError(f"Object references missing parent: {obj.parent_id}")
+        for material_id, material in self.materials.items():
+            if material_id != material.id:
+                raise SceneError("Material map key does not match its stable ID")
+            material.validate()
+        for object_id in self.objects:
+            seen: set[str] = set()
+            current: str | None = object_id
+            while current is not None:
+                if current in seen:
+                    raise SceneError("Scene hierarchy contains a cycle")
+                seen.add(current)
+                current = self.objects[current].parent_id
+
+    def to_dict(self) -> dict[str, Any]:
+        self.validate()
+        return {
+            "schema_version": 1,
+            "units": self.units,
+            "active_object_id": self.active_object_id,
+            "objects": [self.objects[key].to_dict() for key in sorted(self.objects)],
+            "materials": [self.materials[key].to_dict() for key in sorted(self.materials)],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> Scene:
+        if not isinstance(data, Mapping) or data.get("schema_version") != 1:
+            raise SceneError("Unsupported Aurora scene schema")
+        if not isinstance(data.get("objects", []), list) or not isinstance(data.get("materials", []), list):
+            raise SceneError("Scene objects and materials must be lists")
+        scene = cls(units=data.get("units", "meters"), active_object_id=data.get("active_object_id"))
+        for item in data.get("materials", []):
+            material = Material.from_dict(item)
+            if material.id in scene.materials:
+                raise SceneError(f"Duplicate material ID: {material.id}")
+            scene.materials[material.id] = material
+        for item in data.get("objects", []):
+            obj = SceneObject.from_dict(item)
+            if obj.id in scene.objects:
+                raise SceneError(f"Duplicate object ID: {obj.id}")
+            scene.objects[obj.id] = obj
+        scene.validate()
+        return scene
