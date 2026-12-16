@@ -590,6 +590,11 @@ class OperationEngine:
             scene.move_vertices(args["object_id"], indices, args["delta"])
             return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
 
+        def move_edges(scene: Scene, args: Mapping[str, Any]):
+            edges = args["edges"]
+            scene.move_edges(args["object_id"], edges, args["delta"])
+            return (), {"object_id": args["object_id"], "moved_edges": len(edges)}
+
         def weld_vertices(scene: Scene, args: Mapping[str, Any]):
             welded = scene.weld_vertices(args["object_id"], args["distance"])
             return (), {"object_id": args["object_id"], "welded_vertices": welded}
@@ -805,6 +810,7 @@ class OperationEngine:
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
             ("move_vertices", {"object_id", "vertex_indices", "delta"}, set(), move_vertices, ("object_id",)),
+            ("move_edges", {"object_id", "edges", "delta"}, set(), move_edges, ("object_id",)),
             ("weld_vertices", {"object_id", "distance"}, set(), weld_vertices, ("object_id",)),
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),

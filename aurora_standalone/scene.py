@@ -946,6 +946,26 @@ class Scene:
                                        "Resulting vertex position")  # type: ignore[assignment]
         obj.mesh.vertices = candidate
 
+    def move_edges(self, object_id: str, edges: list[tuple[int, int]], delta: Vec3) -> None:
+        obj = self._object(object_id)
+        if not isinstance(edges, list) or not edges:
+            raise SceneError("Select one or more edges to move")
+        normalized: list[tuple[int, int]] = []
+        available = obj.mesh.edges
+        for edge in edges:
+            if not isinstance(edge, (tuple, list)) or len(edge) != 2:
+                raise SceneError("Each selected edge must contain two vertex indices")
+            if any(type(index) is not int for index in edge):
+                raise SceneError("Selected edge indices must be integers")
+            pair = (min(edge), max(edge))
+            if pair not in available:
+                raise SceneError("Selected edge does not exist in the mesh")
+            normalized.append(pair)
+        if len(set(normalized)) != len(normalized):
+            raise SceneError("Edge move selection contains duplicates")
+        vertices = sorted({index for edge in normalized for index in edge})
+        self.move_vertices(object_id, vertices, delta)
+
     def weld_vertices(self, object_id: str, distance: float) -> int:
         obj = self._object(object_id)
         old_to_new, welded = obj.mesh.weld_by_distance(distance)

@@ -120,7 +120,8 @@ class ViewportCanvas(QWidget):
         self._drag_button = event.button()
         self._last = event.position()
         if event.button() == Qt.MouseButton.LeftButton:
-            self._select_at(event.position())
+            additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            self._select_at(event.position(), additive=additive)
         event.accept()
 
     def mouseMoveEvent(self, event):  # noqa: N802
@@ -151,7 +152,7 @@ class ViewportCanvas(QWidget):
         self.update()
         event.accept()
 
-    def _select_at(self, point):
+    def _select_at(self, point, additive: bool = False):
         try:
             self._frame = project_scene(self.window.scene, self.state,
                                         max(1, self.width()), max(1, self.height()))
@@ -162,7 +163,21 @@ class ViewportCanvas(QWidget):
                 if hit is None:
                     self.window.scene.set_object_selection([], None)
                 else:
-                    self.window.scene.set_component_selection(hit[0], mode, [hit[1]])
+                    if (additive and self.window.scene.component_object_id == hit[0]
+                            and self.window.scene.selection_mode == mode):
+                        current = {
+                            "vertex": self.window.scene.selected_vertex_indices,
+                            "edge": self.window.scene.selected_edges,
+                            "face": self.window.scene.selected_face_indices,
+                        }[mode]
+                        combined = list(current)
+                        if hit[1] in combined:
+                            combined.remove(hit[1])
+                        else:
+                            combined.append(hit[1])
+                    else:
+                        combined = [hit[1]]
+                    self.window.scene.set_component_selection(hit[0], mode, combined)
                     self.window.scene.active_object_id = hit[0]
                     self.window.scene.selected_object_ids = [hit[0]]
             else:
@@ -495,6 +510,9 @@ class AuroraMainWindow(QMainWindow):
         move_vertices = QPushButton("Move Selected Vertices")
         move_vertices.clicked.connect(self.move_selected_vertices)
         vertex_layout.addWidget(move_vertices)
+        move_edges = QPushButton("Move Selected Edges")
+        move_edges.clicked.connect(self.move_selected_edges)
+        vertex_layout.addWidget(move_edges)
         layout.addWidget(vertex_group)
         uv_group = QGroupBox("UV Mapping")
         uv_layout = QVBoxLayout(uv_group)
@@ -1182,6 +1200,16 @@ class AuroraMainWindow(QMainWindow):
         self._run("move_vertices", {"object_id": obj.id,
                                      "vertex_indices": indices,
                                      "delta": delta})
+
+    def move_selected_edges(self):
+        obj = self.active_object()
+        edges = list(self.scene.selected_edges)
+        if obj is None or self.scene.selection_mode != "edge" or not edges:
+            self.report_error("Select one or more edges in Edge mode first.")
+            return
+        factor = self._unit_to_meters(self.display_unit)
+        delta = tuple(field.value() * factor for field in self.vertex_delta_fields)
+        self._run("move_edges", {"object_id": obj.id, "edges": edges, "delta": delta})
 
     def parent_selected(self):
         if not self._ensure_editable():
