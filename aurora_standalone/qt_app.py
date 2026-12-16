@@ -885,8 +885,11 @@ class AuroraMainWindow(QMainWindow):
             "capsule": ("create_capsule", {"name": name, "radius": min(x, y) / 2, "height": z}),
         }
         operation, parameters = operations[primitive]
+        was_empty = not self.scene.objects
         result = self._run(operation, parameters)
         if result and result.created_object_ids:
+            if was_empty:
+                self.frame_all()
             if use_generated_name:
                 self._last_generated_create_name = f"{primitive.title()}_{len(self.scene.objects) + 1:03}"
                 self.create_name.setText(self._last_generated_create_name)
@@ -906,16 +909,19 @@ class AuroraMainWindow(QMainWindow):
             return
         factor = self._unit_to_meters(self.display_unit)
         name = self.text_object_name.text().strip() or "3D Text"
+        was_empty = not self.scene.objects
         try:
             mesh = create_text_mesh(
                 self.font_path.text(), self.text_content.text(),
                 self.text_height.value() * factor, self.text_depth.value() * factor, name,
             )
-            self._run("create_custom_mesh", {
+            result = self._run("create_custom_mesh", {
                 "name": name,
                 "vertices": mesh.vertices,
                 "faces": mesh.faces,
             })
+            if was_empty and result and result.created_object_ids:
+                self.frame_all()
         except (OSError, ValueError) as exc:
             self.report_error(f"Could not create 3D text: {exc}")
 
@@ -1068,7 +1074,7 @@ class AuroraMainWindow(QMainWindow):
         center = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
         extent = max(maxima[axis] - minima[axis] for axis in range(3))
         self._active_view().target = center
-        self._active_view().distance = max(1.0, extent * 2.8)
+        self._active_view().distance = max(0.02, extent * 2.8)
         self.mark_dirty()
         self.refresh_viewports()
 
