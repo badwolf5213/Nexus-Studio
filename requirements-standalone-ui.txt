@@ -1,6 +1,8 @@
-# Optional UI and font-outline geometry dependencies; core project/import/operation modules use the standard library.
+# Standalone UI, font-outline geometry, and Blender Zstandard-compression import dependencies.
 # Dynamic Qt deployment must preserve Qt/PySide license notices.
 PySide6-Essentials==6.12.1
 # ISC triangulation library for extruded font outlines; NumPy is its buffer API.
 mapbox-earcut==2.1.0
 numpy==2.4.6
+# Required to read Zstandard-compressed .blend projects without invoking Blender.
+zstandard==0.26.0
