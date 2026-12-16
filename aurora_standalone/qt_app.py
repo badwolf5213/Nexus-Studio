@@ -413,7 +413,7 @@ class AuroraMainWindow(QMainWindow):
         self.inset_amount_label.setText(f"Inset amount ({new_unit})")
         self.weld_distance_label.setText(f"Weld distance ({new_unit})")
         if hasattr(self, "vertex_delta_label"):
-            self.vertex_delta_label.setText(f"Move selected vertices ({new_unit})")
+            self.vertex_delta_label.setText(f"Move selected vertices / edge endpoints ({new_unit})")
         self.text_height_label.setText(f"Height ({new_unit})")
         self.text_depth_label.setText(f"Depth ({new_unit})")
         for group in self.transform_unit_boxes:
@@ -503,9 +503,9 @@ class AuroraMainWindow(QMainWindow):
         weld.clicked.connect(self.weld_active_mesh)
         weld_layout.addRow(weld)
         layout.addWidget(weld_group)
-        vertex_group = QGroupBox("Vertex Editing")
+        vertex_group = QGroupBox("Component Editing")
         vertex_layout = QVBoxLayout(vertex_group)
-        self.vertex_delta_label = QLabel(f"Move selected vertices ({self.display_unit})")
+        self.vertex_delta_label = QLabel(f"Move selected vertices / edge endpoints ({self.display_unit})")
         vertex_layout.addWidget(self.vertex_delta_label)
         vertex_form = QFormLayout()
         self.vertex_delta_fields = [self._number(0.0) for _ in range(3)]
@@ -519,15 +519,21 @@ class AuroraMainWindow(QMainWindow):
         move_edges = QPushButton("Move Selected Edges")
         move_edges.clicked.connect(self.move_selected_edges)
         vertex_layout.addWidget(move_edges)
+        delete_vertices = QPushButton("Delete Selected Vertices and Attached Polygons")
+        delete_vertices.clicked.connect(self.delete_selected_vertices)
+        vertex_layout.addWidget(delete_vertices)
+        fill_boundary = QPushButton("Fill Selected Boundary")
+        fill_boundary.clicked.connect(self.fill_selected_boundary)
+        vertex_layout.addWidget(fill_boundary)
         transform_form = QFormLayout()
         self.vertex_scale_fields = [self._number(1.0, -1000.0, 1000.0) for _ in range(3)]
         self.vertex_rotation_fields = [self._number(0.0, -36_000.0, 36_000.0) for _ in range(3)]
         transform_form.addRow("Scale X / Y / Z", self._number_triple(self.vertex_scale_fields))
         transform_form.addRow("Rotate X / Y / Z (°)", self._number_triple(self.vertex_rotation_fields))
-        vertex_layout.addWidget(QLabel("Scale and rotate around the selected-vertex centroid."))
+        vertex_layout.addWidget(QLabel("Scale and rotate around the selected component centroid."))
         vertex_layout.addLayout(transform_form)
-        transform_vertices = QPushButton("Scale / Rotate Selected Vertices")
-        transform_vertices.clicked.connect(self.transform_selected_vertices)
+        transform_vertices = QPushButton("Scale / Rotate Selected Components")
+        transform_vertices.clicked.connect(self.transform_selected_components)
         vertex_layout.addWidget(transform_vertices)
         layout.addWidget(vertex_group)
         uv_group = QGroupBox("UV Mapping")
@@ -1305,18 +1311,54 @@ class AuroraMainWindow(QMainWindow):
         delta = tuple(field.value() * factor for field in self.vertex_delta_fields)
         self._run("move_edges", {"object_id": obj.id, "edges": edges, "delta": delta})
 
-    def transform_selected_vertices(self):
+    def delete_selected_vertices(self):
         obj = self.active_object()
         indices = list(self.scene.selected_vertex_indices)
         if obj is None or self.scene.selection_mode != "vertex" or not indices:
             self.report_error("Select one or more vertices in Vertex mode first.")
             return
-        self._run("transform_vertices", {
+        result = self._run("delete_mesh_vertices", {"object_id": obj.id, "vertex_indices": indices})
+        if result is not None:
+            removed_faces = result.details.get("deleted_faces", 0)
+            self.statusBar().showMessage(
+                f"Deleted {len(indices)} vertices and {removed_faces} attached polygons", 4000
+            )
+
+    def fill_selected_boundary(self):
+        obj = self.active_object()
+        edges = list(self.scene.selected_edges)
+        if obj is None or self.scene.selection_mode != "edge" or not edges:
+            self.report_error("Select one closed boundary loop in Edge mode first.")
+            return
+        result = self._run("fill_mesh_boundary", {"object_id": obj.id, "edges": edges})
+        if result is not None:
+            self.statusBar().showMessage(
+                f"Filled boundary as polygon {result.details['face_index']}", 4000
+            )
+
+    def transform_selected_components(self):
+        obj = self.active_object()
+        mode = self.scene.selection_mode
+        indices = list(self.scene.selected_vertex_indices)
+        edges = list(self.scene.selected_edges)
+        if obj is None or (mode == "vertex" and not indices) or (mode == "edge" and not edges):
+            self.report_error("Select vertices or edges in component mode first.")
+            return
+        parameters = {
             "object_id": obj.id,
-            "vertex_indices": indices,
             "scale_factors": tuple(field.value() for field in self.vertex_scale_fields),
             "rotation_degrees": tuple(field.value() for field in self.vertex_rotation_fields),
-        })
+        }
+        if mode == "vertex":
+            parameters["vertex_indices"] = indices
+            operation_id = "transform_vertices"
+        elif mode == "edge":
+            parameters["edges"] = edges
+            operation_id = "transform_edges"
+        else:
+            self.report_error("Component scale and rotation support Vertex and Edge modes.")
+            return
+        self._run(operation_id, parameters)
 
     def parent_selected(self):
         if not self._ensure_editable():

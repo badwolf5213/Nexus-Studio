@@ -215,6 +215,169 @@ class MeshData:
         self.active_uv_map = candidate.active_uv_map
         return tuple(top_indices), tuple(side_indices)
 
+    def fill_boundary(self, selected_edges: list[tuple[int, int]]) -> int:
+        """Cap one simple, planar boundary loop and generate UVs for the new face."""
+        if not isinstance(selected_edges, list) or len(selected_edges) < 3:
+            raise SceneError("Select at least three boundary edges to fill a hole")
+        normalized: list[tuple[int, int]] = []
+        for edge in selected_edges:
+            if not isinstance(edge, (tuple, list)) or len(edge) != 2:
+                raise SceneError("Each selected edge must contain two vertex indices")
+            if any(type(index) is not int or not 0 <= index < len(self.vertices) for index in edge):
+                raise SceneError("Selected boundary edge references a missing vertex")
+            pair = (min(edge), max(edge))
+            if pair[0] == pair[1] or pair in normalized:
+                raise SceneError("Boundary selection contains a degenerate or duplicate edge")
+            normalized.append(pair)
+
+        edge_faces: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
+        for face in self.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge_faces[(min(start, end), max(start, end))].append((start, end))
+        for edge in normalized:
+            if len(edge_faces.get(edge, ())) != 1:
+                raise SceneError("Only existing open-boundary edges can be filled")
+
+        neighbors: dict[int, list[int]] = defaultdict(list)
+        for start, end in normalized:
+            neighbors[start].append(end)
+            neighbors[end].append(start)
+        if any(len(adjacent) != 2 for adjacent in neighbors.values()):
+            raise SceneError("Selected boundary edges must form one closed, unbranched loop")
+
+        first = min(neighbors)
+        loop = [first]
+        previous = None
+        current = first
+        used_edges: set[tuple[int, int]] = set()
+        while True:
+            options = [neighbor for neighbor in neighbors[current] if neighbor != previous]
+            if not options:
+                raise SceneError("Selected boundary edges do not form a closed loop")
+            following = min(options) if len(options) == 2 else options[0]
+            edge = (min(current, following), max(current, following))
+            if edge in used_edges:
+                if following == first and len(used_edges) == len(normalized):
+                    break
+                raise SceneError("Selected boundary edges contain multiple loops")
+            used_edges.add(edge)
+            if following == first:
+                break
+            if following in loop:
+                raise SceneError("Selected boundary edges contain a repeated vertex")
+            loop.append(following)
+            previous, current = current, following
+        if len(used_edges) != len(normalized) or len(loop) != len(normalized):
+            raise SceneError("Select exactly one boundary loop without extra edges")
+
+        # Match cap winding to the existing surface boundary.
+        boundary_direction = None
+        for start, end in zip(loop, loop[1:] + loop[:1]):
+            directions = edge_faces[(min(start, end), max(start, end))]
+            if directions:
+                boundary_direction = directions[0]
+                if (start, end) == boundary_direction:
+                    loop.reverse()
+                break
+        if boundary_direction is None:
+            raise SceneError("Could not orient the selected boundary loop")
+        for start, end in zip(loop, loop[1:] + loop[:1]):
+            direction = edge_faces[(min(start, end), max(start, end))][0]
+            if (start, end) != (direction[1], direction[0]):
+                raise SceneError("Boundary loop has inconsistent face winding")
+
+        points = [self.vertices[index] for index in loop]
+        nx = ny = nz = 0.0
+        for current_point, following_point in zip(points, points[1:] + points[:1]):
+            nx += (current_point[1] - following_point[1]) * (current_point[2] + following_point[2])
+            ny += (current_point[2] - following_point[2]) * (current_point[0] + following_point[0])
+            nz += (current_point[0] - following_point[0]) * (current_point[1] + following_point[1])
+        normal_length = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if not math.isfinite(normal_length) or normal_length <= 1e-12:
+            raise SceneError("Boundary loop has zero area")
+        normal = (nx / normal_length, ny / normal_length, nz / normal_length)
+        bounds_min = tuple(min(point[axis] for point in points) for axis in range(3))
+        bounds_max = tuple(max(point[axis] for point in points) for axis in range(3))
+        spans = tuple(bounds_max[axis] - bounds_min[axis] for axis in range(3))
+        if any(not math.isfinite(span) for span in spans):
+            raise SceneError("Boundary coordinates exceed the safe numerical range")
+        extent = max(spans)
+        origin = points[0]
+        tolerance = max(1e-9, extent * 1e-6)
+        if any(abs(sum((point[axis] - origin[axis]) * normal[axis] for axis in range(3))) > tolerance
+               for point in points[1:]):
+            raise SceneError("Only planar boundary loops can be filled safely")
+
+        reference = (1.0, 0.0, 0.0) if abs(normal[0]) < 0.9 else (0.0, 1.0, 0.0)
+        axis_u = (reference[1] * normal[2] - reference[2] * normal[1],
+                  reference[2] * normal[0] - reference[0] * normal[2],
+                  reference[0] * normal[1] - reference[1] * normal[0])
+        axis_length = math.sqrt(sum(value * value for value in axis_u))
+        axis_u = tuple(value / axis_length for value in axis_u)
+        axis_v = (normal[1] * axis_u[2] - normal[2] * axis_u[1],
+                  normal[2] * axis_u[0] - normal[0] * axis_u[2],
+                  normal[0] * axis_u[1] - normal[1] * axis_u[0])
+        projected = [
+            (sum((point[axis] - origin[axis]) * axis_u[axis] for axis in range(3)),
+             sum((point[axis] - origin[axis]) * axis_v[axis] for axis in range(3)))
+            for point in points
+        ]
+        def cross2(a, b, c):
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+        def on_segment(a, b, point):
+            return (min(a[0], b[0]) - 1e-12 <= point[0] <= max(a[0], b[0]) + 1e-12
+                    and min(a[1], b[1]) - 1e-12 <= point[1] <= max(a[1], b[1]) + 1e-12)
+
+        segments = []
+        for index in range(len(projected)):
+            a, b = projected[index], projected[(index + 1) % len(projected)]
+            segments.append((min(a[0], b[0]), max(a[0], b[0]),
+                             min(a[1], b[1]), max(a[1], b[1]), index, a, b))
+        segments.sort(key=lambda segment: segment[0])
+        active = []
+        comparisons = 0
+        for segment in segments:
+            min_x, max_x, min_y, max_y, first_edge, a, b = segment
+            active = [candidate for candidate in active if candidate[1] >= min_x - 1e-12]
+            for candidate in active:
+                if candidate[3] < min_y - 1e-12 or max_y < candidate[2] - 1e-12:
+                    continue
+                second_edge, c, d = candidate[4], candidate[5], candidate[6]
+                if second_edge == first_edge + 1 or (first_edge == 0 and second_edge == len(projected) - 1):
+                    continue
+                if first_edge == second_edge + 1 or (second_edge == 0 and first_edge == len(projected) - 1):
+                    continue
+                comparisons += 1
+                if comparisons > 1_000_000:
+                    raise SceneError("Boundary intersection check is too complex; reduce the selected loop")
+                abc, abd = cross2(a, b, c), cross2(a, b, d)
+                cda, cdb = cross2(c, d, a), cross2(c, d, b)
+                if ((abc * abd < 0.0 and cda * cdb < 0.0)
+                        or (abs(abc) <= 1e-12 and on_segment(a, b, c))
+                        or (abs(abd) <= 1e-12 and on_segment(a, b, d))
+                        or (abs(cda) <= 1e-12 and on_segment(c, d, a))
+                        or (abs(cdb) <= 1e-12 and on_segment(c, d, b))):
+                    raise SceneError("Self-intersecting boundary loops cannot be filled safely")
+            active.append(segment)
+        min_u, max_u = min(point[0] for point in projected), max(point[0] for point in projected)
+        min_v, max_v = min(point[1] for point in projected), max(point[1] for point in projected)
+        if max_u - min_u <= 1e-12 or max_v - min_v <= 1e-12:
+            raise SceneError("Boundary loop cannot be mapped to non-zero UV dimensions")
+        uv_face = [((u - min_u) / (max_u - min_u), (v - min_v) / (max_v - min_v))
+                   for u, v in projected]
+
+        candidate_uv_maps = {
+            name: [list(coords) for coords in uv_faces] + [list(uv_face)]
+            for name, uv_faces in self.uv_maps.items()
+        }
+        candidate_faces = list(self.faces) + [tuple(loop)]
+        candidate = MeshData(list(self.vertices), candidate_faces, candidate_uv_maps, self.active_uv_map)
+        candidate.validate()
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        return len(candidate.faces) - 1
+
     def inset_face(self, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         """Inset a convex polygon in its plane; concave or collapsed results fail safely."""
         if type(face_index) is not int or not 0 <= face_index < len(self.faces):
@@ -1057,6 +1220,29 @@ class Scene:
         vertices = sorted({index for edge in normalized for index in edge})
         self.move_vertices(object_id, vertices, delta)
 
+    def transform_edges(
+        self, object_id: str, edges: list[tuple[int, int]],
+        scale_factors: Vec3 = (1.0, 1.0, 1.0), rotation_degrees: Vec3 = (0.0, 0.0, 0.0),
+    ) -> None:
+        obj = self._object(object_id)
+        if not isinstance(edges, list) or not edges:
+            raise SceneError("Select one or more edges to transform")
+        available = obj.mesh.edges
+        normalized = []
+        for edge in edges:
+            if not isinstance(edge, (tuple, list)) or len(edge) != 2:
+                raise SceneError("Each selected edge must contain two vertex indices")
+            if any(type(index) is not int for index in edge):
+                raise SceneError("Selected edge indices must be integers")
+            pair = (min(edge), max(edge))
+            if pair not in available:
+                raise SceneError("Selected edge does not exist in the mesh")
+            normalized.append(pair)
+        if len(set(normalized)) != len(normalized):
+            raise SceneError("Edge transform selection contains duplicates")
+        vertices = sorted({index for edge in normalized for index in edge})
+        self.transform_vertices(object_id, vertices, scale_factors, rotation_degrees)
+
     def transform_vertices(
         self, object_id: str, vertex_indices: list[int],
         scale_factors: Vec3 = (1.0, 1.0, 1.0), rotation_degrees: Vec3 = (0.0, 0.0, 0.0),
@@ -1171,6 +1357,50 @@ class Scene:
                 self.selected_edges = sorted(remapped_edges & candidate.edges)
         return len(removed_faces), len(old_edges - candidate.edges)
 
+    def delete_vertices(self, object_id: str, vertex_indices: list[int]) -> tuple[int, int]:
+        """Delete vertices and all incident polygons in an atomic topology update."""
+        obj = self._object(object_id)
+        if not isinstance(vertex_indices, list) or not vertex_indices:
+            raise SceneError("Select one or more vertices to delete")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.vertices) for index in vertex_indices):
+            raise SceneError("Selected vertex index is outside the mesh")
+        if len(set(vertex_indices)) != len(vertex_indices):
+            raise SceneError("Vertex deletion selection contains duplicates")
+        removed_vertices = set(vertex_indices)
+        removed_faces = {index for index, face in enumerate(obj.mesh.faces)
+                         if removed_vertices.intersection(face)}
+        retained_faces = [index for index in range(len(obj.mesh.faces)) if index not in removed_faces]
+        retained_vertices = [index for index in range(len(obj.mesh.vertices)) if index not in removed_vertices]
+        vertex_remap = {old_index: new_index for new_index, old_index in enumerate(retained_vertices)}
+        candidate = MeshData(
+            [obj.mesh.vertices[index] for index in retained_vertices],
+            [tuple(vertex_remap[index] for index in obj.mesh.faces[face_index])
+             for face_index in retained_faces],
+            {name: [list(uv_faces[index]) for index in retained_faces]
+             for name, uv_faces in obj.mesh.uv_maps.items()},
+            obj.mesh.active_uv_map,
+        )
+        candidate.validate()
+        obj.mesh = candidate
+        if self.component_object_id == object_id:
+            face_remap = {old: new for new, old in enumerate(retained_faces)}
+            if self.selection_mode == "vertex":
+                self.selected_vertex_indices = sorted({
+                    vertex_remap[index] for index in self.selected_vertex_indices if index in vertex_remap
+                })
+            elif self.selection_mode == "edge":
+                self.selected_edges = sorted({
+                    tuple(sorted((vertex_remap[left], vertex_remap[right])))
+                    for left, right in self.selected_edges
+                    if left in vertex_remap and right in vertex_remap
+                    and tuple(sorted((vertex_remap[left], vertex_remap[right]))) in candidate.edges
+                })
+            elif self.selection_mode == "face":
+                self.selected_face_indices = sorted({
+                    face_remap[index] for index in self.selected_face_indices if index in face_remap
+                })
+        return len(removed_vertices), len(removed_faces)
+
     def flip_face_winding(self, object_id: str, face_indices: list[int]) -> int:
         """Reverse polygon normals and retain UV coordinates at their matching corners."""
         obj = self._object(object_id)
@@ -1194,6 +1424,11 @@ class Scene:
         candidate.validate()
         obj.mesh = candidate
         return len(selected)
+
+    def fill_boundary(self, object_id: str, edges: list[tuple[int, int]]) -> int:
+        face_index = self._object(object_id).mesh.fill_boundary(edges)
+        self.set_component_selection(object_id, "face", [face_index])
+        return face_index
 
     def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
         obj = self._object(object_id)

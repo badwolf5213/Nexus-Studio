@@ -602,6 +602,13 @@ class OperationEngine:
                                      args.get("rotation_degrees", (0.0, 0.0, 0.0)))
             return (), {"object_id": args["object_id"], "transformed_vertices": len(indices)}
 
+        def transform_edges(scene: Scene, args: Mapping[str, Any]):
+            edges = args["edges"]
+            scene.transform_edges(args["object_id"], edges,
+                                  args.get("scale_factors", (1.0, 1.0, 1.0)),
+                                  args.get("rotation_degrees", (0.0, 0.0, 0.0)))
+            return (), {"object_id": args["object_id"], "transformed_edges": len(edges)}
+
         def weld_vertices(scene: Scene, args: Mapping[str, Any]):
             welded = scene.weld_vertices(args["object_id"], args["distance"])
             return (), {"object_id": args["object_id"], "welded_vertices": welded}
@@ -637,6 +644,15 @@ class OperationEngine:
             removed_faces, removed_edges = scene.delete_faces(args["object_id"], args["face_indices"])
             return (), {"object_id": args["object_id"], "deleted_faces": removed_faces,
                        "removed_edges": removed_edges}
+
+        def delete_mesh_vertices(scene: Scene, args: Mapping[str, Any]):
+            vertices, faces = scene.delete_vertices(args["object_id"], args["vertex_indices"])
+            return (), {"object_id": args["object_id"], "deleted_vertices": vertices,
+                       "deleted_faces": faces}
+
+        def fill_mesh_boundary(scene: Scene, args: Mapping[str, Any]):
+            face_index = scene.fill_boundary(args["object_id"], args["edges"])
+            return (), {"object_id": args["object_id"], "face_index": face_index}
 
         def flip_face_winding(scene: Scene, args: Mapping[str, Any]):
             count = scene.flip_face_winding(args["object_id"], args["face_indices"])
@@ -836,11 +852,15 @@ class OperationEngine:
             ("move_edges", {"object_id", "edges", "delta"}, set(), move_edges, ("object_id",)),
             ("transform_vertices", {"object_id", "vertex_indices"},
              {"scale_factors", "rotation_degrees"}, transform_vertices, ("object_id",)),
+            ("transform_edges", {"object_id", "edges"},
+             {"scale_factors", "rotation_degrees"}, transform_edges, ("object_id",)),
             ("weld_vertices", {"object_id", "distance"}, set(), weld_vertices, ("object_id",)),
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("extrude_faces", {"object_id", "face_indices", "distance"}, set(), extrude_faces, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
             ("delete_mesh_faces", {"object_id", "face_indices"}, set(), delete_mesh_faces, ("object_id",)),
+            ("delete_mesh_vertices", {"object_id", "vertex_indices"}, set(), delete_mesh_vertices, ("object_id",)),
+            ("fill_mesh_boundary", {"object_id", "edges"}, set(), fill_mesh_boundary, ("object_id",)),
             ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color"}, create_material, ()),
