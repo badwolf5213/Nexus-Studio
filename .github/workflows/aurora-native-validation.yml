@@ -312,7 +312,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not build the native RNA generator.' }
 
           $generator = Join-Path $env:AURORA_NATIVE_BUILD 'bin\Release\makesrna.exe'
-          $dna = Join-Path $env:GITHUB_WORKSPACE 'source\blender\makesdna'
+          $dna = [IO.Path]::GetFullPath((Join-Path $env:GITHUB_WORKSPACE 'source\blender\makesdna')) + [IO.Path]::DirectorySeparatorChar
+          if (!(Test-Path -LiteralPath (Join-Path $dna 'DNA_ID.h') -PathType Leaf)) {
+            throw "RNA generator DNA input is incomplete: $(Join-Path $dna 'DNA_ID.h')"
+          }
           $rnaOutput = Join-Path $env:AURORA_NATIVE_BUILD 'source\blender\makesrna\intern'
           $publicOutput = Join-Path $env:AURORA_NATIVE_BUILD 'source\blender\makesrna'
           if (!(Test-Path -LiteralPath $generator -PathType Leaf)) {
