@@ -35,8 +35,10 @@ source images to 16 megapixels, scales the longest edge to 1024 pixels, and
 enforces the Viewer limits of 16 images and 16 MiB decoded RGBA per snapshot.
 Missing or undecodable assigned diffuse images fail the snapshot with a clear
 error rather than being silently omitted. Bump, normal, specular maps, rigging
-and skin weights are not sent. Polygons are fan-triangulated, which may be
-incorrect for concave faces. Automatic updates remain opt-in. Stopping the
+and skin weights are not sent. Non-triangle faces use Aurora's validated
+ear-clipping operation, preserving UV corners. Self-intersecting, degenerate,
+non-planar, or over-1,024-corner polygons fail clearly rather than being
+triangulated inaccurately. Automatic updates remain opt-in. Stopping the
 sender closes its connection; use the Viewer Live Mesh **Stop and remove**
 control to clear an already received local preview. Source tests establish
 snapshot structure only; they do not prove that the Viewer accepted or rendered
@@ -54,9 +56,9 @@ left unchanged by this implementation.
 
 ## Required next work
 
-1. Validate the token handshake and static multi-surface image receipt with a
-   synthetic local receiver, then with Nikki's Viewer when authorized.
-2. Replace fan triangulation for concave polygons with a robust triangulator.
+1. Validate static multi-surface image receipt with Nikki's exact Viewer build
+   when it can be tested locally without contacting a grid.
+2. Add an efficient triangulation path for very large collections of small polygons if profiling shows per-face validation overhead.
 3. Add normal/bump/specular transfer only after matching receiver semantics to
    Aurora's traditional material model.
 4. Add rig, joint, weight and inverse-bind export after Aurora's standalone rig

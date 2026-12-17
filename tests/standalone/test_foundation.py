@@ -438,6 +438,30 @@ class LiveMeshSnapshotTests(unittest.TestCase):
         with self.assertRaisesRegex(LiveMeshError, "was not decoded"):
             build_snapshot(scene, [obj.id], decoded_images={})
 
+    def test_snapshot_ear_clips_concave_faces_and_rejects_self_intersections(self):
+        scene = Scene()
+        obj = scene.add_mesh("Concave panel", MeshData(
+            [(0, 0, 0), (2, 0, 0), (2, 1, 0), (1, 1, 0), (1, 2, 0), (0, 2, 0)],
+            [(0, 1, 2, 3, 4, 5)],
+        ))
+        packed = build_snapshot(scene, [obj.id])["meshes"][0]["faces"][0]["packed"]["vertices"]
+        vertices = base64.b64decode(packed)
+        self.assertEqual(12, len(vertices) // 52)
+        area = 0.0
+        for offset in range(0, len(vertices), 156):
+            a = struct.unpack_from("<3f", vertices, offset)
+            b = struct.unpack_from("<3f", vertices, offset + 52)
+            c = struct.unpack_from("<3f", vertices, offset + 104)
+            area += abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 0.5
+        self.assertAlmostEqual(3.0, area)
+
+        crossed = Scene()
+        crossed_obj = crossed.add_mesh("Self-intersecting", MeshData(
+            [(0, 0, 0), (2, 2, 0), (0, 2, 0), (2, 0, 0)], [(0, 1, 2, 3)],
+        ))
+        with self.assertRaisesRegex(LiveMeshError, "cannot be safely triangulated"):
+            build_snapshot(crossed, [crossed_obj.id])
+
     def test_snapshot_enforces_viewer_material_surface_limit(self):
         scene = Scene()
         obj = scene.add_box("Many faces", (1, 1, 1))

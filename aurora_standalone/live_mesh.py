@@ -16,7 +16,7 @@ import time
 from typing import Any, Mapping
 import uuid
 
-from .scene import Scene, SceneObject
+from .scene import MeshData, Scene, SceneError, SceneObject
 
 
 MAGIC = b"AURBLD2\n"
@@ -59,6 +59,20 @@ def _transform(obj: SceneObject, point: tuple[float, float, float]):
     ry = (cy * rx[0] + sy * rx[2], rx[1], -sy * rx[0] + cy * rx[2])
     rotated = (cz * ry[0] - sz * ry[1], sz * ry[0] + cz * ry[1], ry[2])
     return rotated
+
+
+def _triangulate_face(mesh: MeshData, face: tuple[int, ...], face_index: int) -> tuple[tuple[int, int, int], ...]:
+    """Return triangles as source face-corner indices, rejecting unsafe polygons."""
+    if len(face) == 3:
+        return ((0, 1, 2),)
+    if len(face) > 1024:
+        raise LiveMeshError(f"Polygon {face_index} has more than 1,024 corners; triangulate it before Live Mesh")
+    local = MeshData([mesh.vertices[index] for index in face], [tuple(range(len(face)))])
+    try:
+        generated = local.triangulate_faces([0])[0]
+    except SceneError as exc:
+        raise LiveMeshError(f"Polygon {face_index} cannot be safely triangulated: {exc}") from exc
+    return tuple(tuple(local.faces[triangle][axis] for axis in range(3)) for triangle in generated)
 
 
 def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
@@ -181,10 +195,8 @@ def build_snapshot(
                     raise LiveMeshError(f"{obj.name}: Live Mesh supports at most 32 material surfaces per object")
                 surface_data[material_id] = (bytearray(), bytearray(), 0)
             packed_vertices, packed_indices, local_corners = surface_data[material_id]
-            # Fan triangulation is suitable for the current convex primitive
-            # and text meshes. Concave polygon triangulation is a known limit.
-            for index in range(1, len(face) - 1):
-                tri = (face[0], face[index], face[index + 1])
+            for triangle_corners in _triangulate_face(mesh, face, face_index):
+                tri = tuple(face[index] for index in triangle_corners)
                 a, b, c = (transformed[i] for i in tri)
                 ab = tuple(b[i] - a[i] for i in range(3))
                 ac = tuple(c[i] - a[i] for i in range(3))
@@ -192,10 +204,11 @@ def build_snapshot(
                                       ab[2] * ac[0] - ab[0] * ac[2],
                                       ab[0] * ac[1] - ab[1] * ac[0]))
                 if obj.scale[0] * obj.scale[1] * obj.scale[2] < 0:
+                    triangle_corners = (triangle_corners[0], triangle_corners[2], triangle_corners[1])
                     tri = (tri[0], tri[2], tri[1])
                     normal = tuple(-component for component in normal)
-                for vertex_index in tri:
-                    uv = (uv_faces[face_index][face.index(vertex_index)]
+                for corner_index, vertex_index in zip(triangle_corners, tri):
+                    uv = (uv_faces[face_index][corner_index]
                           if face_index < len(uv_faces) else (0.0, 0.0))
                     packed_vertices.extend(_CORNER.pack(
                         *transformed[vertex_index], *normal, *uv,
