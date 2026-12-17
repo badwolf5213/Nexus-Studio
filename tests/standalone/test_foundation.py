@@ -2610,10 +2610,10 @@ class DesktopShellWiringTests(unittest.TestCase):
         settings = self.qsettings_class(str(settings_path), self.qsettings_class.Format.IniFormat)
         first = self._new_window(settings)
         first._confirm_discard = lambda: True
-        first.resize(760, 700)
+        first.resize(586, 700)
         first.show()
         self.app.processEvents()
-        first.resizeDocks([first.command_dock], [315], self.qt.Orientation.Horizontal)
+        first.resizeDocks([first.command_dock], [245], self.qt.Orientation.Horizontal)
         first.command_tabs.setCurrentIndex(5)
         first._set_transform_tool("rotate")
         first.snap_toggle.setChecked(True)
@@ -2634,7 +2634,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         second.show()
         self.app.processEvents()
         try:
-            self.assertEqual((760, 700), (second.width(), second.height()))
+            self.assertEqual((586, 700), (second.width(), second.height()))
             self.assertAlmostEqual(expected_dock_width, second.command_dock.width(), delta=12)
             self.assertEqual(5, second.command_tabs.currentIndex())
             self.assertEqual("rotate", second.transform_tool.currentData())

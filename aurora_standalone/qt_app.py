@@ -903,8 +903,8 @@ class UVEditorCanvas(QWidget):
 class AuroraMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        # Child size hints must not force the application wider than the monitor.
-        self.setMinimumSize(720, 560)
+        # Child size hints must not prevent restoring narrow user workspaces.
+        self.setMinimumSize(580, 480)
         self.setWindowTitle("Aurora Nexus — Standalone Modeling")
         self.resize(1500, 940)
         self.scene = Scene()
