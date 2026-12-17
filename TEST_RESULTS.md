@@ -235,3 +235,12 @@ GitHub Asset Library registration is untested.
 - The isolated Python 3.11 environment passed all **126** standalone tests, including five Manifold3D Boolean tests, Qt UV diffuse-preview coverage, multi-segment bevel, and compressed undo history. The system interpreter also passed 126 tests and skipped seven cases that require optional Manifold3D or Qt dependencies.
 - Focused bevel checks passed for one and three segments, closed edge incidence on five built-in convex primitives, UV coverage, curved intermediate points, torus rejection, invalid segment values, and undo. Compressed undo/redo, snapshot size reduction, and rollback after a simulated compression failure also passed. A local 20,000-triangle operation sample retained 0.60 MiB of compressed before/after history versus 2.38 MiB of uncompressed JSON; one 0.29-second sample is not a performance guarantee. Two offscreen Qt tests verified diffuse image decode/cache, missing asset handling, rendered canvas pixels, and preview toggle. `compileall` and `git diff --check` passed.
 - A fresh full-window offscreen Qt bevel smoke did not complete reliably, so it is not counted as successful UI validation. No desktop visual test, application build, package, installer, workflow or release was run.
+
+## Blender-free `.blend` importer follow-up — 2026-12-16
+
+- Added regression coverage for the repository's Blender 2.72 multi-object fixture: nine stored meshes, stable names, and representative object transforms import without Blender.
+- Added a real Blender 2.78 Zstandard-compressed hierarchy fixture check: all 13 meshes import and 12 parent links remain within the imported set.
+- Added an actual Blender 2.83 Zstandard fixture check for first-UV-layer import, plus an additional Zstandard compressed payload generated from the legacy gzip fixture; gzip and modern Blender 4.5 fixture checks remain passing.
+- The isolated Python 3.11 suite passed all 130 tests. The system Python ran the same 130 tests: 120 passed and ten skipped cases require optional Manifold3D, Qt, or Zstandard dependencies.
+- `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed. No GUI, package, installer, release, or GitHub Actions workflow was run.
+- Limitations are unchanged: this imports stored polygon meshes, object transforms, supported mesh-parent links, and the first UV map; modifiers are not evaluated and materials, textures, curves, armatures, animation, linked libraries, and collections are not reconstructed.

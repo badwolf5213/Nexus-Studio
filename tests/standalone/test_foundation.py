@@ -2119,6 +2119,69 @@ class BlendImportTests(unittest.TestCase):
         self.assertEqual(384, len(mesh.faces))
         self.assertEqual({}, mesh.uv_maps)
 
+    def test_legacy_multi_object_repository_fixture_preserves_meshes_and_transforms(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "gameengine" / "framing_extend.blend"
+        if not fixture.is_file():
+            self.skipTest("Legacy multi-object Blender fixture is not present in this checkout")
+        scene = Scene()
+        result = import_blend(fixture, scene)
+        self.assertEqual(9, len(result.object_ids))
+        imported = [scene.objects[object_id] for object_id in result.object_ids]
+        self.assertEqual(["Cube", *(f"Cube.{index:03}" for index in range(1, 9))], [obj.name for obj in imported])
+        self.assertTrue(all(len(obj.mesh.vertices) == 8 and len(obj.mesh.faces) == 6 for obj in imported))
+        self.assertEqual((0.0, 0.0, 0.0), imported[0].position)
+        self.assertAlmostEqual(-5.0660853, imported[1].position[0], places=5)
+        self.assertAlmostEqual(0.3881984, imported[1].scale[0], places=5)
+
+    def test_zstandard_compressed_legacy_repository_fixture_imports(self):
+        try:
+            import zstandard
+        except ImportError:
+            self.skipTest("Optional zstandard decoder is not installed")
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "gameengine" / "framing_extend.blend"
+        if not fixture.is_file():
+            self.skipTest("Legacy multi-object Blender fixture is not present in this checkout")
+        with tempfile.TemporaryDirectory() as directory:
+            compressed = Path(directory) / "framing_extend_zstd.blend"
+            payload = gzip.decompress(fixture.read_bytes())
+            compressed.write_bytes(zstandard.ZstdCompressor().compress(payload))
+            scene = Scene()
+            result = import_blend(compressed, scene)
+        self.assertEqual(9, len(result.object_ids))
+        self.assertEqual("Cube.008", scene.objects[result.object_ids[-1]].name)
+
+    def test_real_zstandard_repository_fixture_imports_mesh_hierarchy(self):
+        try:
+            import zstandard  # noqa: F401
+        except ImportError:
+            self.skipTest("Optional zstandard decoder is not installed")
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "alembic" / "cubes-hierarchy.blend"
+        if not fixture.is_file():
+            self.skipTest("Blender Zstandard hierarchy fixture is not present in this checkout")
+        self.assertEqual(b"(\xb5/\xfd", fixture.read_bytes()[:4])
+        scene = Scene()
+        result = import_blend(fixture, scene)
+        self.assertEqual(13, len(result.object_ids))
+        imported_ids = set(result.object_ids)
+        self.assertEqual(12, sum(scene.objects[object_id].parent_id in imported_ids for object_id in result.object_ids))
+        self.assertTrue(all(len(scene.objects[object_id].mesh.vertices) == 8 for object_id in result.object_ids))
+
+    def test_real_zstandard_repository_fixture_imports_uv_layer(self):
+        try:
+            import zstandard  # noqa: F401
+        except ImportError:
+            self.skipTest("Optional zstandard decoder is not installed")
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "alembic" / "T77021-multiple-uvmaps-animated-mesh.blend"
+        if not fixture.is_file():
+            self.skipTest("Blender Zstandard UV fixture is not present in this checkout")
+        self.assertEqual(b"(\xb5/\xfd", fixture.read_bytes()[:4])
+        scene = Scene()
+        result = import_blend(fixture, scene)
+        self.assertEqual(1, len(result.object_ids))
+        mesh = scene.objects[result.object_ids[0]].mesh
+        self.assertEqual("UVMap", mesh.active_uv_map)
+        self.assertEqual(24, sum(len(face) for face in mesh.uv_maps["UVMap"]))
+
     def test_unsupported_blend_does_not_mutate_scene(self):
         scene = Scene()
         original = scene.add_box("Existing", (1.0, 1.0, 1.0))
