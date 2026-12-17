@@ -2352,6 +2352,21 @@ class ColladaImportTests(unittest.TestCase):
             self.assertEqual("surface-0", sampler.text)
             surface = root.find("c:library_effects/c:effect/c:profile_COMMON/c:newparam[@sid='surface-0']/c:surface/c:init_from", ns)
             self.assertEqual("image-0", surface.text)
+            imported_scene = Scene()
+            imported_result = import_collada(path, imported_scene)
+            imported_object = imported_scene.objects[imported_result.object_ids[0]]
+            self.assertIsNotNone(imported_object.material_id)
+            imported_material = imported_scene.materials[imported_object.material_id]
+            imported_asset_id = imported_material.texture_maps["diffuse"]
+            self.assertEqual(png, imported_result.assets[imported_asset_id])
+            self.assertEqual("image/png", imported_result.media_types[imported_asset_id])
+            dispatch_scene = Scene()
+            dispatched = import_asset(path, dispatch_scene)
+            self.assertEqual(png, dispatched.assets[imported_asset_id])
+            budget_scene = Scene()
+            budget_result = import_collada(path, budget_scene, max_asset_bytes=0)
+            self.assertEqual({}, budget_result.assets)
+            self.assertTrue(any("project asset budget" in warning for warning in budget_result.warnings))
 
     def test_opensim_collada_export_fails_if_a_diffuse_texture_asset_is_missing(self):
         scene = Scene()
@@ -2363,6 +2378,39 @@ class ColladaImportTests(unittest.TestCase):
             with self.assertRaisesRegex(ColladaExportError, "Diffuse texture asset is missing"):
                 export_collada(path, scene, (obj.id,), assets={})
             self.assertFalse(path.exists())
+
+    def test_collada_texture_import_rejects_paths_outside_the_source_folder(self):
+        import zlib
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+        png += chunk(b"IDAT", zlib.compress(b"\x00\xff\x40\x20\xff")) + chunk(b"IEND", b"")
+        scene = Scene()
+        material = scene.add_material(Material(name="Copper", texture_maps={"diffuse": "copper-image"}))
+        obj = scene.add_box("Copper trim", (1.0, 0.1, 0.1))
+        obj.material_id = material.id
+        obj.mesh.uv_maps["UVMap"] = [[(0.0, 0.0)] * len(face) for face in obj.mesh.faces]
+        obj.mesh.active_uv_map = "UVMap"
+
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / "bundle"
+            bundle.mkdir()
+            outside = Path(directory) / "outside.png"
+            outside.write_bytes(png)
+            dae = export_collada(
+                bundle / "trim.dae", scene, (obj.id,),
+                assets={"copper-image": png}, media_types={"copper-image": "image/png"},
+            )
+            text = dae.read_text(encoding="utf-8")
+            texture_name = next(bundle.glob("AuroraTexture_*.png")).name
+            dae.write_text(text.replace(texture_name, "../outside.png"), encoding="utf-8")
+            imported_scene = Scene()
+            result = import_collada(dae, imported_scene)
+            self.assertEqual({}, result.assets)
+            self.assertTrue(any("must be a local file beside the source DAE" in warning for warning in result.warnings))
+            self.assertEqual(1, len(result.object_ids))
 
     def test_opensim_collada_export_rejects_polygons_above_nlg_viewer_limit(self):
         scene = Scene()

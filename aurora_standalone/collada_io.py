@@ -3,14 +3,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import hashlib
 import math
+import mimetypes
 import os
 from pathlib import Path
 import re
+from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
 
-from .scene import MeshData, Scene, SceneError
+from .scene import Material, MeshData, Scene, SceneError
 
 
 # COLLADA is verbose text. Geometry limits are separate from byte limits so a
@@ -25,6 +28,7 @@ MAX_DAE_GEOMETRIES = 100_000
 MAX_DAE_INSTANCES = 100_000
 MAX_DAE_INDICES = 60_000_000
 MAX_DAE_INDEX_TEXT_BYTES = 512 * 1024 * 1024
+MAX_DAE_TEXTURE_BYTES = 256 * 1024 * 1024
 
 
 class ColladaImportError(ValueError):
@@ -35,6 +39,8 @@ class ColladaImportError(ValueError):
 class ColladaImportResult:
     object_ids: tuple[str, ...]
     warnings: tuple[str, ...]
+    assets: dict[str, bytes] = field(default_factory=dict)
+    media_types: dict[str, str] = field(default_factory=dict)
 
 
 _IDENTITY = (
@@ -51,6 +57,10 @@ def _tag(element) -> str:
 
 def _children(element, name: str):
     return [child for child in element if _tag(child) == name]
+
+
+def _descendants(element, name: str):
+    return [child for child in element.iter() if child is not element and _tag(child) == name]
 
 
 def _text_numbers(element, count: int | None = None) -> list[float]:
@@ -349,7 +359,15 @@ def _geometry_instances(root, geometries):
             geometry = geometries.get(item.get("url", "").lstrip("#"))
             if geometry is None:
                 raise ColladaImportError("COLLADA scene references a missing geometry")
-            instances.append((geometry, node_name, world))
+            bindings = {}
+            bind_material = next(iter(_children(item, "bind_material")), None)
+            technique = next(iter(_children(bind_material, "technique_common")), None) if bind_material is not None else None
+            if technique is not None:
+                for binding in _children(technique, "instance_material"):
+                    symbol, target = binding.get("symbol"), binding.get("target")
+                    if symbol and target:
+                        bindings[symbol] = target.lstrip("#")
+            instances.append((geometry, node_name, world, bindings))
             if len(instances) > MAX_DAE_INSTANCES:
                 raise ColladaImportError("COLLADA scene exceeds the 100,000-instance limit")
         for child in _children(node, "node"):
@@ -359,8 +377,106 @@ def _geometry_instances(root, geometries):
         for node in _children(visual, "node"):
             visit(node, _IDENTITY, 1)
     else:
-        instances.extend((geometry, geometry.get("name") or geometry.get("id") or "Object", _IDENTITY) for geometry in geometries.values())
+        instances.extend((geometry, geometry.get("name") or geometry.get("id") or "Object", _IDENTITY, {})
+                         for geometry in geometries.values())
     return instances
+
+
+def _material_specs(root):
+    """Read COLLADA profile_COMMON diffuse colors and image references."""
+    image_uris = {}
+    for library in _children(root, "library_images"):
+        for image in _children(library, "image"):
+            image_id = image.get("id")
+            init = next(iter(_children(image, "init_from")), None)
+            if image_id and init is not None and init.text:
+                image_uris[image_id] = init.text.strip()
+
+    effects = {}
+    for library in _children(root, "library_effects"):
+        for effect in _children(library, "effect"):
+            effect_id = effect.get("id")
+            if not effect_id:
+                continue
+            profile = next(iter(_children(effect, "profile_COMMON")), None)
+            diffuse = next(iter(_descendants(profile, "diffuse")), None) if profile is not None else None
+            color = (0.8, 0.8, 0.8, 1.0)
+            image_uri = None
+            if diffuse is not None:
+                color_element = next(iter(_children(diffuse, "color")), None)
+                if color_element is not None and color_element.text:
+                    values = _text_numbers(color_element)
+                    if len(values) in {3, 4}:
+                        rgba = (*values[:3], values[3] if len(values) == 4 else 1.0)
+                        color = tuple(min(1.0, max(0.0, value)) for value in rgba)
+                texture = next(iter(_children(diffuse, "texture")), None)
+                if texture is not None:
+                    params = {
+                        item.get("sid"): item
+                        for item in _descendants(profile, "newparam")
+                        if item.get("sid")
+                    }
+                    reference = texture.get("texture", "")
+                    for _ in range(4):
+                        if reference in image_uris:
+                            image_uri = image_uris[reference]
+                            break
+                        param = params.get(reference)
+                        if param is None:
+                            break
+                        next_ref = next(iter(_descendants(param, "source")), None)
+                        if next_ref is None:
+                            next_ref = next(iter(_descendants(param, "init_from")), None)
+                        if next_ref is None or not next_ref.text:
+                            break
+                        reference = next_ref.text.strip()
+            effects[effect_id] = (color, image_uri)
+
+    specs = {}
+    for library in _children(root, "library_materials"):
+        for material in _children(library, "material"):
+            material_id = material.get("id")
+            instance = next(iter(_children(material, "instance_effect")), None)
+            effect_id = instance.get("url", "").lstrip("#") if instance is not None else ""
+            if material_id and effect_id in effects:
+                color, image_uri = effects[effect_id]
+                specs[material_id] = (material.get("name") or material_id, color, image_uri)
+    return specs
+
+
+def _local_texture_path(root: Path, uri: str) -> Path:
+    parsed = urlsplit(uri.strip())
+    if parsed.scheme and parsed.scheme.casefold() != "file":
+        raise ColladaImportError("remote COLLADA texture references are not loaded")
+    if parsed.netloc:
+        raise ColladaImportError("UNC COLLADA texture references are not loaded")
+    raw = unquote(parsed.path if parsed.scheme else uri)
+    if not raw:
+        raise ColladaImportError("COLLADA texture path is empty")
+    if os.name == "nt" and re.match(r"^/[A-Za-z]:[\\/]", raw):
+        raw = raw[1:]
+    candidate = Path(raw)
+    target = (candidate if candidate.is_absolute() else root / candidate).resolve(strict=True)
+    if not target.is_file() or not target.is_relative_to(root):
+        raise ColladaImportError("COLLADA texture must be a local file beside the source DAE")
+    return target
+
+
+def _texture_media_type(path: Path, payload: bytes) -> str:
+    if payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if payload.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if payload.startswith(b"BM"):
+        return "image/bmp"
+    if payload.startswith(b"\xff\x4f"):
+        return "image/j2c"
+    if payload[4:12] == b"jP  \r\n\x87\n":
+        return "image/jp2"
+    media_type = mimetypes.guess_type(path.name)[0]
+    if media_type in {"image/png", "image/jpeg", "image/bmp", "image/tga", "image/x-tga", "image/jp2", "image/j2k", "image/j2c"}:
+        return media_type
+    raise ColladaImportError("COLLADA diffuse image format is unsupported")
 
 
 def _reject_dtd_entities(source: Path) -> None:
@@ -381,6 +497,7 @@ def _stream_collada_root(source: Path):
     stack = []
     elements = 0
     geometries = {}
+    geometry_symbols = {}
     meshes = {}
     geometry_errors = {}
     iterator = ET.iterparse(source, events=("start", "end"))
@@ -403,6 +520,13 @@ def _stream_collada_root(source: Path):
                     raise ColladaImportError("COLLADA contains a missing or duplicate geometry ID")
                 if len(geometries) >= MAX_DAE_GEOMETRIES:
                     raise ColladaImportError("COLLADA file contains too many geometry definitions")
+                mesh_element = next(iter(_children(element, "mesh")), None)
+                geometry_symbols[geometry_id] = tuple(
+                    primitive.get("material")
+                    for primitive in mesh_element or ()
+                    if _tag(primitive) in {"triangles", "polylist", "polygons", "trifans", "tristrips"}
+                    and primitive.get("material")
+                )
                 stub = ET.Element(element.tag, {key: value for key, value in element.attrib.items()
                                                 if key in {"id", "name"}})
                 geometries[geometry_id] = stub
@@ -418,15 +542,22 @@ def _stream_collada_root(source: Path):
             stack.pop()
         if root is None:
             raise ColladaImportError("COLLADA document is empty")
-        return root, geometries, meshes, geometry_errors
+        return root, geometries, meshes, geometry_errors, geometry_symbols
     finally:
         close = getattr(iterator, "close", None)
         if close is not None:
             close()
 
 
-def import_collada(path: str | os.PathLike[str], scene: Scene) -> ColladaImportResult:
-    """Stream bounded COLLADA 1.4 files and import polygon geometry and primary UVs."""
+def import_collada(
+    path: str | os.PathLike[str],
+    scene: Scene,
+    *,
+    max_asset_bytes: int = 512 * 1024 * 1024,
+) -> ColladaImportResult:
+    """Import bounded COLLADA geometry, primary UVs, diffuse materials and local images."""
+    if type(max_asset_bytes) is not int or max_asset_bytes < 0:
+        raise ColladaImportError("COLLADA texture asset budget must be a non-negative integer")
     source = Path(path).expanduser()
     try:
         if source.suffix.casefold() != ".dae":
@@ -435,7 +566,7 @@ def import_collada(path: str | os.PathLike[str], scene: Scene) -> ColladaImportR
             raise ColladaImportError("COLLADA file exceeds the 2 GiB import limit")
         _reject_dtd_entities(source)
         try:
-            root, geometries, meshes, geometry_errors = _stream_collada_root(source)
+            root, geometries, meshes, geometry_errors, geometry_symbols = _stream_collada_root(source)
         except MemoryError as exc:
             raise ColladaImportError("Insufficient memory while parsing COLLADA; the scene was not changed") from exc
     except ColladaImportError:
@@ -472,10 +603,50 @@ def import_collada(path: str | os.PathLike[str], scene: Scene) -> ColladaImportR
     total_vertices = 0
     total_faces = 0
     instance_counts: dict[str, int] = {}
-    for geometry, _, _ in instances:
+    for geometry, _, _, _ in instances:
         geometry_id = geometry.get("id", "")
         instance_counts[geometry_id] = instance_counts.get(geometry_id, 0) + 1
-    for geometry, name, matrix in instances:
+    material_specs = _material_specs(root)
+    texture_assets: dict[str, bytes] = {}
+    texture_media_types: dict[str, str] = {}
+    texture_paths: dict[str, str | None] = {}
+    texture_bytes_used = 0
+    warnings = []
+    root_directory = source.resolve().parent
+
+    def texture_asset(uri: str | None, material_name: str) -> str | None:
+        nonlocal texture_bytes_used
+        if not uri:
+            return None
+        if uri in texture_paths:
+            return texture_paths[uri]
+        try:
+            texture_path = _local_texture_path(root_directory, uri)
+            size = texture_path.stat().st_size
+            if size < 1 or size > MAX_DAE_TEXTURE_BYTES:
+                raise ColladaImportError(f"diffuse image exceeds the {MAX_DAE_TEXTURE_BYTES // (1024 * 1024)} MiB per-image limit")
+            with texture_path.open("rb") as stream:
+                payload = stream.read(MAX_DAE_TEXTURE_BYTES + 1)
+            if len(payload) != size or len(payload) > MAX_DAE_TEXTURE_BYTES:
+                raise ColladaImportError("diffuse image changed while it was being read")
+            media_type = _texture_media_type(texture_path, payload)
+            asset_id = f"sha256:{hashlib.sha256(payload).hexdigest()}"
+            if asset_id not in texture_assets:
+                if texture_bytes_used + len(payload) > max_asset_bytes:
+                    raise ColladaImportError("diffuse images exceed the current project asset budget")
+                texture_bytes_used += len(payload)
+            texture_assets[asset_id] = payload
+            texture_media_types[asset_id] = media_type
+            texture_paths[uri] = asset_id
+            return asset_id
+        except (MemoryError, OSError, ValueError, RuntimeError) as exc:
+            warnings.append(f"Material {material_name}: diffuse texture skipped ({exc})")
+            texture_paths[uri] = None
+            return None
+
+    imported_materials: dict[str, Material] = {}
+    warned_multi_materials = set()
+    for geometry, name, matrix, bindings in instances:
         if not name or len(name.encode("utf-8")) > 512 or any(ord(char) < 32 for char in name):
             raise ColladaImportError("COLLADA object name is invalid or exceeds 512 bytes")
         geometry_id = geometry.get("id", "")
@@ -503,7 +674,25 @@ def import_collada(path: str | os.PathLike[str], scene: Scene) -> ColladaImportR
                 mesh.active_uv_map,
             )
         transformed.validate()
-        prepared.append((name, transformed))
+        symbols = geometry_symbols.get(geometry_id, ())
+        bound_ids = []
+        for symbol in symbols:
+            target = bindings.get(symbol, symbol if symbol in material_specs else None)
+            if target in material_specs and target not in bound_ids:
+                bound_ids.append(target)
+        material_key = bound_ids[0] if bound_ids else None
+        if len(bound_ids) > 1 and geometry_id not in warned_multi_materials:
+            warnings.append(
+                f"Geometry {geometry.get('name') or geometry_id}: multiple material slots cannot be preserved; "
+                "the first slot is assigned to the whole object."
+            )
+            warned_multi_materials.add(geometry_id)
+        if material_key and material_key not in imported_materials:
+            material_name, diffuse_color, image_uri = material_specs[material_key]
+            asset_id = texture_asset(image_uri, material_name)
+            maps = {"diffuse": asset_id} if asset_id else {}
+            imported_materials[material_key] = Material(name=material_name[:512], diffuse_color=diffuse_color, texture_maps=maps)
+        prepared.append((name, transformed, material_key))
 
     # The parser and every imported mesh have already been validated. Adding
     # through Scene's normal path preserves selection behavior without cloning
@@ -514,20 +703,29 @@ def import_collada(path: str | os.PathLike[str], scene: Scene) -> ColladaImportR
         list(scene.selected_edges), list(scene.selected_face_indices),
     )
     previous_ids = set(scene.objects)
+    previous_material_ids = set(scene.materials)
     created = []
     try:
-        for name, mesh in prepared:
-            created.append(scene.add_mesh(name, mesh).id)
+        material_ids = {}
+        for key, material in imported_materials.items():
+            material_ids[key] = scene.add_material(material).id
+        for name, mesh, material_key in prepared:
+            obj = scene.add_mesh(name, mesh)
+            obj.material_id = material_ids.get(material_key)
+            created.append(obj.id)
     except (MemoryError, SceneError) as exc:
         for object_id in set(scene.objects) - previous_ids:
             scene.objects.pop(object_id, None)
+        for material_id in set(scene.materials) - previous_material_ids:
+            scene.materials.pop(material_id, None)
         (scene.active_object_id, scene.selected_object_ids, scene.selection_mode,
          scene.component_object_id, scene.selected_vertex_indices, scene.selected_edges,
          scene.selected_face_indices) = previous_state
         if isinstance(exc, MemoryError):
             raise ColladaImportError("Insufficient memory to add this COLLADA geometry; the scene was restored") from exc
         raise ColladaImportError(f"Could not add COLLADA geometry; the scene was restored: {exc}") from exc
-    return ColladaImportResult(tuple(created), (
+    warnings.extend((
         "Node transforms and unit/up-axis conversion are baked into imported vertices; scene hierarchy is flattened.",
-        "Materials, textures, skinning, animation, cameras, lights, and strips/fans are not imported.",
+        "Skinning, animation, cameras, lights, and strips/fans are not imported.",
     ))
+    return ColladaImportResult(tuple(created), tuple(warnings), texture_assets, texture_media_types)

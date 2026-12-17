@@ -48,8 +48,9 @@ def import_asset(
             result = import_blend(source, scene)
             return UniversalImportResult("blend", result.object_ids, result.warnings)
         if extension == ".dae":
-            result = import_collada(source, scene)
-            return UniversalImportResult("dae", result.object_ids, result.warnings)
+            result = import_collada(source, scene, max_asset_bytes=max_asset_bytes)
+            return UniversalImportResult("dae", result.object_ids, result.warnings,
+                                         result.assets, result.media_types)
         if extension == ".ma":
             result = import_maya_ascii(source, scene)
             return UniversalImportResult("ma", result.object_ids, result.warnings)
