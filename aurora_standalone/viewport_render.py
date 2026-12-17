@@ -259,12 +259,21 @@ def _camera(viewport: ViewportState, width: int, height: int) -> _Camera:
     if viewport.view_type == "top":
         right, up, forward = (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, -1.0)
         position = (target[0], target[1], target[2] + viewport.distance)
+    elif viewport.view_type == "bottom":
+        right, up, forward = (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)
+        position = (target[0], target[1], target[2] - viewport.distance)
     elif viewport.view_type == "front":
         right, up, forward = (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0)
         position = (target[0], target[1] - viewport.distance, target[2])
+    elif viewport.view_type == "back":
+        right, up, forward = (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, -1.0, 0.0)
+        position = (target[0], target[1] + viewport.distance, target[2])
     elif viewport.view_type == "left":
         right, up, forward = (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)
         position = (target[0] - viewport.distance, target[1], target[2])
+    elif viewport.view_type == "right":
+        right, up, forward = (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (-1.0, 0.0, 0.0)
+        position = (target[0] + viewport.distance, target[1], target[2])
     elif viewport.view_type == "perspective":
         azimuth, elevation = (math.radians(value) for value in viewport.orbit_degrees)
         # Keep a useful default three-quarter view until the user orbits it.
@@ -335,15 +344,15 @@ def _grid(camera: _Camera, viewport: ViewportState, width: int, height: int):
     for index in range(-count, count + 1):
         offset = index * step
         for axis in (0, 1):
-            if viewport.view_type in ("top", "perspective"):
+            if viewport.view_type in ("top", "bottom", "perspective"):
                 start = (target[0] - span, target[1] + offset, target[2]) if axis == 0 else (target[0] + offset, target[1] - span, target[2])
                 end = (target[0] + span, target[1] + offset, target[2]) if axis == 0 else (target[0] + offset, target[1] + span, target[2])
                 color = _AXIS_X if axis == 0 and index == 0 else _AXIS_Y if axis == 1 and index == 0 else _GRID
-            elif viewport.view_type == "front":
+            elif viewport.view_type in ("front", "back"):
                 start = (target[0] - span, target[1], target[2] + offset) if axis == 0 else (target[0] + offset, target[1], target[2] - span)
                 end = (target[0] + span, target[1], target[2] + offset) if axis == 0 else (target[0] + offset, target[1], target[2] + span)
                 color = _AXIS_X if axis == 0 and index == 0 else _AXIS_Z if axis == 1 and index == 0 else _GRID
-            else:  # left view, horizontal axis is world Y
+            else:  # left/right view, horizontal axis is world Y
                 start = (target[0], target[1] - span, target[2] + offset) if axis == 0 else (target[0], target[1] + offset, target[2] - span)
                 end = (target[0], target[1] + span, target[2] + offset) if axis == 0 else (target[0], target[1] + offset, target[2] + span)
                 color = _AXIS_Y if axis == 0 and index == 0 else _AXIS_Z if axis == 1 and index == 0 else _GRID

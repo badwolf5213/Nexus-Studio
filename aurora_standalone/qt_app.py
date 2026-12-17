@@ -24,7 +24,8 @@ try:
     from PySide6.QtWidgets import (
         QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
-        QMessageBox, QPushButton, QScrollArea, QSpinBox, QSplashScreen, QTabWidget, QToolBar,
+        QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QSplashScreen, QTabWidget, QToolBar,
+        QToolButton,
         QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
 except ImportError as exc:  # pragma: no cover - requires optional desktop dependency
@@ -65,6 +66,41 @@ QStatusBar { background: #15222b; color: #8ccbc5; }
 QGroupBox { border: 1px solid #30424c; margin-top: 10px; padding-top: 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #53c8ba; }
 """
+
+
+class CollapsibleSection(QWidget):
+    """Compact section with an explicit arrow control and independently hidden content."""
+
+    def __init__(self, title: str, content: QWidget, *, expanded: bool = False, parent=None):
+        super().__init__(parent)
+        self.setObjectName(f"AuroraSection_{title.replace(' ', '')}")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 2, 0, 2)
+        layout.setSpacing(3)
+        self.toggle = QToolButton(self)
+        self.toggle.setText(title)
+        self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+        self.toggle.setCheckable(True)
+        self.toggle.setChecked(expanded)
+        self.toggle.setStyleSheet(
+            "QToolButton { color: #53c8ba; font-weight: 600; text-align: left; "
+            "padding: 5px 7px; border: 1px solid #304550; border-radius: 3px; }"
+            "QToolButton:hover { background: #20313c; }"
+        )
+        self.content = content
+        self.content.setVisible(expanded)
+        self.toggle.toggled.connect(self._set_expanded)
+        layout.addWidget(self.toggle)
+        layout.addWidget(self.content)
+
+    def _set_expanded(self, expanded: bool):
+        self.content.setVisible(expanded)
+        self.toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+
+    @property
+    def expanded(self) -> bool:
+        return self.toggle.isChecked()
 
 # Embedded project media is kept in memory so a scene edit can be saved without
 # dropping textures. Keep this UI-side working set bounded until project assets
@@ -454,6 +490,11 @@ class ViewportCanvas(QOpenGLWidget):
         self._drag_button = Qt.MouseButton.NoButton
         event.accept()
 
+    def contextMenuEvent(self, event):  # noqa: N802
+        """Offer object actions on a right click without interfering with orbit drags."""
+        self.window.show_viewport_context_menu(self, event.pos())
+        event.accept()
+
     def wheelEvent(self, event):  # noqa: N802
         factor = 0.88 if event.angleDelta().y() > 0 else 1.14
         self.state.distance = min(100_000.0, max(0.02, self.state.distance * factor))
@@ -506,6 +547,15 @@ class ViewportCanvas(QOpenGLWidget):
         elif self.state.view_type == "left":
             tx, ty, tz = self.state.target
             self.state.target = (tx, ty - dx * units_per_pixel, tz + dy * units_per_pixel)
+        elif self.state.view_type == "bottom":
+            tx, ty, tz = self.state.target
+            self.state.target = (tx + dx * units_per_pixel, ty + dy * units_per_pixel, tz)
+        elif self.state.view_type == "back":
+            tx, ty, tz = self.state.target
+            self.state.target = (tx + dx * units_per_pixel, ty, tz + dy * units_per_pixel)
+        elif self.state.view_type == "right":
+            tx, ty, tz = self.state.target
+            self.state.target = (tx, ty + dx * units_per_pixel, tz + dy * units_per_pixel)
         else:
             tx, ty, tz = self.state.target
             self.state.target = (tx - dx * units_per_pixel, ty, tz + dy * units_per_pixel)
@@ -770,6 +820,7 @@ class AuroraMainWindow(QMainWindow):
         self._build_alice_panel()
         self._build_toolbar()
         self._build_menus()
+        self.resizeDocks([self.command_dock], [280], Qt.Orientation.Horizontal)
         self._live_mesh_pool = QThreadPool(self)
         self._live_mesh_pool.setMaxThreadCount(1)
         self._live_mesh_build_generation = 0
@@ -950,6 +1001,15 @@ class AuroraMainWindow(QMainWindow):
             button.setToolTip(f"Show {count} independent viewport{'s' if count > 1 else ''}")
             button.clicked.connect(lambda checked=False, n=count: self.set_view_count(n))
             controls.addWidget(button)
+        controls.addWidget(QLabel("Active View"))
+        self.active_view_combo = QComboBox()
+        for label, view_type in (("Perspective", "perspective"), ("Top", "top"), ("Bottom", "bottom"),
+                                 ("Front", "front"), ("Back", "back"),
+                                 ("Left", "left"), ("Right", "right")):
+            self.active_view_combo.addItem(label, view_type)
+        self.active_view_combo.setToolTip("Change the active viewport to an orthographic or perspective view")
+        self.active_view_combo.currentIndexChanged.connect(self._set_active_view_type)
+        controls.addWidget(self.active_view_combo)
         controls.addWidget(QLabel("Units"))
         self.units_combo = QComboBox()
         for label, unit in (("Meters (m)", "m"), ("Centimeters (cm)", "cm"), ("Inches (in)", "in")):
@@ -991,8 +1051,10 @@ class AuroraMainWindow(QMainWindow):
         self.explorer.setHeaderLabels(["Scene Explorer"])
         self.explorer.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
         self.explorer.itemSelectionChanged.connect(self._scene_tree_selection_changed)
+        self.explorer.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.explorer.customContextMenuRequested.connect(self._scene_explorer_context_menu)
         self.explorer_dock = self._dock("Scene Explorer", self.explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
-        self.explorer_dock.setMinimumWidth(205)
+        self.explorer_dock.setMinimumWidth(165)
 
     def _build_command_panel(self):
         tabs = QTabWidget()
@@ -1002,13 +1064,25 @@ class AuroraMainWindow(QMainWindow):
         modify_scroll.setWidgetResizable(True)
         modify_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         modify_scroll.setWidget(self._modify_page())
+        self.modify_scroll = modify_scroll
         tabs.addTab(modify_scroll, "Modify")
+        uv_material_scroll = QScrollArea()
+        uv_material_scroll.setWidgetResizable(True)
+        uv_material_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        uv_material_scroll.setWidget(self._uv_material_page())
+        self.uv_material_scroll = uv_material_scroll
+        tabs.addTab(uv_material_scroll, "UV / Materials")
         tabs.addTab(self._hierarchy_page(), "Hierarchy")
         tabs.addTab(self._notice_page("Animation, rigging, constraints and keyframes have not yet migrated to the standalone core."), "Motion")
         tabs.addTab(self._display_page(), "Display")
         tabs.addTab(self._utilities_page(), "Utilities")
+        self.command_tabs = tabs
         self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.command_dock.setMinimumWidth(310)
+        # Keep the command panel accessible while returning viewport area to
+        # the model. Its width remains user-resizable above this floor.
+        self.command_dock.setMinimumWidth(230)
+        self.command_dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
+                                      QDockWidget.DockWidgetFeature.DockWidgetFloatable)
 
     def _build_uv_editor(self):
         panel = QWidget()
@@ -1179,8 +1253,31 @@ class AuroraMainWindow(QMainWindow):
         rename.clicked.connect(self.rename_active)
         name_row.addWidget(rename)
         layout.addLayout(name_row)
+        edit_level = QWidget()
+        edit_level_layout = QVBoxLayout(edit_level)
+        edit_level_layout.setContentsMargins(0, 0, 0, 0)
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(QLabel("Edit Level"))
+        self.selection_mode = QComboBox()
+        self.selection_mode.addItem("Object", "object")
+        self.selection_mode.addItem("Vertex", "vertex")
+        self.selection_mode.addItem("Edge", "edge")
+        self.selection_mode.addItem("Polygon / Face", "face")
+        self.selection_mode.currentIndexChanged.connect(self._set_selection_mode)
+        mode_row.addWidget(self.selection_mode, 1)
+        edit_level_layout.addLayout(mode_row)
+        edit_level_buttons = QHBoxLayout()
+        for label, mode in (("Vertices", "vertex"), ("Edges", "edge"), ("Polygons", "face")):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, selected_mode=mode: self.set_component_edit_mode(selected_mode))
+            edit_level_buttons.addWidget(button)
+        edit_level_layout.addLayout(edit_level_buttons)
+        layout.addWidget(CollapsibleSection("Edit Level", edit_level, expanded=True))
         self.transform_fields: dict[str, list[QDoubleSpinBox]] = {}
         self.transform_unit_boxes: list[QGroupBox] = []
+        transform_content = QWidget()
+        transform_layout = QVBoxLayout(transform_content)
+        transform_layout.setContentsMargins(0, 0, 0, 0)
         for label in ("Position (m)", "Rotation (°)", "Scale"):
             box = QGroupBox(label)
             row = QHBoxLayout(box)
@@ -1193,20 +1290,11 @@ class AuroraMainWindow(QMainWindow):
             self.transform_fields[label] = fields
             if label == "Position (m)":
                 self.transform_unit_boxes.append(box)
-            layout.addWidget(box)
+            transform_layout.addWidget(box)
         apply_transform = QPushButton("Apply Numeric Transform")
         apply_transform.clicked.connect(self.apply_transform)
-        layout.addWidget(apply_transform)
-        selection_row = QHBoxLayout()
-        selection_row.addWidget(QLabel("Selection"))
-        self.selection_mode = QComboBox()
-        self.selection_mode.addItem("Object", "object")
-        self.selection_mode.addItem("Vertex", "vertex")
-        self.selection_mode.addItem("Edge", "edge")
-        self.selection_mode.addItem("Polygon", "face")
-        self.selection_mode.currentIndexChanged.connect(self._set_selection_mode)
-        selection_row.addWidget(self.selection_mode)
-        layout.addLayout(selection_row)
+        transform_layout.addWidget(apply_transform)
+        layout.addWidget(CollapsibleSection("Transform", transform_content, expanded=True))
         selection_sets = QGroupBox("Selection Sets")
         selection_set_layout = QVBoxLayout(selection_sets)
         self.selection_set_name = QLineEdit("Selection Set")
@@ -1232,8 +1320,11 @@ class AuroraMainWindow(QMainWindow):
         invert_selection.setToolTip("Invert the current object, vertex, edge, or polygon selection")
         invert_selection.clicked.connect(self.invert_selection)
         selection_set_layout.addWidget(invert_selection)
-        layout.addWidget(selection_sets)
+        layout.addWidget(CollapsibleSection("Selection Sets", selection_sets))
         face_form = QFormLayout()
+        face_content = QWidget()
+        face_content_layout = QVBoxLayout(face_content)
+        face_content_layout.setContentsMargins(0, 0, 0, 0)
         self.face_index = QSpinBox()
         self.face_index.setRange(0, 2_000_000)
         self.face_distance = self._number(0.25, -100_000.0, 100_000.0)
@@ -1243,7 +1334,7 @@ class AuroraMainWindow(QMainWindow):
         self.inset_amount_label = QLabel(f"Inset amount ({self.display_unit})")
         face_form.addRow(self.face_distance_label, self.face_distance)
         face_form.addRow(self.inset_amount_label, self.inset_amount)
-        layout.addLayout(face_form)
+        face_content_layout.addLayout(face_form)
         face_buttons = QHBoxLayout()
         extrude = QPushButton("Extrude")
         extrude.clicked.connect(self.extrude_selected_face)
@@ -1261,7 +1352,8 @@ class AuroraMainWindow(QMainWindow):
         flip_faces = QPushButton("Flip Normals")
         flip_faces.clicked.connect(self.flip_selected_faces)
         face_buttons.addWidget(flip_faces)
-        layout.addLayout(face_buttons)
+        face_content_layout.addLayout(face_buttons)
+        layout.addWidget(CollapsibleSection("Polygon Editing", face_content, expanded=True))
         shell_group = QGroupBox("Shell / Solidify")
         shell_layout = QFormLayout(shell_group)
         self.shell_thickness = self._number(0.05, 0.000001, 100_000.0)
@@ -1273,7 +1365,7 @@ class AuroraMainWindow(QMainWindow):
         )
         shell_button.clicked.connect(self.solidify_active_mesh)
         shell_layout.addRow(shell_button)
-        layout.addWidget(shell_group)
+        layout.addWidget(CollapsibleSection("Shell / Solidify", shell_group))
         weld_group = QGroupBox("Editable Mesh")
         weld_layout = QFormLayout(weld_group)
         self.bevel_width = self._number(0.05, 0.000001, 100_000.0)
@@ -1325,7 +1417,7 @@ class AuroraMainWindow(QMainWindow):
         )
         merge_selected.clicked.connect(self.merge_selected_vertices)
         weld_layout.addRow(merge_selected)
-        layout.addWidget(weld_group)
+        layout.addWidget(CollapsibleSection("Editable Mesh Tools", weld_group))
         vertex_group = QGroupBox("Component Editing")
         vertex_layout = QVBoxLayout(vertex_group)
         self.vertex_delta_label = QLabel(f"Move selected vertices / edge endpoints ({self.display_unit})")
@@ -1394,9 +1486,30 @@ class AuroraMainWindow(QMainWindow):
         transform_vertices = QPushButton("Scale / Rotate Selected Components")
         transform_vertices.clicked.connect(self.transform_selected_components)
         vertex_layout.addWidget(transform_vertices)
-        layout.addWidget(vertex_group)
-        uv_group = QGroupBox("UV Mapping")
+        layout.addWidget(CollapsibleSection("Component Editing", vertex_group))
+        object_buttons = QHBoxLayout()
+        duplicate = QPushButton("Duplicate")
+        duplicate.clicked.connect(self.duplicate_active)
+        delete = QPushButton("Delete")
+        delete.clicked.connect(self.delete_active)
+        object_buttons.addWidget(duplicate)
+        object_buttons.addWidget(delete)
+        object_actions = QWidget()
+        object_actions.setLayout(object_buttons)
+        layout.addWidget(CollapsibleSection("Object Actions", object_actions))
+        layout.addStretch(1)
+        return page
+
+    def _uv_material_page(self):
+        """Dedicated UV and traditional material workspace."""
+        page, layout = self._page_layout("UV Mapping and Materials")
+
+        uv_group = QWidget()
         uv_layout = QVBoxLayout(uv_group)
+        uv_layout.setContentsMargins(0, 0, 0, 0)
+        self.uv_info = QLabel("UV Map: select a mesh object to inspect its mapping.")
+        self.uv_info.setWordWrap(True)
+        uv_layout.addWidget(self.uv_info)
         uv_form = QFormLayout()
         uv_name_row = QHBoxLayout()
         self.uv_map_name = QLineEdit("UVMap_Aurora")
@@ -1407,6 +1520,7 @@ class AuroraMainWindow(QMainWindow):
         uv_name_row.addWidget(self.uv_axis)
         uv_form.addRow("Planar map / axis", uv_name_row)
         self.uv_map_select = QComboBox()
+        self.uv_map_select.currentIndexChanged.connect(self.set_active_uv_map_from_ui)
         uv_form.addRow("Active map", self.uv_map_select)
         self.uv_scale = [self._number(1.0, -100_000.0, 100_000.0) for _ in range(2)]
         self.uv_rotation = self._number(0.0)
@@ -1424,60 +1538,43 @@ class AuroraMainWindow(QMainWindow):
         uv_buttons.addWidget(apply_uv)
         uv_layout.addLayout(uv_buttons)
         transform_selected_uvs = QPushButton("Transform Selected Polygons")
-        transform_selected_uvs.setToolTip("Apply the numeric UV transform only to the selected polygons.")
         transform_selected_uvs.clicked.connect(self.apply_selected_uv_transform)
         uv_layout.addWidget(transform_selected_uvs)
         open_uv_editor = QPushButton("Open UV Editor")
         open_uv_editor.clicked.connect(self.open_uv_editor)
         uv_layout.addWidget(open_uv_editor)
-        layout.addWidget(uv_group)
+        layout.addWidget(CollapsibleSection("UV Mapping", uv_group, expanded=True))
 
-        material_group = QGroupBox("Traditional Material")
+        material_group = QWidget()
         material_layout = QVBoxLayout(material_group)
+        material_layout.setContentsMargins(0, 0, 0, 0)
         self.material_name = QLineEdit("Material")
+        self.material_name.setPlaceholderText("Material name")
         material_layout.addWidget(self.material_name)
         self.material_select = QComboBox()
         self.material_select.currentIndexChanged.connect(self._refresh_diffuse_texture_status)
         material_layout.addWidget(self.material_select)
-        material_buttons = QHBoxLayout()
-        create_material = QPushButton("Create & Assign")
-        create_material.clicked.connect(self.create_assign_material)
-        assign_material = QPushButton("Assign Selected")
-        assign_material.clicked.connect(self.assign_selected_material)
-        assign_faces = QPushButton("Assign to Selected Faces")
-        assign_faces.clicked.connect(self.assign_material_to_selected_faces)
-        reset_face_material = QPushButton("Use Object Material on Faces")
-        reset_face_material.clicked.connect(self.reset_selected_face_material)
-        diffuse_color = QPushButton("Diffuse Color…")
-        diffuse_color.clicked.connect(self.choose_diffuse_color)
-        load_diffuse_texture = QPushButton("Load Diffuse Texture…")
-        load_diffuse_texture.clicked.connect(self.load_diffuse_texture)
-        clear_diffuse_texture = QPushButton("Clear Diffuse Texture")
-        clear_diffuse_texture.clicked.connect(self.clear_diffuse_texture)
-        material_buttons.addWidget(create_material)
-        material_buttons.addWidget(assign_material)
-        material_layout.addLayout(material_buttons)
-        material_layout.addWidget(assign_faces)
-        material_layout.addWidget(reset_face_material)
-        material_layout.addWidget(diffuse_color)
-        material_layout.addWidget(load_diffuse_texture)
-        material_layout.addWidget(clear_diffuse_texture)
+        for label, handler in (
+            ("Create & Assign", self.create_assign_material),
+            ("Assign Selected", self.assign_selected_material),
+            ("Assign to Selected Faces", self.assign_material_to_selected_faces),
+            ("Use Object Material on Faces", self.reset_selected_face_material),
+            ("Diffuse Color…", self.choose_diffuse_color),
+            ("Load Diffuse Texture…", self.load_diffuse_texture),
+            ("Clear Diffuse Texture", self.clear_diffuse_texture),
+        ):
+            button = QPushButton(label)
+            button.clicked.connect(handler)
+            material_layout.addWidget(button)
         self.diffuse_texture_status = QLabel("Diffuse texture: none")
         self.diffuse_texture_status.setWordWrap(True)
         material_layout.addWidget(self.diffuse_texture_status)
         material_layout.addWidget(self._notice_label(
             "Diffuse images are saved in the .nexus project and included as sidecars for COLLADA export. "
-            "The OpenSim mesh upload path carries diffuse textures; other map roles remain project-only."
+            "Per-face material assignments are preserved. The OpenSim mesh upload path carries diffuse "
+            "textures; other map roles remain project-only."
         ))
-        layout.addWidget(material_group)
-        object_buttons = QHBoxLayout()
-        duplicate = QPushButton("Duplicate")
-        duplicate.clicked.connect(self.duplicate_active)
-        delete = QPushButton("Delete")
-        delete.clicked.connect(self.delete_active)
-        object_buttons.addWidget(duplicate)
-        object_buttons.addWidget(delete)
-        layout.addLayout(object_buttons)
+        layout.addWidget(CollapsibleSection("Traditional Materials", material_group, expanded=True))
         layout.addStretch(1)
         return page
 
@@ -1808,7 +1905,8 @@ class AuroraMainWindow(QMainWindow):
         edit_menu.addAction(self._redo_action())
         view_menu = self.menuBar().addMenu("View")
         for dock in self._docks.values():
-            view_menu.addAction(dock.toggleViewAction())
+            if dock is not self.command_dock:
+                view_menu.addAction(dock.toggleViewAction())
 
     def _undo_action(self):
         if not hasattr(self, "_undo_menu_action"):
@@ -1844,6 +1942,34 @@ class AuroraMainWindow(QMainWindow):
         self.mark_dirty()
         self.update_status()
         self._sync_display_controls()
+        self._sync_active_view_control()
+
+    def _sync_active_view_control(self):
+        if not hasattr(self, "active_view_combo"):
+            return
+        active = next((state for state in self.layout.viewports
+                       if state.viewport_id == self.layout.active_viewport_id), None)
+        if active is None:
+            return
+        blocker = QSignalBlocker(self.active_view_combo)
+        self.active_view_combo.setCurrentIndex(self.active_view_combo.findData(active.view_type))
+        del blocker
+
+    def _set_active_view_type(self, index: int):
+        view_type = self.active_view_combo.itemData(index)
+        active = next((state for state in self.layout.viewports
+                       if state.viewport_id == self.layout.active_viewport_id), None)
+        if active is None or view_type not in {"top", "bottom", "front", "back", "left", "right", "perspective"}:
+            return
+        if active.view_type == view_type:
+            return
+        active.view_type = view_type
+        active.projection = "perspective" if view_type == "perspective" else "orthographic"
+        active.validate()
+        self.mark_dirty()
+        self.update_status()
+        for canvas in self._canvases.values():
+            canvas.update()
 
     def set_view_count(self, count: int):
         self.layout.set_visible_count(count)
@@ -1919,6 +2045,20 @@ class AuroraMainWindow(QMainWindow):
                 self.uv_map_select.setCurrentIndex(self.uv_map_select.findData(active.mesh.active_uv_map))
         self.uv_map_select.setEnabled(active is not None and self.uv_map_select.count() > 0)
         del blocker
+        if hasattr(self, "uv_info"):
+            if active is None:
+                self.uv_info.setText("UV Map: select a mesh object to inspect its mapping.")
+            elif not active.mesh.uv_maps:
+                self.uv_info.setText("UV Map: none. Create a planar map before assigning image textures.")
+            else:
+                map_name = active.mesh.active_uv_map or next(iter(active.mesh.uv_maps))
+                faces = active.mesh.uv_maps.get(map_name, [])
+                corners = sum(len(face) for face in faces)
+                mapped_faces = sum(bool(face) for face in faces)
+                self.uv_info.setText(
+                    f"Active UV Map: {map_name}  |  {mapped_faces:,}/{len(active.mesh.faces):,} polygons  "
+                    f"|  {corners:,} UV corners"
+                )
 
     def _refresh_material_controls(self, active):
         if not hasattr(self, "material_select"):
@@ -1963,6 +2103,20 @@ class AuroraMainWindow(QMainWindow):
             self.report_error("Enter a name for this selection set.")
             return
         self._run("save_selection_set", {"name": name})
+
+    def create_selection_set_for_object(self, object_id: str):
+        obj = self.scene.objects.get(object_id)
+        if obj is None:
+            return
+        if object_id not in self.scene.selected_object_ids or self.scene.selection_mode != "object":
+            self.scene.set_active(object_id)
+            self.mark_dirty()
+            self.refresh_scene()
+        name, accepted = QInputDialog.getText(
+            self, "Create Selection Set", "Selection set name:", text=obj.name,
+        )
+        if accepted and name.strip():
+            self._run("save_selection_set", {"name": name.strip()})
 
     def apply_selection_set(self):
         name = self.selection_set_combo.currentData()
@@ -2011,6 +2165,113 @@ class AuroraMainWindow(QMainWindow):
             self.mark_dirty()
             self.refresh_scene()
 
+    def set_component_edit_mode(self, mode: str, object_id: str | None = None):
+        if mode not in {"vertex", "edge", "face"}:
+            self.report_error("Choose vertex, edge, or polygon editing mode.")
+            return
+        if object_id is not None and object_id in self.scene.objects:
+            self.scene.set_active(object_id)
+            self.mark_dirty()
+            self.refresh_scene()
+        if self.active_object() is None:
+            self.report_error("Select a mesh object before entering component edit mode.")
+            return
+        self.command_tabs.setCurrentIndex(1)
+        if hasattr(self, "modify_scroll"):
+            self.modify_scroll.verticalScrollBar().setValue(0)
+        self.selection_mode.setCurrentIndex(self.selection_mode.findData(mode))
+        self.statusBar().showMessage(
+            {"vertex": "Editable Mesh: Vertex mode", "edge": "Editable Mesh: Edge mode",
+             "face": "Editable Poly: Polygon mode"}[mode], 3500,
+        )
+
+    def _rename_object_by_id(self, object_id: str):
+        obj = self.scene.objects.get(object_id)
+        if obj is None:
+            return
+        name, accepted = QInputDialog.getText(self, "Rename Object", "Object name:", text=obj.name)
+        if accepted and name.strip():
+            self._run("rename_object", {"object_id": object_id, "name": name.strip()})
+
+    def delete_object_by_id(self, object_id: str):
+        obj = self.scene.objects.get(object_id)
+        if obj is None:
+            return
+        if QMessageBox.question(self, "Delete Object", f"Delete {obj.name!r}?") == QMessageBox.StandardButton.Yes:
+            self._run("delete_object", {"object_id": object_id})
+
+    def object_context_menu(self, object_id: str) -> QMenu:
+        """Create bounded native edit actions for one scene object."""
+        menu = QMenu(self)
+        obj = self.scene.objects.get(object_id)
+        if obj is None:
+            return menu
+        mesh = menu.addAction("Edit as Editable Mesh (Vertex Level)")
+        mesh.setToolTip("Aurora stores geometry as an editable mesh; enter vertex-level editing.")
+        mesh.triggered.connect(lambda: self.set_component_edit_mode("vertex", object_id))
+        poly = menu.addAction("Edit as Editable Poly (Polygon Level)")
+        poly.setToolTip("Keep polygon boundaries and enter polygon-level editing.")
+        poly.triggered.connect(lambda: self.set_component_edit_mode("face", object_id))
+        menu.addAction("Edit Vertices", lambda: self.set_component_edit_mode("vertex", object_id))
+        menu.addAction("Edit Edges", lambda: self.set_component_edit_mode("edge", object_id))
+        menu.addAction("Edit Polygons / Faces", lambda: self.set_component_edit_mode("face", object_id))
+        menu.addAction("UV Mapping…", lambda: self._open_uv_editor_for_object(object_id))
+        menu.addSeparator()
+        menu.addAction("Save as Selection Set…", lambda: self.create_selection_set_for_object(object_id))
+        menu.addAction("Rename…", lambda: self._rename_object_by_id(object_id))
+        menu.addAction("Duplicate", lambda: self._duplicate_object_by_id(object_id))
+        delete = menu.addAction("Delete Object", lambda: self.delete_object_by_id(object_id))
+        delete.setEnabled(object_id not in self.scene.protected_components)
+        if any(item.parent_id == object_id for item in self.scene.objects.values()):
+            delete.setToolTip("Unparent or delete child objects before deleting this parent.")
+        return menu
+
+    def _duplicate_object_by_id(self, object_id: str):
+        obj = self.scene.objects.get(object_id)
+        if obj is not None:
+            self._run("duplicate_object", {
+                "object_id": object_id, "name": f"{obj.name} Copy", "offset": (1.0, 0.0, 0.0),
+            })
+
+    def _open_uv_editor_for_object(self, object_id: str):
+        obj = self.scene.objects.get(object_id)
+        if obj is None:
+            return
+        self.scene.set_active(object_id)
+        self.mark_dirty()
+        self.refresh_scene()
+        self.open_uv_editor()
+
+    def _scene_explorer_context_menu(self, position):
+        item = self.explorer.itemAt(position)
+        if item is None:
+            return
+        object_id = item.data(0, Qt.ItemDataRole.UserRole)
+        if object_id not in self.scene.objects:
+            return
+        if self.scene.active_object_id != object_id:
+            self.scene.set_active(object_id)
+            self.mark_dirty()
+            self.refresh_scene()
+        self.object_context_menu(object_id).exec(self.explorer.mapToGlobal(position))
+
+    def show_viewport_context_menu(self, canvas: ViewportCanvas, position):
+        try:
+            object_id = pick_scene(
+                self.scene, canvas.state, max(1, canvas.width()), max(1, canvas.height()),
+                position.x(), position.y(), "object", validate_scene=False,
+            )
+        except (ValueError, KeyError) as exc:
+            self.report_error(str(exc))
+            return
+        if object_id is None:
+            return
+        if self.scene.active_object_id != object_id or self.scene.selection_mode != "object":
+            self.scene.set_active(object_id)
+            self.mark_dirty()
+            self.refresh_scene()
+        self.object_context_menu(object_id).exec(canvas.mapToGlobal(position))
+
     def create_planar_uv(self):
         obj = self.active_object()
         if obj is None:
@@ -2021,6 +2282,12 @@ class AuroraMainWindow(QMainWindow):
             self._run("create_planar_uv_map", {
                 "object_id": obj.id, "map_name": name, "axis": self.uv_axis.currentData(),
             })
+
+    def set_active_uv_map_from_ui(self, _index: int = -1):
+        obj = self.active_object()
+        map_name = self.uv_map_select.currentData()
+        if obj is not None and map_name is not None and obj.mesh.active_uv_map != map_name:
+            self._run("set_active_uv_map", {"object_id": obj.id, "map_name": map_name})
 
     def apply_uv_transform(self):
         obj = self.active_object()

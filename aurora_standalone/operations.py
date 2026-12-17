@@ -809,6 +809,10 @@ class OperationEngine:
             )
             return (), {"object_id": args["object_id"], "map_name": args["map_name"]}
 
+        def set_active_uv_map(scene: Scene, args: Mapping[str, Any]):
+            scene.set_active_uv_map(args["object_id"], args["map_name"])
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"]}
+
         def transform_uv_faces(scene: Scene, args: Mapping[str, Any]):
             scene.transform_uv_faces(
                 args["object_id"], args["map_name"], args["face_indices"],
@@ -1068,6 +1072,7 @@ class OperationEngine:
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
             ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
             ("transform_uv_map", {"object_id", "map_name"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_map, ("object_id",)),
+            ("set_active_uv_map", {"object_id", "map_name"}, set(), set_active_uv_map, ("object_id",)),
             ("transform_uv_faces", {"object_id", "map_name", "face_indices"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_faces, ("object_id",)),
             ("set_uv_corner", {"object_id", "map_name", "face_index", "corner_index", "coordinate"}, set(), set_uv_corner, ("object_id",)),
             ("select_uv_islands", {"object_id", "map_name", "face_indices"}, set(), select_uv_islands, ("object_id",)),

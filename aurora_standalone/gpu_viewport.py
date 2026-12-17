@@ -266,14 +266,14 @@ def build_grid_buffer(viewport: ViewportState) -> tuple[bytes, int]:
         count = min(100, math.ceil(span / step))
         for index in range(-count, count + 1):
             offset = index * step
-            if viewport.view_type in ("top", "perspective"):
+            if viewport.view_type in ("top", "bottom", "perspective"):
                 first = ((viewport.target[0] - span, viewport.target[1] + offset, viewport.target[2]),
                          (viewport.target[0] + offset, viewport.target[1] - span, viewport.target[2]))
                 second = ((viewport.target[0] + span, viewport.target[1] + offset, viewport.target[2]),
                           (viewport.target[0] + offset, viewport.target[1] + span, viewport.target[2]))
                 colors = ((0.68, 0.29, 0.31, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0),
                           (0.25, 0.59, 0.40, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0))
-            elif viewport.view_type == "front":
+            elif viewport.view_type in ("front", "back"):
                 first = ((viewport.target[0] - span, viewport.target[1], viewport.target[2] + offset),
                          (viewport.target[0] + offset, viewport.target[1], viewport.target[2] - span))
                 second = ((viewport.target[0] + span, viewport.target[1], viewport.target[2] + offset),

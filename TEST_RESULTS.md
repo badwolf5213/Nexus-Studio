@@ -1,5 +1,12 @@
 # Test results
 
+## Scene object context menus and UV / Materials panel — 2026-12-17
+
+- `python -m compileall -q aurora_standalone` passed in the isolated UI environment.
+- `QT_QPA_PLATFORM=offscreen PYTHONPATH=. C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe tests/standalone/test_foundation.py` passed: 159 tests.
+- Qt wiring checks instantiate the shell, verify the UV / Materials tab and scene context menu actions, and enter polygon editing mode. The model operation test verifies active UV-map switching, validation, and undo.
+- No GUI, packaged executable, build workflow, installer, or release was launched or created. Visual review and Nikki's user interaction test remain pending.
+
 ## Live Mesh protocol-boundary and hierarchy checks — 2026-12-17
 
 - `python -m py_compile aurora_standalone/live_mesh.py tests/standalone/test_foundation.py` passed.

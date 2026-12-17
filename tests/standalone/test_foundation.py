@@ -574,6 +574,23 @@ class StandaloneBuildPreparationTests(unittest.TestCase):
 
 
 class ViewportProjectionTests(unittest.TestCase):
+    def test_all_orthographic_directions_project_geometry(self):
+        scene = Scene()
+        scene.add_box("Camera target", (2.0, 3.0, 4.0))
+        views = {
+            "top": "orthographic", "bottom": "orthographic",
+            "front": "orthographic", "back": "orthographic",
+            "left": "orthographic", "right": "orthographic",
+        }
+        for view_type, projection in views.items():
+            with self.subTest(view=view_type):
+                viewport = ViewportLayout().viewports[0]
+                viewport.view_type = view_type
+                viewport.projection = projection
+                frame = project_scene(scene, viewport, 240, 180)
+                self.assertTrue(frame.faces)
+                self.assertEqual(view_type.title(), frame.view_name)
+
     def test_gpu_geometry_builds_uv_textured_batches_for_assigned_faces(self):
         scene = Scene()
         material = scene.add_material(Material(
@@ -843,6 +860,22 @@ class OperationAndRecoveryTests(unittest.TestCase):
             "object_id": obj.id, "map_name": "UVMap", "face_indices": [0],
         })
         self.assertEqual([0], result.details["face_indices"])
+
+    def test_active_uv_map_change_is_validated_and_undoable(self):
+        scene = Scene()
+        obj = scene.add_box("Two UV maps", (1.0, 1.0, 1.0))
+        obj.mesh.uv_maps["UV_A"] = [[(0.0, 0.0)] * len(face) for face in obj.mesh.faces]
+        obj.mesh.uv_maps["UV_B"] = [[(1.0, 1.0)] * len(face) for face in obj.mesh.faces]
+        obj.mesh.active_uv_map = "UV_A"
+        engine = OperationEngine(scene)
+
+        result = engine.execute("set_active_uv_map", {"object_id": obj.id, "map_name": "UV_B"})
+        self.assertEqual("UV_B", result.details["map_name"])
+        self.assertEqual("UV_B", obj.mesh.active_uv_map)
+        self.assertTrue(engine.undo())
+        self.assertEqual("UV_A", scene.objects[obj.id].mesh.active_uv_map)
+        with self.assertRaises(OperationError):
+            engine.execute("set_active_uv_map", {"object_id": obj.id, "map_name": "missing"})
 
     def test_uv_island_packing_keeps_islands_separate_inside_tile_and_undoes(self):
         scene, obj, engine = self._uv_island_fixture()
@@ -2146,20 +2179,41 @@ class DesktopShellWiringTests(unittest.TestCase):
         from aurora_standalone.qt_app import AuroraMainWindow
 
         window = AuroraMainWindow()
+        # Context actions mark scene selection dirty; this wiring test does not
+        # exercise the interactive discard confirmation.
+        window._confirm_discard = lambda: True
         try:
             self.assertIn("Aurora Nexus", window.windowTitle())
             self.assertEqual("Command Panel", window.command_dock.windowTitle())
             self.assertEqual("Scene Explorer", window.explorer_dock.windowTitle())
             self.assertEqual("Alice", window.alice_dock.windowTitle())
             self.assertEqual(
-                ["Create", "Modify", "Hierarchy", "Motion", "Display", "Utilities"],
+                ["Create", "Modify", "UV / Materials", "Hierarchy", "Motion", "Display", "Utilities"],
                 [window.command_dock.widget().tabText(index)
                  for index in range(window.command_dock.widget().count())],
             )
 
             obj = window.scene.add_box("OpenSim house", (20.0, 25.0, 8.0))
+            menu = window.object_context_menu(obj.id)
+            menu_actions = {action.text(): action for action in menu.actions()}
+            self.assertIn("Save as Selection Set…", menu_actions)
+            self.assertIn("Rename…", menu_actions)
+            self.assertIn("Delete Object", menu_actions)
+            menu_actions["Edit as Editable Poly (Polygon Level)"].trigger()
+            self.assertEqual("face", window.scene.selection_mode)
+            self.assertEqual("Modify", window.command_tabs.tabText(window.command_tabs.currentIndex()))
+            self.assertEqual("UVMap_Aurora", window.uv_map_name.text())
+            self.assertGreaterEqual(window.command_dock.minimumWidth(), 230)
+            with patch("aurora_standalone.qt_app.QInputDialog.getText", return_value=("House Parts", True)):
+                window.create_selection_set_for_object(obj.id)
+            self.assertEqual([obj.id], window.scene.selection_sets["House Parts"]["object_ids"])
             obj.mesh.uv_maps["UVMap"] = [[(0.0, 0.0)] * len(face) for face in obj.mesh.faces]
             obj.mesh.active_uv_map = "UVMap"
+            window.layout.set_visible_count(1)
+            window._sync_active_view_control()
+            window.active_view_combo.setCurrentIndex(window.active_view_combo.findData("right"))
+            self.assertEqual("right", window.layout.viewports[3].view_type)
+            self.assertEqual("orthographic", window.layout.viewports[3].projection)
             window.layout.set_visible_count(4)
             window.display_unit = "cm"
             with tempfile.TemporaryDirectory() as directory:

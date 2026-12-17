@@ -13,7 +13,7 @@ class ViewportError(ValueError):
     """Invalid viewport state or layout request."""
 
 
-_VIEW_TYPES = frozenset({"top", "front", "left", "perspective"})
+_VIEW_TYPES = frozenset({"top", "bottom", "front", "back", "left", "right", "perspective"})
 _PROJECTIONS = frozenset({"orthographic", "perspective"})
 _SHADING = frozenset({"wireframe", "solid", "material"})
 _VISIBLE_SLOTS = {1: (3,), 2: (1, 3), 3: (0, 1, 3), 4: (0, 1, 2, 3)}

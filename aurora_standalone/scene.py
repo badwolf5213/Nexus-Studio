@@ -2433,6 +2433,13 @@ class Scene:
                 ancestor = self.objects[ancestor].parent_id
         obj.parent_id = parent_id
 
+    def set_active_uv_map(self, object_id: str, map_name: str) -> None:
+        """Select an existing UV map as the mesh's active mapping channel."""
+        obj = self._object(object_id)
+        if not isinstance(map_name, str) or map_name not in obj.mesh.uv_maps:
+            raise SceneError(f"Unknown UV map: {map_name}")
+        obj.mesh.active_uv_map = map_name
+
     def set_active(self, object_id: str | None) -> None:
         self.set_object_selection([object_id] if object_id is not None else [], object_id)
 
