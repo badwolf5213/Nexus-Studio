@@ -284,7 +284,7 @@ Alice's typed action registry now includes setting selected mesh dimensions with
 
 Alice now has a local, saved-project reference catalog with view labels, optional known dimensions, notes and Source of Truth metadata. A user can explicitly choose one saved reference to attach to a request; it is sent only to the selected provider. Images remain external path references, and Source of Truth is not yet enforced by scene editing. Context export does not package images. Source-only implementation; runtime and provider routing remain unverified.
 
-The typed registry can also create a new classic diffuse-color material and assign it across a selected mesh after checkpointing. It refuses existing material-name replacement and shared mesh data, preserves material slots, and restores face indices if assignment verification fails. Existing materials, image textures, maps, and per-face material selection remain outstanding. Source only; runtime verification is deferred.
+The standalone scene model now stores backward-compatible per-face material IDs, supports assignment to selected polygons through the validated operation engine, and shows assigned diffuse colors in both CPU and GPU viewport geometry. COLLADA import/export preserves multiple material bindings and diffuse image sidecars per face; focused source regression covers two distinct images through a DAE round trip and undo/persistence. Texture pixels are not yet sampled in the GPU viewport, and boolean results do not transfer face assignments. Source validation only; desktop runtime and actual Aurora Viewer/OpenSim upload remain unverified.
 
 ## Avatar Studio · 2026-12-15
 

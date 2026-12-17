@@ -136,24 +136,50 @@ def export_collada(
 
     asset_payloads = assets or {}
     asset_types = media_types or {}
-    texture_refs: dict[str, tuple[str, int]] = {}
+    texture_refs: dict[int, tuple[str, int]] = {}
     texture_payloads: dict[str, tuple[str, bytes]] = {}
     texture_indices: dict[str, int] = {}
-    for index, obj in enumerate(objects):
-        material = scene.materials.get(obj.material_id) if obj.material_id else None
-        asset_id = material.texture_maps.get("diffuse") if material else None
-        if not asset_id:
-            continue
-        payload = asset_payloads.get(asset_id)
-        if not isinstance(payload, bytes) or not payload:
-            raise ColladaExportError(f"Diffuse texture asset is missing from the project: {asset_id}")
-        extension = _texture_extension(payload, asset_types.get(asset_id))
-        digest = hashlib.sha256(payload).hexdigest()
-        filename = f"AuroraTexture_{digest}.{extension}"
-        if filename not in texture_payloads:
-            texture_indices[filename] = len(texture_payloads)
-            texture_payloads[filename] = (digest, payload)
-        texture_refs[str(index)] = (filename, texture_indices[filename])
+    material_entries = []
+    object_material_slots = []
+    next_effect = 0
+    for object_index, obj in enumerate(objects):
+        mesh = obj.mesh
+        face_materials = [
+            (mesh.face_material_ids[face_index] if mesh.face_material_ids else None) or obj.material_id
+            for face_index in range(len(mesh.faces))
+        ]
+        slot_ids = list(dict.fromkeys(face_materials)) or [obj.material_id]
+        slots = []
+        for slot_index, material_id in enumerate(slot_ids):
+            effect_index = next_effect
+            next_effect += 1
+            symbol = (f"material-symbol-{object_index}" if slot_index == 0
+                      else f"material-symbol-{object_index}-{slot_index}")
+            entry = {
+                "object_index": object_index,
+                "slot_index": slot_index,
+                "material_id": material_id,
+                "effect_index": effect_index,
+                "symbol": symbol,
+                "face_indices": [i for i, value in enumerate(face_materials) if value == material_id],
+            }
+            slots.append(entry)
+            material_entries.append(entry)
+            material = scene.materials.get(material_id) if material_id else None
+            asset_id = material.texture_maps.get("diffuse") if material else None
+            if not asset_id:
+                continue
+            payload = asset_payloads.get(asset_id)
+            if not isinstance(payload, bytes) or not payload:
+                raise ColladaExportError(f"Diffuse texture asset is missing from the project: {asset_id}")
+            extension = _texture_extension(payload, asset_types.get(asset_id))
+            digest = hashlib.sha256(payload).hexdigest()
+            filename = f"AuroraTexture_{digest}.{extension}"
+            if filename not in texture_payloads:
+                texture_indices[filename] = len(texture_payloads)
+                texture_payloads[filename] = (digest, payload)
+            texture_refs[effect_index] = (filename, texture_indices[filename])
+        object_material_slots.append((face_materials, slots))
 
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -169,20 +195,21 @@ def export_collada(
             stream.write('<asset><contributor><authoring_tool>Aurora Nexus</authoring_tool></contributor>'
                          '<unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>\n')
             stream.write('<library_effects>\n')
-            for index, obj in enumerate(objects):
-                material = scene.materials.get(obj.material_id) if obj.material_id else None
+            for entry in material_entries:
+                effect_index = entry["effect_index"]
+                material = scene.materials.get(entry["material_id"]) if entry["material_id"] else None
                 rgba = material.diffuse_color if material else (0.8, 0.8, 0.8, 1.0)
                 color = " ".join(f"{component:.9g}" for component in rgba)
-                texture = texture_refs.get(str(index))
+                texture = texture_refs.get(effect_index)
                 if texture:
                     _, image_index = texture
-                    stream.write(f'<effect id="effect-{index}"><profile_COMMON>'
-                                 f'<newparam sid="surface-{index}"><surface type="2D"><init_from>image-{image_index}</init_from></surface></newparam>'
-                                 f'<newparam sid="sampler-{index}"><sampler2D><source>surface-{index}</source></sampler2D></newparam>'
-                                 f'<technique sid="common"><lambert><diffuse><texture texture="sampler-{index}" texcoord="UVSET0"/></diffuse></lambert>'
+                    stream.write(f'<effect id="effect-{effect_index}"><profile_COMMON>'
+                                 f'<newparam sid="surface-{effect_index}"><surface type="2D"><init_from>image-{image_index}</init_from></surface></newparam>'
+                                 f'<newparam sid="sampler-{effect_index}"><sampler2D><source>surface-{effect_index}</source></sampler2D></newparam>'
+                                 f'<technique sid="common"><lambert><diffuse><texture texture="sampler-{effect_index}" texcoord="UVSET0"/></diffuse></lambert>'
                                  f'</technique></profile_COMMON></effect>\n')
                 else:
-                    stream.write(f'<effect id="effect-{index}"><profile_COMMON><technique sid="common">'
+                    stream.write(f'<effect id="effect-{effect_index}"><profile_COMMON><technique sid="common">'
                                  f'<lambert><diffuse><color>{color}</color></diffuse></lambert>'
                                  f'</technique></profile_COMMON></effect>\n')
             stream.write('</library_effects><library_geometries>\n')
@@ -209,22 +236,32 @@ def export_collada(
                     stream.write('<param name="S" type="float"/><param name="T" type="float"/>')
                     stream.write('</accessor></technique_common></source>')
                 stream.write(f'<vertices id="vertices-{index}"><input semantic="POSITION" source="#positions-{index}"/></vertices>')
-                stream.write(f'<polylist count="{len(mesh.faces)}" material="material-symbol-{index}">')
-                stream.write(f'<input semantic="VERTEX" source="#vertices-{index}" offset="0"/>')
-                if uv_faces is not None:
-                    stream.write(f'<input semantic="TEXCOORD" source="#uv-{index}" offset="1" set="0"/>')
-                stream.write('<vcount>')
-                stream.write(" ".join(str(len(face)) for face in mesh.faces))
-                stream.write('</vcount><p>')
-                uv_offset = 0
-                for face_index, face in enumerate(mesh.faces):
-                    for corner_index, vertex_index in enumerate(face):
-                        stream.write(str(vertex_index))
-                        if uv_faces is not None:
-                            stream.write(f" {uv_offset + corner_index}")
-                        stream.write(" ")
-                    uv_offset += len(face)
-                stream.write('</p></polylist></mesh></geometry>\n')
+                _, slots = object_material_slots[index]
+                uv_offsets = []
+                running_uv_offset = 0
+                for face in mesh.faces:
+                    uv_offsets.append(running_uv_offset)
+                    running_uv_offset += len(face)
+                for entry in slots:
+                    face_indices = entry["face_indices"]
+                    if not face_indices and mesh.faces:
+                        continue
+                    stream.write(f'<polylist count="{len(face_indices)}" material="{entry["symbol"]}">')
+                    stream.write(f'<input semantic="VERTEX" source="#vertices-{index}" offset="0"/>')
+                    if uv_faces is not None:
+                        stream.write(f'<input semantic="TEXCOORD" source="#uv-{index}" offset="1" set="0"/>')
+                    stream.write('<vcount>')
+                    stream.write(" ".join(str(len(mesh.faces[i])) for i in face_indices))
+                    stream.write('</vcount><p>')
+                    for face_index in face_indices:
+                        face = mesh.faces[face_index]
+                        for corner_index, vertex_index in enumerate(face):
+                            stream.write(str(vertex_index))
+                            if uv_faces is not None:
+                                stream.write(f" {uv_offsets[face_index] + corner_index}")
+                            stream.write(" ")
+                    stream.write('</p></polylist>')
+                stream.write('</mesh></geometry>\n')
             stream.write('</library_geometries>')
             if texture_payloads:
                 stream.write('<library_images>\n')
@@ -232,8 +269,11 @@ def export_collada(
                     stream.write(f'<image id="image-{index}" name="{_xml(filename)}"><init_from>{_xml(filename)}</init_from></image>\n')
                 stream.write('</library_images>')
             stream.write('<library_materials>\n')
-            for index, obj in enumerate(objects):
-                label = obj.name.strip() or f"Object {index + 1}"
+            for entry in material_entries:
+                index = entry["effect_index"]
+                obj = objects[entry["object_index"]]
+                material = scene.materials.get(entry["material_id"]) if entry["material_id"] else None
+                label = material.name if material else (obj.name.strip() or f"Object {entry['object_index'] + 1}")
                 stream.write(f'<material id="material-{index}" name="{_xml(label)}">'
                              f'<instance_effect url="#effect-{index}"/></material>\n')
             stream.write('</library_materials>')
@@ -241,7 +281,11 @@ def export_collada(
             for index, obj in enumerate(objects):
                 label = obj.name.strip() or f"Object {index + 1}"
                 stream.write(f'<node id="node-{index}" name="{_xml(label)}"><instance_geometry url="#geometry-{index}">')
-                stream.write(f'<bind_material><technique_common><instance_material symbol="material-symbol-{index}" target="#material-{index}"/></technique_common></bind_material>')
+                stream.write('<bind_material><technique_common>')
+                for entry in object_material_slots[index][1]:
+                    effect_index = entry["effect_index"]
+                    stream.write(f'<instance_material symbol="{entry["symbol"]}" target="#material-{effect_index}"/>')
+                stream.write('</technique_common></bind_material>')
                 stream.write('</instance_geometry></node>')
             stream.write('</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#scene"/></scene></COLLADA>\n')
             stream.flush()

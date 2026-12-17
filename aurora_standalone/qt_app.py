@@ -1271,6 +1271,10 @@ class AuroraMainWindow(QMainWindow):
         create_material.clicked.connect(self.create_assign_material)
         assign_material = QPushButton("Assign Selected")
         assign_material.clicked.connect(self.assign_selected_material)
+        assign_faces = QPushButton("Assign to Selected Faces")
+        assign_faces.clicked.connect(self.assign_material_to_selected_faces)
+        reset_face_material = QPushButton("Use Object Material on Faces")
+        reset_face_material.clicked.connect(self.reset_selected_face_material)
         diffuse_color = QPushButton("Diffuse Color…")
         diffuse_color.clicked.connect(self.choose_diffuse_color)
         load_diffuse_texture = QPushButton("Load Diffuse Texture…")
@@ -1280,6 +1284,8 @@ class AuroraMainWindow(QMainWindow):
         material_buttons.addWidget(create_material)
         material_buttons.addWidget(assign_material)
         material_layout.addLayout(material_buttons)
+        material_layout.addWidget(assign_faces)
+        material_layout.addWidget(reset_face_material)
         material_layout.addWidget(diffuse_color)
         material_layout.addWidget(load_diffuse_texture)
         material_layout.addWidget(clear_diffuse_texture)
@@ -1943,6 +1949,38 @@ class AuroraMainWindow(QMainWindow):
         self._run("assign_material", {
             "object_id": obj.id,
             "material_id": self.material_select.currentData(),
+        })
+
+    def assign_material_to_selected_faces(self):
+        obj = self.active_object()
+        face_indices = list(self.scene.selected_face_indices)
+        if (obj is None or self.scene.selection_mode != "face"
+                or self.scene.component_object_id != getattr(obj, "id", None)
+                or not face_indices):
+            self.report_error("Switch to Face selection and select one or more faces first.")
+            return
+        material_id = self.material_select.currentData()
+        if material_id not in self.scene.materials:
+            self.report_error("Select or create a material first.")
+            return
+        self._run("assign_face_material", {
+            "object_id": obj.id,
+            "face_indices": face_indices,
+            "material_id": material_id,
+        })
+
+    def reset_selected_face_material(self):
+        obj = self.active_object()
+        face_indices = list(self.scene.selected_face_indices)
+        if (obj is None or self.scene.selection_mode != "face"
+                or self.scene.component_object_id != getattr(obj, "id", None)
+                or not face_indices):
+            self.report_error("Switch to Face selection and select one or more faces first.")
+            return
+        self._run("assign_face_material", {
+            "object_id": obj.id,
+            "face_indices": face_indices,
+            "material_id": None,
         })
 
     def choose_diffuse_color(self):

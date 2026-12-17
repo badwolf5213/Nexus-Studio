@@ -181,9 +181,15 @@ def build_mesh_geometry(
         selected = viewport.overlays_visible and obj.id in selected_ids
         if viewport.shading != "wireframe":
             for face_index, face in enumerate(obj.mesh.faces):
+                face_material_id = (
+                    obj.mesh.face_material_ids[face_index]
+                    if obj.mesh.face_material_ids else None
+                ) or obj.material_id
+                face_material = scene.materials.get(face_material_id) if face_material_id else None
+                face_base = face_material.diffuse_color if face_material else base
                 tint = (selection if viewport.overlays_visible
                         and scene.component_object_id == obj.id
-                        and face_index in scene.selected_face_indices else base)
+                        and face_index in scene.selected_face_indices else face_base)
                 if len(face) == 3:
                     first, second, third = (world[index] for index in face)
                     normal = _triangle_normal(first, second, third)

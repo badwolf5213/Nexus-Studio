@@ -910,6 +910,16 @@ class OperationEngine:
             obj.material_id = material_id
             return (), {"object_id": obj.id, "material_id": material_id}
 
+        def assign_face_material(scene: Scene, args: Mapping[str, Any]):
+            scene.assign_face_material(
+                args["object_id"], args["face_indices"], args["material_id"]
+            )
+            return (), {
+                "object_id": args["object_id"],
+                "material_id": args["material_id"],
+                "assigned_faces": len(args["face_indices"]),
+            }
+
         def duplicate_object(scene: Scene, args: Mapping[str, Any]):
             obj = scene.duplicate_object(args["object_id"], args["name"], args.get("offset", (0, 0, 0)))
             return (obj.id,), {"source_object_id": args["object_id"], "object_name": obj.name}
@@ -1075,6 +1085,7 @@ class OperationEngine:
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
             ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),
+            ("assign_face_material", {"object_id", "face_indices", "material_id"}, set(), assign_face_material, ("object_id",)),
             ("duplicate_object", {"object_id", "name"}, {"offset"}, duplicate_object, ("object_id",)),
             ("delete_object", {"object_id"}, set(), delete_object, ("object_id",)),
             ("align_objects", {"object_ids", "reference_id", "axes", "anchor"}, set(), align_objects, ("object_ids",)),

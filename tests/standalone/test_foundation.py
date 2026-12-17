@@ -122,6 +122,60 @@ class SceneModelTests(unittest.TestCase):
         self.assertEqual(8, len(reopened.objects[house.id].mesh.vertices))
         self.assertEqual(4.5, reopened.objects[house.id].mesh.vertices[6][2])
 
+    def test_assign_face_material_is_persistent_and_undoable(self):
+        scene = Scene()
+        obj = scene.add_box("Multi-material box", (1, 1, 1))
+        first = scene.add_material(Material(name="Stone"))
+        second = scene.add_material(Material(name="Wood"))
+        engine = OperationEngine(scene)
+        engine.execute("assign_material", {
+            "object_id": obj.id, "material_id": first.id,
+        })
+        engine.execute("assign_face_material", {
+            "object_id": obj.id, "face_indices": [1, 3], "material_id": second.id,
+        })
+        self.assertEqual([None, second.id, None, second.id, None, None],
+                         scene.objects[obj.id].mesh.face_material_ids)
+        reopened = Scene.from_dict(scene.to_dict())
+        self.assertEqual(second.id, reopened.objects[obj.id].mesh.face_material_ids[1])
+        self.assertTrue(engine.undo())
+        self.assertEqual([], scene.objects[obj.id].mesh.face_material_ids)
+
+    def test_face_material_assignments_survive_common_mesh_edits(self):
+        material = Material(name="Inlaid stone")
+        for edit in ("extrude", "inset", "shell", "fill"):
+            scene = Scene()
+            assigned = scene.add_material(Material(
+                id=material.id, name=material.name,
+            ))
+            if edit == "fill":
+                obj = scene.add_mesh("Edited object", MeshData(
+                    [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)],
+                    [(0, 1, 2, 3)],
+                ))
+                obj.mesh.face_material_ids = [assigned.id]
+            else:
+                obj = scene.add_box("Edited object", (2, 2, 2))
+                obj.mesh.face_material_ids = [None] * len(obj.mesh.faces)
+                obj.mesh.face_material_ids[0] = assigned.id
+            if edit == "extrude":
+                new_faces = obj.mesh.extrude_face(0, 0.25)
+                self.assertTrue(all(obj.mesh.face_material_ids[index] == assigned.id
+                                    for index in new_faces))
+            elif edit == "inset":
+                ring, center = obj.mesh.inset_face(0, 0.1)
+                self.assertTrue(all(obj.mesh.face_material_ids[index] == assigned.id
+                                    for index in (*ring, center)))
+            elif edit == "shell":
+                obj.mesh.solidify(0.1)
+                self.assertEqual(assigned.id, obj.mesh.face_material_ids[0])
+                self.assertEqual(assigned.id, obj.mesh.face_material_ids[len(obj.mesh.faces) // 2])
+            else:
+                obj.mesh.fill_boundary([(0, 1), (1, 2), (2, 3), (3, 0)])
+                self.assertEqual(assigned.id, obj.mesh.face_material_ids[0])
+                self.assertIsNone(obj.mesh.face_material_ids[1])
+            scene.validate()
+
     def test_reject_invalid_vertex_and_hierarchy_cycle(self):
         scene = Scene()
         first = scene.add_box("First", (1, 1, 1))
@@ -152,6 +206,8 @@ class SceneModelTests(unittest.TestCase):
             "faces": [[0, 1, 2]],
         })
         self.assertEqual({}, legacy_mesh.uv_maps)
+        self.assertEqual([], legacy_mesh.face_material_ids)
+        self.assertNotIn("face_material_ids", legacy_mesh.to_dict())
 
     def test_typed_scene_project_round_trip_packs_material_texture(self):
         scene = Scene()
@@ -256,6 +312,22 @@ class SceneModelTests(unittest.TestCase):
 
 
 class ViewportProjectionTests(unittest.TestCase):
+    def test_gpu_viewport_uses_assigned_diffuse_color_for_each_face(self):
+        scene = Scene()
+        obj = scene.add_box("Two-tone box", (1, 1, 1))
+        red = scene.add_material(Material(name="Red", diffuse_color=(1, 0, 0, 1)))
+        blue = scene.add_material(Material(name="Blue", diffuse_color=(0, 0, 1, 1)))
+        obj.material_id = red.id
+        obj.mesh.face_material_ids = [None] * len(obj.mesh.faces)
+        obj.mesh.face_material_ids[1] = blue.id
+        geometry = build_mesh_geometry(scene, ViewportLayout().viewports[0])
+        face_colors = [
+            struct.unpack_from("<10f", geometry.triangles, face_index * 6 * 40)[6:10]
+            for face_index in range(len(obj.mesh.faces))
+        ]
+        self.assertEqual((1.0, 0.0, 0.0, 1.0), face_colors[0])
+        self.assertEqual((0.0, 0.0, 1.0, 1.0), face_colors[1])
+
     def test_gpu_triangle_fast_path_preserves_positions_normals_and_material_color(self):
         scene = Scene()
         scene.add_mesh("single triangle", MeshData(
@@ -2367,6 +2439,62 @@ class ColladaImportTests(unittest.TestCase):
             budget_result = import_collada(path, budget_scene, max_asset_bytes=0)
             self.assertEqual({}, budget_result.assets)
             self.assertTrue(any("project asset budget" in warning for warning in budget_result.warnings))
+
+    def test_collada_round_trip_preserves_distinct_diffuse_images_per_face(self):
+        import zlib
+
+        def png(color):
+            def chunk(kind, data):
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+            data = b"\x89PNG\r\n\x1a\n"
+            data += chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+            data += chunk(b"IDAT", zlib.compress(b"\x00" + bytes(color)))
+            return data + chunk(b"IEND", b"")
+
+        red_image = png((255, 20, 10, 255))
+        blue_image = png((10, 30, 255, 255))
+        scene = Scene()
+        red = scene.add_material(Material(name="Red wall", texture_maps={"diffuse": "image:red"}))
+        blue = scene.add_material(Material(name="Blue roof", texture_maps={"diffuse": "image:blue"}))
+        obj = scene.add_box("Textured house", (2, 2, 2))
+        obj.material_id = red.id
+        obj.mesh.face_material_ids = [None] * len(obj.mesh.faces)
+        obj.mesh.face_material_ids[1] = blue.id
+        obj.mesh.uv_maps["UVMap"] = [[(0, 0)] * len(face) for face in obj.mesh.faces]
+        obj.mesh.active_uv_map = "UVMap"
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_collada(
+                Path(directory) / "house.dae", scene, (obj.id,),
+                assets={"image:red": red_image, "image:blue": blue_image},
+                media_types={"image:red": "image/png", "image:blue": "image/png"},
+            )
+            root = ET.parse(path).getroot()
+            ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+            self.assertEqual(2, len(root.findall(
+                "c:library_geometries/c:geometry/c:mesh/c:polylist", ns
+            )))
+            imported_scene = Scene()
+            imported = import_collada(path, imported_scene)
+        result_obj = imported_scene.objects[imported.object_ids[0]]
+        self.assertIsNone(result_obj.material_id)
+        self.assertEqual(len(result_obj.mesh.faces), len(result_obj.mesh.face_material_ids))
+        face_material_ids = result_obj.mesh.face_material_ids
+        assigned_images = {
+            imported.assets[imported_scene.materials[material_id].texture_maps["diffuse"]]
+            for material_id in face_material_ids
+            if material_id is not None
+        }
+        self.assertEqual({red_image, blue_image}, assigned_images)
+        with tempfile.TemporaryDirectory() as directory:
+            second_path = export_collada(
+                Path(directory) / "roundtrip.dae", imported_scene, (result_obj.id,),
+                assets=imported.assets, media_types=imported.media_types,
+            )
+            second_root = ET.parse(second_path).getroot()
+            ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+            self.assertEqual(2, len(second_root.findall(
+                "c:library_geometries/c:geometry/c:mesh/c:polylist", ns
+            )))
 
     def test_opensim_collada_export_fails_if_a_diffuse_texture_asset_is_missing(self):
         scene = Scene()

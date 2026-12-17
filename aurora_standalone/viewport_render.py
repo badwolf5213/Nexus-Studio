@@ -389,7 +389,13 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
             normal = _face_normal(source_points)
             selected_face = (viewport.overlays_visible and scene.component_object_id == obj.id
                              and face_index in scene.selected_face_indices)
-            color = _SELECTION if selected_face else _color(base_color, viewport.shading, normal)
+            face_material_id = (
+                obj.mesh.face_material_ids[face_index]
+                if obj.mesh.face_material_ids else None
+            ) or obj.material_id
+            face_material = scene.materials.get(face_material_id) if face_material_id else None
+            face_color = face_material.diffuse_color if face_material else base_color
+            color = _SELECTION if selected_face else _color(face_color, viewport.shading, normal)
             faces.append(ProjectedFace(
                 tuple(item[0] for item in projected if item is not None),
                 sum(item[1] for item in projected if item is not None) / len(projected),

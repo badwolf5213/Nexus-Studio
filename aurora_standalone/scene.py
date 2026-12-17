@@ -48,6 +48,30 @@ class MeshData:
     faces: list[tuple[int, ...]]
     uv_maps: dict[str, list[list[Vec2]]] = field(default_factory=dict)
     active_uv_map: str | None = None
+    # Empty means that every polygon inherits SceneObject.material_id (legacy).
+    # Otherwise this list is indexed exactly like faces; None also inherits.
+    face_material_ids: list[str | None] = field(default_factory=list)
+
+    def _inherit_face_materials(self, candidate: MeshData) -> None:
+        """Carry assignments across unchanged polygons in a mesh edit."""
+        if not self.face_material_ids:
+            return
+        if len(candidate.faces) == len(self.faces):
+            # These mesh operations preserve polygon order even when vertices
+            # are remapped or the corner winding changes.
+            candidate.face_material_ids = list(self.face_material_ids)
+            return
+        from collections import defaultdict, deque
+
+        materials_by_face = defaultdict(deque)
+        for face, material_id in zip(self.faces, self.face_material_ids):
+            materials_by_face[min(tuple(face), tuple(reversed(face)))].append(material_id)
+        candidate.face_material_ids = []
+        for face in candidate.faces:
+            key = min(tuple(face), tuple(reversed(face)))
+            candidate.face_material_ids.append(
+                materials_by_face[key].popleft() if materials_by_face[key] else None
+            )
 
     @property
     def edges(self) -> set[tuple[int, int]]:
@@ -83,6 +107,13 @@ class MeshData:
             not isinstance(self.active_uv_map, str) or self.active_uv_map not in self.uv_maps
         ):
             raise SceneError("Active UV map does not exist")
+        if not isinstance(self.face_material_ids, list):
+            raise SceneError("Face material assignments must be a list")
+        if self.face_material_ids and len(self.face_material_ids) != len(self.faces):
+            raise SceneError("Face material assignments must match the polygon count")
+        if any(value is not None and (not isinstance(value, str) or not value)
+               for value in self.face_material_ids):
+            raise SceneError("Face material assignments must be material IDs or null")
 
     def solidify(self, thickness: float) -> None:
         """Add inner and outer surfaces, closing open boundaries with side walls."""
@@ -91,6 +122,7 @@ class MeshData:
             raise SceneError("Shell thickness must be greater than zero")
         if not self.faces:
             raise SceneError("Cannot shell a mesh without polygons")
+        source_face_material_ids = list(self.face_material_ids)
 
         edge_occurrences: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
         normal_sums: dict[int, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
@@ -158,10 +190,19 @@ class MeshData:
             uv_maps[name] = copied
         candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
         self.vertices = candidate.vertices
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
+        # Shell surfaces inherit the source face's material. New boundary walls
+        # use the object's default material until the user assigns one.
+        if source_face_material_ids:
+            self.face_material_ids = (
+                source_face_material_ids + source_face_material_ids
+                + [None] * len(side_faces)
+            )
 
     def bevel_all_edges(self, width: float, segments: int = 1) -> None:
         from .mesh_ops import bevel_all_edges
@@ -211,8 +252,14 @@ class MeshData:
             candidate_uv_maps[map_name] = uv_faces
         candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
+        if self.face_material_ids:
+            source_material = self.face_material_ids[face_index]
+            for new_face_index in range(len(self.faces), len(candidate.faces)):
+                candidate.face_material_ids[new_face_index] = source_material
         self.vertices = candidate.vertices
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
         return tuple(range(len(self.faces) - len(face) - 1, len(self.faces)))
@@ -302,8 +349,13 @@ class MeshData:
 
         candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
+        if self.face_material_ids:
+            for output_index, source_index in zip(top_indices, face_indices):
+                candidate.face_material_ids[output_index] = self.face_material_ids[source_index]
         self.vertices = candidate.vertices
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
         return tuple(top_indices), tuple(side_indices)
@@ -467,7 +519,9 @@ class MeshData:
         candidate_faces = list(self.faces) + [tuple(loop)]
         candidate = MeshData(list(self.vertices), candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         return len(candidate.faces) - 1
 
@@ -593,7 +647,9 @@ class MeshData:
             uv_maps[name] = [list(coords) for coords in old_uvs] + [list(coords) for coords in uv_bridge]
         candidate = MeshData(list(self.vertices), faces, uv_maps, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         return tuple(range(len(self.faces) - len(bridge_faces), len(self.faces)))
 
@@ -669,8 +725,10 @@ class MeshData:
             uv_maps[name] = [list(coords) for coords in old_uvs] + side_uvs[name]
         candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
         self.vertices = candidate.vertices
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         top_edges = tuple(sorted(
             (min(duplicate[start], duplicate[end]), max(duplicate[start], duplicate[end]))
@@ -747,8 +805,10 @@ class MeshData:
 
         candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
         self.vertices = candidate.vertices
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         split_edges = []
         for start, end in normalized:
@@ -897,7 +957,14 @@ class MeshData:
 
         candidate = MeshData(list(self.vertices), candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
+        if self.face_material_ids:
+            for source_index, output_indices in result.items():
+                source_material = self.face_material_ids[source_index]
+                for output_index in output_indices:
+                    candidate.face_material_ids[output_index] = source_material
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         return result
 
@@ -1041,8 +1108,14 @@ class MeshData:
 
         candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
+        if self.face_material_ids:
+            source_material = self.face_material_ids[face_index]
+            for output_index in (*ring_indices, central_face_index):
+                candidate.face_material_ids[output_index] = source_material
         self.vertices = candidate.vertices
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         return tuple(ring_indices), central_face_index
 
@@ -1119,14 +1192,16 @@ class MeshData:
                              {name: [list(face_uv) for face_uv in uv_faces]
                               for name, uv_faces in self.uv_maps.items()}, self.active_uv_map)
         candidate.validate()
+        self._inherit_face_materials(candidate)
         self.vertices = candidate.vertices
         self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
         return old_to_new, welded
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        result = {
             "vertices": [list(v) for v in self.vertices],
             "faces": [list(f) for f in self.faces],
             "uv_maps": {
@@ -1135,6 +1210,9 @@ class MeshData:
             },
             "active_uv_map": self.active_uv_map,
         }
+        if self.face_material_ids:
+            result["face_material_ids"] = list(self.face_material_ids)
+        return result
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> MeshData:
@@ -1161,7 +1239,10 @@ class MeshData:
                 if isinstance(face_data, list) else face_data
                 for face_data in map_data
             ]
-        mesh = cls(vertices, faces, uv_maps, data.get("active_uv_map"))
+        face_material_ids = data.get("face_material_ids", [])
+        if not isinstance(face_material_ids, list):
+            raise SceneError("Face material assignments must be a list")
+        mesh = cls(vertices, faces, uv_maps, data.get("active_uv_map"), face_material_ids)
         mesh.validate()
         return mesh
 
@@ -1312,6 +1393,24 @@ class Scene:
             material.texture_maps[role] = asset_id
         material.validate()
 
+    def assign_face_material(
+        self, object_id: str, face_indices: list[int], material_id: str | None,
+    ) -> None:
+        """Assign a material to selected polygons; null restores object inheritance."""
+        obj = self._object(object_id)
+        if material_id is not None and material_id not in self.materials:
+            raise SceneError(f"Unknown material: {material_id}")
+        if not isinstance(face_indices, list) or not face_indices:
+            raise SceneError("Select at least one polygon to assign a material")
+        if len(set(face_indices)) != len(face_indices):
+            raise SceneError("Face material assignment contains duplicate polygon indices")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.faces) for index in face_indices):
+            raise SceneError("Face material assignment references a missing polygon")
+        if not obj.mesh.face_material_ids:
+            obj.mesh.face_material_ids = [None] * len(obj.mesh.faces)
+        for index in face_indices:
+            obj.mesh.face_material_ids[index] = material_id
+
     def transform_uv_map(
         self,
         object_id: str,
@@ -1385,6 +1484,7 @@ class Scene:
         candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
                              candidate_maps, map_name)
         candidate.validate()
+        obj.mesh._inherit_face_materials(candidate)
         obj.mesh = candidate
 
     def set_uv_corner(
@@ -1405,6 +1505,7 @@ class Scene:
         candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
                              candidate_maps, map_name)
         candidate.validate()
+        obj.mesh._inherit_face_materials(candidate)
         obj.mesh = candidate
 
     def _uv_island_groups(self, object_id: str, map_name: str) -> list[tuple[int, ...]]:
@@ -1567,6 +1668,7 @@ class Scene:
         candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
                              candidate_maps, map_name)
         candidate.validate()
+        obj.mesh._inherit_face_materials(candidate)
         obj.mesh = candidate
         self.set_component_selection(object_id, "face", transformed_faces)
         return {"island_count": len(islands), "face_indices": transformed_faces,
@@ -2108,6 +2210,7 @@ class Scene:
 
         candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map)
         candidate.validate()
+        mesh._inherit_face_materials(candidate)
         obj.mesh = candidate
         survivor_index = target_to_new[survivor]
         if self.component_object_id == object_id:
@@ -2161,6 +2264,10 @@ class Scene:
              for name, uv_faces in obj.mesh.uv_maps.items()},
             obj.mesh.active_uv_map,
         )
+        if obj.mesh.face_material_ids:
+            candidate.face_material_ids = [
+                obj.mesh.face_material_ids[index] for index in retained_indices
+            ]
         candidate.validate()
 
         old_edges = obj.mesh.edges
@@ -2207,6 +2314,10 @@ class Scene:
              for name, uv_faces in obj.mesh.uv_maps.items()},
             obj.mesh.active_uv_map,
         )
+        if obj.mesh.face_material_ids:
+            candidate.face_material_ids = [
+                obj.mesh.face_material_ids[index] for index in retained_faces
+            ]
         candidate.validate()
         obj.mesh = candidate
         if self.component_object_id == object_id:
@@ -2249,6 +2360,7 @@ class Scene:
             obj.mesh.active_uv_map,
         )
         candidate.validate()
+        obj.mesh._inherit_face_materials(candidate)
         obj.mesh = candidate
         return len(selected)
 
@@ -2588,6 +2700,9 @@ class Scene:
             obj.validate()
             if obj.material_id is not None and obj.material_id not in self.materials:
                 raise SceneError(f"Object references missing material: {obj.material_id}")
+            if any(material_id is not None and material_id not in self.materials
+                   for material_id in obj.mesh.face_material_ids):
+                raise SceneError(f"Object {obj.name!r} references a missing face material")
             if obj.parent_id is not None and obj.parent_id not in self.objects:
                 raise SceneError(f"Object references missing parent: {obj.parent_id}")
         for material_id, material in self.materials.items():

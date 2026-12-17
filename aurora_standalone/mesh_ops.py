@@ -267,6 +267,7 @@ def _bevel_closed_manifold(mesh: MeshData, width: float, segments: int = 1) -> M
             raise SceneError("Bevel would create a zero-area polygon")
     candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map)
     candidate.validate()
+    mesh._inherit_face_materials(candidate)
     return candidate
 
 
@@ -276,3 +277,4 @@ def bevel_all_edges(mesh: MeshData, width: float, segments: int = 1) -> None:
     mesh.faces = candidate.faces
     mesh.uv_maps = candidate.uv_maps
     mesh.active_uv_map = candidate.active_uv_map
+    mesh.face_material_ids = candidate.face_material_ids

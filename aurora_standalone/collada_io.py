@@ -186,6 +186,7 @@ def _make_mesh(geometry):
     vertex_source_bases = {}
     faces = []
     uv_faces = []
+    face_material_symbols = []
     any_uv = False
     total_indices = 0
     for primitive in mesh_element:
@@ -313,6 +314,7 @@ def _make_mesh(geometry):
                     face_uvs.append((0.0, 0.0))
             faces.append(tuple(face))
             uv_faces.append(face_uvs)
+            face_material_symbols.append(primitive.get("material"))
     if not faces:
         raise ColladaImportError("COLLADA mesh contains no supported triangles, polylist, or polygons")
     if len(raw_vertices) > MAX_DAE_VERTICES:
@@ -326,7 +328,7 @@ def _make_mesh(geometry):
         mesh.validate()
     except SceneError as exc:
         raise ColladaImportError(f"Imported COLLADA geometry is invalid: {exc}") from exc
-    return mesh
+    return mesh, face_material_symbols
 
 
 def _text_indices(value: str | None) -> list[int]:
@@ -497,7 +499,7 @@ def _stream_collada_root(source: Path):
     stack = []
     elements = 0
     geometries = {}
-    geometry_symbols = {}
+    geometry_face_symbols = {}
     meshes = {}
     geometry_errors = {}
     iterator = ET.iterparse(source, events=("start", "end"))
@@ -521,17 +523,11 @@ def _stream_collada_root(source: Path):
                 if len(geometries) >= MAX_DAE_GEOMETRIES:
                     raise ColladaImportError("COLLADA file contains too many geometry definitions")
                 mesh_element = next(iter(_children(element, "mesh")), None)
-                geometry_symbols[geometry_id] = tuple(
-                    primitive.get("material")
-                    for primitive in mesh_element or ()
-                    if _tag(primitive) in {"triangles", "polylist", "polygons", "trifans", "tristrips"}
-                    and primitive.get("material")
-                )
                 stub = ET.Element(element.tag, {key: value for key, value in element.attrib.items()
                                                 if key in {"id", "name"}})
                 geometries[geometry_id] = stub
                 try:
-                    meshes[geometry_id] = _make_mesh(element)
+                    meshes[geometry_id], geometry_face_symbols[geometry_id] = _make_mesh(element)
                 except ColladaImportError as exc:
                     # Ignore unsupported, unreferenced geometry; report it if
                     # the scene actually instantiates it below.
@@ -542,7 +538,7 @@ def _stream_collada_root(source: Path):
             stack.pop()
         if root is None:
             raise ColladaImportError("COLLADA document is empty")
-        return root, geometries, meshes, geometry_errors, geometry_symbols
+        return root, geometries, meshes, geometry_errors, geometry_face_symbols
     finally:
         close = getattr(iterator, "close", None)
         if close is not None:
@@ -566,7 +562,7 @@ def import_collada(
             raise ColladaImportError("COLLADA file exceeds the 2 GiB import limit")
         _reject_dtd_entities(source)
         try:
-            root, geometries, meshes, geometry_errors, geometry_symbols = _stream_collada_root(source)
+            root, geometries, meshes, geometry_errors, geometry_face_symbols = _stream_collada_root(source)
         except MemoryError as exc:
             raise ColladaImportError("Insufficient memory while parsing COLLADA; the scene was not changed") from exc
     except ColladaImportError:
@@ -672,26 +668,34 @@ def import_collada(
                 mesh.faces,
                 mesh.uv_maps,
                 mesh.active_uv_map,
+                list(mesh.face_material_ids),
             )
         transformed.validate()
-        symbols = geometry_symbols.get(geometry_id, ())
-        bound_ids = []
+        symbols = geometry_face_symbols.get(geometry_id, ())
+        material_keys = []
         for symbol in symbols:
             target = bindings.get(symbol, symbol if symbol in material_specs else None)
-            if target in material_specs and target not in bound_ids:
-                bound_ids.append(target)
-        material_key = bound_ids[0] if bound_ids else None
-        if len(bound_ids) > 1 and geometry_id not in warned_multi_materials:
-            warnings.append(
-                f"Geometry {geometry.get('name') or geometry_id}: multiple material slots cannot be preserved; "
-                "the first slot is assigned to the whole object."
-            )
-            warned_multi_materials.add(geometry_id)
-        if material_key and material_key not in imported_materials:
-            material_name, diffuse_color, image_uri = material_specs[material_key]
-            asset_id = texture_asset(image_uri, material_name)
-            maps = {"diffuse": asset_id} if asset_id else {}
-            imported_materials[material_key] = Material(name=material_name[:512], diffuse_color=diffuse_color, texture_maps=maps)
+            material_keys.append(target if target in material_specs else None)
+        for material_key in set(material_keys) - {None}:
+            if material_key not in imported_materials:
+                material_name, diffuse_color, image_uri = material_specs[material_key]
+                asset_id = texture_asset(image_uri, material_name)
+                maps = {"diffuse": asset_id} if asset_id else {}
+                imported_materials[material_key] = Material(name=material_name[:512], diffuse_color=diffuse_color, texture_maps=maps)
+        distinct_keys = set(material_keys)
+        material_key = next((key for key in material_keys if key is not None), None)
+        if len(material_keys) != len(transformed.faces):
+            # Compatibility with geometry lacking material attributes.
+            material_keys = [None] * len(transformed.faces)
+            distinct_keys = {None}
+        if len(distinct_keys) > 1:
+            # A mixed mesh has no single default; preserve each polygon's
+            # binding (including unbound faces) explicitly.
+            transformed.face_material_ids = list(material_keys)
+            material_key = None
+        elif material_key is not None:
+            # Uniform meshes keep the familiar object-level assignment.
+            transformed.face_material_ids = []
         prepared.append((name, transformed, material_key))
 
     # The parser and every imported mesh have already been validated. Adding
@@ -710,6 +714,11 @@ def import_collada(
         for key, material in imported_materials.items():
             material_ids[key] = scene.add_material(material).id
         for name, mesh, material_key in prepared:
+            if mesh.face_material_ids:
+                mesh.face_material_ids = [
+                    material_ids.get(key) if key is not None else None
+                    for key in mesh.face_material_ids
+                ]
             obj = scene.add_mesh(name, mesh)
             obj.material_id = material_ids.get(material_key)
             created.append(obj.id)
