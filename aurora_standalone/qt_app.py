@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import hashlib
+import json
 import mimetypes
 import sys
 import threading
@@ -13,7 +14,7 @@ from pathlib import Path
 
 try:
     from PySide6.QtCore import (
-        QByteArray, QBuffer, QIODevice, QObject, QPointF, QRectF, QRunnable, QSettings,
+        QByteArray, QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QRunnable, QSettings,
         QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot,
     )
     from PySide6.QtGui import (
@@ -905,7 +906,6 @@ class AuroraMainWindow(QMainWindow):
         self.setWindowTitle("Aurora Nexus — Standalone Modeling")
         self.resize(1500, 940)
         self.scene = Scene()
-        self.layout = ViewportLayout()
         self.engine = OperationEngine(self.scene)
         self.project_path: Path | None = None
         self.project_id: str | None = None
@@ -918,6 +918,7 @@ class AuroraMainWindow(QMainWindow):
         self._suspend_refresh = False
         self._last_generated_create_name = "Object"
         self.settings = QSettings("Aurora Systems", "Aurora Nexus")
+        self.layout = self._load_saved_viewport_layout()
         self.display_unit = str(self.settings.value("standalone/display_unit", "m"))
         if self.display_unit not in {"m", "cm", "in"}:
             self.display_unit = "m"
@@ -943,7 +944,7 @@ class AuroraMainWindow(QMainWindow):
         self._build_toolbar()
         self._build_menus()
         self._build_quick_access_toolbar()
-        self.resizeDocks([self.command_dock], [280], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.command_dock], [300], Qt.Orientation.Horizontal)
         self._live_mesh_pool = QThreadPool(self)
         self._live_mesh_pool.setMaxThreadCount(1)
         self._live_mesh_build_generation = 0
@@ -965,6 +966,78 @@ class AuroraMainWindow(QMainWindow):
         self.update_status()
         self.refresh_scene()
         self._update_window_title()
+        self._session_restoring = True
+        self._session_save_timer = QTimer(self)
+        self._session_save_timer.setSingleShot(True)
+        self._session_save_timer.setInterval(500)
+        self._session_save_timer.timeout.connect(self._save_application_session)
+        for dock in self._docks.values():
+            dock.installEventFilter(self)
+        self.command_tabs.currentChanged.connect(lambda _index: self._schedule_session_save())
+        self._restore_application_session()
+        self._session_restoring = False
+
+    def _load_saved_viewport_layout(self) -> ViewportLayout:
+        raw = self.settings.value("standalone/viewport_layout", "")
+        if isinstance(raw, str) and raw:
+            try:
+                return ViewportLayout.from_dict(json.loads(raw))
+            except (ValueError, TypeError, json.JSONDecodeError):
+                pass
+        return ViewportLayout()
+
+    def _restore_application_session(self):
+        geometry = self.settings.value("standalone/window_geometry")
+        if isinstance(geometry, QByteArray) and geometry:
+            self.restoreGeometry(geometry)
+        state = self.settings.value("standalone/window_state")
+        if isinstance(state, QByteArray) and state:
+            self.restoreState(state, 1)
+        try:
+            index = int(self.settings.value("standalone/command_tab", 0))
+            if 0 <= index < self.command_tabs.count():
+                self.command_tabs.setCurrentIndex(index)
+        except (TypeError, ValueError):
+            pass
+        mode = str(self.settings.value("standalone/transform_tool", "select"))
+        self._set_transform_tool(mode if mode in {"select", "move", "rotate", "scale"} else "select")
+        selection_mode = str(self.settings.value("standalone/selection_mode", "object"))
+        selection_index = self.selection_mode.findData(selection_mode)
+        if selection_index >= 0:
+            self.selection_mode.setCurrentIndex(selection_index)
+        self._sync_active_view_control()
+
+    def _schedule_session_save(self):
+        timer = getattr(self, "_session_save_timer", None)
+        if timer is not None and not getattr(self, "_session_restoring", False):
+            timer.start()
+
+    def _save_application_session(self):
+        if getattr(self, "_session_restoring", False):
+            return
+        self.settings.setValue("standalone/window_geometry", self.saveGeometry())
+        self.settings.setValue("standalone/window_state", self.saveState(1))
+        self.settings.setValue("standalone/command_tab", self.command_tabs.currentIndex())
+        self.settings.setValue("standalone/transform_tool", self.transform_tool.currentData() or "select")
+        self.settings.setValue("standalone/selection_mode", self.selection_mode.currentData() or "object")
+        self.settings.setValue(
+            "standalone/viewport_layout", json.dumps(self.layout.to_dict(), separators=(",", ":"))
+        )
+        self.settings.sync()
+
+    def eventFilter(self, watched, event):  # noqa: N802
+        if (event.type() == QEvent.Type.Resize
+                and watched in getattr(self, "_docks", {}).values()):
+            self._schedule_session_save()
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event):  # noqa: N802
+        self._schedule_session_save()
+        super().resizeEvent(event)
+
+    def moveEvent(self, event):  # noqa: N802
+        self._schedule_session_save()
+        super().moveEvent(event)
 
     def _gpu_geometry_for(self, viewport: ViewportState):
         selection_signature = (
@@ -1193,30 +1266,37 @@ class AuroraMainWindow(QMainWindow):
     def _build_command_panel(self):
         tabs = QTabWidget()
         tabs.setTabPosition(QTabWidget.TabPosition.North)
-        tabs.addTab(self._create_page(), "Create")
-        modify_scroll = QScrollArea()
-        modify_scroll.setWidgetResizable(True)
-        modify_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        modify_scroll.setWidget(self._modify_page())
+        tabs.addTab(self._command_scroll(self._create_page()), "Create")
+        modify_scroll = self._command_scroll(self._modify_page())
         self.modify_scroll = modify_scroll
         tabs.addTab(modify_scroll, "Modify")
-        uv_material_scroll = QScrollArea()
-        uv_material_scroll.setWidgetResizable(True)
-        uv_material_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        uv_material_scroll.setWidget(self._uv_material_page())
+        uv_material_scroll = self._command_scroll(self._uv_material_page())
         self.uv_material_scroll = uv_material_scroll
         tabs.addTab(uv_material_scroll, "UV / Materials")
-        tabs.addTab(self._hierarchy_page(), "Hierarchy")
-        tabs.addTab(self._notice_page("Animation, rigging, constraints and keyframes have not yet migrated to the standalone core."), "Motion")
-        tabs.addTab(self._display_page(), "Display")
-        tabs.addTab(self._utilities_page(), "Utilities")
+        tabs.addTab(self._command_scroll(self._hierarchy_page()), "Hierarchy")
+        tabs.addTab(self._command_scroll(self._notice_page(
+            "Animation, rigging, constraints and keyframes have not yet migrated to the standalone core."
+        )), "Motion")
+        tabs.addTab(self._command_scroll(self._display_page()), "Display")
+        tabs.addTab(self._command_scroll(self._utilities_page()), "Utilities")
         self.command_tabs = tabs
         self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
-        # Keep the command panel accessible while returning viewport area to
-        # the model. Its width remains user-resizable above this floor.
-        self.command_dock.setMinimumWidth(230)
+        # Keep the command panel useful without letting its pages force the
+        # dock to the widest child control's size hint.
+        self.command_dock.setMinimumWidth(220)
         self.command_dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
                                       QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+
+    @staticmethod
+    def _command_scroll(content: QWidget) -> QScrollArea:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setMinimumWidth(0)
+        scroll.setSizeAdjustPolicy(QScrollArea.SizeAdjustPolicy.AdjustIgnored)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setWidget(content)
+        return scroll
 
     def _build_uv_editor(self):
         panel = QWidget()
@@ -1373,6 +1453,7 @@ class AuroraMainWindow(QMainWindow):
                       *([self.line_radius] if hasattr(self, "line_radius") else [])):
             field.setValue(field.value() * display_ratio)
         self.settings.setValue("standalone/display_unit", new_unit)
+        self._schedule_session_save()
         self.dimensions_label.setText(f"Dimensions ({new_unit})")
         self.face_distance_label.setText(f"Extrude distance ({new_unit})")
         self.inset_amount_label.setText(f"Inset amount ({new_unit})")
@@ -2449,6 +2530,7 @@ class AuroraMainWindow(QMainWindow):
             return
         self.transform_tool.setCurrentIndex(index)
         self._sync_transform_tool_actions(mode)
+        self._schedule_session_save()
         if mode != "select" and self.selection_mode.currentData() != "object":
             self.selection_mode.setCurrentIndex(0)
         for canvas in self._canvases.values():
@@ -4393,8 +4475,9 @@ class AuroraMainWindow(QMainWindow):
     def new_project(self):
         if not self._confirm_discard():
             return
+        last_layout = ViewportLayout.from_dict(self.layout.to_dict())
         self.scene = Scene()
-        self.layout = ViewportLayout()
+        self.layout = last_layout
         self.engine = OperationEngine(self.scene)
         self._project_assets = {}
         self._project_media_types = {}
@@ -4527,6 +4610,10 @@ class AuroraMainWindow(QMainWindow):
 
     def closeEvent(self, event):  # noqa: N802
         if self._confirm_discard():
+            timer = getattr(self, "_session_save_timer", None)
+            if timer is not None:
+                timer.stop()
+            self._save_application_session()
             self.stop_live_mesh()
             self._release_gpu_shared_buffers()
             event.accept()
@@ -4536,6 +4623,7 @@ class AuroraMainWindow(QMainWindow):
     def mark_dirty(self):
         self.dirty = True
         self._update_window_title()
+        self._schedule_session_save()
 
     def _update_window_title(self):
         title = self.project_path.name if self.project_path else "Untitled"
