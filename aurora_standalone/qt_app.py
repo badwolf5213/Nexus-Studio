@@ -31,7 +31,7 @@ try:
         QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
         QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
-        QSplashScreen, QTabWidget, QTextBrowser, QToolBar,
+        QPlainTextEdit, QSplashScreen, QTabWidget, QTextBrowser, QToolBar,
         QToolButton,
         QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
@@ -42,6 +42,7 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
     ) from exc
 
 from .auto_recovery import AutoRecoveryEntry, AutoRecoveryStore
+from .alice_service import AliceError, AliceProposal, AliceService, ChatGPTWorkspaceProvider, redact_error
 from .diagnostics import configure_diagnostics, install_exception_logging
 from .collada_export import export_collada
 from .obj_io import export_obj
@@ -73,7 +74,7 @@ QTabWidget::pane { border: 1px solid #263b47; }
 QTabBar::tab { background: #1a2832; color: #a9bdc8; padding: 7px 9px; border: 1px solid #263b47; }
 QTabBar::tab:selected { color: #f1fbfc; background: #20434a; border-bottom: 2px solid #35c3b0; }
 QDockWidget::title { background: #1b2a34; padding: 6px; }
-QTreeWidget, QTextEdit, QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox {
+QTreeWidget, QTextEdit, QPlainTextEdit, QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox {
   background: #18242d; color: #e0e9ed; border: 1px solid #30424c; padding: 4px;
 }
 QStatusBar { background: #15222b; color: #8ccbc5; }
@@ -165,6 +166,71 @@ class _LiveMeshBuildWorker(QRunnable):
             self.signals.completed.emit(self.generation, snapshot, None)
         except Exception as exc:
             self.signals.completed.emit(self.generation, None, str(exc) or type(exc).__name__)
+
+
+class _AliceRequestSignals(QObject):
+    completed = Signal(object, object, object)
+
+
+class _AliceRequestWorker(QRunnable):
+    """Run the selected provider off the GUI thread; never mutate the scene here."""
+
+    def __init__(self, service: AliceService, prompt: str, cancel_event: threading.Event,
+                 api_billing_consent: bool,
+                 receiver, engine: OperationEngine, generation: int):
+        super().__init__()
+        self.service = service
+        self.prompt = prompt
+        self.cancel_event = cancel_event
+        self.api_billing_consent = api_billing_consent
+        self.provider_id = service.selected_provider_id
+        self.engine = engine
+        self.generation = generation
+        self.signals = _AliceRequestSignals()
+        self.signals.completed.connect(receiver)
+
+    @Slot()
+    def run(self):
+        try:
+            proposal = self.service.send(
+                self.prompt, cancel_event=self.cancel_event,
+                api_billing_consent=self.api_billing_consent,
+            )
+            self.signals.completed.emit(self, proposal, None)
+        except Exception as exc:
+            self.signals.completed.emit(self, None, redact_error(exc))
+
+
+class _AliceAuthSignals(QObject):
+    completed = Signal(str, object, object)
+
+
+class _AliceAuthWorker(QRunnable):
+    """Run browser sign-in and token exchange away from the Qt owner thread."""
+
+    def __init__(self, action: str, provider: ChatGPTWorkspaceProvider,
+                 cancel_event: threading.Event, receiver):
+        super().__init__()
+        self.action = action
+        self.provider = provider
+        self.cancel_event = cancel_event
+        self.signals = _AliceAuthSignals()
+        self.signals.completed.connect(receiver)
+
+    @Slot()
+    def run(self):
+        try:
+            if self.action == "signin":
+                result = self.provider.sign_in(self.cancel_event)
+            elif self.action == "add_account":
+                result = self.provider.sign_in_new_account(self.cancel_event)
+            elif self.action == "signout":
+                result = self.provider.sign_out()
+            else:
+                raise ValueError("Unknown Alice account action.")
+            self.signals.completed.emit(self.action, result, None)
+        except Exception as exc:
+            self.signals.completed.emit(self.action, None, redact_error(exc))
 
 
 class _AutoRecoverySignals(QObject):
@@ -1180,6 +1246,23 @@ class AuroraMainWindow(QMainWindow):
         self._move_drag = None
         self._left_tool_actions = {}
         self._quick_tool_actions = {}
+        self.alice_service = AliceService()
+        alice_auth_root = Path(QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppDataLocation
+        )) / "ChatGPT"
+        self._chatgpt_provider = ChatGPTWorkspaceProvider(alice_auth_root)
+        self.alice_service.register_provider(self._chatgpt_provider)
+        self.alice_service.select_provider(self._chatgpt_provider.provider_id)
+        self._alice_pool = QThreadPool(self)
+        self._alice_pool.setMaxThreadCount(1)
+        self._alice_request_worker = None
+        self._alice_cancel_event: threading.Event | None = None
+        self._alice_pending_generation: int | None = None
+        self._alice_pending_proposal: AliceProposal | None = None
+        self._alice_auth_worker = None
+        self._alice_auth_cancel_event: threading.Event | None = None
+        self._alice_auth_dialog = None
+        self._alice_auth_status = None
         self._gpu_geometry_cache = {}
         # QOpenGLWidget contexts inside this top-level window share OpenGL
         # resources. Keep one set of scene buffers for all viewport canvases;
@@ -2775,20 +2858,309 @@ class AuroraMainWindow(QMainWindow):
     def _build_alice_panel(self):
         self.alice_panel = QWidget()
         layout = QVBoxLayout(self.alice_panel)
-        title = QLabel("Alice is not connected to the standalone application yet.")
+        title = QLabel("ChatGPT workspace: not connected")
         title.setStyleSheet("color: #ffca8a; font-weight: bold")
         title.setWordWrap(True)
+        self.alice_connection_status = title
         layout.addWidget(title)
         explanation = QLabel(
-            "The tested ChatGPT subscription sign-in and current Alice integration remain in the existing application. "
-            "They have not yet been migrated to this Blender-free runtime, so this shell does not send prompts or claim AI access."
+            "Continue with ChatGPT to authorize an account and workspace using Aurora Nexus's existing browser sign-in. "
+            "The standalone app keeps tokens in Windows-protected storage and never falls back to separately billed API usage. "
+            "Manual API setup remains a separate, optional provider and is not enabled here."
         )
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
+        account_row = QHBoxLayout()
+        self.alice_account_button = QPushButton("ChatGPT Account Settings…")
+        self.alice_account_button.clicked.connect(self.show_alice_account_settings)
+        account_row.addWidget(self.alice_account_button)
+        layout.addLayout(account_row)
+        provider_row = QHBoxLayout()
+        provider_row.addWidget(QLabel("Provider"))
+        self.alice_provider_select = QComboBox()
+        self.alice_provider_select.addItem("ChatGPT workspace", self._chatgpt_provider.provider_id)
+        self.alice_provider_select.currentIndexChanged.connect(self._alice_provider_selected)
+        provider_row.addWidget(self.alice_provider_select, 1)
+        layout.addLayout(provider_row)
+        self.alice_conversation = QTextBrowser()
+        self.alice_conversation.setOpenExternalLinks(False)
+        self.alice_conversation.setPlainText(
+            "Sign in to your ChatGPT account and authorize the intended workspace to start a conversation. "
+            "Account and workspace selection are available in ChatGPT Account Settings."
+        )
+        layout.addWidget(self.alice_conversation, 1)
+        self.alice_composer = QPlainTextEdit()
+        self.alice_composer.setPlaceholderText("Message Alice after connecting ChatGPT…")
+        self.alice_composer.setMaximumHeight(100)
+        layout.addWidget(self.alice_composer)
+        self.alice_api_consent = QCheckBox("I authorize this request to use separately billed API usage.")
+        self.alice_api_consent.setChecked(False)
+        self.alice_api_consent.setEnabled(False)
+        self.alice_api_consent.setToolTip("Consent is never remembered and is required separately for each API request.")
+        layout.addWidget(self.alice_api_consent)
+        controls = QHBoxLayout()
+        self.alice_send_button = QPushButton("Send")
+        self.alice_send_button.setEnabled(False)
+        self.alice_send_button.clicked.connect(self.send_alice_message)
+        controls.addWidget(self.alice_send_button)
+        self.alice_stop_button = QPushButton("Stop")
+        self.alice_stop_button.setEnabled(False)
+        self.alice_stop_button.clicked.connect(self.stop_alice_request)
+        controls.addWidget(self.alice_stop_button)
+        self.alice_apply_button = QPushButton("Review and Apply Scene Change…")
+        self.alice_apply_button.setEnabled(False)
+        self.alice_apply_button.clicked.connect(self.apply_alice_proposal)
+        controls.addWidget(self.alice_apply_button)
+        self.alice_approval_label = QLabel("Proposed scene actions require review and approval.")
+        self.alice_approval_label.setWordWrap(True)
+        layout.addLayout(controls)
+        layout.addWidget(self.alice_approval_label)
         layout.addStretch(1)
         self.alice_dock = self._dock("Alice", self.alice_panel, Qt.DockWidgetArea.RightDockWidgetArea)
         self.splitDockWidget(self.command_dock, self.alice_dock, Qt.Orientation.Vertical)
         self.alice_dock.setMinimumHeight(150)
+        self.refresh_alice_provider_status()
+
+    def refresh_alice_provider_status(self):
+        current_id = self.alice_service.selected_provider_id
+        blocker = QSignalBlocker(self.alice_provider_select)
+        self.alice_provider_select.clear()
+        providers = self.alice_service.provider_statuses()
+        if not providers:
+            self.alice_provider_select.addItem("No provider configured", None)
+        else:
+            self.alice_provider_select.addItem("Select provider", None)
+            for state in providers:
+                suffix = "Connected" if state.connected else "Not connected"
+                self.alice_provider_select.addItem(f"{state.display_name} — {suffix}", state.provider_id)
+            index = self.alice_provider_select.findData(current_id)
+            self.alice_provider_select.setCurrentIndex(index if index >= 0 else 0)
+        del blocker
+        status = self.alice_service.status()
+        if status is None:
+            self.alice_connection_status.setText("ChatGPT workspace: not connected")
+            self.alice_send_button.setEnabled(False)
+            self.alice_api_consent.setEnabled(False)
+        else:
+            self.alice_connection_status.setText(f"{status.display_name}: {status.detail}")
+            self.alice_send_button.setEnabled(status.connected and self._alice_request_worker is None)
+            self.alice_api_consent.setEnabled(status.connected and status.billing_mode == "separate_api")
+
+    def show_alice_account_settings(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Alice — ChatGPT Account and Workspace")
+        dialog.resize(560, 260)
+        outer = QVBoxLayout(dialog)
+        status = QLabel(self._chatgpt_provider.status().detail)
+        status.setWordWrap(True)
+        outer.addWidget(status)
+        outer.addWidget(QLabel(
+            "Continue with ChatGPT opens the system browser. Choose the account and workspace there, "
+            "then authorize Aurora Nexus. Adding another account keeps existing profiles available."
+        ))
+        accounts = QComboBox()
+        try:
+            active, profiles = self._chatgpt_provider.accounts()
+            for account_id, email, plan_allowed in profiles:
+                marker = " • plan authorized" if plan_allowed else " • plan permission not granted"
+                accounts.addItem(f"{email}{marker}", account_id)
+            index = accounts.findData(active)
+            if index >= 0:
+                accounts.setCurrentIndex(index)
+        except Exception as exc:
+            status.setText(redact_error(exc))
+        outer.addWidget(accounts)
+        buttons = QHBoxLayout()
+        continue_button = QPushButton("Continue with ChatGPT")
+        add_button = QPushButton("Add account / workspace")
+        select_button = QPushButton("Use selected account")
+        signout_button = QPushButton("Sign out")
+        cancel_auth_button = QPushButton("Cancel sign-in")
+        cancel_auth_button.setEnabled(False)
+        close_button = QPushButton("Close")
+        for button in (continue_button, add_button, select_button, signout_button,
+                       cancel_auth_button, close_button):
+            buttons.addWidget(button)
+        outer.addLayout(buttons)
+
+        def select_account():
+            account_id = accounts.currentData()
+            if account_id:
+                try:
+                    self._chatgpt_provider.select_account(account_id)
+                    status.setText(self._chatgpt_provider.status().detail)
+                    self.refresh_alice_provider_status()
+                except Exception as exc:
+                    status.setText(redact_error(exc))
+
+        continue_button.clicked.connect(lambda: self._start_alice_auth_action("signin", dialog, status))
+        add_button.clicked.connect(lambda: self._start_alice_auth_action("add_account", dialog, status))
+        signout_button.clicked.connect(lambda: self._start_alice_auth_action("signout", dialog, status))
+        cancel_auth_button.clicked.connect(self.cancel_alice_auth_action)
+        select_button.clicked.connect(select_account)
+        close_button.clicked.connect(dialog.accept)
+        dialog.finished.connect(lambda _result: setattr(self, "_alice_auth_dialog", None))
+        self._alice_auth_dialog = dialog
+        self._alice_auth_cancel_button = cancel_auth_button
+        dialog.exec()
+
+    def _start_alice_auth_action(self, action: str, dialog: QDialog, status_label: QLabel):
+        if self._alice_auth_worker is not None:
+            return
+        self._alice_auth_dialog = dialog
+        self._alice_auth_status = status_label
+        self._alice_auth_cancel_event = threading.Event()
+        status_label.setText("Waiting for ChatGPT authorization…" if action != "signout" else "Signing out…")
+        for button in dialog.findChildren(QPushButton):
+            button.setEnabled(False)
+        if action in {"signin", "add_account"}:
+            self._alice_auth_cancel_button.setEnabled(True)
+        worker = _AliceAuthWorker(action, self._chatgpt_provider,
+                                  self._alice_auth_cancel_event, self._alice_auth_completed)
+        self._alice_auth_worker = worker
+        self._alice_pool.start(worker)
+
+    def cancel_alice_auth_action(self):
+        if self._alice_auth_cancel_event is not None:
+            self._alice_auth_cancel_event.set()
+            if self._alice_auth_status is not None:
+                self._alice_auth_status.setText("Cancelling ChatGPT sign-in…")
+            self._alice_auth_cancel_button.setEnabled(False)
+
+    @Slot(str, object, object)
+    def _alice_auth_completed(self, action: str, result, error):
+        self._alice_auth_worker = None
+        self._alice_auth_cancel_event = None
+        dialog, status = self._alice_auth_dialog, self._alice_auth_status
+        self._alice_auth_status = None
+        if status is not None:
+            status.setText(redact_error(error) if error else str(result))
+        if dialog is not None:
+            for button in dialog.findChildren(QPushButton):
+                button.setEnabled(True)
+            self._alice_auth_cancel_button.setEnabled(False)
+        self.refresh_alice_provider_status()
+        if dialog is not None and not error and action in {"signin", "add_account"}:
+            combo = dialog.findChild(QComboBox)
+            if combo is not None:
+                combo.clear()
+                try:
+                    active, profiles = self._chatgpt_provider.accounts()
+                    for account_id, email, plan_allowed in profiles:
+                        marker = " • plan authorized" if plan_allowed else " • plan permission not granted"
+                        combo.addItem(f"{email}{marker}", account_id)
+                    combo.setCurrentIndex(max(0, combo.findData(active)))
+                except Exception:
+                    pass
+        if not error:
+            self._append_alice_message("Alice status", str(result))
+
+    def _alice_provider_selected(self, index: int):
+        provider_id = self.alice_provider_select.itemData(index)
+        if provider_id != self.alice_service.selected_provider_id:
+            if self._alice_cancel_event is not None:
+                self._alice_cancel_event.set()
+            self._alice_pending_proposal = None
+            self.alice_apply_button.setEnabled(False)
+        try:
+            self.alice_service.select_provider(provider_id)
+        except AliceError as exc:
+            self._append_alice_message("System", str(exc))
+        self.refresh_alice_provider_status()
+
+    def _append_alice_message(self, speaker: str, text: str):
+        self.alice_conversation.append(f"<b>{speaker}</b><br>{text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace(chr(10), '<br>')}<br>")
+
+    def send_alice_message(self):
+        if self._alice_request_worker is not None:
+            return
+        prompt = self.alice_composer.toPlainText().strip()
+        try:
+            status = self.alice_service.status()
+            if status is None or not status.connected:
+                raise AliceError("No connected provider is selected. No request was sent.")
+            self.alice_cancel_event = threading.Event()
+            worker = _AliceRequestWorker(
+                self.alice_service, prompt, self.alice_cancel_event,
+                self.alice_api_consent.isChecked(), self._alice_request_completed,
+                self.engine, self.engine.generation,
+            )
+        except AliceError as exc:
+            self._append_alice_message("Alice status", str(exc))
+            return
+        self._append_alice_message("You", prompt)
+        self.alice_composer.clear()
+        self._alice_pending_proposal = None
+        self.alice_apply_button.setEnabled(False)
+        self._alice_pending_generation = self.engine.generation
+        self._alice_request_worker = worker
+        self.alice_send_button.setEnabled(False)
+        self.alice_stop_button.setEnabled(True)
+        self.alice_connection_status.setText(f"{status.display_name}: working…")
+        self._alice_pool.start(worker)
+
+    def stop_alice_request(self):
+        if self._alice_cancel_event is not None:
+            self._alice_cancel_event.set()
+            self.alice_connection_status.setText("Stopping Alice request…")
+            self.alice_stop_button.setEnabled(False)
+
+    def _alice_request_completed(self, worker, proposal, error):
+        if worker is not self._alice_request_worker:
+            return
+        cancelled = self._alice_cancel_event is not None and self._alice_cancel_event.is_set()
+        stale = (
+            worker.engine is not self.engine
+            or worker.generation != self.engine.generation
+            or worker.provider_id != self.alice_service.selected_provider_id
+        )
+        self._alice_request_worker = None
+        self._alice_cancel_event = None
+        self.alice_stop_button.setEnabled(False)
+        self.alice_api_consent.setChecked(False)
+        if cancelled:
+            self._append_alice_message("Alice status", "Request cancelled; no scene changes were applied.")
+        elif stale:
+            self._append_alice_message("Alice status", "Project or scene changed while Alice was working; response discarded.")
+        elif error:
+            self._append_alice_message("Alice error", redact_error(error))
+        else:
+            self._append_alice_message("Alice", proposal.text)
+            self._alice_pending_proposal = proposal if proposal.actions else None
+            if proposal.actions:
+                self._alice_pending_generation = worker.generation
+                names = ", ".join(request.operation_id for request in proposal.actions)
+                self.alice_approval_label.setText(f"Proposed actions: {names}. Review before applying.")
+                self.alice_apply_button.setEnabled(True)
+        self.refresh_alice_provider_status()
+
+    def apply_alice_proposal(self):
+        proposal = self._alice_pending_proposal
+        if proposal is None or self._alice_pending_generation is None:
+            return
+        names = ", ".join(request.operation_id for request in proposal.actions)
+        answer = QMessageBox.question(
+            self, "Review Alice's proposal", f"Apply these validated scene operations?\n\n{names}",
+            QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Apply:
+            self._alice_pending_proposal = None
+            self.alice_apply_button.setEnabled(False)
+            self.alice_approval_label.setText("Proposal declined. The scene was not changed.")
+            return
+        try:
+            results = self.alice_service.apply_proposal(
+                self.engine, proposal, approved=True,
+                expected_generation=self._alice_pending_generation,
+            )
+            self._alice_pending_proposal = None
+            self.alice_apply_button.setEnabled(False)
+            self.mark_dirty()
+            self.refresh_scene()
+            self._append_alice_message("Alice status", f"Applied {len(results)} operation(s). One undo restores the prior scene.")
+        except Exception as exc:
+            self._append_alice_message("Alice error", redact_error(exc))
 
     def _build_toolbar(self):
         toolbar = QToolBar("Modeling")

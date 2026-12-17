@@ -715,12 +715,16 @@ class StandaloneBuildPreparationTests(unittest.TestCase):
                 package_names.add(item.split("==", 1)[0].lower().replace("_", "-"))
         required = {
             "pyside6-essentials", "numpy", "mapbox-earcut", "zstandard", "manifold3d",
-            "pyinstaller", "pillow",
+            "pyinstaller", "pillow", "pyjwt", "cryptography", "cffi", "pycparser",
         }
         self.assertTrue(required.issubset(package_names), sorted(required - package_names))
         script = (root / "build_files" / "standalone" / "build-standalone.ps1").read_text(encoding="utf-8")
         self.assertIn("PyInstaller", script)
         self.assertIn("PIL", script)
+        self.assertIn("jwt, cryptography", script)
+        license_stager = (root / "build_files" / "standalone" / "copy_runtime_licenses.py").read_text(encoding="utf-8")
+        for package in ("pyjwt", "cryptography", "cffi", "pycparser"):
+            self.assertIn(f'"{package}"', license_stager)
         for document in ("README.md", "AURORA_STANDALONE_FOUNDATION.md", "COPYING",
                          "doc\\license\\GPL-license.txt", "release\\license\\license.md"):
             self.assertIn(f'"{document}"', script)
@@ -2793,6 +2797,102 @@ class DesktopShellWiringTests(unittest.TestCase):
             saved = next(iter(reopened.scene.objects.values()))
             self.assertEqual("UVMap", saved.mesh.active_uv_map)
             self.assertEqual(len(saved.mesh.faces), len(saved.mesh.uv_maps["UVMap"]))
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_standalone_alice_exposes_chatgpt_signin_without_sending_when_disconnected(self):
+        from PySide6.QtWidgets import QLabel
+        window = self._new_window()
+        try:
+            self.assertIn("ChatGPT workspace", window.alice_connection_status.text())
+            self.assertFalse(window.alice_send_button.isEnabled())
+            self.assertFalse(window.alice_api_consent.isChecked())
+            self.assertFalse(window.alice_api_consent.isEnabled())
+            self.assertFalse(window.alice_account_button.isHidden())
+            self.assertTrue(any("existing browser sign-in" in label.text()
+                                for label in window.alice_panel.findChildren(QLabel)))
+            window.alice_composer.setPlainText("Create a house")
+            window.send_alice_message()
+            self.assertIsNone(window._alice_request_worker)
+            self.assertIn("No request was sent", window.alice_conversation.toPlainText())
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_alice_chatgpt_settings_exposes_account_workspace_and_signout_actions(self):
+        from PySide6.QtWidgets import QComboBox, QDialog, QPushButton
+        window = self._new_window()
+        observed = {}
+
+        def inspect_dialog(dialog):
+            observed["buttons"] = [button.text() for button in dialog.findChildren(QPushButton)]
+            observed["combos"] = len(dialog.findChildren(QComboBox))
+            dialog.accept()
+            return QDialog.DialogCode.Accepted
+
+        try:
+            with patch("aurora_standalone.qt_app.QDialog.exec", new=inspect_dialog):
+                window.show_alice_account_settings()
+            self.assertEqual(1, observed["combos"])
+            self.assertIn("Continue with ChatGPT", observed["buttons"])
+            self.assertIn("Add account / workspace", observed["buttons"])
+            self.assertIn("Use selected account", observed["buttons"])
+            self.assertIn("Sign out", observed["buttons"])
+            self.assertIn("Cancel sign-in", observed["buttons"])
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_fake_alice_provider_runs_off_thread_and_applies_reviewed_undoable_action(self):
+        from PySide6.QtWidgets import QMessageBox
+        from aurora_standalone.alice_service import AliceProposal, ProviderStatus
+        from aurora_standalone.operations import OperationRequest
+
+        class FakeProvider:
+            provider_id = "ui-fake"
+            display_name = "Offline UI Fake"
+            billing_mode = "included"
+
+            def status(self):
+                return ProviderStatus(self.provider_id, self.display_name, True, "Offline test provider")
+
+            def send(self, prompt, cancel_event):
+                return AliceProposal("I can create that block.", (
+                    OperationRequest("create_box", {"name": "Reviewed Block", "dimensions": (1, 2, 3)}),
+                ))
+
+            def sign_in(self):
+                return "Fake sign-in"
+
+            def sign_out(self):
+                return "Fake sign-out"
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        try:
+            window.alice_service.register_provider(FakeProvider())
+            window.refresh_alice_provider_status()
+            window.alice_provider_select.setCurrentIndex(window.alice_provider_select.findData("ui-fake"))
+            self.assertTrue(window.alice_send_button.isEnabled())
+            window.alice_composer.setPlainText("Create a block")
+            window.send_alice_message()
+            deadline = time.monotonic() + 3.0
+            while window._alice_request_worker is not None and time.monotonic() < deadline:
+                self.app.processEvents()
+                time.sleep(0.01)
+            self.app.processEvents()
+            self.assertIsNone(window._alice_request_worker)
+            self.assertTrue(window.alice_apply_button.isEnabled())
+            with patch("aurora_standalone.qt_app.QMessageBox.question",
+                       return_value=QMessageBox.StandardButton.Apply):
+                window.apply_alice_proposal()
+            self.assertEqual(["Reviewed Block"], [obj.name for obj in window.scene.objects.values()])
+            window.undo()
+            self.assertEqual({}, window.scene.objects)
         finally:
             window.close()
             window.deleteLater()

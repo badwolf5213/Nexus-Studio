@@ -1,5 +1,11 @@
 # Alice Live Creation Engine Roadmap
 
+## Standalone migration status - 2026-12-17
+
+`aurora_standalone/alice_service.py` defines the provider boundary, redacted status/errors, cancellation-token handling, and an allowlisted proposed-operation path. The panel dispatches through that service in a worker and discards canceled or stale-scene results. Approved proposals go through the operation engine as one undoable batch. Current scene-operation allowlist: create box/plane/sphere/cylinder, move/rotate/scale object, and set material color. The standalone package now ports the proven legacy ChatGPT browser/PKCE workspace sign-in, account profiles, plan permission checks, DPAPI-protected token storage, refresh, and sign-out in `chatgpt_auth.py`; the Blender implementation remains unchanged. The standalone panel exposes ChatGPT account settings and never falls back to API billing. Offline tests use fake callback/token/identity services; no real credentials or network requests were used. Standalone Windows runtime verification is still pending. Manual API-key access is separate and not connected; if added, it must be optional and require explicit consent for each separately billed request.
+
+The rest of this roadmap describes the legacy Blender-hosted Alice implementation and its limits. It must not be treated as standalone capability or migrated by importing Blender modules.
+
 This document expands the Alice section of the Aurora Nexus roadmap. Source state is reconciled with `space_aurora_ai.py` and `aurora_alice_actions.py`. **Implemented in source** does not mean runtime verified. The testing, build, and release holds remain active.
 
 ## Current source state

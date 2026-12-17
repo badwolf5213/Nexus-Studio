@@ -18,7 +18,7 @@ if (Test-Path -LiteralPath $output) {
 
 $pythonCommand = Get-Command $Python -ErrorAction Stop
 $pythonPath = $pythonCommand.Source
-& $pythonPath -c "import PySide6, numpy, mapbox_earcut, zstandard, manifold3d, PyInstaller, PIL; print('Standalone build dependencies available')"
+& $pythonPath -c "import PySide6, numpy, mapbox_earcut, zstandard, manifold3d, PyInstaller, PIL, jwt, cryptography; print('Standalone build dependencies available')"
 if ($LASTEXITCODE -ne 0) { throw "The selected Python environment is missing standalone build dependencies." }
 
 $brand = Join-Path $repo "build_files\aurora\branding"
@@ -68,6 +68,7 @@ try {
         "--name", "AuroraNexus", "--paths", $repo,
         "--distpath", $stage, "--workpath", (Join-Path $work "work"), "--specpath", $work,
         "--icon", $icon, "--collect-all", "mapbox_earcut", "--collect-all", "manifold3d",
+        "--collect-all", "cryptography", "--hidden-import", "jwt",
         "--hidden-import", "zstandard",
         "--add-data", ((Join-Path $brand "AN_Emblem.png") + ";nexus-art"),
         "--add-data", ($icon + ";nexus-art"),
