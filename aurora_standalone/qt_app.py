@@ -903,6 +903,8 @@ class UVEditorCanvas(QWidget):
 class AuroraMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        # Child size hints must not force the application wider than the monitor.
+        self.setMinimumSize(720, 560)
         self.setWindowTitle("Aurora Nexus — Standalone Modeling")
         self.resize(1500, 940)
         self.scene = Scene()
@@ -973,6 +975,9 @@ class AuroraMainWindow(QMainWindow):
         self._session_save_timer.timeout.connect(self._save_application_session)
         for dock in self._docks.values():
             dock.installEventFilter(self)
+            dock.visibilityChanged.connect(lambda _visible: self._schedule_session_save())
+            dock.topLevelChanged.connect(lambda _floating: self._schedule_session_save())
+            dock.dockLocationChanged.connect(lambda _area: self._schedule_session_save())
         self.command_tabs.currentChanged.connect(lambda _index: self._schedule_session_save())
         self._restore_application_session()
         self._session_restoring = False
@@ -1005,6 +1010,11 @@ class AuroraMainWindow(QMainWindow):
         selection_index = self.selection_mode.findData(selection_mode)
         if selection_index >= 0:
             self.selection_mode.setCurrentIndex(selection_index)
+        self.snap_toggle.setChecked(self.settings.value("standalone/snap_enabled", False, type=bool))
+        try:
+            self.snap_spacing.setValue(float(self.settings.value("standalone/snap_spacing", 0.25)))
+        except (TypeError, ValueError):
+            self.snap_spacing.setValue(0.25)
         self._sync_active_view_control()
 
     def _schedule_session_save(self):
@@ -1020,6 +1030,8 @@ class AuroraMainWindow(QMainWindow):
         self.settings.setValue("standalone/command_tab", self.command_tabs.currentIndex())
         self.settings.setValue("standalone/transform_tool", self.transform_tool.currentData() or "select")
         self.settings.setValue("standalone/selection_mode", self.selection_mode.currentData() or "object")
+        self.settings.setValue("standalone/snap_enabled", self.snap_toggle.isChecked())
+        self.settings.setValue("standalone/snap_spacing", self.snap_spacing.value())
         self.settings.setValue(
             "standalone/viewport_layout", json.dumps(self.layout.to_dict(), separators=(",", ":"))
         )

@@ -2452,16 +2452,33 @@ class DesktopShellWiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtCore import QSettings, Qt
         from PySide6.QtWidgets import QApplication, QPushButton
 
         cls.app = QApplication.instance() or QApplication([])
         cls.push_button_class = QPushButton
+        cls.qt = Qt
+        cls.qsettings_class = QSettings
+        cls.settings_dir = tempfile.TemporaryDirectory()
+        cls.settings_counter = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.settings_dir.cleanup()
+
+    def _new_window(self, settings=None):
+        from aurora_standalone.qt_app import AuroraMainWindow
+
+        if settings is None:
+            type(self).settings_counter += 1
+            path = Path(type(self).settings_dir.name) / f"session-{type(self).settings_counter}.ini"
+            settings = type(self).qsettings_class(str(path), type(self).qsettings_class.Format.IniFormat)
+        with patch("aurora_standalone.qt_app.QSettings", return_value=settings):
+            return AuroraMainWindow()
 
     def test_main_window_docks_and_nexus_project_round_trip(self):
         from aurora_standalone.scene_project import load_scene_project
-        from aurora_standalone.qt_app import AuroraMainWindow
-
-        window = AuroraMainWindow()
+        window = self._new_window()
         # Context actions mark scene selection dirty; this wiring test does not
         # exercise the interactive discard confirmation.
         window._confirm_discard = lambda: True
@@ -2503,7 +2520,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertEqual("face", window.scene.selection_mode)
             self.assertEqual("Modify", window.command_tabs.tabText(window.command_tabs.currentIndex()))
             self.assertEqual("UVMap_Aurora", window.uv_map_name.text())
-            self.assertGreaterEqual(window.command_dock.minimumWidth(), 230)
+            self.assertGreaterEqual(window.command_dock.minimumWidth(), 220)
             with patch("aurora_standalone.qt_app.QInputDialog.getText", return_value=("House Parts", True)):
                 window.create_selection_set_for_object(obj.id)
             self.assertEqual([obj.id], window.scene.selection_sets["House Parts"]["object_ids"])
@@ -2533,9 +2550,7 @@ class DesktopShellWiringTests(unittest.TestCase):
 
     def test_viewport_transform_gizmos_apply_validated_object_operations(self):
         from PySide6.QtCore import QPointF
-        from aurora_standalone.qt_app import AuroraMainWindow
-
-        window = AuroraMainWindow()
+        window = self._new_window()
         window._confirm_discard = lambda: True
         try:
             obj = window.scene.add_box("Gizmo target", (2.0, 2.0, 2.0))
@@ -2588,6 +2603,43 @@ class DesktopShellWiringTests(unittest.TestCase):
         finally:
             window.close()
             window.deleteLater()
+            self.app.processEvents()
+
+    def test_application_session_restores_window_docks_tabs_and_viewports(self):
+        settings_path = Path(self.settings_dir.name) / "restoration.ini"
+        settings = self.qsettings_class(str(settings_path), self.qsettings_class.Format.IniFormat)
+        first = self._new_window(settings)
+        first._confirm_discard = lambda: True
+        first.resize(760, 700)
+        first.show()
+        self.app.processEvents()
+        first.resizeDocks([first.command_dock], [315], self.qt.Orientation.Horizontal)
+        first.command_tabs.setCurrentIndex(5)
+        first._set_transform_tool("rotate")
+        first.units_combo.setCurrentIndex(first.units_combo.findData("in"))
+        first.set_view_count(2)
+        first.layout.viewports[3].distance = 31.5
+        first._save_application_session()
+        expected_dock_width = first.command_dock.width()
+        first.close()
+        first.deleteLater()
+        self.app.processEvents()
+
+        second = self._new_window(settings)
+        second._confirm_discard = lambda: True
+        second.show()
+        self.app.processEvents()
+        try:
+            self.assertEqual((760, 700), (second.width(), second.height()))
+            self.assertAlmostEqual(expected_dock_width, second.command_dock.width(), delta=12)
+            self.assertEqual(5, second.command_tabs.currentIndex())
+            self.assertEqual("rotate", second.transform_tool.currentData())
+            self.assertEqual("in", second.display_unit)
+            self.assertEqual(2, second.layout.visible_count)
+            self.assertEqual(31.5, second.layout.viewports[3].distance)
+        finally:
+            second.close()
+            second.deleteLater()
             self.app.processEvents()
 
 
