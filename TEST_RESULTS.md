@@ -361,4 +361,10 @@ GitHub Asset Library registration is untested.
 - Reproduced a history guard defect: transient selection context could invalidate an otherwise safe modeling undo. The guard now ignores current object/component selection and active-object context when comparing model content, then preserves that selection if compatible with the restored geometry. Real out-of-band geometry edits still block undo. Operation-authored selection changes remain undoable.
 - Added operation regression for rotate ? change selection ? undo ? redo, plus a viewport gizmo regression that undoes and redoes its committed rotation immediately.
 - The isolated PySide6 suite passed: 175 tests, 0 failures. The rotation gizmo UI regression passed.
-- Built a fresh local one-folder test executable at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-UndoFixFinal\AuroraNexus\AuroraNexus.exe`. It has not been launched; the GUI/runtime verification is Nikki's next interactive check. No installer, distribution package, workflow, or release was created.
+- Built a fresh local one-folder test executable at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-PointerRecovery\AuroraNexus\AuroraNexus.exe`. It has not been launched; the GUI/runtime verification is Nikki's next interactive check. No installer, distribution package, workflow, or release was created.
+
+## Viewport pointer and context-menu correction - 2026-12-17
+
+- Viewport mouse handling now explicitly captures and releases the pointer, clears stale marquee/drag state on a new press, Escape, or focus loss, and cancels interrupted transform previews safely. Right-click menus are dispatched on right-button release, avoiding platform context-event differences; a selected active object remains a menu target if point picking misses.
+- Added Qt regressions for a missed left-release followed by right-click, right-click menu dispatch, and active-selection fallback. The full 177-test suite and both focused pointer tests passed in the isolated PySide6 environment.
+- Built a new one-folder test app at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-PointerRecovery\AuroraNexus\AuroraNexus.exe`. It has not been launched for desktop validation.

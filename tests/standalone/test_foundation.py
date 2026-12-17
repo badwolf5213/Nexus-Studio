@@ -2633,6 +2633,72 @@ class DesktopShellWiringTests(unittest.TestCase):
             window.deleteLater()
             self.app.processEvents()
 
+    def test_viewport_clears_stale_marquee_and_dispatches_right_click(self):
+        from PySide6.QtCore import QPointF
+        from unittest.mock import Mock
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        try:
+            canvas = window._canvases[window.layout.active_viewport_id]
+            qt = self.qt
+
+            class MouseEvent:
+                def __init__(self, button, x, y):
+                    self._button = button
+                    self._point = QPointF(x, y)
+
+                def button(self):
+                    return self._button
+
+                def modifiers(self):
+                    return qt.KeyboardModifier.NoModifier
+
+                def position(self):
+                    return self._point
+
+                def accept(self):
+                    pass
+
+            canvas.mousePressEvent(MouseEvent(self.qt.MouseButton.LeftButton, 5, 5))
+            canvas.mouseMoveEvent(MouseEvent(self.qt.MouseButton.NoButton, 30, 30))
+            self.assertIsNotNone(canvas._selection_rect)
+
+            show_menu = Mock()
+            window.show_viewport_context_menu = show_menu
+            canvas.mousePressEvent(MouseEvent(self.qt.MouseButton.RightButton, 30, 30))
+            self.assertIsNone(canvas._selection_rect)
+            canvas.mouseReleaseEvent(MouseEvent(self.qt.MouseButton.RightButton, 30, 30))
+
+            self.assertEqual(self.qt.MouseButton.NoButton, canvas._drag_button)
+            self.assertIsNone(canvas._selection_rect)
+            show_menu.assert_called_once_with(canvas, QPointF(30, 30).toPoint())
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_viewport_context_menu_falls_back_to_selected_active_object(self):
+        from PySide6.QtCore import QPoint
+        from unittest.mock import Mock, patch
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        try:
+            obj = window.scene.add_box("Selected context target", (1, 1, 1))
+            window.scene.set_object_selection([obj.id], obj.id)
+            canvas = window._canvases[window.layout.active_viewport_id]
+            menu = Mock()
+            with patch("aurora_standalone.qt_app.pick_scene", return_value=None), \
+                    patch.object(window, "object_context_menu", return_value=menu) as make_menu:
+                window.show_viewport_context_menu(canvas, QPoint(10, 10))
+            make_menu.assert_called_once_with(obj.id)
+            menu.exec.assert_called_once()
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
     def test_application_session_restores_window_docks_tabs_and_viewports(self):
         settings_path = Path(self.settings_dir.name) / "restoration.ini"
         settings = self.qsettings_class(str(settings_path), self.qsettings_class.Format.IniFormat)

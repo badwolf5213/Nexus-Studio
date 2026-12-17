@@ -283,4 +283,8 @@ GitHub download registration in Asset Library added. No live transfers/tests/bui
 
 ## Standalone undo correction test build - 2026-12-17
 
-Built the corrected source with the pinned isolated Python environment using `build_files/standalone/build-standalone.ps1`. Test executable: `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-UndoFixFinal\AuroraNexus\AuroraNexus.exe`. Packaging completed; the executable was not launched, so packaged GUI/runtime behavior remains unverified. No installer, Alpha distribution, GitHub Actions run, or release was created.
+Built the corrected source with the pinned isolated Python environment using `build_files/standalone/build-standalone.ps1`. Test executable: `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-PointerRecovery\AuroraNexus\AuroraNexus.exe`. Packaging completed; the executable was not launched, so packaged GUI/runtime behavior remains unverified. No installer, Alpha distribution, GitHub Actions run, or release was created.
+
+## Viewport pointer correction test build - 2026-12-17
+
+One-folder standalone test executable: `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-PointerRecovery\AuroraNexus\AuroraNexus.exe`. Built successfully from the pointer fix. Not launched; interactive mouse behavior still needs desktop verification. No installer, Alpha distribution, workflow run, or release was created.

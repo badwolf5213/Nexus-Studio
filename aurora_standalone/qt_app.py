@@ -232,6 +232,8 @@ class ViewportCanvas(QOpenGLWidget):
         self._press_point = None
         self._selection_rect = None
         self._press_additive = False
+        self._right_press_point = None
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._frame = None
         self._program = None
         self._gl = None
@@ -534,14 +536,25 @@ class ViewportCanvas(QOpenGLWidget):
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         self.window.layout.set_active(self.state.viewport_id)
         self.window.refresh_viewports()
+        # Recover cleanly if Windows or a dock transition swallowed a previous
+        # release event instead of leaving a marquee stuck over the viewport.
+        stale_drag = self.window._move_drag
+        if stale_drag is not None and stale_drag.get("viewport_id") == self.state.viewport_id:
+            self.window._cancel_transform_drag(self)
+        self._press_point = None
+        self._selection_rect = None
+        self._right_press_point = None
         self._drag_button = event.button()
         self._last = event.position()
         if event.button() == Qt.MouseButton.LeftButton:
             self._press_point = event.position()
             self._press_additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-            self._selection_rect = None
             if self.window._begin_transform_drag(self, event.position()):
                 self._press_point = None
+        elif event.button() == Qt.MouseButton.RightButton:
+            self._right_press_point = event.position()
+        if self.isVisible():
+            self.grabMouse()
         event.accept()
 
     def mouseMoveEvent(self, event):  # noqa: N802
@@ -578,21 +591,45 @@ class ViewportCanvas(QOpenGLWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event):  # noqa: N802
-        if event.button() == Qt.MouseButton.LeftButton:
-            if self._press_point is not None:
-                if self._selection_rect is not None:
-                    self.window.select_objects_in_rect(self, self._selection_rect, self._press_additive)
-                else:
-                    self._select_at(event.position(), additive=self._press_additive)
-            elif self.window._move_drag is not None:
-                self.window._finish_transform_drag(self, event.position())
+        button = event.button()
+        show_context_menu = False
+        try:
+            if button == Qt.MouseButton.LeftButton:
+                if self._press_point is not None:
+                    if self._selection_rect is not None:
+                        self.window.select_objects_in_rect(self, self._selection_rect, self._press_additive)
+                    else:
+                        self._select_at(event.position(), additive=self._press_additive)
+                elif self.window._move_drag is not None:
+                    self.window._finish_transform_drag(self, event.position())
+            elif button == Qt.MouseButton.RightButton and self._right_press_point is not None:
+                start = self._right_press_point
+                show_context_menu = math.hypot(
+                    event.position().x() - start.x(), event.position().y() - start.y()
+                ) < 5.0
+        finally:
             self._press_point = None
             self._selection_rect = None
-        self._drag_button = Qt.MouseButton.NoButton
-        self.update()
-        event.accept()
+            self._right_press_point = None
+            self._drag_button = Qt.MouseButton.NoButton
+            if QWidget.mouseGrabber() is self:
+                self.releaseMouse()
+            self.update()
+            event.accept()
+        if show_context_menu:
+            self.window.show_viewport_context_menu(self, event.position().toPoint())
 
     def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and (self._press_point is not None or self._selection_rect is not None):
+            self._press_point = None
+            self._selection_rect = None
+            self._right_press_point = None
+            self._drag_button = Qt.MouseButton.NoButton
+            if QWidget.mouseGrabber() is self:
+                self.releaseMouse()
+            self.update()
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape and self.window._move_drag is not None:
             self.window._cancel_transform_drag(self)
             event.accept()
@@ -600,9 +637,25 @@ class ViewportCanvas(QOpenGLWidget):
         super().keyPressEvent(event)
 
     def contextMenuEvent(self, event):  # noqa: N802
-        """Offer object actions on a right click without interfering with orbit drags."""
-        self.window.show_viewport_context_menu(self, event.pos())
-        event.accept()
+        """Context menus are handled on right-button release to avoid platform ambiguity."""
+        event.ignore()
+
+    def focusOutEvent(self, event):  # noqa: N802
+        active_drag = self.window._move_drag is not None and (
+            self.window._move_drag.get("viewport_id") == self.state.viewport_id
+        )
+        if (self._press_point is not None or self._selection_rect is not None
+                or self._right_press_point is not None or active_drag):
+            if active_drag:
+                self.window._cancel_transform_drag(self)
+            self._press_point = None
+            self._selection_rect = None
+            self._right_press_point = None
+            self._drag_button = Qt.MouseButton.NoButton
+            if QWidget.mouseGrabber() is self:
+                self.releaseMouse()
+            self.update()
+        super().focusOutEvent(event)
 
     def wheelEvent(self, event):  # noqa: N802
         factor = 0.88 if event.angleDelta().y() > 0 else 1.14
@@ -3407,7 +3460,10 @@ class AuroraMainWindow(QMainWindow):
             self.report_error(str(exc))
             return
         if object_id is None:
-            return
+            active_id = self.scene.active_object_id
+            if active_id not in self.scene.selected_object_ids:
+                return
+            object_id = active_id
         if self.scene.active_object_id != object_id or self.scene.selection_mode != "object":
             self.scene.set_active(object_id)
             self.mark_dirty()
