@@ -482,6 +482,26 @@ class LiveMeshSnapshotTests(unittest.TestCase):
             build_snapshot(scene, [obj.id])
 
 
+class StandaloneBuildPreparationTests(unittest.TestCase):
+    def test_build_requirements_cover_the_packaging_preflight_imports(self):
+        root = Path(__file__).resolve().parents[2]
+        package_names = set()
+        for filename in ("requirements-standalone-ui.txt", "requirements-standalone-build.txt"):
+            for line in (root / filename).read_text(encoding="utf-8").splitlines():
+                item = line.strip()
+                if not item or item.startswith("#") or item.startswith("-"):
+                    continue
+                package_names.add(item.split("==", 1)[0].lower().replace("_", "-"))
+        required = {
+            "pyside6-essentials", "numpy", "mapbox-earcut", "zstandard", "manifold3d",
+            "pyinstaller", "pillow",
+        }
+        self.assertTrue(required.issubset(package_names), sorted(required - package_names))
+        script = (root / "build_files" / "standalone" / "build-standalone.ps1").read_text(encoding="utf-8")
+        self.assertIn("PyInstaller", script)
+        self.assertIn("PIL", script)
+
+
 class ViewportProjectionTests(unittest.TestCase):
     def test_gpu_geometry_builds_uv_textured_batches_for_assigned_faces(self):
         scene = Scene()
