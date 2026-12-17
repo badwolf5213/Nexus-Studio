@@ -23,6 +23,7 @@ The standalone foundation is a functional technical prototype, not a feature-com
 
 - A PySide6 desktop shell with Aurora Midnight styling, a Scene Explorer, dockable command and Alice areas, and one-to-four viewport layouts.
 - A right-side command panel with Create, Modify, UV / Materials, Hierarchy, Motion, Display and Utilities tabs. Modify sections can collapse independently; right-clicking a scene object or a picked viewport object offers editable component modes, UV access, selection-set creation, rename, duplicate and delete.
+- Basic viewport workflows include Shift-add/toggle selection, projected-bounds marquee selection, a view-plane Move handle with optional meter-grid snapping, Frame Selected, and persistent hide/isolate visibility controls in Scene Explorer and the Display tab.
 - An Aurora-owned GLSL/OpenGL viewport with per-view navigation state, selection, primitive creation, numeric transforms, and editable mesh operations including bridge, boundary extrusion, edge subdivision with UV interpolation, concave polygon triangulation, a dockable UV editor with a diffuse image preview, per-corner dragging, and selected-face transforms, plus vertex merge, shell, and segmented bevel.
 - A versioned `.nexus` project container with scene data, packed assets, integrity checks, and atomic saves.
 - Initial modeling operations, including seam-aware UV island selection/packing and closed-manifold mesh union, difference, and intersection; undo/redo transactions, protected components, and explicit recovery checkpoints.

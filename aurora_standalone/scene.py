@@ -1302,6 +1302,7 @@ class SceneObject:
     scale: Vec3 = (1.0, 1.0, 1.0)
     material_id: str | None = None
     parent_id: str | None = None
+    hidden: bool = False
 
     def validate(self) -> None:
         try:
@@ -1318,6 +1319,8 @@ class SceneObject:
             raise SceneError("Object scale components must be non-zero")
         if self.parent_id is not None and not isinstance(self.parent_id, str):
             raise SceneError("Parent ID must be a string or null")
+        if type(self.hidden) is not bool:
+            raise SceneError("Object visibility state must be boolean")
         if self.material_id is not None and not isinstance(self.material_id, str):
             raise SceneError("Material ID must be a string or null")
 
@@ -1331,6 +1334,7 @@ class SceneObject:
             "scale": list(self.scale),
             "material_id": self.material_id,
             "parent_id": self.parent_id,
+            "hidden": self.hidden,
         }
 
     @classmethod
@@ -1346,6 +1350,7 @@ class SceneObject:
             scale=_vector(data.get("scale", (1, 1, 1)), 3, "Object scale"),
             material_id=data.get("material_id"),
             parent_id=data.get("parent_id"),
+            hidden=data.get("hidden", False),
         )
         obj.validate()
         return obj
@@ -2612,6 +2617,45 @@ class Scene:
                 pending.append(neighbor)
         result = sorted(connected)
         self.set_component_selection(object_id, "face", result)
+        return result
+
+    def select_edge_loop(self, object_id: str, seed_edges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        """Walk opposite edges through adjacent quads, stopping at poles and boundaries."""
+        mesh = self._object(object_id).mesh
+        if not isinstance(seed_edges, list) or not seed_edges:
+            raise SceneError("Select one or more edges to grow an edge loop")
+        edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
+        for face_index, face in enumerate(mesh.faces):
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge_faces[(min(start, end), max(start, end))].append(face_index)
+        pending = []
+        for edge in seed_edges:
+            if not isinstance(edge, (tuple, list)) or len(edge) != 2:
+                raise SceneError("Each edge-loop seed must contain two vertex indices")
+            if any(type(index) is not int for index in edge):
+                raise SceneError("Edge-loop vertex indices must be integers")
+            normalized = (min(edge), max(edge))
+            if normalized not in edge_faces:
+                raise SceneError("An edge-loop seed does not exist in the mesh")
+            pending.append(normalized)
+        selected = set(pending)
+        while pending:
+            edge = pending.pop()
+            for face_index in edge_faces[edge]:
+                face = mesh.faces[face_index]
+                if len(face) != 4:
+                    continue
+                for corner in range(4):
+                    current = (face[corner], face[(corner + 1) % 4])
+                    if (min(current), max(current)) == edge:
+                        opposite = (face[(corner + 2) % 4], face[(corner + 3) % 4])
+                        normalized = (min(opposite), max(opposite))
+                        if normalized not in selected:
+                            selected.add(normalized)
+                            pending.append(normalized)
+                        break
+        result = sorted(selected)
+        self.set_component_selection(object_id, "edge", result)
         return result
 
     def select_open_boundary_edges(self, object_id: str) -> list[tuple[int, int]]:

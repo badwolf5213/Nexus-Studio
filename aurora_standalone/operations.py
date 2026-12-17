@@ -16,6 +16,7 @@ import uuid
 import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
+from .viewport_render import translate_object_world
 
 
 MAX_BATCH_OPERATIONS = 256
@@ -628,6 +629,10 @@ class OperationEngine:
             scene.move_object(args["object_id"], args["delta"])
             return (), {"object_id": args["object_id"]}
 
+        def move_world(scene: Scene, args: Mapping[str, Any]):
+            translate_object_world(scene, args["object_id"], args["delta"])
+            return (), {"object_id": args["object_id"], "space": "world"}
+
         def rotate(scene: Scene, args: Mapping[str, Any]):
             scene.rotate_object(args["object_id"], args["delta_degrees"])
             return (), {"object_id": args["object_id"]}
@@ -889,6 +894,11 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "face_indices": indices,
                         "selected_count": len(indices)}
 
+        def select_edge_loop(scene: Scene, args: Mapping[str, Any]):
+            edges = scene.select_edge_loop(args["object_id"], args["edges"])
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in edges],
+                        "selected_count": len(edges)}
+
         def select_open_boundaries(scene: Scene, args: Mapping[str, Any]):
             edges = scene.select_open_boundary_edges(args["object_id"])
             return (), {"object_id": args["object_id"],
@@ -931,6 +941,45 @@ class OperationEngine:
         def delete_object(scene: Scene, args: Mapping[str, Any]):
             scene.delete_object(args["object_id"])
             return (), {"deleted_object_id": args["object_id"]}
+
+        def set_objects_hidden(scene: Scene, args: Mapping[str, Any]):
+            object_ids = args["object_ids"]
+            hidden = args["hidden"]
+            if (not isinstance(object_ids, list) or any(not isinstance(item, str) for item in object_ids)
+                    or type(hidden) is not bool):
+                raise OperationError("Visibility changes require object IDs and a boolean hidden state")
+            if len(set(object_ids)) != len(object_ids):
+                raise OperationError("Visibility change contains duplicate object IDs")
+            for object_id in object_ids:
+                scene._object(object_id).hidden = hidden
+            return (), {"object_ids": list(object_ids), "hidden": hidden}
+
+        def isolate_objects(scene: Scene, args: Mapping[str, Any]):
+            object_ids = args["object_ids"]
+            if (not isinstance(object_ids, list) or not object_ids
+                    or any(not isinstance(item, str) for item in object_ids)):
+                raise OperationError("Isolate requires at least one selected object")
+            if len(set(object_ids)) != len(object_ids):
+                raise OperationError("Isolate selection contains duplicate object IDs")
+            for object_id in object_ids:
+                scene._object(object_id)
+            selected = set(object_ids)
+            for object_id in object_ids:
+                parent_id = scene.objects[object_id].parent_id
+                while parent_id is not None:
+                    selected.add(parent_id)
+                    parent_id = scene.objects[parent_id].parent_id
+            for obj in scene.objects.values():
+                obj.hidden = obj.id not in selected
+            return (), {"visible_object_ids": sorted(selected), "hidden_count": len(scene.objects) - len(selected)}
+
+        def unhide_all(scene: Scene, _args: Mapping[str, Any]):
+            changed = 0
+            for obj in scene.objects.values():
+                if obj.hidden:
+                    changed += 1
+                    obj.hidden = False
+            return (), {"revealed_count": changed}
 
         def align_objects(scene: Scene, args: Mapping[str, Any]):
             from .viewport_render import object_bounds, translate_object_world
@@ -1041,6 +1090,7 @@ class OperationEngine:
             ("create_sphere", {"name", "radius"}, {"segments", "rings"}, create_sphere, ()),
             ("create_custom_mesh", {"name", "vertices", "faces"}, set(), create_custom_mesh, ()),
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
+            ("move_object_world", {"object_id", "delta"}, set(), move_world, ("object_id",)),
             ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
@@ -1086,6 +1136,7 @@ class OperationEngine:
             ("delete_selection_set", {"name"}, set(), delete_selection_set, ()),
             ("invert_selection", set(), set(), invert_selection, ()),
             ("select_connected_element", {"object_id", "face_indices"}, set(), select_connected_element, ()),
+            ("select_edge_loop", {"object_id", "edges"}, set(), select_edge_loop, ()),
             ("select_open_boundaries", {"object_id"}, set(), select_open_boundaries, ()),
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
@@ -1093,6 +1144,9 @@ class OperationEngine:
             ("assign_face_material", {"object_id", "face_indices", "material_id"}, set(), assign_face_material, ("object_id",)),
             ("duplicate_object", {"object_id", "name"}, {"offset"}, duplicate_object, ("object_id",)),
             ("delete_object", {"object_id"}, set(), delete_object, ("object_id",)),
+            ("set_objects_hidden", {"object_ids", "hidden"}, set(), set_objects_hidden, ()),
+            ("isolate_objects", {"object_ids"}, set(), isolate_objects, ()),
+            ("unhide_all", set(), set(), unhide_all, ()),
             ("align_objects", {"object_ids", "reference_id", "axes", "anchor"}, set(), align_objects, ("object_ids",)),
             ("distribute_objects", {"object_ids", "axis", "anchor"}, set(), distribute_objects, ("object_ids",)),
         ):

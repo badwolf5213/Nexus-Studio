@@ -7,6 +7,12 @@
 - Qt wiring checks instantiate the shell, verify the UV / Materials tab and scene context menu actions, and enter polygon editing mode. The model operation test verifies active UV-map switching, validation, and undo.
 - No GUI, packaged executable, build workflow, installer, or release was launched or created. Visual review and Nikki's user interaction test remain pending.
 
+## Viewport selection and visibility source changes — 2026-12-17
+
+- Source inspection only; no test suite or GUI run was performed for this increment.
+- Added marquee selection, Shift-toggle object selection, view-plane Move handle and snapping, Frame Selected, hide/isolate/reveal, hidden-state serialization, hidden-object render/pick exclusion, and quad-based edge-loop selection.
+- The Move handle commits the transform on release; it does not update the mesh preview during the drag. This behavior and the Scene Explorer visibility controls need graphical review after a future rebuild.
+
 ## Live Mesh protocol-boundary and hierarchy checks — 2026-12-17
 
 - `python -m py_compile aurora_standalone/live_mesh.py tests/standalone/test_foundation.py` passed.

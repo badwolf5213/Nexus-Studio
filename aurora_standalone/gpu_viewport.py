@@ -15,7 +15,7 @@ from struct import iter_unpack, pack
 from typing import Mapping
 
 from .scene import Scene, Vec3
-from .viewport_render import _face_normal, _transform_point, _world_matrices
+from .viewport_render import _face_normal, _transform_point, _world_matrices, hidden_object_ids
 from .viewport import ViewportState
 
 
@@ -167,6 +167,7 @@ def build_mesh_geometry(
     regular_edges = array("f")
     points = array("f")
     matrices = _world_matrices(scene)
+    hidden = hidden_object_ids(scene)
     selected_ids = set(scene.selected_object_ids)
     if scene.active_object_id:
         selected_ids.add(scene.active_object_id)
@@ -180,6 +181,8 @@ def build_mesh_geometry(
         target.extend((*first, *second))
 
     for obj in scene.objects.values():
+        if obj.id in hidden:
+            continue
         world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
         material = scene.materials.get(obj.material_id) if obj.material_id else None
         base = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)

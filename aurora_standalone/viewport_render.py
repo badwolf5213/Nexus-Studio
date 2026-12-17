@@ -172,21 +172,44 @@ def _world_matrices(scene: Scene):
     return matrices
 
 
+def hidden_object_ids(scene: Scene) -> set[str]:
+    """Return objects hidden directly or through a hidden parent branch."""
+    hidden = set()
+    for object_id in scene.objects:
+        current = object_id
+        visited = set()
+        while current is not None and current not in visited:
+            visited.add(current)
+            obj = scene.objects.get(current)
+            if obj is None:
+                break
+            if obj.hidden:
+                hidden.add(object_id)
+                break
+            current = obj.parent_id
+    return hidden
+
+
 def scene_bounds(scene: Scene) -> tuple[Vec3, Vec3] | None:
     """Return world-space axis-aligned mesh bounds, or ``None`` for an empty scene."""
     scene.validate()
     if not scene.objects:
         return None
     matrices = _world_matrices(scene)
+    hidden = hidden_object_ids(scene)
     minima = [math.inf, math.inf, math.inf]
     maxima = [-math.inf, -math.inf, -math.inf]
     for object_id, obj in scene.objects.items():
+        if object_id in hidden:
+            continue
         matrix = matrices[object_id]
         for point in obj.mesh.vertices:
             transformed = _transform_point(matrix, point)
             for axis, value in enumerate(transformed):
                 minima[axis] = min(minima[axis], value)
                 maxima[axis] = max(maxima[axis], value)
+    if not all(math.isfinite(value) for value in (*minima, *maxima)):
+        return None
     return tuple(minima), tuple(maxima)  # type: ignore[return-value]
 
 
@@ -205,6 +228,14 @@ def object_bounds(scene: Scene, object_id: str) -> tuple[Vec3, Vec3]:
         tuple(min(point[axis] for point in points) for axis in range(3)),
         tuple(max(point[axis] for point in points) for axis in range(3)),
     )  # type: ignore[return-value]
+
+
+def object_world_origin(scene: Scene, object_id: str) -> Vec3:
+    """Return the object's transformed origin, including all parent transforms."""
+    if object_id not in scene.objects:
+        raise ViewportRenderError(f"Unknown object: {object_id}")
+    matrix = _world_matrices(scene)[object_id]
+    return matrix[0][3], matrix[1][3], matrix[2][3]
 
 
 def translate_object_world(scene: Scene, object_id: str, delta: Vec3) -> None:
@@ -312,6 +343,84 @@ def _project(point: Vec3, camera: _Camera, width: int, height: int):
     return (x, y), depth
 
 
+def project_world_point(viewport: ViewportState, width: int, height: int, point: Vec3):
+    """Project a world-space point using the same camera as rendering and picking."""
+    if type(width) is not int or type(height) is not int or width < 1 or height < 1:
+        raise ViewportRenderError("Viewport dimensions must be positive integers")
+    viewport.validate()
+    if len(point) != 3 or not all(math.isfinite(value) for value in point):
+        raise ViewportRenderError("World point must contain three finite coordinates")
+    return _project(tuple(float(value) for value in point), _camera(viewport, width, height), width, height)
+
+
+def viewport_drag_delta(viewport: ViewportState, width: int, height: int, origin: Vec3,
+                        dx: float, dy: float) -> Vec3:
+    """Convert screen-plane drag pixels to a world-space translation at a point."""
+    if not all(math.isfinite(value) for value in (dx, dy)):
+        raise ViewportRenderError("Viewport drag must be finite")
+    if type(width) is not int or type(height) is not int or width < 1 or height < 1:
+        raise ViewportRenderError("Viewport dimensions must be positive integers")
+    camera = _camera(viewport, width, height)
+    if camera.perspective:
+        depth = _dot(_sub(origin, camera.position), camera.forward)
+        if depth <= 1e-5:
+            raise ViewportRenderError("Cannot transform an object behind the perspective camera")
+        pixels_per_unit = camera.focal_pixels / depth
+    else:
+        pixels_per_unit = camera.pixels_per_unit
+    if pixels_per_unit <= 1e-12 or not math.isfinite(pixels_per_unit):
+        raise ViewportRenderError("Viewport scale is too small for a drag transform")
+    horizontal = dx / pixels_per_unit
+    vertical = -dy / pixels_per_unit
+    return tuple(camera.right[index] * horizontal + camera.up[index] * vertical
+                 for index in range(3))  # type: ignore[return-value]
+
+
+def projected_object_rect(scene: Scene, object_id: str, viewport: ViewportState,
+                          width: int, height: int):
+    """Return a projected world-bounds rectangle for efficient object box selection."""
+    if object_id not in scene.objects or object_id in hidden_object_ids(scene):
+        return None
+    minima, maxima = object_bounds(scene, object_id)
+    corners = [(x, y, z) for x in (minima[0], maxima[0])
+               for y in (minima[1], maxima[1]) for z in (minima[2], maxima[2])]
+    projected = [project_world_point(viewport, width, height, point) for point in corners]
+    visible = [item[0] for item in projected if item is not None]
+    if not visible:
+        return None
+    return (min(point[0] for point in visible), min(point[1] for point in visible),
+            max(point[0] for point in visible), max(point[1] for point in visible))
+
+
+def projected_object_rects(scene: Scene, viewport: ViewportState, width: int, height: int):
+    """Project visible object bounds with one hierarchy evaluation for marquee selection."""
+    if type(width) is not int or type(height) is not int or width < 1 or height < 1:
+        raise ViewportRenderError("Viewport dimensions must be positive integers")
+    viewport.validate()
+    camera = _camera(viewport, width, height)
+    matrices = _world_matrices(scene)
+    hidden = hidden_object_ids(scene)
+    result = {}
+    for obj in scene.objects.values():
+        if obj.id in hidden or not obj.mesh.vertices:
+            continue
+        minima = [math.inf, math.inf, math.inf]
+        maxima = [-math.inf, -math.inf, -math.inf]
+        for vertex in obj.mesh.vertices:
+            for axis, coordinate in enumerate(vertex):
+                minima[axis] = min(minima[axis], coordinate)
+                maxima[axis] = max(maxima[axis], coordinate)
+        corners = [(x, y, z) for x in (minima[0], maxima[0])
+                   for y in (minima[1], maxima[1]) for z in (minima[2], maxima[2])]
+        projected = [_project(_transform_point(matrices[obj.id], corner), camera, width, height)
+                     for corner in corners]
+        points = [item[0] for item in projected if item is not None]
+        if points:
+            result[obj.id] = (min(point[0] for point in points), min(point[1] for point in points),
+                              max(point[0] for point in points), max(point[1] for point in points))
+    return result
+
+
 def _color(diffuse_color, shading: str, normal: Vec3):
     rgb = tuple(max(0, min(255, round(component * 255))) for component in diffuse_color[:3])
     if shading == "material":
@@ -370,6 +479,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
     viewport.validate()
     camera = _camera(viewport, width, height)
     matrices = _world_matrices(scene)
+    hidden = hidden_object_ids(scene)
     faces = []
     edges = []
     vertices = []
@@ -377,6 +487,8 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
     if scene.active_object_id is not None:
         selected_objects.add(scene.active_object_id)
     for obj in scene.objects.values():
+        if obj.id in hidden:
+            continue
         if obj.id in scene.protected_components:
             # Protection changes edit permissions, not rendering visibility.
             pass
@@ -552,11 +664,12 @@ def pick_scene(
     viewport.validate()
     camera = _camera(viewport, width, height)
     matrices = _world_matrices(scene)
+    hidden = hidden_object_ids(scene)
 
     if mode == "vertex":
         object_id = scene.component_object_id
         obj = scene.objects.get(object_id) if object_id else None
-        if obj is None or scene.selection_mode != "vertex":
+        if obj is None or obj.id in hidden or scene.selection_mode != "vertex":
             return None
         nearest = None
         radius_squared = 9.0 * 9.0
@@ -574,7 +687,7 @@ def pick_scene(
     if mode == "edge":
         object_id = scene.component_object_id
         obj = scene.objects.get(object_id) if object_id and scene.selection_mode == "edge" else None
-        if obj is None:
+        if obj is None or obj.id in hidden:
             return None
         nearest = None
         radius_squared = 7.0 * 7.0
@@ -598,6 +711,8 @@ def pick_scene(
     nearest_face = None
     point = (x, y)
     for obj in scene.objects.values():
+        if obj.id in hidden:
+            continue
         numpy_available, candidate = _pick_object_faces_numpy(
             obj, matrices[obj.id], camera, width, height, x, y
         )

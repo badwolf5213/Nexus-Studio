@@ -44,7 +44,10 @@ from .stl_io import export_stl
 from .text_geometry import create_text_mesh
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
-from .viewport_render import pick_scene, project_scene, scene_bounds
+from .viewport_render import (
+    object_bounds, object_world_origin, pick_scene, project_scene, project_world_point,
+    hidden_object_ids, projected_object_rects, scene_bounds, viewport_drag_delta,
+)
 from .gpu_viewport import build_grid_buffer, build_mesh_geometry, view_projection
 
 
@@ -213,6 +216,9 @@ class ViewportCanvas(QOpenGLWidget):
         self.setMouseTracking(True)
         self._drag_button = Qt.MouseButton.NoButton
         self._last = QPointF()
+        self._press_point = None
+        self._selection_rect = None
+        self._press_additive = False
         self._frame = None
         self._program = None
         self._gl = None
@@ -416,7 +422,33 @@ class ViewportCanvas(QOpenGLWidget):
             painter.setPen(QPen(QColor("#39c9b7"), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
+        self._draw_interaction_overlay(painter)
         painter.end()
+
+    def _draw_interaction_overlay(self, painter):
+        if self._selection_rect is not None:
+            rectangle = QRectF(self._selection_rect).normalized()
+            painter.setPen(QPen(QColor("#43d2c2"), 1, Qt.PenStyle.DashLine))
+            painter.setBrush(QColor(54, 191, 178, 42))
+            painter.drawRect(rectangle)
+        if (getattr(self.window, "transform_tool", None) is None
+                or self.window.transform_tool.currentData() != "move"
+                or self.window.scene.selection_mode != "object"):
+            return
+        object_id = self.window.scene.active_object_id
+        if object_id not in self.window.scene.selected_object_ids:
+            return
+        try:
+            screen = self.window._move_handle_position(self)
+        except (ValueError, KeyError):
+            return
+        if screen is not None:
+            painter.setPen(QPen(QColor("#111820"), 2))
+            painter.setBrush(QColor("#40d7c5"))
+            painter.drawEllipse(QPointF(*screen), 7, 7)
+            painter.setPen(QPen(QColor("#eafffc"), 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(*screen), 3, 3)
 
     def _paint_cpu_fallback(self):
         painter = QPainter(self)
@@ -451,6 +483,7 @@ class ViewportCanvas(QOpenGLWidget):
                 painter.setPen(QPen(QColor("#39c9b7"), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
+            self._draw_interaction_overlay(painter)
         except (ValueError, ArithmeticError, KeyError) as exc:
             painter.fillRect(self.rect(), QColor("#1b2028"))
             painter.setPen(QColor("#ffb98a"))
@@ -465,12 +498,25 @@ class ViewportCanvas(QOpenGLWidget):
         self._drag_button = event.button()
         self._last = event.position()
         if event.button() == Qt.MouseButton.LeftButton:
-            additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-            self._select_at(event.position(), additive=additive)
+            self._press_point = event.position()
+            self._press_additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            self._selection_rect = None
+            if self.window._begin_move_drag(self, event.position()):
+                self._press_point = None
         event.accept()
 
     def mouseMoveEvent(self, event):  # noqa: N802
-        if self._drag_button == Qt.MouseButton.MiddleButton:
+        if self._drag_button == Qt.MouseButton.LeftButton and self._press_point is not None:
+            if self.window.selection_mode.currentData() == "object":
+                movement = event.position() - self._press_point
+                if abs(movement.x()) + abs(movement.y()) >= 5:
+                    self._selection_rect = QRectF(self._press_point, event.position()).normalized()
+                    self.update()
+                    event.accept()
+                    return
+            else:
+                return
+        elif self._drag_button == Qt.MouseButton.MiddleButton:
             delta = event.position() - self._last
             self._pan(delta.x(), delta.y())
         elif self._drag_button == Qt.MouseButton.RightButton and self.state.view_type == "perspective":
@@ -487,7 +533,18 @@ class ViewportCanvas(QOpenGLWidget):
         event.accept()
 
     def mouseReleaseEvent(self, event):  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            if self._press_point is not None:
+                if self._selection_rect is not None:
+                    self.window.select_objects_in_rect(self, self._selection_rect, self._press_additive)
+                else:
+                    self._select_at(event.position(), additive=self._press_additive)
+            elif self.window._move_drag is not None:
+                self.window._finish_move_drag(self, event.position())
+            self._press_point = None
+            self._selection_rect = None
         self._drag_button = Qt.MouseButton.NoButton
+        self.update()
         event.accept()
 
     def contextMenuEvent(self, event):  # noqa: N802
@@ -529,7 +586,18 @@ class ViewportCanvas(QOpenGLWidget):
                     self.window.scene.active_object_id = hit[0]
                     self.window.scene.selected_object_ids = [hit[0]]
             else:
-                self.window.scene.set_active(hit)
+                if additive:
+                    selected = list(self.window.scene.selected_object_ids)
+                    if hit is None:
+                        pass
+                    elif hit in selected:
+                        selected.remove(hit)
+                    else:
+                        selected.append(hit)
+                    active = hit if hit in selected else (selected[-1] if selected else None)
+                    self.window.scene.set_object_selection(selected, active)
+                else:
+                    self.window.scene.set_active(hit)
         except (ValueError, KeyError) as exc:
             self.window.report_error(str(exc))
             return
@@ -803,6 +871,7 @@ class AuroraMainWindow(QMainWindow):
         if self.display_unit not in {"m", "cm", "in"}:
             self.display_unit = "m"
         self._scene_generation = 0
+        self._move_drag = None
         self._gpu_geometry_cache = {}
         # QOpenGLWidget contexts inside this top-level window share OpenGL
         # resources. Keep one set of scene buffers for all viewport canvases;
@@ -1010,6 +1079,10 @@ class AuroraMainWindow(QMainWindow):
         self.active_view_combo.setToolTip("Change the active viewport to an orthographic or perspective view")
         self.active_view_combo.currentIndexChanged.connect(self._set_active_view_type)
         controls.addWidget(self.active_view_combo)
+        self.transform_tool = QComboBox()
+        self.transform_tool.addItem("Select", "select")
+        self.transform_tool.addItem("Move", "move")
+        self.transform_tool.setToolTip("Select objects, or drag the active object's center handle to move it in the view plane")
         controls.addWidget(QLabel("Units"))
         self.units_combo = QComboBox()
         for label, unit in (("Meters (m)", "m"), ("Centimeters (cm)", "cm"), ("Inches (in)", "in")):
@@ -1051,6 +1124,7 @@ class AuroraMainWindow(QMainWindow):
         self.explorer.setHeaderLabels(["Scene Explorer"])
         self.explorer.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
         self.explorer.itemSelectionChanged.connect(self._scene_tree_selection_changed)
+        self.explorer.itemChanged.connect(self._scene_explorer_item_changed)
         self.explorer.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.explorer.customContextMenuRequested.connect(self._scene_explorer_context_menu)
         self.explorer_dock = self._dock("Scene Explorer", self.explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
@@ -1447,6 +1521,10 @@ class AuroraMainWindow(QMainWindow):
         select_borders.setToolTip("Select every mesh edge used by exactly one polygon.")
         select_borders.clicked.connect(self.select_open_borders)
         vertex_layout.addWidget(select_borders)
+        select_loop = QPushButton("Select Edge Loop")
+        select_loop.setToolTip("Continue selected edges through opposite edges of adjacent quad polygons")
+        select_loop.clicked.connect(self.select_edge_loop)
+        vertex_layout.addWidget(select_loop)
         subdivision_row = QHBoxLayout()
         self.edge_subdivision_segments = QSpinBox()
         self.edge_subdivision_segments.setRange(2, 64)
@@ -1671,6 +1749,15 @@ class AuroraMainWindow(QMainWindow):
         self.overlay_toggle = QPushButton("Toggle Selection Overlays")
         self.overlay_toggle.clicked.connect(self.toggle_overlays)
         layout.addWidget(self.overlay_toggle)
+        hide_selected = QPushButton("Hide Selected Objects")
+        hide_selected.clicked.connect(lambda: self.set_selected_hidden(True))
+        layout.addWidget(hide_selected)
+        isolate_selected = QPushButton("Isolate Selected Objects")
+        isolate_selected.clicked.connect(self.isolate_selected_objects)
+        layout.addWidget(isolate_selected)
+        unhide_all = QPushButton("Unhide All Objects")
+        unhide_all.clicked.connect(lambda: self._run("unhide_all", {}))
+        layout.addWidget(unhide_all)
         layout.addStretch(1)
         return page
 
@@ -1875,15 +1962,45 @@ class AuroraMainWindow(QMainWindow):
         toolbar.setMovable(False)
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, toolbar)
         select = QAction("Select", self)
+        select.setCheckable(True)
+        select.setChecked(True)
         select.setToolTip("Select objects or polygons in the active viewport")
-        select.triggered.connect(lambda: self.selection_mode.setCurrentIndex(0))
         toolbar.addAction(select)
-        frame = QAction("Frame All", self)
-        frame.triggered.connect(self.frame_all)
+        move = QAction("Move", self)
+        move.setCheckable(True)
+        move.setToolTip(
+            "Drag the selected object's center handle to move it in the active view plane; "
+            "use numeric fields for axis-specific transforms."
+        )
+        toolbar.addAction(move)
+        select.triggered.connect(lambda: self._set_tool_mode("select", select, move))
+        move.triggered.connect(lambda: self._set_tool_mode("move", move, select))
+        self.snap_toggle = QCheckBox("Snap")
+        self.snap_toggle.setToolTip("Round Move Handle translations to the world-space increment")
+        toolbar.addWidget(self.snap_toggle)
+        self.snap_spacing = self._number(0.25, 0.0001, 100_000.0)
+        self.snap_spacing.setPrefix("m ")
+        self.snap_spacing.setMaximumWidth(88)
+        self.snap_spacing.setToolTip("World-space move increment in meters")
+        toolbar.addWidget(self.snap_spacing)
+        frame = QAction("Frame Selected", self)
+        frame.setToolTip("Center and zoom the active view around selected objects")
+        frame.triggered.connect(self.frame_selected)
         toolbar.addAction(frame)
+        frame_all = QAction("Frame All", self)
+        frame_all.triggered.connect(self.frame_all)
+        toolbar.addAction(frame_all)
         toolbar.addSeparator()
         toolbar.addAction(self._undo_action())
         toolbar.addAction(self._redo_action())
+
+    def _set_tool_mode(self, mode: str, active_action: QAction, other_action: QAction):
+        active_action.setChecked(True)
+        other_action.setChecked(False)
+        self.transform_tool.setCurrentIndex(self.transform_tool.findData(mode))
+        self.selection_mode.setCurrentIndex(0)
+        for canvas in self._canvases.values():
+            canvas.update()
 
     def _build_menus(self):
         file_menu = self.menuBar().addMenu("File")
@@ -1971,6 +2088,106 @@ class AuroraMainWindow(QMainWindow):
         for canvas in self._canvases.values():
             canvas.update()
 
+    def _move_handle_position(self, canvas: ViewportCanvas):
+        object_id = self.scene.active_object_id
+        if object_id not in self.scene.objects:
+            return None
+        world_origin = object_world_origin(self.scene, object_id)
+        projected = project_world_point(
+            canvas.state, max(1, canvas.width()), max(1, canvas.height()), world_origin,
+        )
+        return projected[0] if projected is not None else None
+
+    def _begin_move_drag(self, canvas: ViewportCanvas, point: QPointF) -> bool:
+        if (self.transform_tool.currentData() != "move" or self.selection_mode.currentData() != "object"
+                or self.scene.active_object_id not in self.scene.selected_object_ids):
+            return False
+        object_id = self.scene.active_object_id
+        if object_id in self.scene.protected_components:
+            self.statusBar().showMessage("The active object is protected and cannot be moved.", 3500)
+            return False
+        handle = self._move_handle_position(canvas)
+        if handle is None or math.hypot(point.x() - handle[0], point.y() - handle[1]) > 13.0:
+            return False
+        self._move_drag = {
+            "object_id": object_id,
+            "viewport_id": canvas.state.viewport_id,
+            "start": point,
+            "origin": object_world_origin(self.scene, object_id),
+        }
+        return True
+
+    def _finish_move_drag(self, canvas: ViewportCanvas, point: QPointF):
+        drag = self._move_drag
+        self._move_drag = None
+        if drag is None or canvas.state.viewport_id != drag["viewport_id"]:
+            return
+        start = drag["start"]
+        if math.hypot(point.x() - start.x(), point.y() - start.y()) < 2.0:
+            return
+        try:
+            delta = viewport_drag_delta(
+                canvas.state, max(1, canvas.width()), max(1, canvas.height()), drag["origin"],
+                point.x() - start.x(), point.y() - start.y(),
+            )
+            if self.snap_toggle.isChecked():
+                step = self.snap_spacing.value()
+                delta = tuple(round((drag["origin"][axis] + value) / step) * step
+                                    - drag["origin"][axis] for axis, value in enumerate(delta))
+            if any(abs(value) > 1e-12 for value in delta):
+                self._run("move_object_world", {"object_id": drag["object_id"], "delta": delta})
+        except (ValueError, KeyError) as exc:
+            self.report_error(str(exc))
+
+    def select_objects_in_rect(self, canvas: ViewportCanvas, rectangle: QRectF, additive: bool):
+        left, right = sorted((rectangle.left(), rectangle.right()))
+        top, bottom = sorted((rectangle.top(), rectangle.bottom()))
+        hits = []
+        try:
+            projected_objects = projected_object_rects(
+                self.scene, canvas.state, max(1, canvas.width()), max(1, canvas.height()),
+            )
+            for object_id, projected in projected_objects.items():
+                x0, y0, x1, y1 = projected
+                if x1 >= left and x0 <= right and y1 >= top and y0 <= bottom:
+                    hits.append(object_id)
+        except (ValueError, KeyError) as exc:
+            self.report_error(str(exc))
+            return
+        selected = list(self.scene.selected_object_ids) if additive else []
+        selected.extend(object_id for object_id in hits if object_id not in selected)
+        active = self.scene.active_object_id if self.scene.active_object_id in selected else (
+            hits[-1] if hits else (selected[-1] if selected else None)
+        )
+        self.scene.set_object_selection(selected, active)
+        self.mark_dirty()
+        self.refresh_scene()
+
+    def frame_selected(self):
+        hidden = hidden_object_ids(self.scene)
+        ids = [item for item in self.scene.selected_object_ids
+               if item in self.scene.objects and item not in hidden]
+        if not ids:
+            return
+        try:
+            bounds = [object_bounds(self.scene, item) for item in ids]
+        except (ValueError, KeyError) as exc:
+            self.report_error(str(exc))
+            return
+        minima = tuple(min(box[0][axis] for box in bounds) for axis in range(3))
+        maxima = tuple(max(box[1][axis] for box in bounds) for axis in range(3))
+        active_view = next((view for view in self.layout.viewports
+                            if view.viewport_id == self.layout.active_viewport_id), None)
+        if active_view is None:
+            return
+        active_view.target = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
+        largest_dimension = max(maxima[axis] - minima[axis] for axis in range(3))
+        active_view.distance = max(0.05, largest_dimension * 2.4)
+        self.mark_dirty()
+        canvas = self._canvases.get(active_view.viewport_id)
+        if canvas is not None:
+            canvas.update()
+
     def set_view_count(self, count: int):
         self.layout.set_visible_count(count)
         self.refresh_viewports()
@@ -1994,9 +2211,14 @@ class AuroraMainWindow(QMainWindow):
         blocker = QSignalBlocker(self.explorer)
         self.explorer.clear()
         items = {}
+        effectively_hidden = hidden_object_ids(self.scene)
         for obj in self.scene.objects.values():
             item = QTreeWidgetItem([obj.name])
             item.setData(0, Qt.ItemDataRole.UserRole, obj.id)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(0, Qt.CheckState.Unchecked if obj.id in effectively_hidden else Qt.CheckState.Checked)
+            if obj.id in effectively_hidden and not obj.hidden:
+                item.setToolTip(0, "Hidden because an ancestor object is hidden")
             items[obj.id] = item
             item.setSelected(obj.id in self.scene.selected_object_ids)
             if obj.id in self.scene.protected_components:
@@ -2146,6 +2368,36 @@ class AuroraMainWindow(QMainWindow):
         self.mark_dirty()
         self.refresh_scene()
 
+    def _scene_explorer_item_changed(self, item, _column: int):
+        object_id = item.data(0, Qt.ItemDataRole.UserRole)
+        if object_id not in self.scene.objects:
+            return
+        hidden = item.checkState(0) != Qt.CheckState.Checked
+        if hidden:
+            targets = [object_id]
+        else:
+            targets = [object_id]
+            parent_id = self.scene.objects[object_id].parent_id
+            while parent_id is not None:
+                targets.append(parent_id)
+                parent_id = self.scene.objects[parent_id].parent_id
+        if any(self.scene.objects[target].hidden != hidden for target in targets):
+            self._run("set_objects_hidden", {"object_ids": targets, "hidden": hidden})
+
+    def set_selected_hidden(self, hidden: bool):
+        object_ids = [item for item in self.scene.selected_object_ids if item in self.scene.objects]
+        if not object_ids:
+            self.report_error("Select one or more objects first.")
+            return
+        self._run("set_objects_hidden", {"object_ids": object_ids, "hidden": hidden})
+
+    def isolate_selected_objects(self):
+        object_ids = [item for item in self.scene.selected_object_ids if item in self.scene.objects]
+        if not object_ids:
+            self.report_error("Select one or more objects to isolate.")
+            return
+        self._run("isolate_objects", {"object_ids": object_ids})
+
     def _set_selection_mode(self, index: int):
         mode = self.selection_mode.itemData(index)
         if self.scene.selection_mode != mode:
@@ -2218,6 +2470,14 @@ class AuroraMainWindow(QMainWindow):
         menu.addAction("UV Mapping…", lambda: self._open_uv_editor_for_object(object_id))
         menu.addSeparator()
         menu.addAction("Save as Selection Set…", lambda: self.create_selection_set_for_object(object_id))
+        menu.addAction("Hide Object", lambda: self._run("set_objects_hidden", {
+            "object_ids": [object_id], "hidden": True,
+        }))
+        menu.addAction("Isolate This Object", lambda: self._run("isolate_objects", {
+            "object_ids": [object_id],
+        }))
+        menu.addAction("Unhide All Objects", lambda: self._run("unhide_all", {}))
+        menu.addSeparator()
         menu.addAction("Rename…", lambda: self._rename_object_by_id(object_id))
         menu.addAction("Duplicate", lambda: self._duplicate_object_by_id(object_id))
         delete = menu.addAction("Delete Object", lambda: self.delete_object_by_id(object_id))
@@ -2931,6 +3191,19 @@ class AuroraMainWindow(QMainWindow):
             message = (f"Selected {count} open border edge{'s' if count != 1 else ''}"
                        if count else "Mesh has no open borders")
             self.statusBar().showMessage(message, 4000)
+
+    def select_edge_loop(self):
+        obj = self.active_object()
+        if obj is None or self.scene.selection_mode != "edge" or not self.scene.selected_edges:
+            self.report_error("Select one or more mesh edges first.")
+            return
+        result = self._run("select_edge_loop", {
+            "object_id": obj.id, "edges": [list(edge) for edge in self.scene.selected_edges],
+        })
+        if result is not None:
+            self.statusBar().showMessage(
+                f"Selected edge loop ({result.details['selected_count']} edges)", 4000,
+            )
 
     def subdivide_selected_edges(self):
         obj = self.active_object()
