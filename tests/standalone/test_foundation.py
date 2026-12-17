@@ -2313,9 +2313,10 @@ class ColladaImportTests(unittest.TestCase):
     def test_high_poly_safety_limits_are_raised_for_scene_import(self):
         from aurora_standalone import collada_io
         self.assertEqual(2 * 1024 * 1024 * 1024, collada_io.MAX_DAE_BYTES)
-        self.assertEqual(5_000_000, collada_io.MAX_DAE_VERTICES)
-        self.assertEqual(5_000_000, collada_io.MAX_DAE_POLYGONS)
-        self.assertEqual(30_000_000, collada_io.MAX_DAE_INDICES)
+        self.assertEqual(10_000_000, collada_io.MAX_DAE_VERTICES)
+        self.assertEqual(10_000_000, collada_io.MAX_DAE_POLYGONS)
+        self.assertEqual(60_000_000, collada_io.MAX_DAE_INDICES)
+        self.assertEqual(120_000_000, collada_io.MAX_DAE_FLOATS)
 
     def test_triangle_fan_and_strip_primitives_are_imported(self):
         primitives = (
