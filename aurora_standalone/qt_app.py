@@ -5123,6 +5123,11 @@ class AuroraMainWindow(QMainWindow):
             progress.deleteLater()
         self._import_progress = None
         self._import_worker = None
+        if worker is not None and (self.scene is not worker.scene_token or self.engine is not worker.engine_token):
+            self.statusBar().showMessage(
+                "Import stopped because the active project changed; its staged result was discarded.", 8000
+            )
+            return
         if cancelled:
             self.statusBar().showMessage(
                 "Import cancelled; its staged result was discarded and the project was not changed.", 6000
@@ -5131,7 +5136,7 @@ class AuroraMainWindow(QMainWindow):
         if isinstance(result, str) or staged is None or result is None:
             self.report_error(f"Import failed; the project was not changed: {result or 'invalid importer result'}")
             return
-        if worker is None or self.scene is not worker.scene_token or self.engine is not worker.engine_token:
+        if worker is None:
             self.statusBar().showMessage(
                 "Import result discarded because the active project changed while the file was being read.", 8000
             )
@@ -5346,6 +5351,7 @@ class AuroraMainWindow(QMainWindow):
         if not self._confirm_discard():
             return
         last_layout = ViewportLayout.from_dict(self.layout.to_dict())
+        self._cancel_import_for_project_change()
         self.scene = Scene()
         self.layout = last_layout
         self.engine = OperationEngine(self.scene)
@@ -5407,6 +5413,7 @@ class AuroraMainWindow(QMainWindow):
                     read_only_reason + " The source project is left unchanged.")
                 project_assets = {}
                 project_media_types = {}
+            self._cancel_import_for_project_change()
             self.scene = opened.scene
             self.layout = opened.viewport_layout
             self.engine = OperationEngine(self.scene)
@@ -5437,6 +5444,11 @@ class AuroraMainWindow(QMainWindow):
         except (ValueError, OSError) as exc:
             self.report_error(f"Could not open project: {exc}")
             return False
+
+    def _cancel_import_for_project_change(self):
+        worker = getattr(self, "_import_worker", None)
+        if worker is not None and not worker.cancel_event.is_set():
+            worker.cancel_event.set()
 
     def save_project(self):
         if self.project_path is None:

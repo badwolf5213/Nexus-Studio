@@ -2960,7 +2960,9 @@ class DesktopShellWiringTests(unittest.TestCase):
                      patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")):
                     window.import_model()
                     self.assertTrue(entered.wait(3), "import worker did not start")
+                    import_worker = window._import_worker
                     window.new_project()
+                    self.assertTrue(import_worker.cancel_event.is_set())
                     window._project_assets["existing-test-asset"] = b"preserve this project asset"
                     release.set()
                     deadline = time.monotonic() + 5
