@@ -9,8 +9,14 @@ import threading
 from pathlib import Path
 
 try:
-    from PySide6.QtCore import QObject, QPointF, QRunnable, QSettings, QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot
-    from PySide6.QtGui import QAction, QColor, QIcon, QMatrix4x4, QPainter, QPen, QPixmap, QPolygonF, QSurfaceFormat, QVector4D
+    from PySide6.QtCore import (
+        QByteArray, QBuffer, QIODevice, QObject, QPointF, QRectF, QRunnable, QSettings,
+        QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot,
+    )
+    from PySide6.QtGui import (
+        QAction, QColor, QIcon, QImage, QImageReader, QMatrix4x4, QPainter, QPen,
+        QPixmap, QPolygonF, QSurfaceFormat, QVector4D,
+    )
     from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
     from PySide6.QtWidgets import (
@@ -61,6 +67,7 @@ QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: 
 # dropping textures. Keep this UI-side working set bounded until project assets
 # are streamed directly between archives.
 _MAX_EDITABLE_PROJECT_ASSET_BYTES = 512 * 1024 * 1024
+_MAX_UV_PREVIEW_IMAGE_PIXELS = 16_777_216
 
 
 class _LiveMeshBuildSignals(QObject):
@@ -408,6 +415,10 @@ class UVEditorCanvas(QWidget):
         self._drag = None
         self._preview_uv = None
         self._pan_start = None
+        self.show_diffuse_texture = True
+        self._texture_cache_key = None
+        self._texture_cache_image = QImage()
+        self._texture_cache_error = None
 
     def _active_uv(self):
         obj = self.window.scene.objects.get(self.window.scene.active_object_id)
@@ -429,6 +440,49 @@ class UVEditorCanvas(QWidget):
         self.zoom, self.pan = 1.0, QPointF()
         self.update()
 
+    def _diffuse_preview(self, obj):
+        if not self.show_diffuse_texture or not obj.material_id:
+            return None, None
+        material = self.window.scene.materials.get(obj.material_id)
+        asset_id = material.texture_maps.get("diffuse") if material else None
+        if not asset_id:
+            return None, None
+        payload = self.window._project_assets.get(asset_id)
+        key = (asset_id, id(payload), len(payload) if isinstance(payload, bytes) else None)
+        if key == self._texture_cache_key:
+            return (self._texture_cache_image if not self._texture_cache_image.isNull() else None,
+                    self._texture_cache_error)
+        self._texture_cache_key = key
+        self._texture_cache_image = QImage()
+        self._texture_cache_error = None
+        if not isinstance(payload, bytes):
+            self._texture_cache_error = "Diffuse image is not embedded in this project"
+            return None, self._texture_cache_error
+        buffer = QBuffer()
+        buffer.setData(QByteArray(payload))
+        if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
+            self._texture_cache_error = "Could not open the embedded diffuse image"
+            return None, self._texture_cache_error
+        reader = QImageReader(buffer)
+        reader.setDecideFormatFromContent(True)
+        reader.setAutoTransform(True)
+        dimensions = reader.size()
+        if not dimensions.isValid() or dimensions.width() < 1 or dimensions.height() < 1:
+            self._texture_cache_error = reader.errorString() or "Diffuse image dimensions are invalid"
+            buffer.close()
+            return None, self._texture_cache_error
+        if dimensions.width() * dimensions.height() > _MAX_UV_PREVIEW_IMAGE_PIXELS:
+            self._texture_cache_error = "Diffuse preview is limited to 16 megapixels"
+            buffer.close()
+            return None, self._texture_cache_error
+        image = reader.read()
+        buffer.close()
+        if image.isNull():
+            self._texture_cache_error = reader.errorString() or "Diffuse image could not be decoded"
+            return None, self._texture_cache_error
+        self._texture_cache_image = image
+        return image, None
+
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -437,6 +491,15 @@ class UVEditorCanvas(QWidget):
         x0, x1 = sorted((low.x(), high.x()))
         y0, y1 = sorted((low.y(), high.y()))
         painter.fillRect(int(x0), int(y0), max(1, int(x1 - x0)), max(1, int(y1 - y0)), QColor(23, 34, 42))
+        obj, map_name, uv_faces = self._active_uv()
+        texture_error = None
+        if obj is not None:
+            image, texture_error = self._diffuse_preview(obj)
+            if image is not None:
+                painter.save()
+                painter.setOpacity(0.88)
+                painter.drawImage(QRectF(x0, y0, x1 - x0, y1 - y0), image)
+                painter.restore()
         painter.setPen(QPen(QColor(46, 64, 73), 1))
         for step in range(5):
             value = step / 4
@@ -444,7 +507,6 @@ class UVEditorCanvas(QWidget):
             painter.drawLine(self._screen_point((0, value)), self._screen_point((1, value)))
         painter.setPen(QPen(QColor(55, 194, 177), 2))
         painter.drawRect(int(x0), int(y0), int(x1 - x0), int(y1 - y0))
-        obj, map_name, uv_faces = self._active_uv()
         if obj is None or uv_faces is None:
             painter.setPen(QColor(166, 185, 195))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Select a mesh with an active UV map")
@@ -457,6 +519,9 @@ class UVEditorCanvas(QWidget):
         preview_limited = total_loops > 100_000
         face_indices = sorted(selected) if preview_limited else range(len(uv_faces))
         drawn_loops = 0
+        if texture_error:
+            painter.setPen(QColor(255, 190, 86))
+            painter.drawText(12, 22, texture_error)
         for face_index in face_indices:
             uv_face = uv_faces[face_index]
             if preview_limited and drawn_loops + len(uv_face) > 100_000:
@@ -478,10 +543,12 @@ class UVEditorCanvas(QWidget):
                 painter.drawEllipse(point, radius, radius)
         if not selected:
             painter.setPen(QColor(188, 198, 205))
-            painter.drawText(12, 22, "Select polygon(s) in the viewport, then drag a UV corner")
+            painter.drawText(12, 42 if texture_error else 22,
+                             "Select polygon(s) in the viewport, then drag a UV corner")
         elif preview_limited:
             painter.setPen(QColor(255, 190, 86))
-            painter.drawText(12, 22, "Large map: showing selected UVs up to 100,000 corners; edits still affect the full selection")
+            painter.drawText(12, 42 if texture_error else 22,
+                             "Large map: showing selected UVs up to 100,000 corners; edits still affect the full selection")
 
     def mousePressEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.MiddleButton:
@@ -779,6 +846,10 @@ class AuroraMainWindow(QMainWindow):
         self.uv_allow_rotation.setChecked(True)
         self.uv_allow_rotation.setToolTip("Rotate islands in quarter turns when that improves shelf placement.")
         controls.addWidget(self.uv_allow_rotation)
+        self.uv_show_diffuse = QCheckBox("Diffuse Preview")
+        self.uv_show_diffuse.setChecked(True)
+        self.uv_show_diffuse.setToolTip("Show the active material's embedded diffuse image behind the UV layout.")
+        controls.addWidget(self.uv_show_diffuse)
         select_islands = QPushButton("Select UV Island(s)")
         select_islands.setToolTip("Expand the selected mesh faces to complete UV-connected islands.")
         select_islands.clicked.connect(self.select_uv_islands)
@@ -795,6 +866,7 @@ class AuroraMainWindow(QMainWindow):
         controls.addWidget(reset)
         layout.addLayout(controls)
         self.uv_canvas = UVEditorCanvas(self)
+        self.uv_show_diffuse.toggled.connect(self.set_uv_diffuse_preview)
         layout.addWidget(self.uv_canvas, 1)
         self.uv_dock = self._dock("UV Editor", panel, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.uv_dock.setMinimumHeight(220)
@@ -1767,6 +1839,10 @@ class AuroraMainWindow(QMainWindow):
             "rotation_degrees": self.uv_rotation.value(),
             "offset": tuple(field.value() for field in self.uv_offset),
         })
+
+    def set_uv_diffuse_preview(self, enabled: bool):
+        self.uv_canvas.show_diffuse_texture = bool(enabled)
+        self.uv_canvas.update()
 
     def select_uv_islands(self):
         selection = self._selected_faces(require_disconnected=False)

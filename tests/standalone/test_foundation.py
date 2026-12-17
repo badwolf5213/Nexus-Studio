@@ -7,6 +7,7 @@ import gzip
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -1677,6 +1678,83 @@ class BooleanMeshTests(unittest.TestCase):
                 "target_id": target.id, "cutter_id": cutter.id, "operation": "union",
             })
         self.assertEqual(before, scene.to_dict())
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "standalone Qt dependencies are not installed")
+class UvDiffusePreviewTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from aurora_standalone.qt_app import UVEditorCanvas
+
+        cls.app = QApplication.instance() or QApplication([])
+        cls.canvas_type = UVEditorCanvas
+
+    @staticmethod
+    def _png(color):
+        from PySide6.QtCore import QBuffer, QIODevice
+        from PySide6.QtGui import QColor, QImage
+
+        image = QImage(8, 8, QImage.Format.Format_RGBA8888)
+        image.fill(QColor(*color))
+        buffer = QBuffer()
+        if not buffer.open(QIODevice.OpenModeFlag.WriteOnly) or not image.save(buffer, "PNG"):
+            raise AssertionError("Could not create the UV preview fixture image")
+        payload = bytes(buffer.data())
+        buffer.close()
+        return payload
+
+    def test_diffuse_preview_decodes_caches_and_reports_missing_assets(self):
+        from types import SimpleNamespace
+        from aurora_standalone.scene import Material, Scene
+
+        scene = Scene()
+        obj = scene.add_plane("Textured plane", 1, 1)
+        material = scene.add_material(Material(name="Diffuse"))
+        material.texture_maps["diffuse"] = "asset:red"
+        obj.material_id = material.id
+        window = SimpleNamespace(scene=scene, _project_assets={"asset:red": self._png((255, 32, 32, 255))})
+        canvas = self.canvas_type(window)
+        image, error = canvas._diffuse_preview(obj)
+        self.assertIsNone(error)
+        self.assertIsNotNone(image)
+        self.assertEqual((8, 8), (image.width(), image.height()))
+        cached, error = canvas._diffuse_preview(obj)
+        self.assertIsNone(error)
+        self.assertEqual(image.cacheKey(), cached.cacheKey())
+        window._project_assets = {}
+        image, error = canvas._diffuse_preview(obj)
+        self.assertIsNone(image)
+        self.assertIn("not embedded", error)
+        canvas.close()
+
+    def test_uv_canvas_draws_diffuse_image_and_respects_preview_toggle(self):
+        from types import SimpleNamespace
+        from PySide6.QtGui import QColor, QImage
+        from aurora_standalone.scene import Material, Scene
+
+        scene = Scene()
+        obj = scene.add_plane("UV preview plane", 1, 1)
+        material = scene.add_material(Material(name="Diffuse"))
+        material.texture_maps["diffuse"] = "asset:red"
+        obj.material_id = material.id
+        canvas = self.canvas_type(SimpleNamespace(
+            scene=scene, _project_assets={"asset:red": self._png((255, 32, 32, 255))},
+        ))
+        canvas.resize(400, 400)
+        target = QImage(canvas.size(), QImage.Format.Format_RGBA8888)
+        target.fill(QColor(0, 0, 0, 0))
+        canvas.render(target)
+        enabled = target.pixelColor(120, 120)
+        self.assertGreater(enabled.red(), enabled.blue() * 2)
+        canvas.show_diffuse_texture = False
+        canvas.update()
+        target.fill(QColor(0, 0, 0, 0))
+        canvas.render(target)
+        disabled = target.pixelColor(120, 120)
+        self.assertLess(disabled.red(), enabled.red())
+        canvas.close()
 
 
 class ObjInterchangeTests(unittest.TestCase):
