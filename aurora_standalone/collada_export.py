@@ -15,6 +15,7 @@ from typing import Mapping
 
 from .scene import Scene, SceneError, SceneObject
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
+from .task_control import ProgressCallback, check_cancelled, report_progress
 
 
 # NLG Viewer COLLADA mesh import accepts polygon lists up to this many corners
@@ -59,7 +60,7 @@ def _texture_extension(payload: bytes, media_type: str | None) -> str:
     return extension
 
 
-def _write_texture_sidecar(path: Path, payload: bytes) -> None:
+def _write_texture_sidecar(path: Path, payload: bytes, *, cancel_event=None, progress: ProgressCallback | None = None) -> None:
     """Create a sidecar without overwriting an existing user file."""
     if path.is_symlink():
         raise ColladaExportError(f"Refusing to replace a texture symlink: {path.name}")
@@ -78,7 +79,10 @@ def _write_texture_sidecar(path: Path, payload: bytes) -> None:
     try:
         with tempfile.NamedTemporaryFile("wb", prefix=f".{path.name}.", suffix=".tmp", dir=path.parent, delete=False) as stream:
             temporary = stream.name
-            stream.write(payload)
+            for offset in range(0, len(payload), 1024 * 1024):
+                check_cancelled(cancel_event)
+                stream.write(payload[offset:offset + 1024 * 1024])
+                report_progress(progress, offset + min(1024 * 1024, len(payload) - offset), len(payload), "Writing texture sidecars")
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
@@ -121,6 +125,8 @@ def export_collada(
     *,
     assets: Mapping[str, bytes] | None = None,
     media_types: Mapping[str, str] | None = None,
+    cancel_event=None,
+    progress: ProgressCallback | None = None,
 ) -> Path:
     """Write a meter-based, Z-up COLLADA 1.4.1 static mesh for viewer upload.
 
@@ -177,13 +183,20 @@ def export_collada(
     texture_indices: dict[str, int] = {}
     material_entries = []
     object_material_slots = []
+    total_work = 1
+    completed_work = 0
     next_effect = 0
     for object_index, obj in enumerate(objects):
+        check_cancelled(cancel_event)
         mesh = obj.mesh
-        face_materials = [
-            (mesh.face_material_ids[face_index] if mesh.face_material_ids else None) or obj.material_id
-            for face_index in range(len(mesh.faces))
-        ]
+        face_materials = []
+        face_indices_by_material: dict[str | None, list[int]] = {}
+        for face_index in range(len(mesh.faces)):
+            if face_index % 2048 == 0:
+                check_cancelled(cancel_event)
+            material_id = (mesh.face_material_ids[face_index] if mesh.face_material_ids else None) or obj.material_id
+            face_materials.append(material_id)
+            face_indices_by_material.setdefault(material_id, []).append(face_index)
         slot_ids = list(dict.fromkeys(face_materials)) or [obj.material_id]
         slots = []
         for slot_index, material_id in enumerate(slot_ids):
@@ -197,7 +210,7 @@ def export_collada(
                 "material_id": material_id,
                 "effect_index": effect_index,
                 "symbol": symbol,
-                "face_indices": [i for i, value in enumerate(face_materials) if value == material_id],
+                "face_indices": face_indices_by_material.get(material_id, []),
             }
             slots.append(entry)
             material_entries.append(entry)
@@ -221,6 +234,12 @@ def export_collada(
             texture_refs[effect_index] = (filename, texture_indices[filename])
         object_material_slots.append((face_materials, slots))
 
+    total_work = sum(
+        len(obj.mesh.vertices) + sum(len(face) for face in obj.mesh.faces)
+        + (sum(len(face) for face in obj.mesh.faces) if obj.mesh.uv_maps.get(obj.mesh.active_uv_map or "") is not None else 0)
+        for obj in objects
+    ) + sum(len(payload) for _, payload in texture_payloads.values())
+
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     exported_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -238,6 +257,7 @@ def export_collada(
                          '<unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>\n')
             stream.write('<library_effects>\n')
             for entry in material_entries:
+                check_cancelled(cancel_event)
                 effect_index = entry["effect_index"]
                 material = scene.materials.get(entry["material_id"]) if entry["material_id"] else None
                 rgba = material.diffuse_color if material else (0.8, 0.8, 0.8, 1.0)
@@ -256,6 +276,7 @@ def export_collada(
                                  f'</technique></profile_COMMON></effect>\n')
             stream.write('</library_effects><library_geometries>\n')
             for index, obj in enumerate(objects):
+                check_cancelled(cancel_event)
                 mesh = obj.mesh
                 mesh.validate()
                 label = obj.name.strip() or f"Object {index + 1}"
@@ -263,13 +284,17 @@ def export_collada(
                 stream.write(f'<geometry id="{geometry_id}" name="{_collada_name(label)}"><mesh>')
                 stream.write(f'<source id="positions-{index}"><float_array id="positions-array-{index}" count="{len(mesh.vertices) * 3}">')
                 matrix = world_matrices[obj.id]
-                for point in mesh.vertices:
+                for vertex_index, point in enumerate(mesh.vertices):
+                    if vertex_index % 2048 == 0:
+                        check_cancelled(cancel_event)
+                        report_progress(progress, completed_work, total_work, "Writing COLLADA vertices")
                     world = _transform_point(matrix, point)
                     if any(not math.isfinite(value) or abs(value) > 3.402823466e38 for value in world):
                         raise ColladaExportError(
                             f"{obj.name}: transformed geometry exceeds the COLLADA float range"
                         )
                     stream.write(" ".join(f"{value:.9g}" for value in world) + " ")
+                    completed_work += 1
                 stream.write(f'</float_array><technique_common><accessor source="#positions-array-{index}" count="{len(mesh.vertices)}" stride="3">')
                 stream.write('<param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>')
                 stream.write('</accessor></technique_common></source>')
@@ -277,9 +302,12 @@ def export_collada(
                 if uv_faces is not None:
                     corner_count = sum(len(face) for face in mesh.faces)
                     stream.write(f'<source id="uv-{index}"><float_array id="uv-array-{index}" count="{corner_count * 2}">')
-                    for face_uvs in uv_faces:
+                    for uv_index, face_uvs in enumerate(uv_faces):
+                        if uv_index % 2048 == 0:
+                            check_cancelled(cancel_event)
                         for u, v in face_uvs:
                             stream.write(f"{u:.9g} {v:.9g} ")
+                            completed_work += 1
                     stream.write(f'</float_array><technique_common><accessor source="#uv-array-{index}" count="{corner_count}" stride="2">')
                     stream.write('<param name="S" type="float"/><param name="T" type="float"/>')
                     stream.write('</accessor></technique_common></source>')
@@ -291,6 +319,7 @@ def export_collada(
                     uv_offsets.append(running_uv_offset)
                     running_uv_offset += len(face)
                 for entry in slots:
+                    check_cancelled(cancel_event)
                     face_indices = entry["face_indices"]
                     if not face_indices and mesh.faces:
                         continue
@@ -302,6 +331,9 @@ def export_collada(
                     stream.write(" ".join(str(len(mesh.faces[i])) for i in face_indices))
                     stream.write('</vcount><p>')
                     for face_index in face_indices:
+                        if face_index % 2048 == 0:
+                            check_cancelled(cancel_event)
+                            report_progress(progress, completed_work, total_work, "Writing COLLADA faces")
                         face = mesh.faces[face_index]
                         corner_indices = range(len(face) - 1, -1, -1) if world_reflections[obj.id] else range(len(face))
                         for uv_corner in corner_indices:
@@ -310,6 +342,7 @@ def export_collada(
                             if uv_faces is not None:
                                 stream.write(f" {uv_offsets[face_index] + uv_corner}")
                             stream.write(" ")
+                            completed_work += 1
                     stream.write('</p></polylist>')
                 stream.write('</mesh></geometry>\n')
             stream.write('</library_geometries>')
@@ -346,8 +379,11 @@ def export_collada(
             stream.write('</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#scene"/></scene></COLLADA>\n')
             stream.flush()
             os.fsync(stream.fileno())
+        check_cancelled(cancel_event)
         for filename, (_, payload) in texture_payloads.items():
-            _write_texture_sidecar(target.parent / filename, payload)
+            _write_texture_sidecar(target.parent / filename, payload, cancel_event=cancel_event, progress=progress)
+        check_cancelled(cancel_event)
+        report_progress(progress, total_work, total_work, "Finalizing COLLADA")
         os.replace(temporary, target)
         temporary = None
     except ColladaExportError:

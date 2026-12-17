@@ -1,6 +1,14 @@
 # Test results
 
 
+## Cooperative model interchange cancellation - 2026-12-17
+
+- `python -m compileall -q aurora_standalone tests/standalone` passed.
+- Seven focused regressions passed for cancellation during high-poly DAE parsing/export, OBJ record parsing/export, binary STL parsing/export, partial temporary-file cleanup, existing destination preservation, and normal OBJ completion.
+- The broader offscreen PySide6 suite passed: 201 tests, 0 failures. Existing UI coverage also verifies stale project imports are discarded while the new project's assets remain intact, and export publication failure/cancellation restores prior output files.
+- Cancellation is cooperative for DAE/OBJ/STL; other import formats and export validation/modifier evaluation remain non-cooperative. No packaged executable, installer, build workflow, release, live grid action, or visual GUI check was performed.
+
+
 ## Standalone preferences, recovery and staged interchange - 2026-12-17
 
 - `py_compile` passed for the new preferences/recovery/diagnostics services, operation engine, standalone desktop shell, and regression suite.

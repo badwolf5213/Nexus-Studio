@@ -15,6 +15,7 @@ from .obj_io import import_obj
 from .scene import Scene
 from .stl_io import import_stl
 from .three_ds_io import import_3ds
+from .task_control import ProgressCallback, check_cancelled
 
 
 class UniversalImportError(ValueError):
@@ -36,6 +37,8 @@ def import_asset(
     *,
     max_asset_bytes: int = 256 * 1024 * 1024,
     asset_root: str | os.PathLike[str] | None = None,
+    cancel_event=None,
+    progress: ProgressCallback | None = None,
 ) -> UniversalImportResult:
     """Import one supported mesh file into a standalone Aurora scene.
 
@@ -45,12 +48,14 @@ def import_asset(
     source = Path(path).expanduser()
     extension = source.suffix.casefold()
     try:
+        check_cancelled(cancel_event)
         if extension == ".blend":
             result = import_blend(source, scene)
             return UniversalImportResult("blend", result.object_ids, result.warnings)
         if extension == ".dae":
             result = import_collada(
                 source, scene, max_asset_bytes=max_asset_bytes, asset_root=asset_root,
+                cancel_event=cancel_event, progress=progress,
             )
             return UniversalImportResult("dae", result.object_ids, result.warnings,
                                          result.assets, result.media_types)
@@ -61,11 +66,12 @@ def import_asset(
             result = import_gltf(source, scene)
             return UniversalImportResult(extension[1:], result.object_ids, result.warnings)
         if extension == ".obj":
-            result = import_obj(source, scene, max_asset_bytes=max_asset_bytes)
+            result = import_obj(source, scene, max_asset_bytes=max_asset_bytes,
+                                cancel_event=cancel_event, progress=progress)
             return UniversalImportResult("obj", result.object_ids, result.warnings,
                                          result.assets, result.media_types)
         if extension == ".stl":
-            object_id = import_stl(source, scene)
+            object_id = import_stl(source, scene, cancel_event=cancel_event, progress=progress)
             return UniversalImportResult("stl", (object_id,), ())
         if extension == ".3ds":
             object_ids = import_3ds(source, scene)

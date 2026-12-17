@@ -10,6 +10,7 @@ import struct
 import tempfile
 
 from .scene import MeshData, Scene, SceneError, SceneObject
+from .task_control import ProgressCallback, check_cancelled, report_progress
 
 
 MAX_STL_BYTES = 256 * 1024 * 1024
@@ -43,13 +44,16 @@ def _triangle_normal(a, b, c):
     return tuple(component / length for component in normal)
 
 
-def _build_mesh(triangles, name: str) -> MeshData:
+def _build_mesh(triangles, name: str, *, cancel_event=None, progress: ProgressCallback | None = None) -> MeshData:
     if not triangles:
         raise StlFormatError("STL contains no triangles")
     vertices: list[tuple[float, float, float]] = []
     vertex_lookup: dict[tuple[float, float, float], int] = {}
     faces: list[tuple[int, int, int]] = []
-    for points, supplied_normal in triangles:
+    for triangle_index, (points, supplied_normal) in enumerate(triangles):
+        if triangle_index % 1024 == 0:
+            check_cancelled(cancel_event)
+            report_progress(progress, triangle_index, len(triangles), "Building STL mesh")
         a, b, c = points
         geometric_normal = _triangle_normal(a, b, c)
         if supplied_normal is not None and sum(geometric_normal[i] * supplied_normal[i] for i in range(3)) < 0.0:
@@ -71,7 +75,7 @@ def _build_mesh(triangles, name: str) -> MeshData:
     return mesh
 
 
-def _read_binary(path: Path, size: int):
+def _read_binary(path: Path, size: int, *, cancel_event=None, progress: ProgressCallback | None = None):
     try:
         with path.open("rb") as stream:
             header = stream.read(84)
@@ -84,7 +88,10 @@ def _read_binary(path: Path, size: int):
             if size != expected_size:
                 raise StlFormatError("Binary STL length does not match its triangle count")
             triangles = []
-            for _ in range(triangle_count):
+            for index in range(triangle_count):
+                if index % 1024 == 0:
+                    check_cancelled(cancel_event)
+                    report_progress(progress, stream.tell(), size, "Reading binary STL")
                 data = stream.read(_BINARY_TRIANGLE.size)
                 if len(data) != _BINARY_TRIANGLE.size:
                     raise StlFormatError("Binary STL triangle data is truncated")
@@ -102,13 +109,16 @@ def _read_binary(path: Path, size: int):
     return triangles
 
 
-def _read_ascii(path: Path):
+def _read_ascii(path: Path, *, cancel_event=None, progress: ProgressCallback | None = None, total_bytes: int = 0):
     triangles = []
     current_normal = None
     current_vertices = None
     try:
         with path.open("rb") as stream:
             for line_number in range(1, 2_000_001):
+                if line_number % 1024 == 0:
+                    check_cancelled(cancel_event)
+                    report_progress(progress, stream.tell(), total_bytes, "Reading ASCII STL")
                 raw_bytes = stream.readline(MAX_STL_LINE_BYTES + 1)
                 if not raw_bytes:
                     break
@@ -165,7 +175,8 @@ def _read_ascii(path: Path):
     return triangles
 
 
-def import_stl(path: str | os.PathLike[str], scene: Scene, *, name: str | None = None) -> str:
+def import_stl(path: str | os.PathLike[str], scene: Scene, *, name: str | None = None,
+               cancel_event=None, progress: ProgressCallback | None = None) -> str:
     """Import ASCII or binary triangles as one mesh; malformed input leaves the scene unchanged."""
     source = Path(path).expanduser()
     try:
@@ -182,8 +193,9 @@ def import_stl(path: str | os.PathLike[str], scene: Scene, *, name: str | None =
             is_binary = size == 84 + count * _BINARY_TRIANGLE.size
         else:
             is_binary = False
-        triangles = _read_binary(source, size) if is_binary else _read_ascii(source)
-        mesh = _build_mesh(triangles, name or source.stem)
+        triangles = (_read_binary(source, size, cancel_event=cancel_event, progress=progress) if is_binary
+                     else _read_ascii(source, cancel_event=cancel_event, progress=progress, total_bytes=size))
+        mesh = _build_mesh(triangles, name or source.stem, cancel_event=cancel_event, progress=progress)
     except StlFormatError:
         raise
     except (OSError, SceneError, OverflowError, struct.error) as exc:
@@ -200,7 +212,8 @@ def _world_point(obj: SceneObject, point):
     return (x + obj.position[0], y + obj.position[1], z + obj.position[2])
 
 
-def export_stl(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str, ...] | None = None) -> Path:
+def export_stl(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str, ...] | None = None,
+               *, cancel_event=None, progress: ProgressCallback | None = None) -> Path:
     """Write selected, unparented geometry as binary STL with transforms applied."""
     try:
         scene.validate()
@@ -235,15 +248,22 @@ def export_stl(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
             temporary = stream.name
             header = b"Aurora Nexus binary STL export".ljust(80, b"\0")
             stream.write(header + struct.pack("<I", triangle_count))
+            completed = 0
             for obj in objects:
-                for face in obj.mesh.faces:
+                for face_index, face in enumerate(obj.mesh.faces):
+                    if face_index % 1024 == 0:
+                        check_cancelled(cancel_event)
+                        report_progress(progress, completed, triangle_count, "Writing binary STL")
                     points = [_world_point(obj, obj.mesh.vertices[index]) for index in face]
                     for index in range(1, len(points) - 1):
                         a, b, c = points[0], points[index], points[index + 1]
                         normal = _triangle_normal(a, b, c)
                         stream.write(_BINARY_TRIANGLE.pack(*normal, *a, *b, *c, 0))
+                        completed += 1
             stream.flush()
             os.fsync(stream.fileno())
+        check_cancelled(cancel_event)
+        report_progress(progress, triangle_count, triangle_count, "Finalizing STL")
         os.replace(temporary, target)
         temporary = None
     except StlFormatError:

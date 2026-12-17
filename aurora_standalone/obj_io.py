@@ -14,6 +14,7 @@ import shlex
 from collections.abc import Iterable
 
 from .scene import Material, MeshData, Scene, SceneError, SceneObject
+from .task_control import ProgressCallback, TaskCancelled, check_cancelled, report_progress
 
 
 MAX_OBJ_BYTES = 256 * 1024 * 1024
@@ -62,7 +63,7 @@ def _resolve_index(value: str, count: int, label: str, line_number: int) -> int:
     return resolved
 
 
-def _read_records(lines: Iterable[str]):
+def _read_records(lines: Iterable[str], *, cancel_event=None, progress: ProgressCallback | None = None, total_bytes: int = 0):
     vertices: list[tuple[float, float, float]] = []
     texcoords: list[tuple[float, float]] = []
     normal_count = 0
@@ -90,6 +91,9 @@ def _read_records(lines: Iterable[str]):
             current_faces.clear()
 
     for line_number, raw_line in enumerate(lines, 1):
+        if line_number % 1024 == 0:
+            check_cancelled(cancel_event)
+            report_progress(progress, line_number, 0, "Reading OBJ records")
         line = raw_line.partition("#")[0].strip()
         if not line:
             continue
@@ -211,7 +215,8 @@ def _map_filename(value: str) -> str:
     return " ".join(parts)
 
 
-def _read_material_libraries(source: Path, library_names: list[str], max_asset_bytes: int):
+def _read_material_libraries(source: Path, library_names: list[str], max_asset_bytes: int, *, cancel_event=None,
+                             progress: ProgressCallback | None = None):
     materials: dict[str, Material] = {}
     assets: dict[str, bytes] = {}
     media_types: dict[str, str] = {}
@@ -224,6 +229,7 @@ def _read_material_libraries(source: Path, library_names: list[str], max_asset_b
             warnings.append(message)
 
     for library_name in dict.fromkeys(library_names):
+        check_cancelled(cancel_event)
         relative = Path(library_name)
         if relative.is_absolute() or any(part in {"", ".", ".."} for part in relative.parts):
             warn(f"Unsafe OBJ material-library path was skipped: {library_name!r}")
@@ -248,6 +254,8 @@ def _read_material_libraries(source: Path, library_names: list[str], max_asset_b
 
         current: Material | None = None
         for line_number, raw in enumerate(text.splitlines(), 1):
+            if line_number % 512 == 0:
+                check_cancelled(cancel_event)
             if len(raw.encode("utf-8")) > MAX_OBJ_LINE_BYTES:
                 warn(f"MTL line {line_number} exceeds the 1 MiB limit and was skipped")
                 continue
@@ -298,7 +306,16 @@ def _read_material_libraries(source: Path, library_names: list[str], max_asset_b
                     if size > min(MAX_OBJ_TEXTURE_BYTES, remaining_asset_bytes):
                         raise ObjFormatError("texture assets exceed the current safe import size limit")
                     with texture_path.open("rb") as stream:
-                        payload = stream.read(size + 1)
+                        chunks = []
+                        read_bytes = 0
+                        while chunk := stream.read(1024 * 1024):
+                            check_cancelled(cancel_event)
+                            read_bytes += len(chunk)
+                            if read_bytes > size:
+                                raise ObjFormatError("texture changed while it was being read")
+                            chunks.append(chunk)
+                            report_progress(progress, read_bytes, size, "Reading OBJ texture")
+                        payload = b"".join(chunks)
                     if len(payload) != size:
                         raise ObjFormatError("texture changed while it was being read")
                     digest = hashlib.sha256(payload).hexdigest()
@@ -307,6 +324,8 @@ def _read_material_libraries(source: Path, library_names: list[str], max_asset_b
                     media_types[asset_id] = mimetypes.guess_type(texture_path.name)[0] or "application/octet-stream"
                     current.texture_maps[role] = asset_id
                     total_texture_bytes += size
+                except TaskCancelled:
+                    raise
                 except (OSError, ValueError, RuntimeError) as exc:
                     warn(f"MTL line {line_number}: texture map was skipped: {exc}")
             elif kind in {"Ka", "Ks", "Ke", "Ns", "Ni", "illum", "Tf", "Pr", "Pm"}:
@@ -317,12 +336,14 @@ def _read_material_libraries(source: Path, library_names: list[str], max_asset_b
     return materials, assets, media_types, warnings
 
 
-def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: int = MAX_OBJ_TEXTURE_BYTES) -> ObjImportResult:
+def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: int = MAX_OBJ_TEXTURE_BYTES,
+               cancel_event=None, progress: ProgressCallback | None = None) -> ObjImportResult:
     """Parse OBJ geometry first, then add all valid objects to the scene."""
     source = Path(path).expanduser()
     try:
         if source.stat().st_size > MAX_OBJ_BYTES:
             raise ObjFormatError("OBJ file exceeds the 256 MiB import limit")
+        total_bytes = source.stat().st_size
         with source.open("rb") as stream:
             bytes_read = 0
 
@@ -330,6 +351,9 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
                 nonlocal bytes_read
                 while raw_line := stream.readline(MAX_OBJ_BYTES + 1):
                     bytes_read += len(raw_line)
+                    if bytes_read % (1024 * 1024) < len(raw_line):
+                        check_cancelled(cancel_event)
+                        report_progress(progress, bytes_read, total_bytes, "Reading OBJ records")
                     if bytes_read > MAX_OBJ_BYTES:
                         raise ObjFormatError("OBJ file exceeds the 256 MiB import limit")
                     if len(raw_line) > MAX_OBJ_LINE_BYTES:
@@ -339,20 +363,26 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
                     except UnicodeError as exc:
                         raise ObjFormatError(f"OBJ near byte {bytes_read}: text is not valid UTF-8") from exc
 
-            vertices, texcoords, records, material_libraries, warnings = _read_records(bounded_lines())
+            vertices, texcoords, records, material_libraries, warnings = _read_records(
+                bounded_lines(), cancel_event=cancel_event, progress=progress, total_bytes=total_bytes,
+            )
     except ObjFormatError:
         raise
     except (OSError, UnicodeError) as exc:
         raise ObjFormatError(f"Could not read OBJ file: {exc}") from exc
 
     prepared: list[tuple[str, MeshData]] = []
-    for object_name, material_name, source_faces in records:
+    for object_index, (object_name, material_name, source_faces) in enumerate(records):
+        check_cancelled(cancel_event)
         local_vertices: list[tuple[float, float, float]] = []
         global_to_local: dict[int, int] = {}
         local_faces: list[tuple[int, ...]] = []
         local_uv_faces: list[list[tuple[float, float]]] = []
         has_any_uv = any(texture_index is not None for face in source_faces for _, texture_index in face)
-        for face in source_faces:
+        for face_index, face in enumerate(source_faces):
+            if face_index % 1024 == 0:
+                check_cancelled(cancel_event)
+                report_progress(progress, object_index, max(1, len(records)), "Building OBJ meshes")
             local_face: list[int] = []
             local_uv_face: list[tuple[float, float]] = []
             for vertex_index, texture_index in face:
@@ -377,12 +407,14 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
     if type(max_asset_bytes) is not int or max_asset_bytes < 0:
         raise ObjFormatError("Maximum imported asset size must be a nonnegative integer")
     materials, assets, media_types, material_warnings = _read_material_libraries(
-        source, material_libraries, min(max_asset_bytes, MAX_OBJ_TEXTURE_BYTES)
+        source, material_libraries, min(max_asset_bytes, MAX_OBJ_TEXTURE_BYTES),
+        cancel_event=cancel_event, progress=progress,
     )
     warnings.extend(material_warnings)
 
     existing_names = {obj.name for obj in scene.objects.values()}
     for object_name, _, mesh in prepared:
+        check_cancelled(cancel_event)
         if not object_name.strip() or len(object_name) > 512 or any(ord(char) < 32 for char in object_name):
             raise ObjFormatError("OBJ object name must contain 1-512 characters")
         if object_name in existing_names:
@@ -395,6 +427,7 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
         scene.add_material(material)
     created = []
     for name, material_name, mesh in prepared:
+        check_cancelled(cancel_event)
         obj = scene.add_mesh(name, mesh)
         if material_name:
             material = materials.get(material_name)
@@ -415,7 +448,8 @@ def _world_point(obj: SceneObject, point: tuple[float, float, float]) -> tuple[f
     return (x + obj.position[0], y + obj.position[1], z + obj.position[2])
 
 
-def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str, ...] | None = None) -> Path:
+def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str, ...] | None = None,
+               *, cancel_event=None, progress: ProgressCallback | None = None) -> Path:
     """Write selected scene meshes atomically; no MTL or hierarchy is implied."""
     try:
         scene.validate()
@@ -458,20 +492,32 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
         )
         if total_records > MAX_OBJ_RECORDS or estimated_bytes > MAX_OBJ_BYTES:
             raise ObjFormatError("Selected scene geometry exceeds the safe OBJ export limits")
+        completed_records = 0
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False) as stream:
             temporary = stream.name
             stream.write("# Aurora Nexus Wavefront OBJ export; materials and hierarchy are not included\n")
             for obj in objects:
+                check_cancelled(cancel_event)
                 stream.write(f"o {obj.name.replace(chr(10), ' ').replace(chr(13), ' ')}\n")
-                for point in obj.mesh.vertices:
+                for point_index, point in enumerate(obj.mesh.vertices):
+                    if point_index % 2048 == 0:
+                        check_cancelled(cancel_event)
+                        report_progress(progress, completed_records, total_records, "Writing OBJ geometry")
                     stream.write("v {:.9g} {:.9g} {:.9g}\n".format(*_world_point(obj, point)))
+                    completed_records += 1
                 uv_faces = obj.mesh.uv_maps.get(obj.mesh.active_uv_map or "")
                 if uv_faces is not None:
-                    for face_uvs in uv_faces:
+                    for uv_index, face_uvs in enumerate(uv_faces):
+                        if uv_index % 2048 == 0:
+                            check_cancelled(cancel_event)
                         for u, v in face_uvs:
                             stream.write(f"vt {u:.9g} {v:.9g}\n")
+                            completed_records += 1
                 face_uv_offset = 0
                 for face_index, face in enumerate(obj.mesh.faces):
+                    if face_index % 2048 == 0:
+                        check_cancelled(cancel_event)
+                        report_progress(progress, completed_records, total_records, "Writing OBJ geometry")
                     if uv_faces is None:
                         indices = [str(vertex_offset + index + 1) for index in face]
                     else:
@@ -482,11 +528,14 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                         ]
                         face_uv_offset += len(face)
                     stream.write("f " + " ".join(indices) + "\n")
+                    completed_records += 1 + len(face)
                 vertex_offset += len(obj.mesh.vertices)
                 if uv_faces is not None:
                     texture_offset += sum(len(face) for face in uv_faces)
             stream.flush()
             os.fsync(stream.fileno())
+        check_cancelled(cancel_event)
+        report_progress(progress, total_records, total_records, "Finalizing OBJ")
         if Path(temporary).stat().st_size > MAX_OBJ_BYTES:
             raise ObjFormatError("Exported OBJ exceeds the 256 MiB file limit")
         os.replace(temporary, target)

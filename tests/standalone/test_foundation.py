@@ -2961,6 +2961,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                     window.import_model()
                     self.assertTrue(entered.wait(3), "import worker did not start")
                     window.new_project()
+                    window._project_assets["existing-test-asset"] = b"preserve this project asset"
                     release.set()
                     deadline = time.monotonic() + 5
                     while window._import_worker is not None and time.monotonic() < deadline:
@@ -2968,6 +2969,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                         time.sleep(0.005)
                 self.assertIsNone(window._import_worker)
                 self.assertEqual({}, window.scene.objects)
+                self.assertEqual({"existing-test-asset": b"preserve this project asset"}, window._project_assets)
                 self.assertIn("active project changed", window.statusBar().currentMessage())
         finally:
             release.set()
@@ -3027,6 +3029,35 @@ class DesktopShellWiringTests(unittest.TestCase):
                     _ExportWorker._publish(staging, target)
             self.assertEqual("original DAE", target.read_text(encoding="utf-8"))
             self.assertEqual("original texture", sidecar.read_text(encoding="utf-8"))
+            self.assertFalse(list(root.glob(".aurora-export-backup-*")))
+
+    def test_export_cancellation_during_publication_restores_existing_file_set(self):
+        from aurora_standalone.qt_app import _ExportCancelled, _ExportWorker
+
+        cancel = threading.Event()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            staging = root / "staging"
+            staging.mkdir()
+            target = root / "model.dae"
+            sidecar = root / "texture.png"
+            target.write_text("old DAE", encoding="utf-8")
+            sidecar.write_text("old texture", encoding="utf-8")
+            (staging / target.name).write_text("new DAE", encoding="utf-8")
+            (staging / sidecar.name).write_text("new texture", encoding="utf-8")
+            real_replace = os.replace
+
+            def cancel_after_first_install(source, destination):
+                result = real_replace(source, destination)
+                if Path(source).parent == staging:
+                    cancel.set()
+                return result
+
+            with patch("aurora_standalone.qt_app.os.replace", side_effect=cancel_after_first_install):
+                with self.assertRaises(_ExportCancelled):
+                    _ExportWorker._publish(staging, target, cancel)
+            self.assertEqual("old DAE", target.read_text(encoding="utf-8"))
+            self.assertEqual("old texture", sidecar.read_text(encoding="utf-8"))
             self.assertFalse(list(root.glob(".aurora-export-backup-*")))
 
     def test_viewport_transform_gizmos_apply_validated_object_operations(self):

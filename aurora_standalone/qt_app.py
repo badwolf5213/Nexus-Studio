@@ -192,6 +192,7 @@ class _AutoRecoveryWorker(QRunnable):
 
 class _ImportSignals(QObject):
     completed = Signal(object, object, bool)
+    progress = Signal(object, int, int, str)
 
 
 class _ImportWorker(QRunnable):
@@ -204,12 +205,19 @@ class _ImportWorker(QRunnable):
         self.cancel_event = threading.Event()
         self.signals = _ImportSignals()
         self.signals.completed.connect(receiver)
+        owner = getattr(receiver, "__self__", None)
+        if owner is not None and hasattr(owner, "_import_model_progress"):
+            self.signals.progress.connect(owner._import_model_progress)
 
     @Slot()
     def run(self):
         staged = Scene()
         try:
-            result = import_asset(self.path, staged, max_asset_bytes=self.max_asset_bytes)
+            result = import_asset(
+                self.path, staged, max_asset_bytes=self.max_asset_bytes,
+                cancel_event=self.cancel_event,
+                progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
+            )
             if self.cancel_event.is_set():
                 self.signals.completed.emit(None, None, True)
             else:
@@ -220,6 +228,7 @@ class _ImportWorker(QRunnable):
 
 class _ExportSignals(QObject):
     completed = Signal(object, object, bool)
+    progress = Signal(object, int, int, str)
 
 
 class _ExportCancelled(Exception):
@@ -241,6 +250,9 @@ class _ExportWorker(QRunnable):
         self.cancel_event = threading.Event()
         self.signals = _ExportSignals()
         self.signals.completed.connect(receiver)
+        owner = getattr(receiver, "__self__", None)
+        if owner is not None and hasattr(owner, "_export_model_progress"):
+            self.signals.progress.connect(owner._export_model_progress)
 
     @staticmethod
     def _publish(staging: Path, target: Path, cancel_event: threading.Event | None = None) -> None:
@@ -298,10 +310,16 @@ class _ExportWorker(QRunnable):
                     export_collada(
                         staged_target, self.scene, self.object_ids,
                         assets=self.assets, media_types=self.media_types,
+                        cancel_event=self.cancel_event,
+                        progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
                     )
                 else:
                     exporter = {"obj": export_obj, "stl": export_stl}[self.extension]
-                    exporter(staged_target, self.scene, self.object_ids)
+                    exporter(
+                        staged_target, self.scene, self.object_ids,
+                        cancel_event=self.cancel_event,
+                        progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
+                    )
                 if self.cancel_event.is_set():
                     self.signals.completed.emit(None, None, True)
                     return
@@ -5057,11 +5075,15 @@ class AuroraMainWindow(QMainWindow):
         worker.checkpoint_name = checkpoint.name
         worker.scene_token = self.scene
         worker.engine_token = self.engine
+        worker.supports_cooperative_cancel = Path(path).suffix.casefold() in {".dae", ".obj", ".stl"}
         self._import_worker = worker
-        progress = QProgressDialog(f"Reading {Path(path).name}…", "Cancel Import", 0, 0, self)
+        cancel_note = "" if worker.supports_cooperative_cancel else " (this format cannot stop mid-parse yet)"
+        progress = QProgressDialog(f"Reading {Path(path).name}{cancel_note}…", "Cancel Import", 0, 0, self)
         progress.setWindowTitle("Import Model")
         progress.setWindowModality(Qt.WindowModality.NonModal)
         progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
         progress.canceled.connect(lambda: self._request_import_cancel(worker))
         self._import_progress = progress
         progress.show()
@@ -5070,10 +5092,26 @@ class AuroraMainWindow(QMainWindow):
 
     def _request_import_cancel(self, worker):
         worker.cancel_event.set()
+        note = "Stopping at the next safe checkpoint." if worker.supports_cooperative_cancel else \
+            "This format has no mid-file cancellation yet; its staged result will be discarded when parsing returns."
         self.statusBar().showMessage(
-            "Import cancellation requested. This file parser must finish its current read; "
-            "its staged result will be discarded without changing the project."
+            f"{note} Staged data will be discarded; the live project remains unchanged."
         )
+
+    @Slot(object, int, int, str)
+    def _import_model_progress(self, worker, done: int, total: int, phase: str):
+        if worker is not getattr(self, "_import_worker", None):
+            return
+        progress = getattr(self, "_import_progress", None)
+        if progress is None:
+            return
+        if total > 0:
+            progress.setRange(0, 1000)
+            progress.setValue(min(1000, int(done * 1000 / total)))
+            progress.setLabelText(f"{phase} ({min(100, int(done * 100 / total))}%)")
+        else:
+            progress.setRange(0, 0)
+            progress.setLabelText(phase)
 
     @Slot(object, object, bool)
     def _import_model_completed(self, staged, result, cancelled: bool):
@@ -5191,12 +5229,14 @@ class AuroraMainWindow(QMainWindow):
             }
             self._export_worker = worker
             progress = QProgressDialog(
-                f"Preparing {Path(path).name}… Cancel discards staged output after the current write.",
+                f"Preparing {Path(path).name}… cancellation is checked during geometry serialization; staged output is discarded.",
                 "Cancel Export", 0, 0, self,
             )
             progress.setWindowTitle(f"Export {extension.upper()}")
             progress.setWindowModality(Qt.WindowModality.NonModal)
             progress.setMinimumDuration(0)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
             progress.canceled.connect(lambda: self._request_export_cancel(worker))
             self._export_progress = progress
             progress.show()
@@ -5231,9 +5271,23 @@ class AuroraMainWindow(QMainWindow):
     def _request_export_cancel(self, worker):
         worker.cancel_event.set()
         self.statusBar().showMessage(
-            "Export cancellation requested. The current serializer must finish; "
-            "staged output will be discarded instead of published."
+            "Stopping export at the next serializer checkpoint; staged output will not be published."
         )
+
+    @Slot(object, int, int, str)
+    def _export_model_progress(self, worker, done: int, total: int, phase: str):
+        if worker is not getattr(self, "_export_worker", None):
+            return
+        progress = getattr(self, "_export_progress", None)
+        if progress is None:
+            return
+        if total > 0:
+            progress.setRange(0, 1000)
+            progress.setValue(min(1000, int(done * 1000 / total)))
+            progress.setLabelText(f"{phase} ({min(100, int(done * 100 / total))}%)")
+        else:
+            progress.setRange(0, 0)
+            progress.setLabelText(phase)
 
     def write_checkpoint(self):
         name, accepted = QInputDialog.getText(self, "Recovery Checkpoint", "Checkpoint name:")
