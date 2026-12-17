@@ -12,6 +12,7 @@ from array import array
 from dataclasses import dataclass
 import math
 from struct import iter_unpack, pack
+from typing import Mapping
 
 from .scene import Scene, Vec3
 from .viewport_render import _face_normal, _transform_point, _world_matrices
@@ -22,6 +23,8 @@ from .viewport import ViewportState
 class GpuMeshGeometry:
     triangles: bytes
     triangle_vertices: int
+    textured_triangles: dict[str, bytes]
+    textured_vertex_counts: dict[str, int]
     selected_edges: bytes
     regular_edges: bytes
     edge_vertices: int
@@ -145,7 +148,8 @@ def _triangle_normal(first: Vec3, second: Vec3, third: Vec3) -> Vec3:
 
 
 def build_mesh_geometry(
-    scene: Scene, viewport: ViewportState, *, validate_scene: bool = True
+    scene: Scene, viewport: ViewportState, *, validate_scene: bool = True,
+    assets: Mapping[str, bytes] | None = None,
 ) -> GpuMeshGeometry:
     """Prepare world-space geometry streams independently from viewport grids.
 
@@ -158,6 +162,7 @@ def build_mesh_geometry(
         scene.validate()
     viewport.validate()
     triangles = array("f")
+    textured_triangles: dict[str, array] = {}
     selected_edges = array("f")
     regular_edges = array("f")
     points = array("f")
@@ -178,6 +183,8 @@ def build_mesh_geometry(
         world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
         material = scene.materials.get(obj.material_id) if obj.material_id else None
         base = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)
+        uv_name = obj.mesh.active_uv_map or next(iter(obj.mesh.uv_maps), None)
+        uv_faces = obj.mesh.uv_maps.get(uv_name, []) if uv_name else []
         selected = viewport.overlays_visible and obj.id in selected_ids
         if viewport.shading != "wireframe":
             for face_index, face in enumerate(obj.mesh.faces):
@@ -187,6 +194,16 @@ def build_mesh_geometry(
                 ) or obj.material_id
                 face_material = scene.materials.get(face_material_id) if face_material_id else None
                 face_base = face_material.diffuse_color if face_material else base
+                asset_id = face_material.texture_maps.get("diffuse") if face_material else None
+                texture_available = (
+                    bool(asset_id and assets and asset_id in assets)
+                    and face_index < len(uv_faces)
+                    and not (viewport.overlays_visible
+                             and scene.component_object_id == obj.id
+                             and face_index in scene.selected_face_indices)
+                )
+                texture_stream = textured_triangles.setdefault(asset_id, array("f")) if texture_available else None
+                face_uvs = uv_faces[face_index] if texture_available else ()
                 tint = (selection if viewport.overlays_visible
                         and scene.component_object_id == obj.id
                         and face_index in scene.selected_face_indices else face_base)
@@ -196,15 +213,24 @@ def build_mesh_geometry(
                     # Most imported high-poly meshes are already triangulated.
                     # Avoid allocating a polygon list, triangulation tuple list,
                     # and three per-vertex intermediate tuples for every face.
-                    triangles.extend((*first, *normal, *tint,
-                                      *second, *normal, *tint,
-                                      *third, *normal, *tint))
+                    if texture_stream is None:
+                        triangles.extend((*first, *normal, *tint,
+                                          *second, *normal, *tint,
+                                          *third, *normal, *tint))
+                    else:
+                        for corner, vertex_index in enumerate(face):
+                            texture_stream.extend((*world[vertex_index], *normal, *face_base,
+                                                   *face_uvs[corner]))
                     continue
                 polygon = [world[index] for index in face]
                 normal = _face_normal(polygon)
                 for tri in _triangulate(polygon):
                     for index in tri:
-                        put_vertex(triangles, polygon[index], normal, tint)
+                        if texture_stream is None:
+                            put_vertex(triangles, polygon[index], normal, tint)
+                        else:
+                            texture_stream.extend((*polygon[index], *normal, *face_base,
+                                                   *face_uvs[index]))
         if viewport.shading == "wireframe" or selected:
             edge_stream = selected_edges if selected else regular_edges
             for start, end in obj.mesh.edges:
@@ -215,7 +241,12 @@ def build_mesh_geometry(
                 points.extend((*point, *tint))
 
     edge_vertices = (len(selected_edges) + len(regular_edges)) // 3
+    texture_bytes = {asset_id: stream.tobytes()
+                     for asset_id, stream in textured_triangles.items()}
     return GpuMeshGeometry(triangles.tobytes(), len(triangles) // 10,
+                           texture_bytes,
+                           {asset_id: len(payload) // (12 * 4)
+                            for asset_id, payload in texture_bytes.items()},
                            selected_edges.tobytes(), regular_edges.tobytes(), edge_vertices,
                            points.tobytes(), len(points) // 7)
 

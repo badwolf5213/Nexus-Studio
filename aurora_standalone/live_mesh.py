@@ -13,7 +13,7 @@ import struct
 import sys
 import threading
 import time
-from typing import Any
+from typing import Any, Mapping
 import uuid
 
 from .scene import Scene, SceneObject
@@ -90,6 +90,12 @@ def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
                 raise LiveMeshError(f"Selected object references a missing material: {obj.material_id}")
             scene.materials[obj.material_id].validate()
             material_ids.add(obj.material_id)
+        for face_material_id in obj.mesh.face_material_ids:
+            if face_material_id:
+                if face_material_id not in scene.materials:
+                    raise LiveMeshError(f"Selected object references a missing face material: {face_material_id}")
+                scene.materials[face_material_id].validate()
+                material_ids.add(face_material_id)
     materials = [scene.materials[item].to_dict() for item in sorted(material_ids)]
     active_id = scene.active_object_id if scene.active_object_id in selected else ids[0]
     return {
@@ -116,13 +122,15 @@ def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
 def build_snapshot(
     scene: Scene, selected_ids: list[str] | None = None, revision: int = 1,
     cancel_event: threading.Event | None = None,
+    decoded_images: Mapping[str, tuple[int, int, bytes]] | None = None,
 ) -> dict[str, Any]:
     """Build a bounded static-mesh snapshot from the standalone scene model.
 
     Scene positions are represented as Viewer link offsets; vertex coordinates
     contain the authored object rotation and scale. The Viewer chooses the
-    local preview placement. This initial sender does not yet transfer rigs,
-    images or more than one material surface per object.
+    local preview placement. Static meshes support up to 32 per-face diffuse
+    material surfaces and embedded RGBA images from the desktop image decoder.
+    Rig transfer remains outside this sender.
     """
     ids = list(dict.fromkeys(selected_ids or scene.selected_object_ids or ([scene.active_object_id] if scene.active_object_id else [])))
     if not ids:
@@ -139,6 +147,10 @@ def build_snapshot(
 
     by_id = {obj.id: obj for obj in objects}
     meshes = []
+    images: list[dict[str, Any]] = []
+    image_ids: dict[str, int] = {}
+    image_has_alpha: dict[str, bool] = {}
+    image_bytes = 0
     corner_count = 0
 
     def check_cancelled():
@@ -148,8 +160,6 @@ def build_snapshot(
     for obj in objects:
         check_cancelled()
         mesh = obj.mesh
-        material = scene.materials.get(obj.material_id) if obj.material_id else None
-        color = list(material.diffuse_color if material else (0.8, 0.8, 0.8, 1.0))
         transformed = []
         for vertex_index, vertex in enumerate(mesh.vertices):
             if vertex_index % 4096 == 0:
@@ -157,12 +167,20 @@ def build_snapshot(
             transformed.append(_transform(obj, vertex))
         uv_name = mesh.active_uv_map or next(iter(mesh.uv_maps), None)
         uv_faces = mesh.uv_maps.get(uv_name, []) if uv_name else []
-        packed_vertices = bytearray()
-        packed_indices = bytearray()
-        local_corners = 0
+        surface_data: dict[str | None, tuple[bytearray, bytearray, int]] = {}
         for face_index, face in enumerate(mesh.faces):
             if face_index % 1024 == 0:
                 check_cancelled()
+            assigned_id = mesh.face_material_ids[face_index] if mesh.face_material_ids else None
+            material_id = assigned_id or obj.material_id
+            material = scene.materials.get(material_id) if material_id else None
+            if material_id and material is None:
+                raise LiveMeshError(f"{obj.name}: face {face_index} references a missing material")
+            if material_id not in surface_data:
+                if len(surface_data) >= 32:
+                    raise LiveMeshError(f"{obj.name}: Live Mesh supports at most 32 material surfaces per object")
+                surface_data[material_id] = (bytearray(), bytearray(), 0)
+            packed_vertices, packed_indices, local_corners = surface_data[material_id]
             # Fan triangulation is suitable for the current convex primitive
             # and text meshes. Concave polygon triangulation is a known limit.
             for index in range(1, len(face) - 1):
@@ -185,21 +203,56 @@ def build_snapshot(
                     ))
                     packed_indices.extend(struct.pack("<I", local_corners))
                     local_corners += 1
-        if not local_corners:
+            surface_data[material_id] = (packed_vertices, packed_indices, local_corners)
+        if not surface_data:
             raise LiveMeshError(f"{obj.name}: no triangle faces to preview")
-        corner_count += local_corners
-        if corner_count > MAX_CORNERS:
-            raise LiveMeshError(f"Live Mesh preview exceeds the {MAX_CORNERS:,}-corner transfer limit")
-
-        entry: dict[str, Any] = {
-            "name": obj.name[:256],
-            "source_id": obj.id,
-            "joints": [],
-            "inverse_bind": [],
-            "faces": [{"color": color, "packed": {
+        surfaces = []
+        for material_id, (packed_vertices, packed_indices, local_corners) in surface_data.items():
+            if not local_corners:
+                continue
+            corner_count += local_corners
+            if corner_count > MAX_CORNERS:
+                raise LiveMeshError(f"Live Mesh preview exceeds the {MAX_CORNERS:,}-corner transfer limit")
+            material = scene.materials.get(material_id) if material_id else None
+            color = list(material.diffuse_color if material else (0.8, 0.8, 0.8, 1.0))
+            live_material = {
+                "metallic": 0.0, "roughness": 0.6, "emissive": [0.0, 0.0, 0.0],
+                "double_sided": True,
+                "alpha_mode": "BLEND" if color[3] < 0.999 else "OPAQUE",
+                "textures": [None, None, None, None],
+                "transforms": [[0.0, 0.0, 1.0, 1.0, 0.0] for _ in range(4)],
+            }
+            texture_id = material.texture_maps.get("diffuse") if material else None
+            if texture_id:
+                if decoded_images is None or texture_id not in decoded_images:
+                    raise LiveMeshError(
+                        f"{obj.name}: diffuse image {texture_id!r} was not decoded; no texture was sent"
+                    )
+                if texture_id not in image_ids:
+                    width, height, rgba = decoded_images[texture_id]
+                    if (type(width) is not int or type(height) is not int or width < 1 or height < 1
+                            or not isinstance(rgba, bytes) or len(rgba) != width * height * 4):
+                        raise LiveMeshError(f"{obj.name}: decoded diffuse image has invalid RGBA dimensions")
+                    if len(images) >= 16 or image_bytes + len(rgba) > 16 * 1024 * 1024:
+                        raise LiveMeshError("Live Mesh images exceed the Viewer limit of 16 images or 16 MiB")
+                    image_ids[texture_id] = len(images)
+                    image_has_alpha[texture_id] = any(value != 255 for value in rgba[3::4])
+                    image_bytes += len(rgba)
+                    images.append({"width": width, "height": height,
+                                   "rgba": base64.b64encode(rgba).decode("ascii")})
+                live_material["textures"][0] = image_ids[texture_id]
+                color = [1.0, 1.0, 1.0, color[3]]
+                live_material["alpha_mode"] = (
+                    "BLEND" if color[3] < 0.999 or image_has_alpha[texture_id] else "OPAQUE"
+                )
+            surfaces.append({"color": color, "material": live_material, "packed": {
                 "vertices": base64.b64encode(packed_vertices).decode("ascii"),
                 "indices": base64.b64encode(packed_indices).decode("ascii"),
-            }}],
+            }})
+
+        entry: dict[str, Any] = {
+            "name": obj.name[:256], "source_id": obj.id, "joints": [], "inverse_bind": [],
+            "faces": surfaces,
         }
         parent = by_id.get(obj.parent_id or "")
         if parent is not None and parent.id != obj.id:
@@ -208,7 +261,7 @@ def build_snapshot(
         meshes.append(entry)
 
     check_cancelled()
-    snapshot = {"protocol": 1, "revision": max(1, int(revision)), "meshes": meshes, "images": []}
+    snapshot = {"protocol": 1, "revision": max(1, int(revision)), "meshes": meshes, "images": images}
     try:
         encoded = json.dumps(snapshot, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode("utf-8")
     except (TypeError, ValueError) as exc:

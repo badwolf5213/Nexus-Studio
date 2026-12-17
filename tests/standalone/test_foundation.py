@@ -4,14 +4,17 @@
 from __future__ import annotations
 
 import gzip
+import base64
 import importlib.util
 import json
 import math
 import os
 from pathlib import Path
+import socket
 import struct
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
@@ -23,6 +26,10 @@ from aurora_standalone.collada_export import ColladaExportError, export_collada
 from aurora_standalone.collada_io import ColladaImportError, import_collada
 from aurora_standalone.gltf_io import GltfImportError, import_gltf
 from aurora_standalone.gpu_viewport import build_mesh_buffers, build_mesh_geometry, view_projection
+from aurora_standalone.live_mesh import (
+    MAGIC as LIVE_MESH_MAGIC, MAX_FRAME_BYTES as LIVE_MESH_MAX_FRAME_BYTES,
+    LiveMeshClient, LiveMeshError, build_snapshot, capture_snapshot_source,
+)
 from aurora_standalone.maya_ascii_io import MayaAsciiImportError, import_maya_ascii
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
@@ -311,7 +318,168 @@ class SceneModelTests(unittest.TestCase):
             layout.maximize(top.viewport_id)
 
 
+class LiveMeshSnapshotTests(unittest.TestCase):
+    def test_local_receiver_accepts_authenticated_framed_multimaterial_snapshot(self):
+        scene = Scene()
+        red = scene.add_material(Material(name="Red", diffuse_color=(1, 0, 0, 1)))
+        blue = scene.add_material(Material(
+            name="Blue", diffuse_color=(0, 0, 1, 1),
+            texture_maps={"diffuse": "image:wire-fixture"},
+        ))
+        obj = scene.add_box("Test house", (2, 2, 2))
+        obj.material_id = red.id
+        obj.mesh.face_material_ids = [None, blue.id] + [None] * (len(obj.mesh.faces) - 2)
+        scene.selected_object_ids = [obj.id]
+        snapshot = build_snapshot(
+            scene, decoded_images={"image:wire-fixture": (1, 1, bytes((40, 120, 200, 255)))},
+        )
+        received = {}
+        finished = threading.Event()
+        failures = []
+
+        def recv_exact(stream, count):
+            result = bytearray()
+            while len(result) < count:
+                part = stream.recv(count - len(result))
+                if not part:
+                    raise OSError("connection ended before the complete test frame arrived")
+                result.extend(part)
+            return bytes(result)
+
+        with tempfile.TemporaryDirectory() as folder:
+            token = b"T" * 64
+            port = socket.socket()
+            port.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            port.bind(("127.0.0.1", 0))
+            port.listen(1)
+            port.settimeout(5)
+            port_number = port.getsockname()[1]
+            token_file = Path(folder) / f"{port_number}.token"
+            token_file.write_bytes(token)
+
+            def receiver():
+                try:
+                    stream, _ = port.accept()
+                    with stream:
+                        stream.settimeout(5)
+                        self.assertEqual(LIVE_MESH_MAGIC + token, recv_exact(stream, len(LIVE_MESH_MAGIC) + 64))
+                        stream.sendall(json.dumps({
+                            "protocol": 1,
+                            "features": ["static-meshes", "packed-geometry"],
+                            "max_bytes": LIVE_MESH_MAX_FRAME_BYTES,
+                        }).encode() + b"\n")
+                        size = struct.unpack("<I", recv_exact(stream, 4))[0]
+                        received.update(json.loads(recv_exact(stream, size)))
+                        stream.sendall(b'{"ok":true}\n')
+                        finished.set()
+                except Exception as exc:
+                    failures.append(exc)
+                    finished.set()
+
+            receiver_thread = threading.Thread(target=receiver, daemon=True)
+            receiver_thread.start()
+            with patch("aurora_standalone.live_mesh.token_path", return_value=token_file):
+                client = LiveMeshClient(port_number)
+                try:
+                    client.submit(snapshot)
+                    self.assertTrue(finished.wait(5), "synthetic receiver did not receive the snapshot")
+                    self.assertFalse(failures, failures)
+                    self.assertEqual(2, len(received["meshes"][0]["faces"]))
+                    self.assertEqual(1, len(received["images"]))
+                    self.assertEqual(0, received["meshes"][0]["faces"][1]["material"]["textures"][0])
+                    deadline = time.monotonic() + 2
+                    while "sent update" not in client.status and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertIn("sent update", client.status)
+                finally:
+                    client.close()
+                    receiver_thread.join(timeout=5)
+                    port.close()
+
+    def test_snapshot_preserves_per_face_material_surfaces_and_diffuse_texture(self):
+        scene = Scene()
+        wood = scene.add_material(Material(name="Wood", diffuse_color=(0.7, 0.3, 0.1, 1)))
+        sign = scene.add_material(Material(
+            name="Sign", diffuse_color=(0.2, 0.4, 0.8, 1),
+            texture_maps={"diffuse": "image:sign"},
+        ))
+        obj = scene.add_box("House", (2, 2, 2))
+        obj.material_id = wood.id
+        obj.mesh.face_material_ids = [None, sign.id] + [None] * (len(obj.mesh.faces) - 2)
+        obj.mesh.validate()
+        scene.selected_object_ids = [obj.id]
+        copied = Scene.from_dict(capture_snapshot_source(scene))
+        self.assertIn(sign.id, copied.materials)
+        self.assertEqual(obj.mesh.face_material_ids, copied.objects[obj.id].mesh.face_material_ids)
+        rgba = bytes((255, 0, 0, 255, 0, 255, 0, 255))
+
+        snapshot = build_snapshot(
+            scene, decoded_images={"image:sign": (2, 1, rgba)},
+        )
+
+        surfaces = snapshot["meshes"][0]["faces"]
+        self.assertEqual(2, len(surfaces))
+        self.assertEqual([0.7, 0.3, 0.1, 1], surfaces[0]["color"])
+        self.assertEqual([1.0, 1.0, 1.0, 1.0], surfaces[1]["color"])
+        self.assertEqual(0, surfaces[1]["material"]["textures"][0])
+        self.assertEqual(2, snapshot["images"][0]["width"])
+        self.assertEqual(rgba, base64.b64decode(snapshot["images"][0]["rgba"]))
+        for surface in surfaces:
+            self.assertTrue(surface["packed"]["vertices"])
+            self.assertTrue(surface["packed"]["indices"])
+
+    def test_snapshot_rejects_missing_diffuse_image_instead_of_silently_dropping_it(self):
+        scene = Scene()
+        material = scene.add_material(Material(
+            name="Stone", texture_maps={"diffuse": "image:missing"},
+        ))
+        obj = scene.add_box("Textured block", (1, 1, 1))
+        obj.material_id = material.id
+        with self.assertRaisesRegex(LiveMeshError, "was not decoded"):
+            build_snapshot(scene, [obj.id], decoded_images={})
+
+    def test_snapshot_enforces_viewer_material_surface_limit(self):
+        scene = Scene()
+        obj = scene.add_box("Many faces", (1, 1, 1))
+        materials = [scene.add_material(Material(name=f"Face {index}"))
+                     for index in range(len(obj.mesh.faces))]
+        obj.mesh.face_material_ids = [material.id for material in materials]
+        obj.mesh.validate()
+        self.assertEqual(len(materials), len(build_snapshot(scene, [obj.id])["meshes"][0]["faces"]))
+        extra = [scene.add_material(Material(name=f"Extra {index}")) for index in range(32)]
+        obj.mesh.face_material_ids = [material.id for material in materials + extra]
+        # Keep material assignment cardinality valid while exceeding 32 used surfaces.
+        added_faces = len(obj.mesh.face_material_ids) - len(obj.mesh.faces)
+        obj.mesh.faces.extend([(0, 1, 2)] * added_faces)
+        for uv_faces in obj.mesh.uv_maps.values():
+            uv_faces.extend([list(uv_faces[0][:3])] * added_faces)
+        obj.mesh.validate()
+        with self.assertRaisesRegex(LiveMeshError, "at most 32 material surfaces"):
+            build_snapshot(scene, [obj.id])
+
+
 class ViewportProjectionTests(unittest.TestCase):
+    def test_gpu_geometry_builds_uv_textured_batches_for_assigned_faces(self):
+        scene = Scene()
+        material = scene.add_material(Material(
+            name="Printed panel", diffuse_color=(1, 1, 1, 1),
+            texture_maps={"diffuse": "image:panel"},
+        ))
+        obj = scene.add_mesh("Panel", MeshData(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0)],
+            [(0, 1, 2)],
+            {"UVMap": [[(0.125, 0.25), (0.75, 0.25), (0.125, 0.875)]]},
+            "UVMap",
+        ))
+        obj.material_id = material.id
+        geometry = build_mesh_geometry(
+            scene, ViewportLayout().viewports[0], assets={"image:panel": b"image"},
+        )
+        self.assertEqual(0, geometry.triangle_vertices)
+        self.assertEqual(3, geometry.textured_vertex_counts["image:panel"])
+        first_vertex = struct.unpack_from("<12f", geometry.textured_triangles["image:panel"], 0)
+        self.assertEqual((0.125, 0.25), first_vertex[10:12])
+
     def test_gpu_viewport_uses_assigned_diffuse_color_for_each_face(self):
         scene = Scene()
         obj = scene.add_box("Two-tone box", (1, 1, 1))

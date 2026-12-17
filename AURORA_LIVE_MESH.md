@@ -28,14 +28,19 @@ corners, and the Viewer 64 MiB frame limit. Geometry uses packed finite float
 records and includes object rotation/scale, UV coordinates when present, object
 diffuse color, and selected parent offsets.
 
-The current connector supports static mesh previews only. It does not yet send
-rigs/skin weights, image textures, multiple material surfaces, or automatic
-change notifications. Polygons are fan-triangulated, which is suitable for the
-current primitive and extruded text meshes but may be wrong for concave faces.
-Stopping the sender closes its connection; use the Viewer Live Mesh **Stop and
-remove** control to clear an already received local preview. Successful JSON
-source generation is not evidence that the Viewer accepted or rendered the
-mesh.
+The sender supports static meshes, up to 32 per-face material surfaces per
+object, per-face diffuse colors, and embedded diffuse images referenced by
+those surfaces. Image decoding runs in the cancellable snapshot worker, limits
+source images to 16 megapixels, scales the longest edge to 1024 pixels, and
+enforces the Viewer limits of 16 images and 16 MiB decoded RGBA per snapshot.
+Missing or undecodable assigned diffuse images fail the snapshot with a clear
+error rather than being silently omitted. Bump, normal, specular maps, rigging
+and skin weights are not sent. Polygons are fan-triangulated, which may be
+incorrect for concave faces. Automatic updates remain opt-in. Stopping the
+sender closes its connection; use the Viewer Live Mesh **Stop and remove**
+control to clear an already received local preview. Source tests establish
+snapshot structure only; they do not prove that the Viewer accepted or rendered
+the mesh.
 
 ## Viewer and licensing findings
 
@@ -49,18 +54,18 @@ left unchanged by this implementation.
 
 ## Required next work
 
-1. Validate token-path discovery and handshake with a synthetic local receiver,
-   then with the user's Viewer after the standalone shell can be launched.
-2. Add robust polygon triangulation and per-face material batching.
-3. Stream project image assets and traditional diffuse/normal/bump/specular
-   maps using the receiver's verified material/image schema.
-4. Add incremental/automatic update scheduling with cancellation and status,
-   while keeping user control over what is synchronized.
-5. Add rig, joint, weight and inverse-bind export after Aurora's standalone rig
+1. Validate the token handshake and static multi-surface image receipt with a
+   synthetic local receiver, then with Nikki's Viewer when authorized.
+2. Replace fan triangulation for concave polygons with a robust triangulator.
+3. Add normal/bump/specular transfer only after matching receiver semantics to
+   Aurora's traditional material model.
+4. Add rig, joint, weight and inverse-bind export after Aurora's standalone rig
    model is available.
-6. Validate linksets, texture handling, static objects and rigged avatars using
-   synthetic/local Viewer data. Only separately authorized Viewer actions may
-   upload assets or affect a live region.
+5. Validate linksets, texture handling, static objects and rigged avatars with
+   local Viewer data. Only separately authorized Viewer actions may upload
+   assets or affect a live region.
 
 No standalone package, Viewer connection, live-region operation, or runtime
-validation was performed for this milestone.
+validation was performed for this milestone. The repository tests exercise
+per-face surface generation, image-reference encoding and transfer-limit
+rejection; actual Viewer interoperability remains unverified.

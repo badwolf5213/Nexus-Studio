@@ -19,7 +19,7 @@ try:
         QAction, QColor, QIcon, QImage, QImageReader, QMatrix4x4, QPainter, QPen,
         QPixmap, QPolygonF, QSurfaceFormat, QVector4D,
     )
-    from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram
+    from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
     from PySide6.QtWidgets import (
         QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
@@ -73,6 +73,8 @@ _MAX_EDITABLE_PROJECT_ASSET_BYTES = 512 * 1024 * 1024
 _MAX_DIFFUSE_TEXTURE_BYTES = 256 * 1024 * 1024
 _MAX_DIFFUSE_TEXTURE_PIXELS = 67_108_864
 _MAX_UV_PREVIEW_IMAGE_PIXELS = 16_777_216
+_MAX_GPU_TEXTURE_CACHE_BYTES = 128 * 1024 * 1024
+_MAX_GPU_TEXTURE_CACHE_IMAGES = 16
 
 
 class _LiveMeshBuildSignals(QObject):
@@ -82,22 +84,82 @@ class _LiveMeshBuildSignals(QObject):
 class _LiveMeshBuildWorker(QRunnable):
     """Build immutable Live Mesh snapshots away from the interactive UI thread."""
 
-    def __init__(self, generation: int, scene_data: dict, selected_ids: list[str], receiver):
+    def __init__(self, generation: int, scene_data: dict, selected_ids: list[str],
+                 assets: dict[str, bytes], receiver):
         super().__init__()
         self.generation = generation
         self.scene_data = scene_data
         self.selected_ids = selected_ids
+        self.assets = assets
         self.cancel_event = threading.Event()
         self.signals = _LiveMeshBuildSignals()
         self.signals.completed.connect(receiver)
 
     def run(self):
         try:
-            snapshot = build_snapshot(Scene.from_dict(self.scene_data), self.selected_ids,
-                                      cancel_event=self.cancel_event)
+            scene = Scene.from_dict(self.scene_data)
+            decoded_images = _decode_live_mesh_images(scene, self.selected_ids, self.assets,
+                                                       self.cancel_event)
+            snapshot = build_snapshot(scene, self.selected_ids, cancel_event=self.cancel_event,
+                                      decoded_images=decoded_images)
             self.signals.completed.emit(self.generation, snapshot, None)
         except Exception as exc:
             self.signals.completed.emit(self.generation, None, str(exc) or type(exc).__name__)
+
+
+def _decode_live_mesh_images(scene: Scene, selected_ids: list[str], assets: dict[str, bytes], cancel_event):
+    """Decode embedded diffuse images off the UI thread within Viewer limits."""
+    material_ids = set()
+    for object_id in selected_ids or scene.selected_object_ids or ([scene.active_object_id] if scene.active_object_id else []):
+        obj = scene.objects.get(object_id)
+        if obj is None:
+            continue
+        if obj.material_id:
+            material_ids.add(obj.material_id)
+        material_ids.update(item for item in obj.mesh.face_material_ids if item)
+    texture_ids = []
+    for material_id in sorted(material_ids):
+        material = scene.materials.get(material_id)
+        asset_id = material.texture_maps.get("diffuse") if material else None
+        if asset_id and asset_id not in texture_ids:
+            texture_ids.append(asset_id)
+    decoded = {}
+    raw_bytes = 0
+    for asset_id in texture_ids:
+        if cancel_event.is_set():
+            raise LiveMeshError("Live Mesh snapshot cancelled")
+        payload = assets.get(asset_id)
+        if not isinstance(payload, bytes) or not payload:
+            raise LiveMeshError(f"Diffuse image {asset_id!r} is missing from the project asset store")
+        buffer = QBuffer()
+        buffer.setData(QByteArray(payload))
+        if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
+            raise LiveMeshError(f"Diffuse image {asset_id!r} could not be opened")
+        reader = QImageReader(buffer)
+        reader.setDecideFormatFromContent(True)
+        dimensions = reader.size()
+        if not dimensions.isValid() or dimensions.width() < 1 or dimensions.height() < 1:
+            raise LiveMeshError(f"Diffuse image {asset_id!r} has invalid dimensions")
+        if dimensions.width() * dimensions.height() > _MAX_UV_PREVIEW_IMAGE_PIXELS:
+            raise LiveMeshError(f"Diffuse image {asset_id!r} exceeds the 16-megapixel Live Mesh decode limit")
+        image = reader.read()
+        buffer.close()
+        if image.isNull():
+            detail = reader.errorString() or "unsupported image format"
+            raise LiveMeshError(f"Diffuse image {asset_id!r} could not be decoded: {detail}")
+        if max(image.width(), image.height()) > 1024:
+            image = image.scaled(1024, 1024, Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+        image = image.convertToFormat(QImage.Format.Format_RGBA8888).mirrored(False, True)
+        width, height = image.width(), image.height()
+        rgba = bytes(image.constBits())[:image.sizeInBytes()]
+        raw_bytes += len(rgba)
+        if raw_bytes > 16 * 1024 * 1024:
+            raise LiveMeshError("Live Mesh diffuse images exceed the Viewer limit of 16 MiB decoded RGBA")
+        decoded[asset_id] = (width, height, rgba)
+    if len(decoded) > 16:
+        raise LiveMeshError("Live Mesh supports at most 16 diffuse images per update")
+    return decoded
 
 
 def _color(rgb: tuple[int, int, int]) -> QColor:
@@ -135,19 +197,31 @@ class ViewportCanvas(QOpenGLWidget):
                 attribute vec3 a_position;
                 attribute vec3 a_normal;
                 attribute vec4 a_color;
+                attribute vec2 a_uv;
                 uniform mat4 u_mvp;
                 uniform int u_lighting;
                 uniform int u_override_color;
                 uniform vec4 u_color;
+                varying vec2 v_uv;
                 varying vec4 v_color;
                 void main() {
                     gl_Position = u_mvp * vec4(a_position, 1.0);
                     float light = u_lighting == 0 ? 1.0 :
                         (0.30 + 0.70 * max(0.0, dot(normalize(a_normal), normalize(vec3(0.35, -0.45, 0.82)))));
                     v_color = u_override_color == 0 ? vec4(a_color.rgb * light, a_color.a) : u_color;
+                    v_uv = a_uv;
                 }
             """
-            fragment = "varying vec4 v_color; void main() { gl_FragColor = v_color; }"
+            fragment = """
+                varying vec4 v_color;
+                varying vec2 v_uv;
+                uniform int u_use_texture;
+                uniform sampler2D u_diffuse_texture;
+                void main() {
+                    gl_FragColor = u_use_texture == 0 ? v_color :
+                        texture2D(u_diffuse_texture, v_uv) * v_color;
+                }
+            """
             if not self._program.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Vertex, vertex):
                 raise RuntimeError(self._program.log())
             if not self._program.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Fragment, fragment):
@@ -155,6 +229,7 @@ class ViewportCanvas(QOpenGLWidget):
             self._program.bindAttributeLocation("a_position", 0)
             self._program.bindAttributeLocation("a_normal", 1)
             self._program.bindAttributeLocation("a_color", 2)
+            self._program.bindAttributeLocation("a_uv", 3)
             if not self._program.link():
                 raise RuntimeError(self._program.log())
             if not self._grid_buffer.create():
@@ -191,7 +266,7 @@ class ViewportCanvas(QOpenGLWidget):
             if self._geometry_signature != geometry_signature:
                 self._geometry = geometry
                 self._geometry_signature = geometry_signature
-            triangle_buffer, selected_edge_buffer, regular_edge_buffer, point_buffer = self.window._gpu_buffers_for(
+            (triangle_buffer, selected_edge_buffer, regular_edge_buffer, point_buffer), textured_buffers = self.window._gpu_buffers_for(
                 geometry_signature, geometry, self._upload
             )
             grid_signature = (self.state.view_type, self.state.grid_visible,
@@ -208,13 +283,36 @@ class ViewportCanvas(QOpenGLWidget):
             self._program.bind()
             self._program.setUniformValue("u_mvp", QMatrix4x4(*sum(matrix, ())))
             self._program.setUniformValue("u_lighting", 0)
+            self._program.setUniformValue("u_use_texture", 0)
             if self._grid_vertices:
                 self._gl.glDisable(0x0B71)  # grid is a background guide, not an occluder
                 self._draw(self._grid_buffer, self._grid_vertices, 7, 0x0001, 0, 0, 3)
                 self._gl.glEnable(0x0B71)
-            if self.state.shading != "wireframe" and self._geometry.triangle_vertices:
+            if self.state.shading != "wireframe" and (
+                self._geometry.triangle_vertices or self._geometry.textured_vertex_counts
+            ):
                 self._program.setUniformValue("u_lighting", 0 if self.state.shading == "material" else 1)
-                self._draw(triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
+                if self._geometry.triangle_vertices:
+                    self._draw(triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
+                self._gl.glDepthFunc(0x0203)  # allow texture fragments at the base pass depth
+                for asset_id, buffer in textured_buffers.items():
+                    texture, error = self.window._gpu_texture_for(asset_id)
+                    if texture is None:
+                        if error:
+                            self.window._gpu_texture_errors[asset_id] = error
+                        self._program.setUniformValue("u_use_texture", 0)
+                        self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
+                                   12, 0x0004, 0, 3, 6, uv_offset=10)
+                        continue
+                    texture.bind(0)
+                    self._program.bind()
+                    self._program.setUniformValue("u_use_texture", 1)
+                    self._program.setUniformValue("u_diffuse_texture", 0)
+                    self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
+                               12, 0x0004, 0, 3, 6, uv_offset=10)
+                    texture.release()
+                self._program.setUniformValue("u_use_texture", 0)
+                self._gl.glDepthFunc(0x0201)
                 self._program.setUniformValue("u_lighting", 0)
             if self._geometry.edge_vertices:
                 self._gl.glDepthFunc(0x0203)  # GL_LEQUAL keeps coplanar selection edges visible
@@ -242,17 +340,17 @@ class ViewportCanvas(QOpenGLWidget):
         buffer.release()
 
     def _draw(self, buffer, count, stride_floats, mode, position_offset, normal_offset,
-              color_offset, uniform_color=None):
+              color_offset, uniform_color=None, uv_offset=None):
         stride = stride_floats * 4
         self._program.bind()
         self._program.setUniformValue("u_override_color", int(uniform_color is not None))
         if uniform_color is not None:
             self._program.setUniformValue("u_color", QVector4D(*uniform_color))
         buffer.bind()
-        for location in (0, 1, 2):
+        for location in (0, 1, 2, 3):
             self._program.enableAttributeArray(location)
         self._program.setAttributeBuffer(0, 0x1406, position_offset * 4, 3, stride)
-        if stride_floats == 10:
+        if stride_floats in (10, 12):
             self._program.setAttributeBuffer(1, 0x1406, normal_offset * 4, 3, stride)
         else:
             self._program.setAttributeBuffer(1, 0x1406, position_offset * 4, 3, stride)
@@ -260,8 +358,12 @@ class ViewportCanvas(QOpenGLWidget):
             self._program.setAttributeBuffer(2, 0x1406, color_offset * 4, 4, stride)
         else:
             self._program.disableAttributeArray(2)
+        if uv_offset is not None:
+            self._program.setAttributeBuffer(3, 0x1406, uv_offset * 4, 2, stride)
+        else:
+            self._program.disableAttributeArray(3)
         self._gl.glDrawArrays(mode, 0, count)
-        for location in (0, 1, 2):
+        for location in (0, 1, 2, 3):
             self._program.disableAttributeArray(location)
         buffer.release()
 
@@ -270,6 +372,10 @@ class ViewportCanvas(QOpenGLWidget):
         painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
         painter.setPen(QColor("#d8e9ed"))
         painter.drawText(15, 23, self.state.view_type.upper())
+        if self.window._gpu_texture_errors:
+            painter.setPen(QColor("#ffc66d"))
+            reason = next(iter(self.window._gpu_texture_errors.values()))
+            painter.drawText(10, 44, f"Texture preview: {reason[:100]}")
         if self.window.layout.active_viewport_id == self.state.viewport_id:
             painter.setPen(QPen(QColor("#39c9b7"), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -652,6 +758,10 @@ class AuroraMainWindow(QMainWindow):
         # resources. Keep one set of scene buffers for all viewport canvases;
         # only grids and shader programs remain per viewport.
         self._gpu_shared_buffers = {}
+        self._gpu_texture_cache = {}
+        self._gpu_texture_cache_sizes = {}
+        self._gpu_texture_cache_bytes = 0
+        self._gpu_texture_errors = {}
         self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
         self._build_viewport_center()
         self._build_scene_explorer()
@@ -701,7 +811,9 @@ class AuroraMainWindow(QMainWindow):
             # Project loading and scene-edit transactions validate the model.
             # Avoid walking every vertex/face/UV again on the interactive
             # render path, especially when several viewport styles are active.
-            geometry = build_mesh_geometry(self.scene, viewport, validate_scene=False)
+            geometry = build_mesh_geometry(
+                self.scene, viewport, validate_scene=False, assets=self._project_assets
+            )
         self._gpu_geometry_cache[key] = geometry
         while len(self._gpu_geometry_cache) > 4:
             self._gpu_geometry_cache.pop(next(iter(self._gpu_geometry_cache)))
@@ -726,6 +838,7 @@ class AuroraMainWindow(QMainWindow):
             if old_key[0] != key[0]:
                 self._destroy_shared_buffers(self._gpu_shared_buffers.pop(old_key))
         buffers = tuple(QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer) for _ in range(4))
+        textured_buffers = {}
         try:
             for buffer, data in zip(buffers, (geometry.triangles, geometry.selected_edges,
                                               geometry.regular_edges, geometry.points)):
@@ -733,26 +846,80 @@ class AuroraMainWindow(QMainWindow):
                     raise RuntimeError("OpenGL could not allocate shared scene geometry")
                 buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
                 upload(buffer, data)
+            for asset_id, data in geometry.textured_triangles.items():
+                buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
+                if not buffer.create():
+                    raise RuntimeError("OpenGL could not allocate a face texture buffer")
+                buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
+                upload(buffer, data)
+                textured_buffers[asset_id] = buffer
         except Exception:
             for buffer in buffers:
                 if buffer.isCreated():
                     buffer.destroy()
+            for buffer in textured_buffers.values():
+                if buffer.isCreated():
+                    buffer.destroy()
             raise
-        self._gpu_shared_buffers[key] = buffers
+        result = (buffers, textured_buffers)
+        self._gpu_shared_buffers[key] = result
         while len(self._gpu_shared_buffers) > 4:
             oldest_key = next(iter(self._gpu_shared_buffers))
             self._destroy_shared_buffers(self._gpu_shared_buffers.pop(oldest_key))
-        return buffers
+        return result
 
     @staticmethod
     def _destroy_shared_buffers(buffers):
-        for buffer in buffers:
+        base_buffers, textured_buffers = buffers
+        for buffer in (*base_buffers, *textured_buffers.values()):
             if buffer.isCreated():
                 buffer.destroy()
 
+    def _gpu_texture_for(self, asset_id: str):
+        """Decode and upload an embedded diffuse image within the active GL context."""
+        for stale_id in tuple(self._gpu_texture_cache):
+            if stale_id not in self._project_assets:
+                self._gpu_texture_cache.pop(stale_id).destroy()
+                self._gpu_texture_cache_bytes -= self._gpu_texture_cache_sizes.pop(stale_id, 0)
+        for stale_id in tuple(self._gpu_texture_errors):
+            if stale_id not in self._project_assets:
+                self._gpu_texture_errors.pop(stale_id, None)
+        cached = self._gpu_texture_cache.get(asset_id)
+        if cached is not None:
+            return cached, None
+        if asset_id in self._gpu_texture_errors:
+            return None, self._gpu_texture_errors[asset_id]
+        payload = self._project_assets.get(asset_id)
+        if not isinstance(payload, bytes) or not payload:
+            return None, "Diffuse texture is missing from the project asset store"
+        if len(self._gpu_texture_cache) >= _MAX_GPU_TEXTURE_CACHE_IMAGES:
+            return None, f"Viewport preview is limited to {_MAX_GPU_TEXTURE_CACHE_IMAGES} diffuse images"
+        try:
+            image = QImage.fromData(QByteArray(payload))
+            if image.isNull() or image.width() < 1 or image.height() < 1:
+                return None, "Diffuse image could not be decoded by the desktop image plugin"
+            pixels = image.width() * image.height()
+            if pixels > _MAX_UV_PREVIEW_IMAGE_PIXELS:
+                return None, "Viewport texture preview is limited to 16 megapixels per image"
+            required = pixels * 4
+            if self._gpu_texture_cache_bytes + required > _MAX_GPU_TEXTURE_CACHE_BYTES:
+                return None, "Viewport texture cache reached its 128 MiB limit"
+            image = image.convertToFormat(QImage.Format.Format_RGBA8888).mirrored()
+            texture = QOpenGLTexture(image)
+            texture.setMinificationFilter(QOpenGLTexture.Filter.Linear)
+            texture.setMagnificationFilter(QOpenGLTexture.Filter.Linear)
+            texture.setWrapMode(QOpenGLTexture.WrapMode.Repeat)
+            if not texture.isCreated():
+                texture.destroy()
+                return None, "OpenGL could not create a diffuse image texture"
+        except Exception as exc:
+            return None, f"Diffuse texture preview failed: {exc}"
+        self._gpu_texture_cache[asset_id] = texture
+        self._gpu_texture_cache_sizes[asset_id] = required
+        self._gpu_texture_cache_bytes += required
+        return texture, None
+
     def _release_gpu_shared_buffers(self):
-        if not self._gpu_shared_buffers:
-            return
         for canvas in self._canvases.values():
             context = canvas.context()
             if context is None or not context.isValid():
@@ -761,10 +928,16 @@ class AuroraMainWindow(QMainWindow):
             try:
                 for buffers in self._gpu_shared_buffers.values():
                     self._destroy_shared_buffers(buffers)
+                for texture in self._gpu_texture_cache.values():
+                    texture.destroy()
             finally:
                 canvas.doneCurrent()
             break
         self._gpu_shared_buffers.clear()
+        self._gpu_texture_cache.clear()
+        self._gpu_texture_cache_sizes.clear()
+        self._gpu_texture_cache_bytes = 0
+        self._gpu_texture_errors.clear()
 
     def _build_viewport_center(self):
         central = QWidget(self)
@@ -1507,7 +1680,10 @@ class AuroraMainWindow(QMainWindow):
         try:
             if scene_data is None:
                 scene_data = capture_snapshot_source(self.scene)
-            worker = _LiveMeshBuildWorker(generation, scene_data, [], self._live_mesh_snapshot_completed)
+            worker = _LiveMeshBuildWorker(
+                generation, scene_data, [], dict(self._project_assets),
+                self._live_mesh_snapshot_completed,
+            )
             self._live_mesh_build_busy = True
             self._live_mesh_build_worker = worker
             self._live_mesh_pool.start(worker)
