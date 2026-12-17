@@ -3,7 +3,7 @@
 
 ## Standalone ChatGPT workspace sign-in migration and Alice provider - 2026-12-17
 
-- Eight offline authentication tests cover callback state and client validation, browser cancellation, declined authorization, token exchange/plan scopes, identity state, refresh preservation, sign-out, and provider failure without API fallback. All network, browser and identity dependencies are test doubles.
+- Nine offline authentication tests cover callback state and client validation, browser cancellation, declined authorization, token exchange/plan scopes, identity state, refresh preservation, account selection, sign-out, and provider failure without API fallback. All network, browser and identity dependencies are test doubles.
 - Seven service tests cover provider selection/status, fake sign-in/out state, disconnected no-send behavior, explicit per-request API consent, token redaction, provider cancellation, action allowlisting, approval, generation conflicts, and one-step undo. Offscreen Qt tests cover visible ChatGPT account settings while disconnected, prevented send without authorization, and a fake-provider approved undoable action.
 - The focused auth/service/UI run passed 19 tests. `python -m compileall -q aurora_standalone tests/standalone` passed, and the full isolated PySide6 suite passed: 227 tests, 0 failures. `git diff --check` passed.
 - No real credential, browser sign-in, inference request, account action, or network call was made. No visual desktop review, build, package, installer, workflow or release was performed. Standalone Windows interactive sign-in remains unverified; Nikki's legacy Blender-based workspace authorization and plan inference are already confirmed.
