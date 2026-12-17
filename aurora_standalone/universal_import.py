@@ -35,6 +35,7 @@ def import_asset(
     scene: Scene,
     *,
     max_asset_bytes: int = 256 * 1024 * 1024,
+    asset_root: str | os.PathLike[str] | None = None,
 ) -> UniversalImportResult:
     """Import one supported mesh file into a standalone Aurora scene.
 
@@ -48,7 +49,9 @@ def import_asset(
             result = import_blend(source, scene)
             return UniversalImportResult("blend", result.object_ids, result.warnings)
         if extension == ".dae":
-            result = import_collada(source, scene, max_asset_bytes=max_asset_bytes)
+            result = import_collada(
+                source, scene, max_asset_bytes=max_asset_bytes, asset_root=asset_root,
+            )
             return UniversalImportResult("dae", result.object_ids, result.warnings,
                                          result.assets, result.media_types)
         if extension == ".ma":

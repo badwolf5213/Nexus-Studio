@@ -2882,8 +2882,59 @@ class ColladaImportTests(unittest.TestCase):
             imported_scene = Scene()
             result = import_collada(dae, imported_scene)
             self.assertEqual({}, result.assets)
-            self.assertTrue(any("must be a local file beside the source DAE" in warning for warning in result.warnings))
+            self.assertTrue(any("inside the selected import package" in warning for warning in result.warnings))
             self.assertEqual(1, len(result.object_ids))
+
+    def test_collada_import_loads_textures_from_safe_sibling_package_folder(self):
+        import zlib
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+        png += chunk(b"IDAT", zlib.compress(b"\x00\xff\x40\x20\xff")) + chunk(b"IEND", b"")
+        scene = Scene()
+        material = scene.add_material(Material(name="Package texture", texture_maps={"diffuse": "image"}))
+        obj = scene.add_box("Packaged house", (1, 1, 1))
+        obj.material_id = material.id
+        obj.mesh.uv_maps["UVMap"] = [[(0, 0)] * len(face) for face in obj.mesh.faces]
+        obj.mesh.active_uv_map = "UVMap"
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "asset-package"
+            models = package / "models"
+            textures = package / "textures"
+            models.mkdir(parents=True)
+            textures.mkdir()
+            dae = export_collada(
+                models / "house.dae", scene, (obj.id,),
+                assets={"image": png}, media_types={"image": "image/png"},
+            )
+            sidecar = next(models.glob("AuroraTexture_*.png"))
+            sidecar.rename(textures / sidecar.name)
+            dae.write_text(
+                dae.read_text(encoding="utf-8").replace(sidecar.name, f"../textures/{sidecar.name}"),
+                encoding="utf-8",
+            )
+            imported = import_collada(dae, Scene())
+            imported_with_explicit_root = import_collada(dae, Scene(), asset_root=package)
+            absolute_texture_dae = models / "absolute_texture.dae"
+            absolute_texture_dae.write_text(
+                dae.read_text(encoding="utf-8").replace(
+                    f"../textures/{sidecar.name}", str((textures / sidecar.name).resolve()),
+                ),
+                encoding="utf-8",
+            )
+            imported_with_windows_path = import_collada(
+                absolute_texture_dae, Scene(), asset_root=package,
+            )
+            with self.assertRaisesRegex(ColladaImportError, "asset root is unavailable"):
+                import_collada(dae, Scene(), asset_root=package / "missing")
+            with self.assertRaisesRegex(ColladaImportError, "asset root must contain"):
+                import_collada(dae, Scene(), asset_root=textures)
+        self.assertEqual([png], list(imported.assets.values()))
+        self.assertEqual([png], list(imported_with_explicit_root.assets.values()))
+        self.assertEqual([png], list(imported_with_windows_path.assets.values()))
+        self.assertFalse(any("diffuse texture skipped" in warning for warning in imported.warnings))
 
     def test_opensim_collada_export_rejects_polygons_above_nlg_viewer_limit(self):
         scene = Scene()

@@ -29,6 +29,10 @@ MAX_DAE_INSTANCES = 100_000
 MAX_DAE_INDICES = 60_000_000
 MAX_DAE_INDEX_TEXT_BYTES = 512 * 1024 * 1024
 MAX_DAE_TEXTURE_BYTES = 256 * 1024 * 1024
+PACKAGE_TEXTURE_DIRECTORIES = frozenset({
+    "asset", "assets", "image", "images", "map", "maps", "material", "materials",
+    "material_maps", "texture", "textures",
+})
 
 
 class ColladaImportError(ValueError):
@@ -461,21 +465,44 @@ def _material_specs(root):
     return specs
 
 
-def _local_texture_path(root: Path, uri: str) -> Path:
-    parsed = urlsplit(uri.strip())
-    if parsed.scheme and parsed.scheme.casefold() != "file":
+def _local_texture_path(
+    source_folder: Path,
+    uri: str,
+    asset_root: Path,
+    *,
+    package_subdir_only: bool = False,
+) -> Path:
+    uri = uri.strip()
+    # urlsplit treats a native Windows drive letter as a URI scheme (for
+    # example, ``C:\\textures\\wall.png``). Preserve that path form on
+    # Windows; containment checks below still prevent reading outside the
+    # selected package root.
+    windows_drive_path = re.match(r"^[A-Za-z]:[\\/]", uri) is not None
+    parsed = urlsplit(uri) if not windows_drive_path else None
+    if parsed is not None and parsed.scheme and parsed.scheme.casefold() != "file":
         raise ColladaImportError("remote COLLADA texture references are not loaded")
-    if parsed.netloc:
+    if parsed is not None and parsed.netloc:
         raise ColladaImportError("UNC COLLADA texture references are not loaded")
-    raw = unquote(parsed.path if parsed.scheme else uri)
+    raw = uri if parsed is None else unquote(parsed.path if parsed.scheme else uri)
     if not raw:
         raise ColladaImportError("COLLADA texture path is empty")
     if os.name == "nt" and re.match(r"^/[A-Za-z]:[\\/]", raw):
         raw = raw[1:]
     candidate = Path(raw)
-    target = (candidate if candidate.is_absolute() else root / candidate).resolve(strict=True)
-    if not target.is_file() or not target.is_relative_to(root):
-        raise ColladaImportError("COLLADA texture must be a local file beside the source DAE")
+    target = (candidate if candidate.is_absolute() else source_folder / candidate).resolve(strict=True)
+    if not target.is_file() or not target.is_relative_to(asset_root):
+        raise ColladaImportError("COLLADA texture must resolve to a local file inside the selected import package")
+    if package_subdir_only:
+        relative = target.relative_to(asset_root)
+        in_source_folder = target.is_relative_to(source_folder)
+        in_asset_folder = (
+            len(relative.parts) >= 2
+            and relative.parts[0].casefold() in PACKAGE_TEXTURE_DIRECTORIES
+        )
+        if not (in_source_folder or in_asset_folder):
+            raise ColladaImportError(
+                "package-relative textures may only be read from a conventional texture/image/assets subfolder"
+            )
     return target
 
 
@@ -565,6 +592,7 @@ def import_collada(
     scene: Scene,
     *,
     max_asset_bytes: int = 512 * 1024 * 1024,
+    asset_root: str | os.PathLike[str] | None = None,
 ) -> ColladaImportResult:
     """Import bounded COLLADA geometry, primary UVs, diffuse materials and local images."""
     if type(max_asset_bytes) is not int or max_asset_bytes < 0:
@@ -623,7 +651,29 @@ def import_collada(
     texture_paths: dict[str, str | None] = {}
     texture_bytes_used = 0
     warnings = []
-    root_directory = source.resolve().parent
+    source_path = source.resolve()
+    root_directory = source_path.parent
+    package_subdir_only = False
+    if asset_root is not None:
+        try:
+            allowed_asset_root = Path(asset_root).expanduser().resolve(strict=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ColladaImportError(f"Selected COLLADA asset root is unavailable: {exc}") from exc
+        if not allowed_asset_root.is_dir() or not source_path.is_relative_to(allowed_asset_root):
+            raise ColladaImportError("Selected COLLADA asset root must contain the source DAE")
+    elif root_directory.name.casefold() in {"model", "models"}:
+        package_root = root_directory.parent.resolve()
+        try:
+            package_dirs = {item.name.casefold() for item in package_root.iterdir() if item.is_dir()}
+        except OSError:
+            package_dirs = set()
+        if package_dirs & PACKAGE_TEXTURE_DIRECTORIES:
+            allowed_asset_root = package_root
+            package_subdir_only = True
+        else:
+            allowed_asset_root = root_directory
+    else:
+        allowed_asset_root = root_directory
 
     def texture_asset(uri: str | None, material_name: str) -> str | None:
         nonlocal texture_bytes_used
@@ -632,7 +682,10 @@ def import_collada(
         if uri in texture_paths:
             return texture_paths[uri]
         try:
-            texture_path = _local_texture_path(root_directory, uri)
+            texture_path = _local_texture_path(
+                root_directory, uri, allowed_asset_root,
+                package_subdir_only=package_subdir_only,
+            )
             size = texture_path.stat().st_size
             if size < 1 or size > MAX_DAE_TEXTURE_BYTES:
                 raise ColladaImportError(f"diffuse image exceeds the {MAX_DAE_TEXTURE_BYTES // (1024 * 1024)} MiB per-image limit")

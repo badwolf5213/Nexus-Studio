@@ -4,8 +4,8 @@
 
 - `python -m py_compile aurora_standalone/live_mesh.py tests/standalone/test_foundation.py` passed.
 - `python -m unittest tests.standalone.test_foundation.LiveMeshSnapshotTests -q` passed: 8 tests.
-- `python -m unittest tests.standalone.test_foundation -q` passed: 155 tests, 10 optional skips.
-- `C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe -m unittest tests.standalone.test_foundation -q` passed: all 155 tests, no skips.
+- `python -m unittest tests.standalone.test_foundation -q` passed: 156 tests, 10 optional skips.
+- `C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe -m unittest tests.standalone.test_foundation -q` passed: all 156 tests, no skips.
 - Added coverage for ancestor transform baking, flattening nested selected parts to the selected root, parent-inherited reflections, and rejection of offsets above the Northern Lights Viewer’s 65,536 m protocol bound. Transformed vertex values outside float32 range now fail with an actionable error.
 - These are source tests and a synthetic local receiver fixture. No PySide6 GUI, actual Viewer session, grid operation, package, or build was run.
 
@@ -18,6 +18,14 @@
 - Tests parse generated XML and check material/UV bindings, different diffuse images per face, missing-UV rejection, transformed assembly positions, and mirrored face/UV order. Fixture-level XSD validation passed; viewer/grid upload remains untested.
 - Generated both mirrored textured and two-material/two-image DAE fixtures and validated them against Khronos's official COLLADA 1.4.1 XSD using the Windows .NET XML schema validator. This exposed missing required `created` and `modified` asset metadata and invalid free-form values in NCName `name` attributes; the exporter now emits timestamps and safe NCName values while retaining original human-readable object/material names in an Aurora extra that Aurora's importer restores.
 - The actual NLG Viewer parser and OpenSim upload/grid behavior have not been runtime-tested.
+
+## Copperwind package import and texture round-trip — 2026-12-17
+
+- Inventoried the local Copperwind collection: 510 DAE files, 4.646 GiB total. The first bounded corpus pass imported all 218 files at or below 1 MiB with no parser failures: 343 objects, 680,316 vertices and 607,904 faces. Across those repeated/archived files the importer read 754 diffuse image instances totaling 2,930,515,372 bytes.
+- Three source files reference texture paths whose image files are actually missing. The importer reported these instead of silently fabricating or substituting images.
+- Added bounded package-relative texture resolution for DAE files stored under `models/`, restricted to conventional sibling asset folders; callers may provide an explicit package root. Paths escaping the chosen package and remote references remain rejected.
+- Imported the real `Flower_Crescent_Left_01_low_lod.dae` package asset with six images (23,235,948 bytes), then exported and re-imported it. The round-trip retained 7,328 faces and all six image payload sizes.
+- This corpus excludes the larger files because they were previously profiled separately; only import parsing was exercised here. No GUI frame-rate test, Viewer upload, grid operation, build, or package was run.
 
 ## Blender-free text modeling and display units — 2026-12-16
 
@@ -280,3 +288,9 @@ GitHub Asset Library registration is untested.
 - Local Copperwind fixtures imported: 49.169 MiB / 483,553 vertices / 307,492 faces; 71.197 MiB / 753,840 vertices / 251,280 faces; 183.337 MiB / 1,252,393 vertices / 1,779,888 faces; 443.616 MiB manor / 4,353,726 vertices / 1,451,242 faces. The manor imported in 67.32 seconds and CPU buffer preparation took 16.60 seconds. Minimum free RAM was 3.98 GiB from 4.29 GiB initially; the safety cutoff was not reached.
 - The 443.616 MiB manor was exported to a temporary 269,596,811-byte DAE, then re-imported by Aurora. Counts matched exactly: 134 objects, 4,353,726 vertices and 1,451,242 faces; import/export/re-import took 127.02 seconds total. The temporary DAE was discarded. This proves Aurora reader/writer mesh-count round-trip for this fixture, not viewer acceptance.
 - These are source importer and CPU buffer-preparation observations, not graphical frame-rate, viewer-upload, COLLADA XSD or OpenSim grid validation. The standalone exporter omits texture transfer, per-face material assignments, rigs, LOD and physics mesh generation; direct authenticated grid upload is not implemented.
+
+## DAE package textures and per-face image round trip - 2026-12-17
+
+- Verified two distinct diffuse images assigned to separate polygons through DAE export, import and re-export. The generated material groups each retain their own diffuse sidecar, and the imported faces resolve back to the two original image payloads.
+- Added safe package texture resolution for DAE files in a `models` folder, explicit asset roots, and contained Windows absolute paths. Remote URLs, missing roots, roots that do not contain the DAE, and texture paths escaping the selected package remain rejected.
+- The focused COLLADA import/export tests passed (13 tests). The complete standalone foundation suite passed in the pinned UI environment (156 tests). No application package or installer was produced, and no GitHub Actions workflow or grid upload was run.
