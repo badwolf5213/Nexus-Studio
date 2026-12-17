@@ -1,5 +1,12 @@
 # Test results
 
+## Cloth simulation and fabric presets â€” 2026-12-17
+
+- `py_compile` passed for the changed scene, operation, UI, and regression-test modules.
+- The isolated PySide6 suite passed: 166 tests, no skips. New coverage exercises cloth-sheet creation and persisted settings, pin preservation, simulated vertex movement, undo restoration, unsafe resolution rejection, and embedded fabric texture assignment from the desktop UI.
+- Cloth draping is a bounded one-shot CPU mass-spring bake, not real-time timeline simulation. The UI accepts up to 240 steps; the operation engine caps at 600 steps and 2,500 vertices. Wind, self-collision, and collision objects are not implemented.
+- GUI source wiring was exercised offscreen. No interactive desktop visual inspection has been performed.
+
 ## Scene object context menus and UV / Materials panel — 2026-12-17
 
 - `python -m compileall -q aurora_standalone` passed in the isolated UI environment.

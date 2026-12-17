@@ -1573,6 +1573,7 @@ class SceneObject:
     parent_id: str | None = None
     hidden: bool = False
     modifiers: list[dict[str, Any]] = field(default_factory=list)
+    cloth_settings: dict[str, Any] | None = None
 
     def validate(self) -> None:
         try:
@@ -1594,6 +1595,29 @@ class SceneObject:
         if self.material_id is not None and not isinstance(self.material_id, str):
             raise SceneError("Material ID must be a string or null")
         validate_modifiers(self.modifiers)
+        if self.cloth_settings is not None:
+            settings = self.cloth_settings
+            if not isinstance(settings, dict) or set(settings) != {
+                "enabled", "pinned_vertices", "stiffness", "damping", "gravity", "floor_height"
+            }:
+                raise SceneError("Cloth settings are invalid")
+            if type(settings["enabled"]) is not bool or not settings["enabled"]:
+                raise SceneError("Cloth must be enabled when cloth settings are present")
+            pins = settings["pinned_vertices"]
+            if (not isinstance(pins, list)
+                    or any(type(index) is not int or not 0 <= index < len(self.mesh.vertices) for index in pins)
+                    or len(set(pins)) != len(pins)):
+                raise SceneError("Cloth pin selection contains invalid vertex indices")
+            stiffness = _number(settings["stiffness"], "Cloth stiffness")
+            damping = _number(settings["damping"], "Cloth damping")
+            gravity = _number(settings["gravity"], "Cloth gravity")
+            floor_height = _number(settings["floor_height"], "Cloth floor height")
+            if not 0.01 <= stiffness <= 1.0:
+                raise SceneError("Cloth stiffness must be from 0.01 to 1")
+            if not 0.0 <= damping <= 0.25:
+                raise SceneError("Cloth damping must be from 0 to 0.25")
+            if not -100.0 <= gravity <= 100.0 or abs(floor_height) > 100_000.0:
+                raise SceneError("Cloth gravity or floor height exceeds its safe range")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1607,6 +1631,7 @@ class SceneObject:
             "parent_id": self.parent_id,
             "hidden": self.hidden,
             "modifiers": self.modifiers,
+            **({"cloth_settings": self.cloth_settings} if self.cloth_settings is not None else {}),
         }
 
     @classmethod
@@ -1624,6 +1649,7 @@ class SceneObject:
             parent_id=data.get("parent_id"),
             hidden=data.get("hidden", False),
             modifiers=data.get("modifiers", []),
+            cloth_settings=data.get("cloth_settings"),
         )
         obj.validate()
         return obj
@@ -1653,6 +1679,129 @@ class Scene:
         # topology failure cannot leave a broken modifier stack behind.
         obj.mesh.evaluated(candidate)
         obj.modifiers = candidate
+
+    def make_cloth(
+        self, object_id: str, *, pinned_vertices: list[int] | None = None,
+        stiffness: float = 0.8, damping: float = 0.02, gravity: float = 9.81,
+        floor_height: float = 0.0,
+    ) -> dict[str, Any]:
+        """Enable bounded mass-spring cloth simulation on an editable mesh."""
+        obj = self._object(object_id)
+        if len(obj.mesh.vertices) < 3 or not obj.mesh.edges:
+            raise SceneError("Cloth needs a mesh with at least three connected vertices")
+        stiffness = _number(stiffness, "Cloth stiffness")
+        damping = _number(damping, "Cloth damping")
+        gravity = _number(gravity, "Cloth gravity")
+        floor_height = _number(floor_height, "Cloth floor height")
+        if not -100.0 <= gravity <= 100.0 or abs(floor_height) > 100_000.0:
+            raise SceneError("Cloth gravity or floor height exceeds its safe range")
+        if not 0.01 <= stiffness <= 1.0:
+            raise SceneError("Cloth stiffness must be from 0.01 to 1")
+        if not 0.0 <= damping <= 0.25:
+            raise SceneError("Cloth damping must be from 0 to 0.25")
+        if pinned_vertices is None:
+            if self.selection_mode == "vertex" and self.component_object_id == object_id:
+                pinned_vertices = list(self.selected_vertex_indices)
+            else:
+                z_values = [vertex[2] for vertex in obj.mesh.vertices]
+                highest = max(z_values)
+                tolerance = max(1e-8, (highest - min(z_values)) * 1e-6)
+                pinned_vertices = [index for index, value in enumerate(z_values)
+                                   if highest - value <= tolerance]
+                # A horizontal sheet has a constant Z coordinate. Pin its far
+                # Y edge so a newly created plane behaves like a hanging sheet.
+                if len(pinned_vertices) == len(obj.mesh.vertices):
+                    y_values = [vertex[1] for vertex in obj.mesh.vertices]
+                    far_edge = max(y_values)
+                    pinned_vertices = [index for index, value in enumerate(y_values)
+                                       if abs(value - far_edge) <= 1e-8]
+        if not isinstance(pinned_vertices, list):
+            raise SceneError("Cloth pins must be a list of unique vertex indices")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.vertices)
+               for index in pinned_vertices):
+            raise SceneError("Cloth pin selection contains a missing vertex")
+        if len(set(pinned_vertices)) != len(pinned_vertices):
+            raise SceneError("Cloth pins must be a list of unique vertex indices")
+        obj.cloth_settings = {
+            "enabled": True,
+            "pinned_vertices": sorted(pinned_vertices),
+            "stiffness": stiffness,
+            "damping": damping,
+            "gravity": gravity,
+            "floor_height": floor_height,
+        }
+        return dict(obj.cloth_settings)
+
+    def simulate_cloth(self, object_id: str, steps: int = 120) -> dict[str, Any]:
+        """Advance a deterministic local-space cloth drape and store its mesh result."""
+        obj = self._object(object_id)
+        settings = obj.cloth_settings
+        if not settings or not settings.get("enabled"):
+            raise SceneError("Convert the selected mesh to cloth before simulating it")
+        if type(steps) is not int or not 1 <= steps <= 600:
+            raise SceneError("Cloth simulation steps must be from 1 to 600")
+        if len(obj.mesh.vertices) > 2_500:
+            raise SceneError(
+                "This CPU cloth solver is limited to 2,500 vertices per operation; use a lower-resolution cloth mesh"
+            )
+
+        positions = [list(vertex) for vertex in obj.mesh.vertices]
+        previous = [list(vertex) for vertex in obj.mesh.vertices]
+        pinned = set(settings["pinned_vertices"])
+        if len(pinned) == len(positions):
+            raise SceneError("Cloth cannot simulate while every vertex is pinned")
+        springs: dict[tuple[int, int], tuple[float, float]] = {}
+        for edge in obj.mesh.edges:
+            springs[edge] = (math.dist(positions[edge[0]], positions[edge[1]]), settings["stiffness"])
+        for face in obj.mesh.faces:
+            if len(face) == 4:
+                for first, second in ((face[0], face[2]), (face[1], face[3])):
+                    key = (min(first, second), max(first, second))
+                    springs.setdefault(key, (math.dist(positions[first], positions[second]),
+                                             settings["stiffness"] * 0.12))
+        if not springs:
+            raise SceneError("Cloth mesh has no usable structural edges")
+
+        fixed = [positions[index][:] for index in pinned]
+        dt_squared = (1.0 / 60.0) ** 2
+        damping_factor = 1.0 - settings["damping"]
+        floor = settings["floor_height"]
+        gravity = settings["gravity"]
+        for _ in range(steps):
+            for index, point in enumerate(positions):
+                if index in pinned:
+                    continue
+                old = previous[index]
+                previous[index] = point[:]
+                point[0] += (point[0] - old[0]) * damping_factor
+                point[1] += (point[1] - old[1]) * damping_factor
+                point[2] += (point[2] - old[2]) * damping_factor - gravity * dt_squared
+                if point[2] < floor:
+                    point[2] = floor
+                    previous[index][2] = floor
+            for _iteration in range(4):
+                for (first, second), (rest_length, spring_strength) in springs.items():
+                    a, b = positions[first], positions[second]
+                    delta = [b[axis] - a[axis] for axis in range(3)]
+                    length = math.sqrt(sum(component * component for component in delta))
+                    if length <= 1e-12:
+                        continue
+                    correction = (length - rest_length) / length * spring_strength
+                    first_weight = 0.0 if first in pinned else 1.0
+                    second_weight = 0.0 if second in pinned else 1.0
+                    total_weight = first_weight + second_weight
+                    if total_weight == 0.0:
+                        continue
+                    for axis in range(3):
+                        adjustment = delta[axis] * correction
+                        a[axis] += adjustment * first_weight / total_weight
+                        b[axis] -= adjustment * second_weight / total_weight
+            for index, point in zip(pinned, fixed):
+                positions[index] = point[:]
+        obj.mesh.vertices = [tuple(vertex) for vertex in positions]
+        obj.mesh.validate()
+        return {"object_id": object_id, "steps": steps, "vertices": len(positions),
+                "pinned_vertices": len(pinned), "floor_height": floor}
 
     def add_material(self, material: Material | None = None) -> Material:
         material = material or Material()
@@ -1994,6 +2143,39 @@ class Scene:
             "UVMap",
         )
         return self._add_object(name, mesh)
+
+    def add_cloth_sheet(
+        self, name: str, width: float, depth: float, segments: int = 16, height: float = 2.0,
+    ) -> SceneObject:
+        """Create a UV-mapped grid sheet with its far edge pinned for cloth draping."""
+        width = _number(width, "Cloth sheet width")
+        depth = _number(depth, "Cloth sheet depth")
+        height = _number(height, "Cloth sheet height")
+        if width <= 0.0 or depth <= 0.0:
+            raise SceneError("Cloth sheet width and depth must be greater than zero")
+        if type(segments) is not int or not 2 <= segments <= 64:
+            raise SceneError("Cloth sheet resolution must be from 2 to 64 segments per side")
+        vertices: list[Vec3] = []
+        for row in range(segments + 1):
+            y = -depth / 2.0 + depth * row / segments
+            for column in range(segments + 1):
+                x = -width / 2.0 + width * column / segments
+                vertices.append((x, y, height))
+        faces = []
+        uvs = []
+        side = segments + 1
+        for row in range(segments):
+            for column in range(segments):
+                first = row * side + column
+                faces.append((first, first + 1, first + side + 1, first + side))
+                u0, u1 = column / segments, (column + 1) / segments
+                v0, v1 = row / segments, (row + 1) / segments
+                uvs.append([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
+        mesh = MeshData(vertices, faces, {"UVMap": uvs}, "UVMap")
+        obj = self._add_object(name, mesh)
+        pins = [segments * side + column for column in range(side)]
+        self.make_cloth(obj.id, pinned_vertices=pins, floor_height=0.0)
+        return obj
 
     def add_cylinder(
         self, name: str, radius: float, depth: float, *, segments: int = 32, top_radius: float | None = None

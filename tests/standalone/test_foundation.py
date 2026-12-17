@@ -933,6 +933,39 @@ class TextOutlineTests(unittest.TestCase):
 
 
 class OperationAndRecoveryTests(unittest.TestCase):
+    def test_cloth_sheet_simulation_persists_and_undoes_as_one_operation(self):
+        scene = Scene()
+        engine = OperationEngine(scene)
+        created = engine.execute("create_cloth_sheet", {
+            "name": "Test cloth", "width": 2.0, "depth": 2.0,
+            "segments": 2, "height": 1.0,
+        })
+        cloth_id = created.created_object_ids[0]
+        cloth = scene.objects[cloth_id]
+        self.assertEqual(9, len(cloth.mesh.vertices))
+        self.assertEqual(4, len(cloth.mesh.faces))
+        self.assertEqual(3, len(cloth.cloth_settings["pinned_vertices"]))
+        saved = Scene.from_dict(scene.to_dict())
+        self.assertEqual(cloth.cloth_settings, saved.objects[cloth_id].cloth_settings)
+        original = scene.to_dict()
+        engine.execute("simulate_cloth", {"object_id": cloth_id, "steps": 30})
+        self.assertTrue(all(scene.objects[cloth_id].mesh.vertices[index][2] == 1.0
+                            for index in cloth.cloth_settings["pinned_vertices"]))
+        self.assertTrue(any(vertex[2] < 1.0 for vertex in scene.objects[cloth_id].mesh.vertices))
+        self.assertTrue(engine.undo())
+        self.assertEqual(original, scene.to_dict())
+
+    def test_cloth_simulation_rejects_unprepared_or_unsafe_mesh(self):
+        scene = Scene()
+        obj = scene.add_box("Ordinary box", (1.0, 1.0, 1.0))
+        engine = OperationEngine(scene)
+        with self.assertRaises(OperationError):
+            engine.execute("simulate_cloth", {"object_id": obj.id})
+        with self.assertRaises(OperationError):
+            engine.execute("create_cloth_sheet", {
+                "name": "Unsafe resolution", "width": 1.0, "depth": 1.0, "segments": 65,
+            })
+
     @staticmethod
     def _uv_island_fixture():
         scene = Scene()
@@ -2307,6 +2340,12 @@ class DesktopShellWiringTests(unittest.TestCase):
             )
 
             obj = window.scene.add_box("OpenSim house", (20.0, 25.0, 8.0))
+            window.create_assign_fabric()
+            fabric_material = window.scene.materials[window.scene.objects[obj.id].material_id]
+            fabric_asset = fabric_material.texture_maps["diffuse"]
+            self.assertIn(fabric_asset, window._project_assets)
+            self.assertEqual("image/png", window._project_media_types[fabric_asset])
+            self.assertTrue(fabric_material.name.endswith("Cotton Weave"))
             menu = window.object_context_menu(obj.id)
             menu_actions = {action.text(): action for action in menu.actions()}
             self.assertIn("Save as Selection Set…", menu_actions)

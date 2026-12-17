@@ -579,6 +579,15 @@ class OperationEngine:
             obj = scene.add_plane(args["name"], args["width"], args["depth"])
             return (obj.id,), {"object_name": obj.name}
 
+        def create_cloth_sheet(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_cloth_sheet(
+                args["name"], args["width"], args["depth"],
+                args.get("segments", 16), args.get("height", 2.0),
+            )
+            return (obj.id,), {"object_name": obj.name, "cloth_enabled": True,
+                               "vertices": len(obj.mesh.vertices), "faces": len(obj.mesh.faces),
+                               "pinned_vertices": len(obj.cloth_settings["pinned_vertices"])}
+
         def create_cylinder(scene: Scene, args: Mapping[str, Any]):
             obj = scene.add_cylinder(
                 args["name"], args["radius"], args["depth"], segments=args.get("segments", 32)
@@ -820,7 +829,10 @@ class OperationEngine:
 
         def create_material(scene: Scene, args: Mapping[str, Any]):
             color = args.get("diffuse_color", (0.8, 0.8, 0.8, 1.0))
-            material = scene.add_material(Material(name=args["name"], diffuse_color=tuple(color)))
+            material = scene.add_material(Material(
+                id=args.get("material_id", str(uuid.uuid4())),
+                name=args["name"], diffuse_color=tuple(color),
+            ))
             return (), {"material_id": material.id, "name": material.name}
 
         def set_material_color(scene: Scene, args: Mapping[str, Any]):
@@ -830,6 +842,18 @@ class OperationEngine:
         def set_material_map(scene: Scene, args: Mapping[str, Any]):
             scene.set_material_map(args["material_id"], args["role"], args["asset_id"])
             return (), {"material_id": args["material_id"], "role": args["role"]}
+
+        def make_cloth(scene: Scene, args: Mapping[str, Any]):
+            settings = scene.make_cloth(
+                args["object_id"], pinned_vertices=args.get("pinned_vertices"),
+                stiffness=args.get("stiffness", 0.8), damping=args.get("damping", 0.02),
+                gravity=args.get("gravity", 9.81), floor_height=args.get("floor_height", 0.0),
+            )
+            return (), {"object_id": args["object_id"], **settings}
+
+        def simulate_cloth(scene: Scene, args: Mapping[str, Any]):
+            result = scene.simulate_cloth(args["object_id"], args.get("steps", 120))
+            return (), result
 
         def transform_uv_map(scene: Scene, args: Mapping[str, Any]):
             scene.transform_uv_map(
@@ -1110,6 +1134,7 @@ class OperationEngine:
         for operation_id, required, optional, handler, targets in (
             ("create_box", {"name", "dimensions"}, set(), create_box, ()),
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
+            ("create_cloth_sheet", {"name", "width", "depth"}, {"segments", "height"}, create_cloth_sheet, ()),
             ("create_cylinder", {"name", "radius", "depth"}, {"segments"}, create_cylinder, ()),
             ("create_cone", {"name", "radius", "depth"}, {"segments"}, create_cone, ()),
             ("create_torus", {"name", "major_radius", "minor_radius"}, {"major_segments", "minor_segments"}, create_torus, ()),
@@ -1150,9 +1175,11 @@ class OperationEngine:
             ("loop_cut", {"object_id", "seed_edges"}, {"factor"}, loop_cut, ("object_id",)),
             ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
-            ("create_material", {"name"}, {"diffuse_color"}, create_material, ()),
+            ("create_material", {"name"}, {"diffuse_color", "material_id"}, create_material, ()),
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
             ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
+            ("make_cloth", {"object_id"}, {"pinned_vertices", "stiffness", "damping", "gravity", "floor_height"}, make_cloth, ("object_id",)),
+            ("simulate_cloth", {"object_id"}, {"steps"}, simulate_cloth, ("object_id",)),
             ("transform_uv_map", {"object_id", "map_name"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_map, ("object_id",)),
             ("set_active_uv_map", {"object_id", "map_name"}, set(), set_active_uv_map, ("object_id",)),
             ("transform_uv_faces", {"object_id", "map_name", "face_indices"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_faces, ("object_id",)),

@@ -1639,6 +1639,44 @@ class AuroraMainWindow(QMainWindow):
         knife_cut.clicked.connect(self.knife_cut_selected_face)
         face_content_layout.addWidget(knife_cut)
         layout.addWidget(CollapsibleSection("Polygon Editing", face_content, expanded=True))
+        cloth_content = QWidget()
+        cloth_layout = QVBoxLayout(cloth_content)
+        cloth_layout.setContentsMargins(0, 0, 0, 0)
+        cloth_layout.addWidget(self._notice_label(
+            "Cloth uses a bounded CPU mass-spring drape. Use a subdivided, open sheet for useful folds. "
+            "Selected mesh vertices become pins; with no vertex selection, the upper edge is pinned. "
+            "Each simulation is one undoable bake, not timeline playback."
+        ))
+        cloth_form = QFormLayout()
+        self.cloth_gravity = self._number(9.81, -100.0, 100.0)
+        self.cloth_steps = QSpinBox()
+        self.cloth_steps.setRange(1, 240)
+        self.cloth_steps.setValue(120)
+        cloth_form.addRow("Gravity (m/s²)", self.cloth_gravity)
+        cloth_form.addRow("Simulation steps", self.cloth_steps)
+        self.cloth_sheet_width = self._number(2.0, 0.01, 10_000.0)
+        self.cloth_sheet_depth = self._number(2.0, 0.01, 10_000.0)
+        self.cloth_sheet_height = self._number(2.0, -10_000.0, 10_000.0)
+        self.cloth_sheet_segments = QSpinBox()
+        self.cloth_sheet_segments.setRange(2, 64)
+        self.cloth_sheet_segments.setValue(16)
+        cloth_form.addRow(f"Sheet width ({self.display_unit})", self.cloth_sheet_width)
+        cloth_form.addRow(f"Sheet depth ({self.display_unit})", self.cloth_sheet_depth)
+        cloth_form.addRow(f"Start height ({self.display_unit})", self.cloth_sheet_height)
+        cloth_form.addRow("Grid segments per side", self.cloth_sheet_segments)
+        cloth_layout.addLayout(cloth_form)
+        create_cloth_sheet = QPushButton("Create Ready-to-Drape Sheet")
+        create_cloth_sheet.clicked.connect(self.create_cloth_sheet)
+        cloth_layout.addWidget(create_cloth_sheet)
+        cloth_buttons = QHBoxLayout()
+        make_cloth = QPushButton("Make Selected Mesh Cloth")
+        make_cloth.clicked.connect(self.make_selected_cloth)
+        simulate_cloth = QPushButton("Simulate / Drape")
+        simulate_cloth.clicked.connect(self.simulate_selected_cloth)
+        cloth_buttons.addWidget(make_cloth)
+        cloth_buttons.addWidget(simulate_cloth)
+        cloth_layout.addLayout(cloth_buttons)
+        layout.addWidget(CollapsibleSection("Cloth Simulation", cloth_content))
         shell_group = QGroupBox("Shell / Solidify")
         shell_layout = QFormLayout(shell_group)
         self.shell_thickness = self._number(0.05, 0.000001, 100_000.0)
@@ -1876,6 +1914,31 @@ class AuroraMainWindow(QMainWindow):
             "textures; other map roles remain project-only."
         ))
         layout.addWidget(CollapsibleSection("Traditional Materials", material_group, expanded=True))
+        fabric_content = QWidget()
+        fabric_layout = QVBoxLayout(fabric_content)
+        fabric_layout.setContentsMargins(0, 0, 0, 0)
+        self.fabric_preset = QComboBox()
+        for label, key, color in (
+            ("Cotton Weave", "cotton", "#c8c0b2"),
+            ("Denim", "denim", "#41678f"),
+            ("Canvas", "canvas", "#b19a6d"),
+            ("Silk", "silk", "#c9a7b4"),
+            ("Wool", "wool", "#77736b"),
+            ("Linen", "linen", "#b9ad8d"),
+        ):
+            self.fabric_preset.addItem(label, (key, color))
+        fabric_layout.addWidget(self.fabric_preset)
+        apply_fabric = QPushButton("Create and Assign Fabric")
+        apply_fabric.setToolTip(
+            "Creates an embedded, repeating woven diffuse texture and assigns it to the selected object."
+        )
+        apply_fabric.clicked.connect(self.create_assign_fabric)
+        fabric_layout.addWidget(apply_fabric)
+        fabric_layout.addWidget(self._notice_label(
+            "Fabric presets use classic diffuse textures, not required PBR maps. The procedural weave is a starting "
+            "surface; edit or replace it with production fabric imagery as needed."
+        ))
+        layout.addWidget(CollapsibleSection("Fabric Presets", fabric_content))
         layout.addStretch(1)
         return page
 
@@ -2920,6 +2983,87 @@ class AuroraMainWindow(QMainWindow):
         if assigned is None:
             self.undo()
 
+    def create_assign_fabric(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a mesh object before assigning a fabric preset.")
+            return
+        preset = self.fabric_preset.currentData()
+        if not isinstance(preset, tuple) or len(preset) != 2:
+            self.report_error("Choose a fabric preset first.")
+            return
+        key, base_hex = preset
+        base = QColor(base_hex)
+        image = QImage(128, 128, QImage.Format.Format_RGB32)
+        image.fill(base)
+        painter = QPainter(image)
+        # A small seamless cross-weave gives the preset a visible textile
+        # grain while keeping the asset compact and self-contained.
+        for y in range(0, 128, 8):
+            painter.setPen(QPen(base.darker(118), 2))
+            painter.drawLine(0, y, 127, y)
+            painter.setPen(QPen(base.lighter(128), 2))
+            painter.drawLine(0, y + 2, 127, y + 2)
+        for x in range(0, 128, 8):
+            for row, y in enumerate(range(0, 128, 8)):
+                start = y + (0 if (row + x // 8) % 2 else 4)
+                painter.setPen(QPen(base.darker(112), 2))
+                painter.drawLine(x, start, x, min(start + 4, 127))
+                painter.setPen(QPen(base.lighter(120), 1))
+                painter.drawLine(x + 2, start, x + 2, min(start + 4, 127))
+        painter.end()
+        buffer = QBuffer()
+        if not buffer.open(QIODevice.OpenModeFlag.WriteOnly) or not image.save(buffer, "PNG"):
+            self.report_error("Could not generate the woven fabric texture.")
+            return
+        payload = bytes(buffer.data())
+        asset_id = f"sha256:{hashlib.sha256(payload).hexdigest()}"
+        if asset_id not in self._project_assets:
+            current_bytes = sum(len(value) for value in self._project_assets.values())
+            if current_bytes + len(payload) > _MAX_EDITABLE_PROJECT_ASSET_BYTES:
+                self.report_error("The project asset store is full; the fabric texture was not added.")
+                return
+        self._project_assets[asset_id] = payload
+        self._project_media_types[asset_id] = "image/png"
+
+        if not obj.mesh.uv_maps:
+            uv_result = self._run("create_planar_uv_map", {
+                "object_id": obj.id, "map_name": "FabricUV", "axis": "Z",
+            })
+            if uv_result is None:
+                self._remove_unreferenced_asset(asset_id)
+                return
+        material_id = str(uuid.uuid4())
+        rgba = base.getRgbF()
+        try:
+            self.engine.execute_batch((
+                OperationRequest("create_material", {
+                    "name": f"{obj.name} - {self.fabric_preset.currentText()}",
+                    "material_id": material_id,
+                    "diffuse_color": rgba,
+                }),
+                OperationRequest("set_material_map", {
+                    "material_id": material_id, "role": "diffuse", "asset_id": asset_id,
+                }),
+                OperationRequest("assign_material", {
+                    "object_id": obj.id, "material_id": material_id,
+                }),
+            ))
+            self.mark_dirty()
+            self.refresh_scene()
+            self.statusBar().showMessage(
+                f"{self.fabric_preset.currentText()} created and assigned as an embedded diffuse texture.", 5000
+            )
+        except (ValueError, KeyError, IndexError, OSError) as exc:
+            self._remove_unreferenced_asset(asset_id)
+            self.report_error(str(exc))
+
+    def _remove_unreferenced_asset(self, asset_id: str):
+        if not any(asset_id in material.texture_maps.values()
+                   for material in self.scene.materials.values()):
+            self._project_assets.pop(asset_id, None)
+            self._project_media_types.pop(asset_id, None)
+
     def assign_selected_material(self):
         obj = self.active_object()
         if obj is None:
@@ -3313,6 +3457,56 @@ class AuroraMainWindow(QMainWindow):
             return
         thickness = self.shell_thickness.value() * self._unit_to_meters(self.display_unit)
         self._run("solidify_mesh", {"object_id": obj.id, "thickness": thickness})
+
+    def make_selected_cloth(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a mesh object before enabling cloth simulation.")
+            return
+        pins = None
+        if (self.scene.selection_mode == "vertex"
+                and self.scene.component_object_id == obj.id
+                and self.scene.selected_vertex_indices):
+            pins = list(self.scene.selected_vertex_indices)
+        parameters = {"object_id": obj.id, "gravity": self.cloth_gravity.value()}
+        if pins is not None:
+            parameters["pinned_vertices"] = pins
+        result = self._run("make_cloth", parameters)
+        if result is not None:
+            pin_count = len(result.details["pinned_vertices"])
+            self.statusBar().showMessage(
+                f"Cloth enabled on {obj.name}; {pin_count} vertex pin(s). Simulate to bake a drape.", 6000
+            )
+
+    def create_cloth_sheet(self):
+        name = self.create_name.text().strip() or "Cloth Sheet"
+        factor = self._unit_to_meters(self.display_unit)
+        result = self._run("create_cloth_sheet", {
+            "name": name,
+            "width": self.cloth_sheet_width.value() * factor,
+            "depth": self.cloth_sheet_depth.value() * factor,
+            "height": self.cloth_sheet_height.value() * factor,
+            "segments": self.cloth_sheet_segments.value(),
+        })
+        if result is not None:
+            self.statusBar().showMessage(
+                f"Created cloth grid: {result.details['vertices']:,} vertices, "
+                f"{result.details['faces']:,} faces. Select it and choose Simulate / Drape.", 6000
+            )
+
+    def simulate_selected_cloth(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a mesh object before simulating cloth.")
+            return
+        result = self._run("simulate_cloth", {
+            "object_id": obj.id, "steps": self.cloth_steps.value(),
+        })
+        if result is not None:
+            self.statusBar().showMessage(
+                f"Cloth drape baked: {result.details['steps']} steps, "
+                f"{result.details['vertices']:,} vertices. Undo restores the prior mesh.", 6000
+            )
 
     def bevel_active_mesh(self):
         obj = self.active_object()
