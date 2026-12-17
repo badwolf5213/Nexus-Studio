@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime, timezone
 from html import escape
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Mapping
 
@@ -95,6 +97,21 @@ class ColladaExportError(ValueError):
 
 def _xml(value: str) -> str:
     return escape(value, quote=True)
+
+
+def _collada_name(value: str) -> str:
+    """Normalize display labels for COLLADA's NCName-typed name attributes."""
+    normalized = re.sub(r"[^A-Za-z0-9_.-]", "_", value.strip())
+    if not normalized or not re.match(r"[A-Za-z_]", normalized) or normalized.casefold().startswith("xml"):
+        normalized = f"_{normalized}"
+    return normalized
+
+
+def _display_name_extra(value: str) -> str:
+    return (
+        '<extra><technique profile="AURORA_NEXUS"><display_name>'
+        f'{_xml(value)}</display_name></technique></extra>'
+    )
 
 
 def export_collada(
@@ -203,6 +220,7 @@ def export_collada(
 
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
+    exported_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -213,6 +231,7 @@ def export_collada(
             stream.write('<?xml version="1.0" encoding="utf-8"?>\n')
             stream.write('<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">\n')
             stream.write('<asset><contributor><authoring_tool>Aurora Nexus</authoring_tool></contributor>'
+                         f'<created>{exported_at}</created><modified>{exported_at}</modified>'
                          '<unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>\n')
             stream.write('<library_effects>\n')
             for entry in material_entries:
@@ -238,7 +257,7 @@ def export_collada(
                 mesh.validate()
                 label = obj.name.strip() or f"Object {index + 1}"
                 geometry_id = f"geometry-{index}"
-                stream.write(f'<geometry id="{geometry_id}" name="{_xml(label)}"><mesh>')
+                stream.write(f'<geometry id="{geometry_id}" name="{_collada_name(label)}"><mesh>')
                 stream.write(f'<source id="positions-{index}"><float_array id="positions-array-{index}" count="{len(mesh.vertices) * 3}">')
                 matrix = world_matrices[obj.id]
                 for point in mesh.vertices:
@@ -302,13 +321,13 @@ def export_collada(
                 obj = objects[entry["object_index"]]
                 material = scene.materials.get(entry["material_id"]) if entry["material_id"] else None
                 label = material.name if material else (obj.name.strip() or f"Object {entry['object_index'] + 1}")
-                stream.write(f'<material id="material-{index}" name="{_xml(label)}">'
-                             f'<instance_effect url="#effect-{index}"/></material>\n')
+                stream.write(f'<material id="material-{index}" name="{_collada_name(label)}">'
+                             f'<instance_effect url="#effect-{index}"/>{_display_name_extra(label)}</material>\n')
             stream.write('</library_materials>')
-            stream.write('<library_visual_scenes><visual_scene id="scene" name="Aurora Nexus Scene">')
+            stream.write('<library_visual_scenes><visual_scene id="scene" name="Aurora_Nexus_Scene">')
             for index, obj in enumerate(objects):
                 label = obj.name.strip() or f"Object {index + 1}"
-                stream.write(f'<node id="node-{index}" name="{_xml(label)}"><instance_geometry url="#geometry-{index}">')
+                stream.write(f'<node id="node-{index}" name="{_collada_name(label)}"><instance_geometry url="#geometry-{index}">')
                 stream.write('<bind_material><technique_common>')
                 for entry in object_material_slots[index][1]:
                     effect_index = entry["effect_index"]
@@ -320,7 +339,7 @@ def export_collada(
                         )
                     stream.write('</instance_material>')
                 stream.write('</technique_common></bind_material>')
-                stream.write('</instance_geometry></node>')
+                stream.write(f'</instance_geometry>{_display_name_extra(label)}</node>')
             stream.write('</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#scene"/></scene></COLLADA>\n')
             stream.flush()
             os.fsync(stream.fileno())

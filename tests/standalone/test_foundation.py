@@ -2700,7 +2700,7 @@ class ColladaImportTests(unittest.TestCase):
         png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
         png += chunk(b"IDAT", zlib.compress(b"\x00\xff\x40\x20\xff")) + chunk(b"IEND", b"")
         scene = Scene()
-        material = scene.add_material(Material(name="Copper", texture_maps={"diffuse": "copper-image"}))
+        material = scene.add_material(Material(name="Copper Finish", texture_maps={"diffuse": "copper-image"}))
         obj = scene.add_box("Copper trim", (1.0, 0.1, 0.1))
         obj.material_id = material.id
         obj.mesh.uv_maps["UVMap"] = [[(0.0, 0.0)] * len(face) for face in obj.mesh.faces]
@@ -2716,6 +2716,13 @@ class ColladaImportTests(unittest.TestCase):
             )
             root = ET.parse(path).getroot()
             ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+            self.assertIsNotNone(root.find("c:asset/c:created", ns))
+            self.assertIsNotNone(root.find("c:asset/c:modified", ns))
+            exported_material = root.find("c:library_materials/c:material", ns)
+            self.assertEqual("Copper_Finish", exported_material.get("name"))
+            self.assertEqual("Copper Finish", exported_material.findtext(
+                "c:extra/c:technique/c:display_name", namespaces=ns
+            ))
             self.assertEqual(
                 ["asset", "library_effects", "library_geometries", "library_images", "library_materials", "library_visual_scenes", "scene"],
                 [item.tag.rsplit("}", 1)[-1] for item in root],
@@ -2743,8 +2750,10 @@ class ColladaImportTests(unittest.TestCase):
             imported_scene = Scene()
             imported_result = import_collada(path, imported_scene)
             imported_object = imported_scene.objects[imported_result.object_ids[0]]
+            self.assertEqual("Copper trim", imported_object.name)
             self.assertIsNotNone(imported_object.material_id)
             imported_material = imported_scene.materials[imported_object.material_id]
+            self.assertEqual("Copper Finish", imported_material.name)
             imported_asset_id = imported_material.texture_maps["diffuse"]
             self.assertEqual(png, imported_result.assets[imported_asset_id])
             self.assertEqual("image/png", imported_result.media_types[imported_asset_id])

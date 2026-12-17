@@ -345,6 +345,17 @@ def _text_indices(value: str | None) -> list[int]:
         raise ColladaImportError("COLLADA index list contains a non-integer") from exc
 
 
+def _aurora_display_name(element) -> str | None:
+    for extra in _children(element, "extra"):
+        for technique in _children(extra, "technique"):
+            if technique.get("profile") != "AURORA_NEXUS":
+                continue
+            display_name = next(iter(_children(technique, "display_name")), None)
+            if display_name is not None and display_name.text and display_name.text.strip():
+                return display_name.text.strip()
+    return None
+
+
 def _geometry_instances(root, geometries):
     scene = next(iter(_children(root, "scene")), None)
     instance = next(iter(_children(scene, "instance_visual_scene")), None) if scene is not None else None
@@ -356,7 +367,7 @@ def _geometry_instances(root, geometries):
         if depth > MAX_XML_DEPTH:
             raise ColladaImportError("COLLADA node hierarchy exceeds the 256-level safety limit")
         world = _multiply(parent_matrix, _transform_matrix(node))
-        node_name = node.get("name") or node.get("id") or "Object"
+        node_name = _aurora_display_name(node) or node.get("name") or node.get("id") or "Object"
         for item in _children(node, "instance_geometry"):
             geometry = geometries.get(item.get("url", "").lstrip("#"))
             if geometry is None:
@@ -442,7 +453,11 @@ def _material_specs(root):
             effect_id = instance.get("url", "").lstrip("#") if instance is not None else ""
             if material_id and effect_id in effects:
                 color, image_uri = effects[effect_id]
-                specs[material_id] = (material.get("name") or material_id, color, image_uri)
+                specs[material_id] = (
+                    _aurora_display_name(material) or material.get("name") or material_id,
+                    color,
+                    image_uri,
+                )
     return specs
 
 
