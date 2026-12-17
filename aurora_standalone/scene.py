@@ -104,6 +104,9 @@ class MeshData:
                 result.bevel_all_edges(params["width"], params["segments"])
             elif kind == "shell":
                 result.solidify(params["thickness"])
+            elif kind == "subdivision":
+                for _level in range(params["levels"]):
+                    result.subdivide_catmull_clark()
             else:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
         return result
@@ -136,6 +139,125 @@ class MeshData:
             for current, following in zip(face, face[1:] + face[:1]):
                 result.add((min(current, following), max(current, following)))
         return result
+
+    def subdivide_catmull_clark(self) -> None:
+        """Apply one bounded Catmull-Clark pass, retaining per-face UV seams and materials."""
+        if not self.faces:
+            raise SceneError("Subdivision requires at least one polygon")
+        if len(self.vertices) > 500_000 or len(self.faces) > 500_000:
+            raise SceneError("Subdivision input exceeds the 500,000 element safety limit")
+        edge_faces: dict[tuple[int, int], list[int]] = {}
+        vertex_faces: list[list[int]] = [[] for _ in self.vertices]
+        vertex_edges: list[set[tuple[int, int]]] = [set() for _ in self.vertices]
+        face_points: list[Vec3] = []
+        for face_index, face in enumerate(self.faces):
+            face_points.append(tuple(
+                sum(self.vertices[vertex][axis] for vertex in face) / len(face)
+                for axis in range(3)
+            ))
+            for vertex in face:
+                vertex_faces[vertex].append(face_index)
+            for first, second in zip(face, face[1:] + face[:1]):
+                edge = (min(first, second), max(first, second))
+                edge_faces.setdefault(edge, []).append(face_index)
+                vertex_edges[first].add(edge)
+                vertex_edges[second].add(edge)
+        if any(len(faces) > 2 for faces in edge_faces.values()):
+            raise SceneError("Catmull-Clark subdivision does not support non-manifold edges")
+        generated_face_count = sum(len(face) for face in self.faces)
+        if generated_face_count > 500_000:
+            raise SceneError("Subdivision would create more than 500,000 polygons")
+        generated_vertex_count = len(self.vertices) + len(edge_faces) + len(self.faces)
+        if generated_vertex_count > 500_000:
+            raise SceneError("Subdivision would create more than 500,000 vertices")
+
+        edge_points: dict[tuple[int, int], Vec3] = {}
+        for edge, adjacent_faces in edge_faces.items():
+            first, second = edge
+            p, q = self.vertices[first], self.vertices[second]
+            if len(adjacent_faces) == 1:
+                edge_points[edge] = tuple((p[axis] + q[axis]) * 0.5 for axis in range(3))
+            else:
+                f0, f1 = face_points[adjacent_faces[0]], face_points[adjacent_faces[1]]
+                edge_points[edge] = tuple(
+                    (p[axis] + q[axis] + f0[axis] + f1[axis]) * 0.25 for axis in range(3)
+                )
+
+        updated_vertices: list[Vec3] = []
+        for vertex_index, point in enumerate(self.vertices):
+            incident_faces = vertex_faces[vertex_index]
+            incident_edges = vertex_edges[vertex_index]
+            boundary_neighbors = sorted({
+                other for edge in incident_edges if len(edge_faces[edge]) == 1
+                for other in edge if other != vertex_index
+            })
+            if len(boundary_neighbors) == 2:
+                a, b = (self.vertices[index] for index in boundary_neighbors)
+                updated_vertices.append(tuple(
+                    (6.0 * point[axis] + a[axis] + b[axis]) / 8.0 for axis in range(3)
+                ))
+            elif len(boundary_neighbors) > 2 or not incident_faces:
+                updated_vertices.append(point)
+            else:
+                n = len(incident_faces)
+                average_face = [sum(face_points[index][axis] for index in incident_faces) / n
+                                for axis in range(3)]
+                average_mid = [
+                    sum((self.vertices[edge[0]][axis] + self.vertices[edge[1]][axis]) * 0.5
+                        for edge in incident_edges) / max(1, len(incident_edges))
+                    for axis in range(3)
+                ]
+                updated_vertices.append(tuple(
+                    (average_face[axis] + 2.0 * average_mid[axis] + (n - 3) * point[axis]) / n
+                    for axis in range(3)
+                ))
+
+        vertices = updated_vertices
+        edge_indices: dict[tuple[int, int], int] = {}
+        for edge in sorted(edge_points):
+            edge_indices[edge] = len(vertices)
+            vertices.append(edge_points[edge])
+        face_indices = []
+        for point in face_points:
+            face_indices.append(len(vertices))
+            vertices.append(point)
+
+        faces: list[tuple[int, ...]] = []
+        uv_maps: dict[str, list[list[Vec2]]] = {name: [] for name in self.uv_maps}
+        material_ids: list[str | None] = []
+        for face_index, face in enumerate(self.faces):
+            for corner, vertex_index in enumerate(face):
+                next_index = face[(corner + 1) % len(face)]
+                previous_index = face[(corner - 1) % len(face)]
+                faces.append((
+                    vertex_index,
+                    edge_indices[(min(vertex_index, next_index), max(vertex_index, next_index))],
+                    face_indices[face_index],
+                    edge_indices[(min(previous_index, vertex_index), max(previous_index, vertex_index))],
+                ))
+                for name, uv_faces in self.uv_maps.items():
+                    uv = uv_faces[face_index]
+                    current_uv = uv[corner]
+                    next_uv = uv[(corner + 1) % len(face)]
+                    previous_uv = uv[(corner - 1) % len(face)]
+                    uv_maps[name].append([
+                        current_uv,
+                        ((current_uv[0] + next_uv[0]) * 0.5,
+                         (current_uv[1] + next_uv[1]) * 0.5),
+                        (sum(value[0] for value in uv) / len(uv),
+                         sum(value[1] for value in uv) / len(uv)),
+                        ((previous_uv[0] + current_uv[0]) * 0.5,
+                         (previous_uv[1] + current_uv[1]) * 0.5),
+                    ])
+                if self.face_material_ids:
+                    material_ids.append(self.face_material_ids[face_index])
+        candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map, material_ids)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.uv_maps = candidate.uv_maps
+        self.active_uv_map = candidate.active_uv_map
+        self.face_material_ids = candidate.face_material_ids
 
     def validate(self) -> None:
         for vertex_index, vertex in enumerate(self.vertices):
@@ -1519,6 +1641,7 @@ _MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
     "mirror": {"axis": "X", "merge_distance": 0.0001},
     "bevel": {"width": 0.05, "segments": 1},
     "shell": {"thickness": 0.05},
+    "subdivision": {"levels": 1},
 }
 
 
@@ -1557,6 +1680,10 @@ def validate_modifiers(modifiers: Any) -> None:
             segments = parameters["segments"]
             if type(segments) is not int or not 1 <= segments <= 16:
                 raise SceneError("Bevel segments must be an integer from 1 to 16")
+        elif kind == "subdivision":
+            levels = parameters["levels"]
+            if type(levels) is not int or not 1 <= levels <= 3:
+                raise SceneError("Subdivision levels must be an integer from 1 to 3")
         elif _number(parameters["thickness"], "Shell thickness") <= 0:
             raise SceneError("Shell thickness must be greater than zero")
 

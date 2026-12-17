@@ -1,5 +1,11 @@
 # Test results
 
+## Catmull-Clark modifier — 2026-12-17
+
+- Changed modules passed `py_compile`; the isolated PySide6 suite passed all 168 tests with no skips.
+- New checks verify cube output counts, preserved UV maps and face material IDs, serialized modifier settings, undo, rejection of non-manifold topology, and the maximum-level guard.
+- The GUI wiring check confirms Subdivision is available in the Modify modifier selector. No interactive visual review or executable build has been performed for this increment yet.
+
 ## Cloth simulation and fabric presets â€” 2026-12-17
 
 - `py_compile` passed for the changed scene, operation, UI, and regression-test modules.

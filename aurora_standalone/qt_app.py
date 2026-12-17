@@ -1389,10 +1389,13 @@ class AuroraMainWindow(QMainWindow):
         blocker = QSignalBlocker(self.modifier_enabled)
         self.modifier_enabled.setChecked(bool(modifier and modifier["enabled"]))
         del blocker
-        for widget in (self.modifier_axis, self.modifier_mirror_merge,
-                       self.modifier_bevel_width, self.modifier_bevel_segments,
-                       self.modifier_shell_thickness):
-            widget.setEnabled(enabled)
+        for widget, kind in (
+            (self.modifier_axis, "mirror"), (self.modifier_mirror_merge, "mirror"),
+            (self.modifier_bevel_width, "bevel"), (self.modifier_bevel_segments, "bevel"),
+            (self.modifier_shell_thickness, "shell"),
+            (self.modifier_subdivision_levels, "subdivision"),
+        ):
+            widget.setEnabled(enabled and modifier["type"] == kind)
         if modifier is None:
             return
         params = modifier["parameters"]
@@ -1405,6 +1408,8 @@ class AuroraMainWindow(QMainWindow):
             self.modifier_bevel_segments.setValue(params["segments"])
         elif modifier["type"] == "shell":
             self.modifier_shell_thickness.setValue(params["thickness"] / factor)
+        elif modifier["type"] == "subdivision":
+            self.modifier_subdivision_levels.setValue(params["levels"])
 
     def add_modifier(self):
         obj = self.active_object()
@@ -1417,8 +1422,10 @@ class AuroraMainWindow(QMainWindow):
             "mirror": {"axis": "X", "merge_distance": 0.0001 * factor},
             "bevel": {"width": 0.05 * factor, "segments": 1},
             "shell": {"thickness": 0.05 * factor},
+            "subdivision": {"levels": 1},
         }[kind]
-        name = {"mirror": "Mirror", "bevel": "Bevel", "shell": "Shell"}[kind]
+        name = {"mirror": "Mirror", "bevel": "Bevel", "shell": "Shell",
+                "subdivision": "Catmull-Clark"}[kind]
         modifiers = [dict(item, parameters=dict(item["parameters"])) for item in obj.modifiers]
         modifiers.append({"id": str(uuid.uuid4()), "name": name, "type": kind,
                           "enabled": True, "parameters": parameters})
@@ -1440,6 +1447,8 @@ class AuroraMainWindow(QMainWindow):
                                        "segments": self.modifier_bevel_segments.value()}
         elif selected["type"] == "shell":
             selected["parameters"] = {"thickness": self.modifier_shell_thickness.value() * factor}
+        elif selected["type"] == "subdivision":
+            selected["parameters"] = {"levels": self.modifier_subdivision_levels.value()}
         self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
 
     def remove_modifier(self):
@@ -1478,7 +1487,8 @@ class AuroraMainWindow(QMainWindow):
         modifier_layout.addWidget(self.modifier_stack)
         add_row = QHBoxLayout()
         self.modifier_type = QComboBox()
-        for label, value in (("Mirror", "mirror"), ("Bevel", "bevel"), ("Shell", "shell")):
+        for label, value in (("Mirror", "mirror"), ("Bevel", "bevel"),
+                             ("Shell", "shell"), ("Subdivision", "subdivision")):
             self.modifier_type.addItem(label, value)
         add_row.addWidget(self.modifier_type, 1)
         add_modifier = QPushButton("Add")
@@ -1505,6 +1515,11 @@ class AuroraMainWindow(QMainWindow):
         self.modifier_bevel_segments = QSpinBox()
         self.modifier_bevel_segments.setRange(1, 16)
         self.modifier_shell_thickness = self._number(0.05, 0.000001, 100_000.0)
+        self.modifier_subdivision_levels = QSpinBox()
+        self.modifier_subdivision_levels.setRange(1, 3)
+        self.modifier_subdivision_levels.setToolTip(
+            "Catmull-Clark refinement levels; output is bounded to protect memory and responsiveness."
+        )
         modifier_form = QFormLayout()
         modifier_form.addRow("Mirror axis", self.modifier_axis)
         self.modifier_distance_labels = [QLabel(f"{label} ({self.display_unit})")
@@ -1513,6 +1528,7 @@ class AuroraMainWindow(QMainWindow):
         modifier_form.addRow(self.modifier_distance_labels[1], self.modifier_bevel_width)
         modifier_form.addRow("Bevel segments", self.modifier_bevel_segments)
         modifier_form.addRow(self.modifier_distance_labels[2], self.modifier_shell_thickness)
+        modifier_form.addRow("Subdivision levels", self.modifier_subdivision_levels)
         modifier_layout.addLayout(modifier_form)
         apply_modifier = QPushButton("Apply Modifier Settings")
         apply_modifier.clicked.connect(self.apply_modifier_parameters)

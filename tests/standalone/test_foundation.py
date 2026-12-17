@@ -181,6 +181,50 @@ class SceneModelTests(unittest.TestCase):
         self.assertTrue(engine.undo())
         self.assertEqual(before, scene.to_dict())
 
+    def test_catmull_clark_modifier_refines_geometry_uvs_and_face_materials(self):
+        scene = Scene()
+        obj = scene.add_box("Subdivided box", (2.0, 2.0, 2.0))
+        material = scene.add_material(Material(name="Stone"))
+        obj.mesh.face_material_ids = [material.id] * len(obj.mesh.faces)
+        original = scene.to_dict()
+        engine = OperationEngine(scene)
+        modifier = {
+            "id": "bd083048-6f50-4d6f-bc04-8f177e7b5a5f",
+            "name": "Catmull-Clark", "type": "subdivision", "enabled": True,
+            "parameters": {"levels": 1},
+        }
+        result = engine.execute("set_object_modifiers", {
+            "object_id": obj.id, "modifiers": [modifier],
+        })
+        self.assertEqual(26, result.details["evaluated_vertices"])
+        self.assertEqual(24, result.details["evaluated_faces"])
+        evaluated = obj.mesh.evaluated(obj.modifiers)
+        self.assertEqual(24, len(evaluated.uv_maps["UVMap"]))
+        self.assertEqual([material.id] * 24, evaluated.face_material_ids)
+        reopened = Scene.from_dict(scene.to_dict())
+        self.assertEqual([modifier], reopened.objects[obj.id].modifiers)
+        self.assertTrue(engine.undo())
+        self.assertEqual(original, scene.to_dict())
+
+    def test_catmull_clark_modifier_rejects_non_manifold_input_and_unsafe_levels(self):
+        mesh = MeshData(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1)],
+            [(0, 1, 2), (1, 0, 3), (0, 1, 4)],
+        )
+        with self.assertRaises(SceneError):
+            mesh.subdivide_catmull_clark()
+        scene = Scene()
+        obj = scene.add_box("Subdivision limit", (1, 1, 1))
+        with self.assertRaises(OperationError):
+            OperationEngine(scene).execute("set_object_modifiers", {
+                "object_id": obj.id,
+                "modifiers": [{
+                    "id": "40c96623-7372-4e87-bb60-8f192a58c39f",
+                    "name": "Subdivision", "type": "subdivision", "enabled": True,
+                    "parameters": {"levels": 4},
+                }],
+            })
+
     def test_exports_use_evaluated_modifier_geometry(self):
         scene = Scene()
         obj = scene.add_box("Export mirror", (2, 2, 2))
@@ -2325,6 +2369,8 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertEqual("Command Panel", window.command_dock.windowTitle())
             self.assertEqual("Scene Explorer", window.explorer_dock.windowTitle())
             self.assertEqual("Alice", window.alice_dock.windowTitle())
+            self.assertIn("subdivision", [window.modifier_type.itemData(index)
+                                            for index in range(window.modifier_type.count())])
             quick_access = {action.text() for action in window.quick_access_toolbar.actions()}
             self.assertTrue({"Undo", "Redo", "Rotate", "Scale", "Knife Cut", "Loop Cut"}
                             <= quick_access)
