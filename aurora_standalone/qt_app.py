@@ -317,6 +317,7 @@ class _ExportWorker(QRunnable):
                     exporter = {"obj": export_obj, "stl": export_stl}[self.extension]
                     exporter(
                         staged_target, self.scene, self.object_ids,
+                        **({"assets": self.assets, "media_types": self.media_types} if self.extension == "obj" else {}),
                         cancel_event=self.cancel_event,
                         progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
                     )
@@ -5215,9 +5216,13 @@ class AuroraMainWindow(QMainWindow):
                 self._export_model_completed,
             )
             selected_materials = {
-                snapshot.objects[object_id].material_id
+                material_id
                 for object_id in selected
-                if snapshot.objects[object_id].material_id in snapshot.materials
+                for material_id in (
+                    [snapshot.objects[object_id].material_id]
+                    + list(snapshot.objects[object_id].mesh.face_material_ids)
+                )
+                if material_id in snapshot.materials
             }
             worker.has_diffuse = any(
                 "diffuse" in snapshot.materials[material_id].texture_maps
@@ -5227,6 +5232,16 @@ class AuroraMainWindow(QMainWindow):
                 role for material_id in selected_materials
                 for role in snapshot.materials[material_id].texture_maps if role != "diffuse"
             }
+            worker.obj_has_materials = any(
+                snapshot.objects[object_id].material_id
+                or any(snapshot.objects[object_id].mesh.face_material_ids)
+                for object_id in selected
+            )
+            worker.obj_has_textures = any(
+                asset_id in self._project_assets
+                for material_id in selected_materials
+                for asset_id in snapshot.materials[material_id].texture_maps.values()
+            )
             self._export_worker = worker
             progress = QProgressDialog(
                 f"Preparing {Path(path).name}… cancellation is checked during geometry serialization; staged output is discarded.",
@@ -5266,6 +5281,10 @@ class AuroraMainWindow(QMainWindow):
                 message += " with diffuse texture sidecar files"
             if worker.extra_maps:
                 message += "; bump, normal, specular and alpha maps are not carried by the viewer upload workflow"
+        elif worker is not None and worker.extension == "obj" and worker.obj_has_materials:
+            message += " with a Wavefront material library"
+            if worker.obj_has_textures:
+                message += " and embedded texture sidecars"
         self.statusBar().showMessage(message, 8000)
 
     def _request_export_cancel(self, worker):

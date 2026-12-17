@@ -1,6 +1,14 @@
 # Test results
 
 
+## Wavefront OBJ materials and texture sidecars - 2026-12-17
+
+- `python -m compileall -q aurora_standalone tests/standalone` passed.
+- Focused tests passed for per-face material round-trip, diffuse/bump/normal/specular/alpha MTL mappings, names with spaces, and rollback when cancellation occurs during output-set publication.
+- An offscreen UI-worker test confirmed the Export OBJ action publishes the OBJ, companion MTL and embedded texture sidecar.
+- The full isolated PySide6 suite passed: 204 tests, 0 failures. No packaged executable or visual desktop review was performed; external OBJ/MTL consumer compatibility is not certified.
+
+
 ## Cooperative model interchange cancellation - 2026-12-17
 
 - `python -m compileall -q aurora_standalone tests/standalone` passed.

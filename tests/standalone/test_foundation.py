@@ -3004,6 +3004,38 @@ class DesktopShellWiringTests(unittest.TestCase):
             window.deleteLater()
             self.app.processEvents()
 
+    def test_model_export_worker_publishes_obj_material_library_and_textures(self):
+        from aurora_standalone.qt_app import QFileDialog
+
+        window = self._new_window()
+        errors = []
+        window.report_error = errors.append
+        material = window.scene.add_material(Material(name="Oak", texture_maps={"diffuse": "asset:oak"}))
+        obj = window.scene.add_box("Oak beam", (1.0, 0.2, 0.2))
+        obj.material_id = material.id
+        payload = b"\x89PNG\r\n\x1a\noak"
+        window._project_assets["asset:oak"] = payload
+        window._project_media_types["asset:oak"] = "image/png"
+        window.scene.set_object_selection([obj.id], obj.id)
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / "oak.obj"
+                with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+                    window.export_model("obj")
+                deadline = time.monotonic() + 5
+                while window._export_worker is not None and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(0.005)
+                self.assertIsNone(window._export_worker)
+                self.assertFalse(errors)
+                self.assertTrue(target.is_file())
+                self.assertTrue(target.with_suffix(".mtl").is_file())
+                self.assertEqual([payload], [item.read_bytes() for item in Path(directory).glob("AuroraTexture_*.png")])
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
     def test_export_publication_failure_restores_existing_file_set(self):
         from aurora_standalone.qt_app import _ExportWorker
 

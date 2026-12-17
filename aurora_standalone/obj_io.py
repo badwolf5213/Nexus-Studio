@@ -9,9 +9,11 @@ import hashlib
 import mimetypes
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import shlex
 from collections.abc import Iterable
+from typing import Mapping
 
 from .scene import Material, MeshData, Scene, SceneError, SceneObject
 from .task_control import ProgressCallback, TaskCancelled, check_cancelled, report_progress
@@ -26,6 +28,10 @@ MAX_MTL_BYTES = 16 * 1024 * 1024
 MAX_MTL_MATERIALS = 10_000
 MAX_OBJ_TEXTURE_BYTES = 256 * 1024 * 1024
 MAX_MTL_LIBRARIES = 32
+_OBJ_MAP_DIRECTIVES = {
+    "diffuse": "map_Kd", "bump": "map_Bump", "normal": "norm",
+    "specular": "map_Ks", "alpha": "map_d",
+}
 
 
 class ObjFormatError(ValueError):
@@ -448,9 +454,80 @@ def _world_point(obj: SceneObject, point: tuple[float, float, float]) -> tuple[f
     return (x + obj.position[0], y + obj.position[1], z + obj.position[2])
 
 
+def _obj_texture_extension(payload: bytes, media_type: str | None) -> str:
+    detected = None
+    if payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        detected = "png"
+    elif payload.startswith(b"\xff\xd8\xff"):
+        detected = "jpg"
+    elif payload.startswith(b"BM"):
+        detected = "bmp"
+    elif payload.startswith(b"\xff\x4f"):
+        detected = "j2c"
+    elif payload[4:12] == b"jP  \r\n\x87\n":
+        detected = "jp2"
+    declared = {
+        "image/png": "png", "image/jpeg": "jpg", "image/bmp": "bmp",
+        "image/tga": "tga", "image/x-tga": "tga", "image/jp2": "jp2",
+        "image/j2k": "j2k", "image/j2c": "j2c",
+    }.get((media_type or "").casefold())
+    if detected and declared and detected != declared and {detected, declared} != {"j2c", "j2k"}:
+        raise ObjFormatError(f"Texture bytes do not match the declared image type ({media_type})")
+    extension = detected or declared
+    if extension is None:
+        raise ObjFormatError("OBJ material texture has an unsupported or unknown image format")
+    return extension
+
+
+def _publish_obj_outputs(staging: Path, target: Path, cancel_event=None) -> None:
+    outputs = sorted((item for item in staging.iterdir() if item.is_file()), key=lambda item: item.name)
+    if not outputs or not (staging / target.name).is_file():
+        raise ObjFormatError("OBJ export staging is incomplete")
+    backup_dir = Path(tempfile.mkdtemp(prefix=".aurora-obj-backup-", dir=target.parent))
+    backups: list[tuple[Path, Path]] = []
+    installed: list[Path] = []
+    try:
+        for source in outputs:
+            check_cancelled(cancel_event)
+            destination = target.parent / source.name
+            if destination.exists():
+                if destination.is_symlink() or not destination.is_file():
+                    raise ObjFormatError(f"Refusing to replace a non-file OBJ export destination: {destination.name}")
+                backup = backup_dir / source.name
+                os.replace(destination, backup)
+                backups.append((backup, destination))
+            os.replace(source, destination)
+            installed.append(destination)
+        check_cancelled(cancel_event)
+    except (OSError, ObjFormatError, TaskCancelled) as original:
+        rollback_errors = []
+        for destination in reversed(installed):
+            try:
+                destination.unlink(missing_ok=True)
+            except OSError as exc:
+                rollback_errors.append(str(exc))
+        for backup, destination in reversed(backups):
+            try:
+                os.replace(backup, destination)
+            except OSError as exc:
+                rollback_errors.append(str(exc))
+        if rollback_errors:
+            raise ObjFormatError(
+                f"OBJ output failed ({original}); rollback was incomplete. Previous files remain in "
+                f"{backup_dir}: {'; '.join(rollback_errors)}"
+            ) from original
+        shutil.rmtree(backup_dir, ignore_errors=True)
+        if isinstance(original, TaskCancelled):
+            raise
+        raise
+    shutil.rmtree(backup_dir, ignore_errors=True)
+
+
 def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str, ...] | None = None,
-               *, cancel_event=None, progress: ProgressCallback | None = None) -> Path:
-    """Write selected scene meshes atomically; no MTL or hierarchy is implied."""
+               *, assets: Mapping[str, bytes] | None = None,
+               media_types: Mapping[str, str] | None = None,
+               cancel_event=None, progress: ProgressCallback | None = None) -> Path:
+    """Write selected meshes with Wavefront MTL, UVs, face materials and map sidecars."""
     try:
         scene.validate()
     except SceneError as exc:
@@ -474,28 +551,138 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
             raise ObjFormatError(f"Object {object_id} has control characters in its name and cannot be written to OBJ")
         objects.append(obj)
 
+    asset_payloads = assets or {}
+    asset_types = media_types or {}
+    assigned_material_ids = []
+    seen_material_ids = set()
+    for obj in objects:
+        for face_index in range(len(obj.mesh.faces)):
+            check_cancelled(cancel_event)
+            material_id = (obj.mesh.face_material_ids[face_index] if obj.mesh.face_material_ids else None) or obj.material_id
+            if material_id is not None and material_id not in seen_material_ids:
+                seen_material_ids.add(material_id)
+                assigned_material_ids.append(material_id)
+    ordered_material_ids = assigned_material_ids
+    if any(material_id not in scene.materials for material_id in ordered_material_ids):
+        raise ObjFormatError("Selected geometry references a missing material")
+    material_names: dict[str, str] = {}
+    used_names: set[str] = set()
+    texture_sidecars: dict[str, bytes] = {}
+    material_lines: list[str] = []
+    texture_bytes = 0
+    for ordinal, material_id in enumerate(ordered_material_ids, 1):
+        check_cancelled(cancel_event)
+        material = scene.materials[material_id]
+        base_name = " ".join(part for part in material.name.replace("\r", " ").replace("\n", " ").split()) or f"Material {ordinal}"
+        safe_name = base_name[:480]
+        unique_name = safe_name
+        suffix = 2
+        while unique_name.casefold() in used_names:
+            unique_name = f"{safe_name[:470]}_{suffix}"
+            suffix += 1
+        used_names.add(unique_name.casefold())
+        material_names[material_id] = unique_name
+        rgba = material.diffuse_color
+        material_lines.extend((f"newmtl {unique_name}", f"Kd {rgba[0]:.9g} {rgba[1]:.9g} {rgba[2]:.9g}",
+                               f"d {rgba[3]:.9g}"))
+        for role, directive in _OBJ_MAP_DIRECTIVES.items():
+            asset_id = material.texture_maps.get(role)
+            if not asset_id:
+                continue
+            payload = asset_payloads.get(asset_id)
+            if not isinstance(payload, bytes) or not payload:
+                raise ObjFormatError(f"Material {material.name!r} references a missing {role} image asset")
+            extension = _obj_texture_extension(payload, asset_types.get(asset_id))
+            digest = hashlib.sha256(payload).hexdigest()
+            filename = f"AuroraTexture_{digest}.{extension}"
+            if filename not in texture_sidecars:
+                texture_bytes += len(payload)
+                if texture_bytes > MAX_OBJ_TEXTURE_BYTES:
+                    raise ObjFormatError("Selected material images exceed the 256 MiB OBJ texture export limit")
+                texture_sidecars[filename] = payload
+            material_lines.append(f"{directive} {filename}")
+        material_lines.append("")
+
+    needs_default = False
+    for obj in objects:
+        for index in range(len(obj.mesh.faces)):
+            if index % 2048 == 0:
+                check_cancelled(cancel_event)
+            if ((obj.mesh.face_material_ids[index] if obj.mesh.face_material_ids else None) or obj.material_id) is None:
+                needs_default = bool(ordered_material_ids)
+                if needs_default:
+                    break
+        if needs_default:
+            break
+    if needs_default:
+        material_names[""] = "Aurora_Default"
+        material_lines.extend(("newmtl Aurora_Default", "Kd 0.8 0.8 0.8", "d 1", ""))
+
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=".aurora-obj-stage-", dir=target.parent))
+    staged_target = staging / target.name
     temporary: str | None = None
     vertex_offset = texture_offset = 0
     try:
         total_records = sum(
             len(obj.mesh.vertices) + len(obj.mesh.faces) + sum(len(face) for face in obj.mesh.faces)
+            + (sum(len(face) for face in obj.mesh.uv_maps.get(obj.mesh.active_uv_map or "", ()))
+               if obj.mesh.uv_maps.get(obj.mesh.active_uv_map or "") is not None else 0)
             for obj in objects
         )
         estimated_bytes = sum(
             96 * len(obj.mesh.vertices)
             + 96 * sum(len(face) for face in obj.mesh.faces)
             + 128 * len(obj.mesh.faces)
+            + (64 * sum(len(face) for face in obj.mesh.uv_maps.get(obj.mesh.active_uv_map or "", ()))
+               if obj.mesh.uv_maps.get(obj.mesh.active_uv_map or "") is not None else 0)
             + len(obj.name.encode("utf-8"))
             for obj in objects
         )
         if total_records > MAX_OBJ_RECORDS or estimated_bytes > MAX_OBJ_BYTES:
             raise ObjFormatError("Selected scene geometry exceeds the safe OBJ export limits")
         completed_records = 0
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False) as stream:
+        if ordered_material_ids:
+            mtl_path = staged_target.with_suffix(".mtl")
+            mtl_temp = None
+            try:
+                with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", prefix=f".{mtl_path.name}.",
+                                                 suffix=".tmp", dir=staging, delete=False) as mtl_stream:
+                    mtl_temp = mtl_stream.name
+                    mtl_stream.write("# Aurora Nexus Wavefront material library\n\n")
+                    mtl_stream.write("\n".join(material_lines))
+                    mtl_stream.flush()
+                    os.fsync(mtl_stream.fileno())
+                check_cancelled(cancel_event)
+                os.replace(mtl_temp, mtl_path)
+                mtl_temp = None
+            finally:
+                if mtl_temp is not None:
+                    Path(mtl_temp).unlink(missing_ok=True)
+            texture_bytes_written = 0
+            for filename, payload in texture_sidecars.items():
+                check_cancelled(cancel_event)
+                sidecar = staging / filename
+                with tempfile.NamedTemporaryFile("wb", prefix=f".{sidecar.name}.", suffix=".tmp", dir=staging, delete=False) as image_stream:
+                    image_temp = image_stream.name
+                    for offset in range(0, len(payload), 1024 * 1024):
+                        check_cancelled(cancel_event)
+                        image_stream.write(payload[offset:offset + 1024 * 1024])
+                        texture_bytes_written += min(1024 * 1024, len(payload) - offset)
+                        report_progress(progress, texture_bytes_written, max(1, texture_bytes), "Writing OBJ texture sidecars")
+                    image_stream.flush()
+                    os.fsync(image_stream.fileno())
+                try:
+                    check_cancelled(cancel_event)
+                    os.replace(image_temp, sidecar)
+                finally:
+                    Path(image_temp).unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", prefix=f".{target.name}.", suffix=".tmp", dir=staging, delete=False) as stream:
             temporary = stream.name
-            stream.write("# Aurora Nexus Wavefront OBJ export; materials and hierarchy are not included\n")
+            stream.write("# Aurora Nexus Wavefront OBJ export; hierarchy is not included\n")
+            if ordered_material_ids:
+                stream.write(f"mtllib {shlex.quote(staged_target.with_suffix('.mtl').name)}\n")
             for obj in objects:
                 check_cancelled(cancel_event)
                 stream.write(f"o {obj.name.replace(chr(10), ' ').replace(chr(13), ' ')}\n")
@@ -514,6 +701,7 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                             stream.write(f"vt {u:.9g} {v:.9g}\n")
                             completed_records += 1
                 face_uv_offset = 0
+                active_material = object()
                 for face_index, face in enumerate(obj.mesh.faces):
                     if face_index % 2048 == 0:
                         check_cancelled(cancel_event)
@@ -527,6 +715,11 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                             for corner_index, vertex_index in enumerate(face)
                         ]
                         face_uv_offset += len(face)
+                    face_material_id = (obj.mesh.face_material_ids[face_index]
+                                        if obj.mesh.face_material_ids else None) or obj.material_id
+                    if ordered_material_ids and face_material_id != active_material:
+                        active_material = face_material_id
+                        stream.write(f"usemtl {material_names[face_material_id or '']}\n")
                     stream.write("f " + " ".join(indices) + "\n")
                     completed_records += 1 + len(face)
                 vertex_offset += len(obj.mesh.vertices)
@@ -538,8 +731,9 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
         report_progress(progress, total_records, total_records, "Finalizing OBJ")
         if Path(temporary).stat().st_size > MAX_OBJ_BYTES:
             raise ObjFormatError("Exported OBJ exceeds the 256 MiB file limit")
-        os.replace(temporary, target)
+        os.replace(temporary, staged_target)
         temporary = None
+        _publish_obj_outputs(staging, target, cancel_event)
     except ObjFormatError:
         raise
     except OSError as exc:
@@ -550,4 +744,5 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                 os.unlink(temporary)
             except OSError:
                 pass
+        shutil.rmtree(staging, ignore_errors=True)
     return target
