@@ -403,9 +403,12 @@ class LiveMeshSnapshotTests(unittest.TestCase):
             name="Sign", diffuse_color=(0.2, 0.4, 0.8, 1),
             texture_maps={"diffuse": "image:sign"},
         ))
+        window = scene.add_material(Material(
+            name="Window", texture_maps={"diffuse": "image:window"},
+        ))
         obj = scene.add_box("House", (2, 2, 2))
         obj.material_id = wood.id
-        obj.mesh.face_material_ids = [None, sign.id] + [None] * (len(obj.mesh.faces) - 2)
+        obj.mesh.face_material_ids = [None, sign.id, window.id] + [None] * (len(obj.mesh.faces) - 3)
         obj.mesh.validate()
         scene.selected_object_ids = [obj.id]
         copied = Scene.from_dict(capture_snapshot_source(scene))
@@ -414,14 +417,19 @@ class LiveMeshSnapshotTests(unittest.TestCase):
         rgba = bytes((255, 0, 0, 255, 0, 255, 0, 255))
 
         snapshot = build_snapshot(
-            scene, decoded_images={"image:sign": (2, 1, rgba)},
+            scene, decoded_images={
+                "image:sign": (2, 1, rgba),
+                "image:window": (1, 1, bytes((20, 30, 40, 255))),
+            },
         )
 
         surfaces = snapshot["meshes"][0]["faces"]
-        self.assertEqual(2, len(surfaces))
+        self.assertEqual(3, len(surfaces))
         self.assertEqual([0.7, 0.3, 0.1, 1], surfaces[0]["color"])
         self.assertEqual([1.0, 1.0, 1.0, 1.0], surfaces[1]["color"])
         self.assertEqual(0, surfaces[1]["material"]["textures"][0])
+        self.assertEqual(1, surfaces[2]["material"]["textures"][0])
+        self.assertEqual(2, len(snapshot["images"]))
         self.assertEqual(2, snapshot["images"][0]["width"])
         self.assertEqual(rgba, base64.b64decode(snapshot["images"][0]["rgba"]))
         for surface in surfaces:
