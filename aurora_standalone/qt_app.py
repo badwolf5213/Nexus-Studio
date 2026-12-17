@@ -769,7 +769,23 @@ class AuroraMainWindow(QMainWindow):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         controls = QHBoxLayout()
-        controls.addWidget(QLabel("Select faces in the viewport. Drag a UV corner; wheel zooms, middle mouse pans."))
+        controls.addWidget(QLabel("Select mesh faces, then select or pack their seam-connected UV islands."))
+        self.uv_padding = self._number(0.02, 0.0, 0.25)
+        self.uv_padding.setSingleStep(0.005)
+        self.uv_padding.setToolTip("Empty space reserved around each island and the 0–1 tile border.")
+        controls.addWidget(QLabel("Padding"))
+        controls.addWidget(self.uv_padding)
+        select_islands = QPushButton("Select UV Island(s)")
+        select_islands.setToolTip("Expand the selected mesh faces to complete UV-connected islands.")
+        select_islands.clicked.connect(self.select_uv_islands)
+        controls.addWidget(select_islands)
+        pack_islands = QPushButton("Pack Selected Islands")
+        pack_islands.setToolTip(
+            "Uniformly scale and shelf-pack islands seeded by selected mesh faces into the 0–1 tile. "
+            "This basic packer does not rotate islands."
+        )
+        pack_islands.clicked.connect(self.pack_uv_islands)
+        controls.addWidget(pack_islands)
         reset = QPushButton("Reset View")
         reset.clicked.connect(lambda: self.uv_canvas.reset_view())
         controls.addWidget(reset)
@@ -1720,6 +1736,42 @@ class AuroraMainWindow(QMainWindow):
             "rotation_degrees": self.uv_rotation.value(),
             "offset": tuple(field.value() for field in self.uv_offset),
         })
+
+    def select_uv_islands(self):
+        selection = self._selected_faces(require_disconnected=False)
+        if selection is None:
+            return
+        obj, face_indices = selection
+        map_name = self.uv_map_select.currentData()
+        if map_name is None:
+            self.report_error("Create or select a UV map first.")
+            return
+        result = self._run("select_uv_islands", {
+            "object_id": obj.id, "map_name": map_name, "face_indices": face_indices,
+        })
+        if result is not None:
+            self.statusBar().showMessage(
+                f"Selected {result.details['selected_faces']} faces across UV island(s)", 5000
+            )
+
+    def pack_uv_islands(self):
+        selection = self._selected_faces(require_disconnected=False)
+        if selection is None:
+            return
+        obj, face_indices = selection
+        map_name = self.uv_map_select.currentData()
+        if map_name is None:
+            self.report_error("Create or select a UV map first.")
+            return
+        result = self._run("pack_uv_islands", {
+            "object_id": obj.id, "map_name": map_name, "face_indices": face_indices,
+            "padding": self.uv_padding.value(),
+        })
+        if result is not None:
+            self.statusBar().showMessage(
+                f"Packed {result.details['island_count']} UV islands "
+                f"({len(result.details['face_indices'])} faces)", 5000
+            )
 
     def open_uv_editor(self):
         self.uv_dock.show()

@@ -765,6 +765,20 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "map_name": args["map_name"],
                         "face_index": args["face_index"], "corner_index": args["corner_index"]}
 
+        def select_uv_islands(scene: Scene, args: Mapping[str, Any]):
+            faces = scene.select_uv_islands(
+                args["object_id"], args["map_name"], args["face_indices"],
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"],
+                        "face_indices": faces, "selected_faces": len(faces)}
+
+        def pack_uv_islands(scene: Scene, args: Mapping[str, Any]):
+            result = scene.pack_uv_islands(
+                args["object_id"], args["map_name"], args["face_indices"],
+                args.get("padding", 0.02),
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"], **result}
+
         def set_active_object(scene: Scene, args: Mapping[str, Any]):
             scene.set_active(args["object_id"])
             return (), {"active_object_id": args["object_id"]}
@@ -981,6 +995,8 @@ class OperationEngine:
             ("transform_uv_map", {"object_id", "map_name"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_map, ("object_id",)),
             ("transform_uv_faces", {"object_id", "map_name", "face_indices"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_faces, ("object_id",)),
             ("set_uv_corner", {"object_id", "map_name", "face_index", "corner_index", "coordinate"}, set(), set_uv_corner, ("object_id",)),
+            ("select_uv_islands", {"object_id", "map_name", "face_indices"}, set(), select_uv_islands, ("object_id",)),
+            ("pack_uv_islands", {"object_id", "map_name", "face_indices"}, {"padding"}, pack_uv_islands, ("object_id",)),
             ("set_active_object", {"object_id"}, set(), set_active_object, ()),
             ("select_objects", {"object_ids", "active_object_id"}, set(), select_objects, ()),
             ("select_components", {"object_id", "mode", "indices"}, set(), select_components, ()),

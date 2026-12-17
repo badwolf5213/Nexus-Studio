@@ -1407,6 +1407,144 @@ class Scene:
         candidate.validate()
         obj.mesh = candidate
 
+    def _uv_island_groups(self, object_id: str, map_name: str) -> list[tuple[int, ...]]:
+        obj = self._object(object_id)
+        if map_name not in obj.mesh.uv_maps:
+            raise SceneError(f"Unknown UV map: {map_name}")
+        edge_uses: dict[tuple[int, int], list[tuple[int, int, int, Vec2, Vec2]]] = defaultdict(list)
+        for face_index, face in enumerate(obj.mesh.faces):
+            uv_face = obj.mesh.uv_maps[map_name][face_index]
+            for corner, (start, end) in enumerate(zip(face, face[1:] + face[:1])):
+                edge_uses[(min(start, end), max(start, end))].append(
+                    (face_index, start, end, uv_face[corner], uv_face[(corner + 1) % len(face)])
+                )
+        adjacency: dict[int, set[int]] = defaultdict(set)
+        for uses in edge_uses.values():
+            if len(uses) > 2:
+                raise SceneError("Cannot find UV islands while non-manifold mesh edges are present")
+            if len(uses) != 2:
+                continue
+            left, right = uses
+            left_uv = {left[1]: left[3], left[2]: left[4]}
+            right_uv = {right[1]: right[3], right[2]: right[4]}
+            if all(
+                math.dist(left_uv[vertex], right_uv[vertex]) <= 1e-7
+                for vertex in (left[1], left[2])
+            ):
+                adjacency[left[0]].add(right[0])
+                adjacency[right[0]].add(left[0])
+        groups = []
+        unseen = set(range(len(obj.mesh.faces)))
+        while unseen:
+            seed = min(unseen)
+            connected = {seed}
+            pending = [seed]
+            unseen.remove(seed)
+            while pending:
+                for neighbor in adjacency[pending.pop()] & unseen:
+                    unseen.remove(neighbor)
+                    connected.add(neighbor)
+                    pending.append(neighbor)
+            groups.append(tuple(sorted(connected)))
+        return groups
+
+    def select_uv_islands(
+        self, object_id: str, map_name: str, seed_face_indices: list[int],
+    ) -> list[int]:
+        obj = self._object(object_id)
+        if not isinstance(seed_face_indices, list) or not seed_face_indices:
+            raise SceneError("Select one or more polygons before selecting UV islands")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.faces) for index in seed_face_indices):
+            raise SceneError("UV island seed polygon index is outside the mesh")
+        if len(set(seed_face_indices)) != len(seed_face_indices):
+            raise SceneError("UV island seed selection contains duplicates")
+        seeds = set(seed_face_indices)
+        result = sorted({face for group in self._uv_island_groups(object_id, map_name)
+                         if seeds.intersection(group) for face in group})
+        self.set_component_selection(object_id, "face", result)
+        return result
+
+    def pack_uv_islands(
+        self, object_id: str, map_name: str, seed_face_indices: list[int], padding: float = 0.02,
+    ) -> dict[str, Any]:
+        """Pack selected UV islands into the unit tile using uniform-scale shelf packing."""
+        obj = self._object(object_id)
+        if not isinstance(seed_face_indices, list) or not seed_face_indices:
+            raise SceneError("Select one or more polygons before packing UV islands")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.faces) for index in seed_face_indices):
+            raise SceneError("UV island seed polygon index is outside the mesh")
+        if len(set(seed_face_indices)) != len(seed_face_indices):
+            raise SceneError("UV island seed selection contains duplicates")
+        padding = _number(padding, "UV island padding")
+        if not 0.0 <= padding <= 0.25:
+            raise SceneError("UV island padding must be between 0 and 0.25")
+        if map_name not in obj.mesh.uv_maps:
+            raise SceneError(f"Unknown UV map: {map_name}")
+        seed_set = set(seed_face_indices)
+        islands = [group for group in self._uv_island_groups(object_id, map_name)
+                   if seed_set.intersection(group)]
+        uv_faces = obj.mesh.uv_maps[map_name]
+        bounds = []
+        for group in islands:
+            coordinates = [uv for face_index in group for uv in uv_faces[face_index]]
+            min_u, max_u = min(uv[0] for uv in coordinates), max(uv[0] for uv in coordinates)
+            min_v, max_v = min(uv[1] for uv in coordinates), max(uv[1] for uv in coordinates)
+            width, height = max_u - min_u, max_v - min_v
+            if width <= 1e-12 or height <= 1e-12:
+                raise SceneError("Cannot pack a UV island with zero-width or zero-height bounds")
+            bounds.append((group, min_u, min_v, width, height))
+        if not bounds:
+            raise SceneError("No UV islands were found for the selected polygons")
+
+        inner_size = 1.0 - 2.0 * padding
+        max_scale = min(inner_size / max(item[3] for item in bounds),
+                        inner_size / max(item[4] for item in bounds))
+        ordered = sorted(bounds, key=lambda item: (-item[4], -item[3], item[0][0]))
+
+        def place(scale):
+            x, y, row_height = padding, padding, 0.0
+            positions = {}
+            for group, min_u, min_v, width, height in ordered:
+                scaled_width, scaled_height = width * scale, height * scale
+                if x + scaled_width > 1.0 - padding + 1e-12:
+                    x, y = padding, y + row_height + padding
+                    row_height = 0.0
+                if y + scaled_height > 1.0 - padding + 1e-12:
+                    return None
+                positions[group] = (x - min_u * scale, y - min_v * scale)
+                x += scaled_width + padding
+                row_height = max(row_height, scaled_height)
+            return positions
+
+        low, high = 0.0, max_scale
+        best = None
+        for _ in range(48):
+            middle = (low + high) * 0.5
+            positions = place(middle)
+            if positions is None:
+                high = middle
+            else:
+                low, best = middle, positions
+        if best is None or low <= 1e-12:
+            raise SceneError("Selected UV islands do not fit inside the tile with that padding")
+
+        transformed_faces = sorted({face for group in islands for face in group})
+        candidate_maps = {name: [list(coords) for coords in faces]
+                          for name, faces in obj.mesh.uv_maps.items()}
+        for group, _, _, _, _ in bounds:
+            offset_u, offset_v = best[group]
+            for face_index in group:
+                candidate_maps[map_name][face_index] = [
+                    (uv[0] * low + offset_u, uv[1] * low + offset_v)
+                    for uv in uv_faces[face_index]
+                ]
+        candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
+                             candidate_maps, map_name)
+        candidate.validate()
+        obj.mesh = candidate
+        self.set_component_selection(object_id, "face", transformed_faces)
+        return {"island_count": len(islands), "face_indices": transformed_faces, "scale": low}
+
     def add_box(self, name: str, dimensions: Vec3) -> SceneObject:
         width, depth, height = _vector(dimensions, 3, "Box dimensions")
         if not isinstance(name, str) or not name or len(name) > 512:

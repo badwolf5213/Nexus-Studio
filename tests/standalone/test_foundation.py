@@ -434,6 +434,110 @@ class TextOutlineTests(unittest.TestCase):
 
 
 class OperationAndRecoveryTests(unittest.TestCase):
+    @staticmethod
+    def _uv_island_fixture():
+        scene = Scene()
+        obj = scene.add_mesh("UV islands", MeshData(
+            [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0),
+             (2, 0, 0), (2, 1, 0), (4, 0, 0), (5, 0, 0), (5, 1, 0), (4, 1, 0)],
+            [(0, 1, 2, 3), (1, 4, 5, 2), (6, 7, 8, 9)],
+            {"UVMap": [
+                [(0, 0), (1, 0), (1, 1), (0, 1)],
+                [(1, 0), (2, 0), (2, 1), (1, 1)],
+                [(3, 3), (4, 3), (4, 4), (3, 4)],
+            ]},
+        ))
+        return scene, obj, OperationEngine(scene)
+
+    def test_uv_island_selection_follows_uv_continuity_and_respects_seams(self):
+        scene, obj, engine = self._uv_island_fixture()
+        result = engine.execute("select_uv_islands", {
+            "object_id": obj.id, "map_name": "UVMap", "face_indices": [0],
+        })
+        self.assertEqual([0, 1], result.details["face_indices"])
+        self.assertEqual([0, 1], scene.selected_face_indices)
+        self.assertTrue(engine.undo())
+        self.assertEqual("object", scene.selection_mode)
+
+        scene.objects[obj.id].mesh.uv_maps["UVMap"][1][0] = (1.25, 0.0)
+        scene.set_component_selection(obj.id, "face", [0])
+        result = engine.execute("select_uv_islands", {
+            "object_id": obj.id, "map_name": "UVMap", "face_indices": [0],
+        })
+        self.assertEqual([0], result.details["face_indices"])
+
+    def test_uv_island_packing_keeps_islands_separate_inside_tile_and_undoes(self):
+        scene, obj, engine = self._uv_island_fixture()
+        scene.set_component_selection(obj.id, "face", [0, 2])
+        before = scene.to_dict()
+        result = engine.execute("pack_uv_islands", {
+            "object_id": obj.id, "map_name": "UVMap", "face_indices": [0, 2], "padding": 0.03,
+        })
+        self.assertEqual(2, result.details["island_count"])
+        self.assertEqual([0, 1, 2], result.details["face_indices"])
+        self.assertEqual([0, 1, 2], scene.selected_face_indices)
+        uv_faces = scene.objects[obj.id].mesh.uv_maps["UVMap"]
+        self.assertEqual(uv_faces[0][1], uv_faces[1][0])
+        self.assertEqual(uv_faces[0][2], uv_faces[1][3])
+        island_boxes = []
+        for indices in ([0, 1], [2]):
+            coordinates = [uv for face_index in indices for uv in uv_faces[face_index]]
+            bounds = (min(uv[0] for uv in coordinates), min(uv[1] for uv in coordinates),
+                      max(uv[0] for uv in coordinates), max(uv[1] for uv in coordinates))
+            self.assertGreaterEqual(bounds[0], 0.03 - 1e-8)
+            self.assertGreaterEqual(bounds[1], 0.03 - 1e-8)
+            self.assertLessEqual(bounds[2], 0.97 + 1e-8)
+            self.assertLessEqual(bounds[3], 0.97 + 1e-8)
+            island_boxes.append(bounds)
+        a, b = island_boxes
+        separated = (a[2] + 0.03 <= b[0] + 1e-8 or b[2] + 0.03 <= a[0] + 1e-8 or
+                     a[3] + 0.03 <= b[1] + 1e-8 or b[3] + 0.03 <= a[1] + 1e-8)
+        self.assertTrue(separated, island_boxes)
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_uv_island_pack_rejects_invalid_inputs_atomically_and_checks_protection(self):
+        scene, obj, engine = self._uv_island_fixture()
+        before = scene.to_dict()
+        for parameters in (
+            {"object_id": obj.id, "map_name": "UVMap", "face_indices": [], "padding": 0.02},
+            {"object_id": obj.id, "map_name": "UVMap", "face_indices": [0], "padding": 0.5},
+            {"object_id": obj.id, "map_name": "Missing", "face_indices": [0], "padding": 0.02},
+            {"object_id": obj.id, "map_name": "UVMap", "face_indices": [99], "padding": 0.02},
+        ):
+            with self.assertRaises(OperationError):
+                engine.execute("pack_uv_islands", parameters)
+            self.assertEqual(before, scene.to_dict())
+        engine.protect(obj.id, "Approved UV layout")
+        protected_before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "protected"):
+            engine.execute("pack_uv_islands", {
+                "object_id": obj.id, "map_name": "UVMap", "face_indices": [0], "padding": 0.02,
+            })
+        self.assertEqual(protected_before, scene.to_dict())
+
+    def test_uv_island_pack_leaves_unselected_islands_unchanged_and_rejects_degenerate_bounds(self):
+        scene, obj, engine = self._uv_island_fixture()
+        untouched = list(scene.objects[obj.id].mesh.uv_maps["UVMap"][2])
+        engine.execute("pack_uv_islands", {
+            "object_id": obj.id, "map_name": "UVMap", "face_indices": [0], "padding": 0.02,
+        })
+        self.assertEqual(untouched, scene.objects[obj.id].mesh.uv_maps["UVMap"][2])
+        self.assertEqual([0, 1], scene.selected_face_indices)
+
+        degenerate = Scene()
+        degenerate_obj = degenerate.add_mesh("Degenerate UV island", MeshData(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)],
+            {"UVMap": [[(0.0, 0.0), (1.0, 0.0), (2.0, 0.0)]]},
+        ))
+        degenerate_engine = OperationEngine(degenerate)
+        before = degenerate.to_dict()
+        with self.assertRaisesRegex(OperationError, "zero-width or zero-height"):
+            degenerate_engine.execute("pack_uv_islands", {
+                "object_id": degenerate_obj.id, "map_name": "UVMap", "face_indices": [0],
+            })
+        self.assertEqual(before, degenerate.to_dict())
+
     def test_default_undo_history_retains_exactly_eighty_operations(self):
         scene = Scene()
         engine = OperationEngine(scene)
