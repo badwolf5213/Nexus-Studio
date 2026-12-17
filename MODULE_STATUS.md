@@ -1,5 +1,9 @@
 # Aurora Nexus Module Status
 
+## Standalone application foundation - 2026-12-17
+
+Versioned Preferences, safe-default migration, resettable workspace, monitor-aware window restoration, persistent rotating local diagnostics, and automatic `.nexus` recovery are implemented in source. Recovery is user-restorable from File > Restore Automatic Recovery and bounded by configured snapshot count plus a 2 GiB aggregate cap. Model imports stage parser results in isolated worker scenes and merge transactionally on the owner thread as undoable operations. OBJ/STL/DAE exports serialize immutable scene snapshots off-thread and stage complete output sets before publication. Mid-parse and mid-serialization interruption is not supported by the current format implementations; cancel safely discards the result when the current operation returns. Focused offscreen Qt coverage exercises these paths; see the dated current entry in `AURORA_STANDALONE_FOUNDATION.md` and `TEST_RESULTS.md` for exact verification.
+
 ## Command panel sizing and desktop session state — 2026-12-17
 
 The command tabs now use scrollable pages, so their widest content hint no longer prevents resizing the right dock. The command dock has a 220-pixel minimum and a 300-pixel first-run target. QMainWindow enforces a 720×560 lower bound and retains geometry plus dock/toolbar arrangement. Application settings persist the active command tab, tool/component modes, snapping, display unit, create/text/line/modifier control values, and independent viewport configuration. They restore safely when the app restarts; invalid saved viewport JSON is ignored. Regression coverage verifies window dimensions, command dock width and visibility, active tab/tool, units, a creation field, text input, snap settings, and viewport count/camera distance across two instances using isolated settings. Source/runtime UI wiring is tested offscreen; visual drag-handle appearance still needs desktop review.

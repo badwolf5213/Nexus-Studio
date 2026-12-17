@@ -1,9 +1,11 @@
 # Repository migration
 
 
-## Current standalone application-controls increment - 2026-12-17
+## Standalone foundation completion increment - 2026-12-17
 
-Implemented shared File menu/shortcut actions, persistent Open Recent and last-used project folders, a Help > About view with copyable runtime details and local help/license documents, and packager staging for those documents. No standalone release version or embedded source revision is assigned; About labels this accurately. Persistent diagnostics/logging, centralized Preferences, automatic recovery UI, and background import/export remain open foundation work. The isolated PySide6 suite passed 179 tests after this increment. No package was generated and the GUI was not visually reviewed.
+Completed the standalone application-controls and project-safety slice: versioned Preferences and migration, automatic verified `.nexus` recovery with bounded retention and restore UI, local rotating diagnostics, resettable workspace and monitor-aware window restoration, plus nonblocking staged model import/export. Imports commit through the owner-thread operation engine as one undoable transaction; projects switched during parsing discard stale results. Exports stage complete OBJ/STL/DAE output sets, including DAE diffuse sidecars, and publish with rollback protection. Parser/serializer work is not cooperatively interruptible mid-file; cancellation discards the staged result when the current read/write returns. The exact full suite result and source-only verification are recorded in `TEST_RESULTS.md`. No build, package, installer, Actions workflow, or release was run for this increment; visual GUI acceptance remains unperformed.
+
+Shared File menu actions, standard shortcuts, Open Recent, last-used folders, and Help > About with local documentation/license acknowledgments and copyable runtime details remain implemented. There is no standalone release version assigned; About labels this accurately. The packager's build metadata/document staging remains source-only and was not exercised in this increment.
 
 ### Resizable command panel and application session persistence — 2026-12-17
 

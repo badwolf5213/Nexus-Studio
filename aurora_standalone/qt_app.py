@@ -9,18 +9,20 @@ import json
 import mimetypes
 import os
 import platform
+import shutil
 import sys
+import tempfile
 import threading
 import uuid
 from pathlib import Path
 
 try:
     from PySide6.QtCore import (
-        QByteArray, QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QRunnable, QSettings,
-        QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot, qVersion,
+        QByteArray, QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QRunnable, QSettings, QUrl,
+        QStandardPaths, QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot, qVersion,
     )
     from PySide6.QtGui import (
-        QAction, QColor, QIcon, QImage, QImageReader, QMatrix4x4, QPainter, QPen,
+        QAction, QColor, QDesktopServices, QIcon, QImage, QImageReader, QMatrix4x4, QPainter, QPen,
         QPixmap, QPolygonF, QSurfaceFormat, QVector4D,
     )
     from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture
@@ -28,7 +30,7 @@ try:
     from PySide6.QtWidgets import (
         QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
-        QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox,
+        QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
         QSplashScreen, QTabWidget, QTextBrowser, QToolBar,
         QToolButton,
         QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
@@ -39,9 +41,12 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
         "from requirements-standalone-ui.txt."
     ) from exc
 
+from .auto_recovery import AutoRecoveryEntry, AutoRecoveryStore
+from .diagnostics import configure_diagnostics, install_exception_logging
 from .collada_export import export_collada
 from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
+from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
 from .scene_project import load_scene_project, save_scene_project
 from .live_mesh import LiveMeshClient, LiveMeshError, build_snapshot, capture_snapshot_source
@@ -160,6 +165,150 @@ class _LiveMeshBuildWorker(QRunnable):
             self.signals.completed.emit(self.generation, snapshot, None)
         except Exception as exc:
             self.signals.completed.emit(self.generation, None, str(exc) or type(exc).__name__)
+
+
+class _AutoRecoverySignals(QObject):
+    completed = Signal(object, object)
+
+
+class _AutoRecoveryWorker(QRunnable):
+    """Write a detached scene snapshot away from the interactive UI thread."""
+
+    def __init__(self, store: AutoRecoveryStore, payload: dict, receiver):
+        super().__init__()
+        self.store = store
+        self.payload = payload
+        self.signals = _AutoRecoverySignals()
+        self.signals.completed.connect(receiver)
+
+    @Slot()
+    def run(self):
+        try:
+            entry = self.store.write(**self.payload)
+            self.signals.completed.emit(entry, None)
+        except Exception as exc:
+            self.signals.completed.emit(None, str(exc) or type(exc).__name__)
+
+
+class _ImportSignals(QObject):
+    completed = Signal(object, object, bool)
+
+
+class _ImportWorker(QRunnable):
+    """Parse an asset into an isolated scene; the live scene is never touched here."""
+
+    def __init__(self, path: str, max_asset_bytes: int, receiver):
+        super().__init__()
+        self.path = path
+        self.max_asset_bytes = max_asset_bytes
+        self.cancel_event = threading.Event()
+        self.signals = _ImportSignals()
+        self.signals.completed.connect(receiver)
+
+    @Slot()
+    def run(self):
+        staged = Scene()
+        try:
+            result = import_asset(self.path, staged, max_asset_bytes=self.max_asset_bytes)
+            if self.cancel_event.is_set():
+                self.signals.completed.emit(None, None, True)
+            else:
+                self.signals.completed.emit(staged, result, False)
+        except Exception as exc:
+            self.signals.completed.emit(None, str(exc) or type(exc).__name__, self.cancel_event.is_set())
+
+
+class _ExportSignals(QObject):
+    completed = Signal(object, object, bool)
+
+
+class _ExportCancelled(Exception):
+    """Internal signal used to roll back a cancelled multi-file publication."""
+
+
+class _ExportWorker(QRunnable):
+    """Serialize an immutable scene snapshot and publish a complete output set."""
+
+    def __init__(self, extension: str, target: str, scene: Scene, object_ids: tuple[str, ...],
+                 assets: dict[str, bytes], media_types: dict[str, str], receiver):
+        super().__init__()
+        self.extension = extension
+        self.target = Path(target).expanduser().resolve()
+        self.scene = scene
+        self.object_ids = object_ids
+        self.assets = assets
+        self.media_types = media_types
+        self.cancel_event = threading.Event()
+        self.signals = _ExportSignals()
+        self.signals.completed.connect(receiver)
+
+    @staticmethod
+    def _publish(staging: Path, target: Path, cancel_event: threading.Event | None = None) -> None:
+        outputs = sorted((item for item in staging.iterdir() if item.is_file()), key=lambda item: item.name)
+        if not outputs or not (staging / target.name).is_file():
+            raise OSError("Exporter did not produce the requested output file")
+        backup_dir = Path(tempfile.mkdtemp(prefix=".aurora-export-backup-", dir=target.parent))
+        installed: list[Path] = []
+        backups: list[tuple[Path, Path]] = []
+        try:
+            for source in outputs:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise _ExportCancelled()
+                destination = target.parent / source.name
+                if destination.exists():
+                    backup = backup_dir / source.name
+                    os.replace(destination, backup)
+                    backups.append((backup, destination))
+                os.replace(source, destination)
+                installed.append(destination)
+            if cancel_event is not None and cancel_event.is_set():
+                raise _ExportCancelled()
+        except (OSError, _ExportCancelled) as original:
+            rollback_errors = []
+            for destination in reversed(installed):
+                try:
+                    destination.unlink(missing_ok=True)
+                except OSError as exc:
+                    rollback_errors.append(str(exc))
+            for backup, destination in reversed(backups):
+                try:
+                    os.replace(backup, destination)
+                except OSError as exc:
+                    rollback_errors.append(str(exc))
+            if rollback_errors:
+                raise OSError(
+                    f"Export publication failed ({original}); rollback was incomplete. "
+                    f"Previous output files are retained in {backup_dir}: {'; '.join(rollback_errors)}"
+                ) from original
+            shutil.rmtree(backup_dir, ignore_errors=True)
+            if isinstance(original, _ExportCancelled):
+                raise
+            raise
+        else:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+
+    @Slot()
+    def run(self):
+        try:
+            self.target.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".aurora-export-", dir=self.target.parent) as directory:
+                staging = Path(directory)
+                staged_target = staging / self.target.name
+                if self.extension == "dae":
+                    export_collada(
+                        staged_target, self.scene, self.object_ids,
+                        assets=self.assets, media_types=self.media_types,
+                    )
+                else:
+                    exporter = {"obj": export_obj, "stl": export_stl}[self.extension]
+                    exporter(staged_target, self.scene, self.object_ids)
+                if self.cancel_event.is_set():
+                    self.signals.completed.emit(None, None, True)
+                    return
+                self._publish(staging, self.target, self.cancel_event)
+            self.signals.completed.emit(str(self.target), None, False)
+        except Exception as exc:
+            self.signals.completed.emit(None, str(exc) or type(exc).__name__, self.cancel_event.is_set())
 
 
 def _decode_live_mesh_images(scene: Scene, selected_ids: list[str], assets: dict[str, bytes], cancel_event):
@@ -964,6 +1113,9 @@ class AuroraMainWindow(QMainWindow):
         self.setMinimumSize(580, 480)
         self.setWindowTitle("Aurora Nexus — Standalone Modeling")
         self.resize(1500, 940)
+        self.log_directory = Path(QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppDataLocation
+        )) / "logs"
         self.scene = Scene()
         self.engine = OperationEngine(self.scene)
         self.project_path: Path | None = None
@@ -976,9 +1128,19 @@ class AuroraMainWindow(QMainWindow):
         self.dirty = False
         self._suspend_refresh = False
         self._last_generated_create_name = "Object"
-        self.settings = QSettings("Aurora Systems", "Aurora Nexus")
+        self.settings = Preferences(QSettings("Aurora Systems", "Aurora Nexus"))
+        recovery_root = Path(QStandardPaths.writableLocation(
+            QStandardPaths.StandardLocation.AppDataLocation
+        )) / "AutoRecovery"
+        self.auto_recovery_store = AutoRecoveryStore(
+            recovery_root,
+            retention=int(self.settings.value("standalone/auto_recovery_retention", 5)),
+        )
         self.layout = self._load_saved_viewport_layout()
-        self.display_unit = str(self.settings.value("standalone/display_unit", "m"))
+        self.display_unit = str(self.settings.value(
+            "standalone/display_unit",
+            self.settings.value("standalone/default_display_unit", "m"),
+        ))
         if self.display_unit not in {"m", "cm", "in"}:
             self.display_unit = "m"
         self._scene_generation = 0
@@ -1004,6 +1166,7 @@ class AuroraMainWindow(QMainWindow):
         self._build_menus()
         self._build_quick_access_toolbar()
         self.resizeDocks([self.command_dock], [300], Qt.Orientation.Horizontal)
+        self._default_workspace_state = self.saveState(1)
         self._live_mesh_pool = QThreadPool(self)
         self._live_mesh_pool.setMaxThreadCount(1)
         self._live_mesh_build_generation = 0
@@ -1018,6 +1181,19 @@ class AuroraMainWindow(QMainWindow):
         self._live_mesh_status_timer = QTimer(self)
         self._live_mesh_status_timer.timeout.connect(self._refresh_live_mesh_status)
         self._live_mesh_status_timer.start(500)
+        self._auto_recovery_pool = QThreadPool(self)
+        self._auto_recovery_pool.setMaxThreadCount(1)
+        self._import_pool = QThreadPool(self)
+        self._import_pool.setMaxThreadCount(1)
+        self._export_pool = QThreadPool(self)
+        self._export_pool.setMaxThreadCount(1)
+        self._export_worker = None
+        self._export_progress = None
+        self._auto_recovery_worker = None
+        self._auto_recovery_busy = False
+        self._auto_recovery_timer = QTimer(self)
+        self._auto_recovery_timer.timeout.connect(self._create_auto_recovery_snapshot)
+        self._configure_recovery_timer()
         self._apply_display_unit_ranges()
         self.setStyleSheet(_STYLE)
         self.dirty = False
@@ -1055,6 +1231,7 @@ class AuroraMainWindow(QMainWindow):
         state = self.settings.value("standalone/window_state")
         if isinstance(state, QByteArray) and state:
             self.restoreState(state, 1)
+        self._ensure_window_visible()
         try:
             index = int(self.settings.value("standalone/command_tab", 0))
             if 0 <= index < self.command_tabs.count():
@@ -1074,6 +1251,23 @@ class AuroraMainWindow(QMainWindow):
             self.snap_spacing.setValue(0.25)
         self._restore_last_used_controls()
         self._sync_active_view_control()
+
+    def _ensure_window_visible(self):
+        screens = QApplication.screens()
+        if not screens:
+            return
+        frame = self.frameGeometry()
+        for screen in screens:
+            visible = frame.intersected(screen.availableGeometry())
+            if visible.width() >= min(160, frame.width()) and visible.height() >= 48:
+                return
+        screen = QApplication.primaryScreen() or screens[0]
+        area = screen.availableGeometry()
+        self.resize(min(max(self.minimumWidth(), self.width()), area.width()),
+                    min(max(self.minimumHeight(), self.height()), area.height()))
+        frame = self.frameGeometry()
+        frame.moveCenter(area.center())
+        self.move(frame.topLeft())
 
     def _schedule_session_save(self):
         timer = getattr(self, "_session_save_timer", None)
@@ -2686,6 +2880,8 @@ class AuroraMainWindow(QMainWindow):
             file_menu.addAction(action)
         self.recent_projects_menu = file_menu.addMenu("Open Recent")
         self._refresh_recent_projects_menu()
+        recovery_action = file_menu.addAction("Restore Automatic Recovery…")
+        recovery_action.triggered.connect(self.recover_automatic_snapshot)
         file_menu.addSeparator()
         for label, callback in (("Import Model…", self.import_model),
                                 ("Export OpenSim COLLADA (.dae)…", lambda: self.export_model("dae")),
@@ -2701,10 +2897,17 @@ class AuroraMainWindow(QMainWindow):
         edit_menu = self.menuBar().addMenu("Edit")
         edit_menu.addAction(self._undo_action())
         edit_menu.addAction(self._redo_action())
+        edit_menu.addSeparator()
+        preferences_action = edit_menu.addAction("Preferences…")
+        preferences_action.triggered.connect(self.show_preferences)
         view_menu = self.menuBar().addMenu("View")
         for dock in self._docks.values():
             if dock is not self.command_dock:
                 view_menu.addAction(dock.toggleViewAction())
+        view_menu.addSeparator()
+        reset_workspace = view_menu.addAction("Reset Workspace")
+        reset_workspace.setToolTip("Restore the default panel arrangement and a usable window size")
+        reset_workspace.triggered.connect(self.reset_workspace)
         help_menu = self.menuBar().addMenu("Help")
         about_action = help_menu.addAction("About Aurora Nexus…")
         about_action.triggered.connect(self.show_about_dialog)
@@ -2725,7 +2928,8 @@ class AuroraMainWindow(QMainWindow):
             if key not in seen:
                 result.append(path)
                 seen.add(key)
-            if len(result) >= _MAX_RECENT_PROJECTS:
+            limit = int(self.settings.value("standalone/recent_project_limit", _MAX_RECENT_PROJECTS))
+            if len(result) >= min(20, max(1, limit)):
                 break
         return result
 
@@ -2734,7 +2938,8 @@ class AuroraMainWindow(QMainWindow):
         key = os.path.normcase(resolved)
         recent = [item for item in self._recent_project_paths()
                   if os.path.normcase(item) != key]
-        self.settings.setValue("standalone/recent_projects", [resolved, *recent][:_MAX_RECENT_PROJECTS])
+        limit = int(self.settings.value("standalone/recent_project_limit", _MAX_RECENT_PROJECTS))
+        self.settings.setValue("standalone/recent_projects", [resolved, *recent][:min(20, max(1, limit))])
         self.settings.setValue("standalone/last_project_directory", str(Path(resolved).parent))
         self.settings.sync()
         self._refresh_recent_projects_menu()
@@ -2793,6 +2998,167 @@ class AuroraMainWindow(QMainWindow):
         self.settings.sync()
         self._refresh_recent_projects_menu()
 
+    def _configure_recovery_timer(self):
+        timer = getattr(self, "_auto_recovery_timer", None)
+        if timer is None:
+            return
+        enabled = self.settings.value("standalone/auto_recovery_enabled", True, type=bool)
+        if not enabled:
+            timer.stop()
+            return
+        interval = int(self.settings.value("standalone/auto_recovery_interval_minutes", 5))
+        timer.setInterval(min(60, max(1, interval)) * 60 * 1000)
+        if not timer.isActive():
+            timer.start()
+
+    def _create_auto_recovery_snapshot(self):
+        if (not self.dirty or self._auto_recovery_busy or self._read_only_assets
+                or self._live_mesh_build_busy):
+            return
+        try:
+            # Capture a detached owner-thread snapshot; archive compression, integrity
+            # work, and disk writes are performed by the recovery worker.
+            payload = {
+                "scene_data": self.scene.to_dict(),
+                "viewport_data": self.layout.to_dict(),
+                "display_unit": self.display_unit,
+                "assets": dict(self._project_assets),
+                "media_types": dict(self._project_media_types),
+                "project_name": self.project_path.stem if self.project_path else "Untitled",
+                "project_id": self.project_id,
+                "created_at": self.created_at,
+                "source_project_path": str(self.project_path) if self.project_path else None,
+            }
+            self.auto_recovery_store.retention = int(
+                self.settings.value("standalone/auto_recovery_retention", 5)
+            )
+            worker = _AutoRecoveryWorker(
+                self.auto_recovery_store, payload, self._auto_recovery_completed
+            )
+            self._auto_recovery_worker = worker
+            self._auto_recovery_busy = True
+            self._auto_recovery_pool.start(worker)
+            self.statusBar().showMessage("Capturing an automatic recovery snapshot…")
+        except (ValueError, TypeError, OSError) as exc:
+            self.statusBar().showMessage(f"Automatic recovery could not capture this scene: {exc}", 10000)
+
+    @Slot(object, object)
+    def _auto_recovery_completed(self, entry, error):
+        self._auto_recovery_busy = False
+        self._auto_recovery_worker = None
+        if error:
+            self.statusBar().showMessage(f"Automatic recovery snapshot failed: {error}", 12000)
+        else:
+            self.statusBar().showMessage(
+                f"Automatic recovery snapshot saved: {entry.display_name}", 6000
+            )
+
+    def recover_automatic_snapshot(self):
+        entries = self.auto_recovery_store.entries()
+        if not entries:
+            QMessageBox.information(self, "Automatic Recovery", "No automatic recovery snapshots are available.")
+            return
+        labels = [f"{entry.display_name}  [{index + 1}]" for index, entry in enumerate(entries)]
+        selected, accepted = QInputDialog.getItem(
+            self, "Restore Automatic Recovery", "Choose a verified recovery snapshot:", labels, 0, False
+        )
+        if not accepted:
+            return
+        try:
+            entry = entries[labels.index(selected)]
+        except ValueError:
+            return
+        source = Path(entry.source_project_path) if entry.source_project_path else None
+        restore_path = source if source is not None and source.is_file() else None
+        self._open_project_path(
+            entry.snapshot_path,
+            resulting_path=restore_path,
+            dirty_after_load=True,
+            add_recent=restore_path is not None,
+        )
+
+    def reset_workspace(self):
+        self.restoreState(self._default_workspace_state, 1)
+        self.resize(1500, 940)
+        self._ensure_window_visible()
+        self._schedule_session_save()
+
+    def show_preferences(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Aurora Nexus Preferences")
+        dialog.resize(500, 360)
+        outer = QVBoxLayout(dialog)
+        pages = QTabWidget(dialog)
+
+        general = QWidget(dialog)
+        general_form = QFormLayout(general)
+        default_units = QComboBox(general)
+        for label, unit in (("Meters (m)", "m"), ("Centimeters (cm)", "cm"), ("Inches (in)", "in")):
+            default_units.addItem(label, unit)
+        default_units.setCurrentIndex(default_units.findData(
+            self.settings.value("standalone/default_display_unit", "m")
+        ))
+        recent_limit = QSpinBox(general)
+        recent_limit.setRange(1, 20)
+        recent_limit.setSuffix(" projects")
+        recent_limit.setValue(int(self.settings.value("standalone/recent_project_limit", 10)))
+        general_form.addRow("Default display units", default_units)
+        general_form.addRow("Recent project history", recent_limit)
+        general_form.addRow(self._notice_label("Aurora Midnight remains the application theme."))
+        pages.addTab(general, "General")
+
+        recovery = QWidget(dialog)
+        recovery_form = QFormLayout(recovery)
+        recovery_enabled = QCheckBox("Create automatic recovery snapshots", recovery)
+        recovery_enabled.setChecked(self.settings.value("standalone/auto_recovery_enabled", True, type=bool))
+        recovery_interval = QSpinBox(recovery)
+        recovery_interval.setRange(1, 60)
+        recovery_interval.setSuffix(" minutes")
+        recovery_interval.setValue(int(self.settings.value("standalone/auto_recovery_interval_minutes", 5)))
+        recovery_retention = QSpinBox(recovery)
+        recovery_retention.setRange(1, 20)
+        recovery_retention.setSuffix(" snapshots")
+        recovery_retention.setValue(int(self.settings.value("standalone/auto_recovery_retention", 5)))
+        recovery_form.addRow(recovery_enabled)
+        recovery_form.addRow("Snapshot interval", recovery_interval)
+        recovery_form.addRow("Maximum retained snapshots", recovery_retention)
+        pages.addTab(recovery, "Projects & Recovery")
+        outer.addWidget(pages, 1)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+            parent=dialog,
+        )
+        apply_button = buttons.addButton("Apply", QDialogButtonBox.ButtonRole.ApplyRole)
+        defaults_button = buttons.addButton("Restore Defaults", QDialogButtonBox.ButtonRole.ResetRole)
+
+        def apply_changes():
+            self.settings.setValue("standalone/default_display_unit", default_units.currentData())
+            self.settings.setValue("standalone/recent_project_limit", recent_limit.value())
+            self.settings.setValue("standalone/auto_recovery_enabled", recovery_enabled.isChecked())
+            self.settings.setValue("standalone/auto_recovery_interval_minutes", recovery_interval.value())
+            self.settings.setValue("standalone/auto_recovery_retention", recovery_retention.value())
+            self.settings.sync()
+            self._refresh_recent_projects_menu()
+            selected_unit = self.units_combo.findData(default_units.currentData())
+            if selected_unit >= 0 and selected_unit != self.units_combo.currentIndex():
+                self.units_combo.setCurrentIndex(selected_unit)
+            self._configure_recovery_timer()
+
+        def restore_defaults():
+            default_units.setCurrentIndex(default_units.findData(PREFERENCE_DEFAULTS["standalone/default_display_unit"]))
+            recent_limit.setValue(PREFERENCE_DEFAULTS["standalone/recent_project_limit"])
+            recovery_enabled.setChecked(PREFERENCE_DEFAULTS["standalone/auto_recovery_enabled"])
+            recovery_interval.setValue(PREFERENCE_DEFAULTS["standalone/auto_recovery_interval_minutes"])
+            recovery_retention.setValue(PREFERENCE_DEFAULTS["standalone/auto_recovery_retention"])
+
+        apply_button.clicked.connect(apply_changes)
+        defaults_button.clicked.connect(restore_defaults)
+        buttons.accepted.connect(lambda: (apply_changes(), dialog.accept()))
+        buttons.rejected.connect(dialog.reject)
+        outer.addWidget(buttons)
+        dialog.exec()
+
     def show_about_dialog(self):
         dialog = QDialog(self)
         dialog.setWindowTitle("About Aurora Nexus")
@@ -2821,7 +3187,8 @@ class AuroraMainWindow(QMainWindow):
             f"Source revision: {commit}\nBuild date: {build_date}\n"
             f"Platform: {platform.platform()}\nPython: {platform.python_version()}\n"
             f"Qt: {qVersion()}\n\n"
-            "Persistent log folder: not configured in this development build.\n\n"
+            f"Persistent log folder: {self.log_directory}\n"
+            "Local logs rotate at 2 MiB with three backups and omit scene contents and credentials.\n\n"
             "Aurora Nexus owns this standalone scene, viewport, modeling and .nexus project implementation.\n"
             "Developed by Aurora Systems. Imagine it. Create it. Bring it to life."
         )
@@ -2851,6 +3218,8 @@ class AuroraMainWindow(QMainWindow):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=dialog)
         copy = buttons.addButton("Copy Application Info", QDialogButtonBox.ButtonRole.ActionRole)
         copy.clicked.connect(lambda: QApplication.clipboard().setText(details))
+        open_logs = buttons.addButton("Open Log Folder", QDialogButtonBox.ButtonRole.ActionRole)
+        open_logs.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.log_directory))))
         buttons.rejected.connect(dialog.reject)
         buttons.accepted.connect(dialog.accept)
         layout.addWidget(buttons)
@@ -4666,32 +5035,131 @@ class AuroraMainWindow(QMainWindow):
         if getattr(self, "_read_only_assets", False):
             self.report_error("This project is read-only because its embedded media exceeds the current 512 MiB edit limit.")
             return
+        if not self._ensure_editable():
+            return
+        if getattr(self, "_import_worker", None) is not None:
+            self.statusBar().showMessage("An import is already in progress.", 4000)
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Import Model", "",
             "Supported Models (*.blend *.dae *.gltf *.glb *.ma *.obj *.stl *.3ds)")
         if not path:
             return
-        checkpoint = self.engine.recovery.create(self.scene, f"Before import: {Path(path).name}")
         try:
             current_asset_bytes = sum(len(payload) for payload in self._project_assets.values())
-            result = import_asset(
-                path,
-                self.scene,
-                max_asset_bytes=max(0, _MAX_EDITABLE_PROJECT_ASSET_BYTES - current_asset_bytes),
+            checkpoint = self.engine.recovery.create(self.scene, f"Before import: {Path(path).name}")
+        except (OSError, ValueError) as exc:
+            self.report_error(f"Import failed: {exc}")
+            return
+        worker = _ImportWorker(
+            path, max(0, _MAX_EDITABLE_PROJECT_ASSET_BYTES - current_asset_bytes),
+            self._import_model_completed,
+        )
+        worker.checkpoint_name = checkpoint.name
+        worker.scene_token = self.scene
+        worker.engine_token = self.engine
+        self._import_worker = worker
+        progress = QProgressDialog(f"Reading {Path(path).name}…", "Cancel Import", 0, 0, self)
+        progress.setWindowTitle("Import Model")
+        progress.setWindowModality(Qt.WindowModality.NonModal)
+        progress.setMinimumDuration(0)
+        progress.canceled.connect(lambda: self._request_import_cancel(worker))
+        self._import_progress = progress
+        progress.show()
+        self.statusBar().showMessage(f"Reading {Path(path).name}; the live scene is unchanged until import completes.")
+        self._import_pool.start(worker)
+
+    def _request_import_cancel(self, worker):
+        worker.cancel_event.set()
+        self.statusBar().showMessage(
+            "Import cancellation requested. This file parser must finish its current read; "
+            "its staged result will be discarded without changing the project."
+        )
+
+    @Slot(object, object, bool)
+    def _import_model_completed(self, staged, result, cancelled: bool):
+        worker = getattr(self, "_import_worker", None)
+        progress = getattr(self, "_import_progress", None)
+        if progress is not None:
+            progress.close()
+            progress.deleteLater()
+        self._import_progress = None
+        self._import_worker = None
+        if cancelled:
+            self.statusBar().showMessage(
+                "Import cancelled; its staged result was discarded and the project was not changed.", 6000
             )
-            if result.assets:
-                self._project_assets.update(result.assets)
-                self._project_media_types.update(result.media_types or {})
-            self.engine = OperationEngine(self.scene, recovery=self.engine.recovery)
+            return
+        if isinstance(result, str) or staged is None or result is None:
+            self.report_error(f"Import failed; the project was not changed: {result or 'invalid importer result'}")
+            return
+        if worker is None or self.scene is not worker.scene_token or self.engine is not worker.engine_token:
+            self.statusBar().showMessage(
+                "Import result discarded because the active project changed while the file was being read.", 8000
+            )
+            return
+        try:
+            source_name = Path(worker.path).name if worker is not None else "model"
+            checkpoint_name = worker.checkpoint_name if worker is not None else "created"
+            current_asset_bytes = sum(len(payload) for payload in self._project_assets.values())
+            incoming_assets = result.assets or {}
+            if not isinstance(incoming_assets, dict) or any(
+                not isinstance(asset_id, str) or not asset_id
+                or not isinstance(payload, bytes) or not payload
+                for asset_id, payload in incoming_assets.items()
+            ):
+                raise ValueError("Importer returned invalid embedded asset data")
+            for asset_id, payload in incoming_assets.items():
+                existing_payload = self._project_assets.get(asset_id)
+                if existing_payload is not None and existing_payload != payload:
+                    raise ValueError(f"Imported asset identifier conflicts with existing project data: {asset_id}")
+            incoming_size = sum(
+                len(payload) for asset_id, payload in incoming_assets.items()
+                if asset_id not in self._project_assets
+            )
+            if current_asset_bytes + incoming_size > _MAX_EDITABLE_PROJECT_ASSET_BYTES:
+                raise ValueError(
+                    "Imported textures exceed the project's 512 MiB embedded media limit; "
+                    "the scene and project assets were left unchanged."
+                )
+            available_assets = set(self._project_assets) | set(incoming_assets)
+            missing_assets = sorted({
+                asset_id
+                for material in staged.materials.values()
+                for asset_id in material.texture_maps.values()
+                if asset_id not in available_assets
+            })
+            if missing_assets:
+                raise ValueError(
+                    "Imported materials reference missing texture assets: " + ", ".join(missing_assets)
+                )
+            incoming_media_types = result.media_types or {}
+            if not isinstance(incoming_media_types, dict) or any(
+                key not in incoming_assets or not isinstance(value, str) or not value
+                for key, value in incoming_media_types.items()
+            ):
+                raise ValueError("Importer returned invalid media type metadata")
+            operation = self.engine.merge_imported_scene(staged, result.object_ids, result.format)
+            for asset_id, payload in incoming_assets.items():
+                self._project_assets.setdefault(asset_id, payload)
+            self._project_media_types.update(incoming_media_types)
             self.mark_dirty()
             self.refresh_scene()
             self.statusBar().showMessage(
-                f"Imported {len(result.object_ids)} mesh object(s) from {Path(path).name}; checkpoint {checkpoint.name}", 8000)
+                f"Imported {len(operation.created_object_ids)} object(s) from {source_name}; "
+                f"undo is available (checkpoint: {checkpoint_name}).", 8000
+            )
             if result.warnings:
                 QMessageBox.information(self, "Import completed with limitations", "\n".join(result.warnings))
         except (OSError, ValueError) as exc:
-            self.report_error(f"Import failed: {exc}")
+            self.report_error(f"Import failed; the project was not changed: {exc}")
 
     def export_model(self, extension: str):
+        if extension not in {"dae", "obj", "stl"}:
+            self.report_error(f"Export for .{extension} is not available.")
+            return
+        if getattr(self, "_export_worker", None) is not None:
+            self.statusBar().showMessage("An export is already in progress.", 4000)
+            return
         selected = tuple(self.scene.selected_object_ids) or None
         if not selected:
             self.report_error("Select an object to export.")
@@ -4701,42 +5169,71 @@ class AuroraMainWindow(QMainWindow):
         if not path:
             return
         try:
-            if extension == "dae":
-                export_collada(
-                    path,
-                    self.scene,
-                    selected,
-                    assets=self._project_assets,
-                    media_types=self._project_media_types,
-                )
-                selected_materials = {
-                    self.scene.objects[object_id].material_id
-                    for object_id in selected
-                    if self.scene.objects[object_id].material_id in self.scene.materials
-                }
-                diffuse_assets = {
-                    self.scene.materials[material_id].texture_maps["diffuse"]
-                    for material_id in selected_materials
-                    if "diffuse" in self.scene.materials[material_id].texture_maps
-                }
-                extra_maps = {
-                    role
-                    for material_id in selected_materials
-                    for role in self.scene.materials[material_id].texture_maps
-                    if role != "diffuse"
-                }
-                message = f"Exported {Path(path).name}"
-                if diffuse_assets:
-                    message += " with diffuse texture sidecar files"
-                if extra_maps:
-                    message += "; bump, normal, specular and alpha maps are not carried by the viewer upload workflow"
-                self.statusBar().showMessage(message, 8000)
-            else:
-                exporter = {"obj": export_obj, "stl": export_stl}[extension]
-                exporter(path, self.scene, selected)
-                self.statusBar().showMessage(f"Exported {Path(path).name}", 4000)
-        except (OSError, ValueError) as exc:
+            snapshot = Scene.from_dict(self.scene.to_dict())
+            selected = tuple(selected)
+            worker = _ExportWorker(
+                extension, path, snapshot, selected,
+                dict(self._project_assets), dict(self._project_media_types),
+                self._export_model_completed,
+            )
+            selected_materials = {
+                snapshot.objects[object_id].material_id
+                for object_id in selected
+                if snapshot.objects[object_id].material_id in snapshot.materials
+            }
+            worker.has_diffuse = any(
+                "diffuse" in snapshot.materials[material_id].texture_maps
+                for material_id in selected_materials
+            )
+            worker.extra_maps = {
+                role for material_id in selected_materials
+                for role in snapshot.materials[material_id].texture_maps if role != "diffuse"
+            }
+            self._export_worker = worker
+            progress = QProgressDialog(
+                f"Preparing {Path(path).name}… Cancel discards staged output after the current write.",
+                "Cancel Export", 0, 0, self,
+            )
+            progress.setWindowTitle(f"Export {extension.upper()}")
+            progress.setWindowModality(Qt.WindowModality.NonModal)
+            progress.setMinimumDuration(0)
+            progress.canceled.connect(lambda: self._request_export_cancel(worker))
+            self._export_progress = progress
+            progress.show()
+            self.statusBar().showMessage(f"Exporting a consistent scene snapshot to {Path(path).name}…")
+            self._export_pool.start(worker)
+        except (OSError, ValueError, TypeError) as exc:
             self.report_error(str(exc))
+
+    @Slot(object, object, bool)
+    def _export_model_completed(self, path, error, cancelled: bool):
+        worker = getattr(self, "_export_worker", None)
+        progress = getattr(self, "_export_progress", None)
+        if progress is not None:
+            progress.close()
+            progress.deleteLater()
+        self._export_progress = None
+        self._export_worker = None
+        if cancelled:
+            self.statusBar().showMessage("Export cancelled; staged files were discarded.", 6000)
+            return
+        if error or not path:
+            self.report_error(f"Export failed; staged output was discarded: {error or 'unknown export error'}")
+            return
+        message = f"Exported {Path(path).name}"
+        if worker is not None and worker.extension == "dae":
+            if worker.has_diffuse:
+                message += " with diffuse texture sidecar files"
+            if worker.extra_maps:
+                message += "; bump, normal, specular and alpha maps are not carried by the viewer upload workflow"
+        self.statusBar().showMessage(message, 8000)
+
+    def _request_export_cancel(self, worker):
+        worker.cancel_event.set()
+        self.statusBar().showMessage(
+            "Export cancellation requested. The current serializer must finish; "
+            "staged output will be discarded instead of published."
+        )
 
     def write_checkpoint(self):
         name, accepted = QInputDialog.getText(self, "Recovery Checkpoint", "Checkpoint name:")
@@ -4803,7 +5300,14 @@ class AuroraMainWindow(QMainWindow):
             return False
         return self._open_project_path(Path(path))
 
-    def _open_project_path(self, path: Path):
+    def _open_project_path(
+        self,
+        path: Path,
+        *,
+        resulting_path: Path | None = None,
+        dirty_after_load: bool = False,
+        add_recent: bool = True,
+    ):
         if not self._confirm_discard():
             return False
         try:
@@ -4841,7 +5345,7 @@ class AuroraMainWindow(QMainWindow):
                 self.units_combo.setCurrentIndex(unit_index)
                 if self.display_unit != opened.display_unit:
                     self.change_display_unit(unit_index)
-            self.project_path = Path(path)
+            self.project_path = resulting_path if dirty_after_load else Path(path)
             self.project_id = opened.metadata.project_id
             self.created_at = opened.metadata.created_at
             self._reset_canvases()
@@ -4850,8 +5354,12 @@ class AuroraMainWindow(QMainWindow):
             self.refresh_scene()
             self.command_dock.setEnabled(not self._read_only_assets)
             self.explorer_dock.setEnabled(True)
-            self._remember_recent_project(path)
-            self._update_window_title()
+            if add_recent and self.project_path is not None:
+                self._remember_recent_project(self.project_path)
+            if dirty_after_load:
+                self.mark_dirty()
+            else:
+                self._update_window_title()
             return True
         except (ValueError, OSError) as exc:
             self.report_error(f"Could not open project: {exc}")
@@ -4978,6 +5486,14 @@ def main(argv: list[str] | None = None) -> int:
     application = QApplication(argv if argv is not None else sys.argv)
     application.setApplicationName("Aurora Nexus")
     application.setOrganizationName("Aurora Systems")
+    log_directory = Path(QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.AppDataLocation
+    )) / "logs"
+    logger, _ = configure_diagnostics(log_directory)
+    install_exception_logging(logger)
+    logger.info("Aurora Nexus standalone session started; platform=%s python=%s Qt=%s",
+                sys.platform, platform.python_version(), qVersion())
+    application.aboutToQuit.connect(lambda: logger.info("Aurora Nexus standalone session ended"))
     branding_candidates = tuple(filter(None, (
         Path(getattr(sys, "_MEIPASS")) / "nexus-art"
         if getattr(sys, "_MEIPASS", None) else None,

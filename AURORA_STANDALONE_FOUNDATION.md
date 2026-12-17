@@ -1,13 +1,21 @@
 # Aurora Nexus Standalone Foundation
 
 
+## Current foundation completion - 2026-12-17
+
+The standalone shell now includes versioned Preferences with safe defaults and migration, an editable Preferences dialog, Reset Workspace, monitor-aware window restoration, persistent local rotating diagnostics, and automatic project recovery. Automatic snapshots are verified `.nexus` containers containing scene, viewport, units and embedded project assets; snapshots are retained by count and a 2 GiB aggregate disk cap. File > Restore Automatic Recovery provides a visible restore path without replacing the source project on disk.
+
+Model imports parse in a worker into an isolated temporary Aurora scene. The active scene is changed only after the staged result passes scene, asset-reference, embedded-media budget, stable-ID and protection checks; the owner-thread merge is one undoable transaction. If the user changes projects before parsing finishes, the stale result is discarded. Import cancellation keeps the interface responsive and discards staged data after the current parser read; existing format readers do not yet accept cooperative mid-parse cancellation.
+
+OBJ, STL and COLLADA exports serialize an immutable scene snapshot in a worker into a staging directory. Complete output sets, including COLLADA diffuse sidecars, are published only after serialization succeeds; previous destination files are kept for rollback if publication fails. Cancellation discards staged output after the active serializer returns. Long-running serializers are not interrupted mid-write. Offscreen UI regressions cover actual import/undo, project switching during a pending import, export staging/publication and rollback, Preferences, recovery, retention and diagnostics. `python -m unittest discover -s tests/standalone -v` passed 193 tests in the isolated PySide6 environment after these changes. This is automated source/UI-wiring validation, not packaged-runtime or visual desktop acceptance. No build or package was run for this increment.
+
 ## Everyday application controls - source implemented, offscreen UI tested - 2026-12-17
 
 The standalone shell now has shared File menu actions for New Project, Open Project, Save Project, and Save Project As with Ctrl+N, Ctrl+O, Ctrl+S, and Ctrl+Shift+S shortcuts. The same QAction handles both menu activation and keyboard invocation. Open Recent stores up to ten deduplicated full `.nexus` paths in QSettings, shows parent folders for same-name disambiguation, exposes Clear Recent Projects, removes missing files when selected, and uses the existing dirty-project confirmation and typed project loader. Open/Save dialogs start from the active project's folder or the last successfully opened/saved folder. Cancelling Open does not prompt to discard work.
 
-Help > About shows local README, standalone guide, and upstream license acknowledgments, with copyable application/runtime details. It explicitly identifies this as a standalone development build because no canonical standalone release version is assigned. The one-folder packager is prepared to embed its source revision and UTC build date in `nexus-build-info.json`; this has not been verified in a packaged runtime. Persistent application logs are not yet implemented. The packager also stages the local help/license documents for that view; those packaging changes have not been executed.
+Help > About shows local README, standalone guide, upstream license acknowledgments, the local log folder, and copyable application/runtime details. It explicitly identifies this as a standalone development build because no canonical standalone release version is assigned. The one-folder packager is prepared to embed its source revision and UTC build date in `nexus-build-info.json`; this has not been verified in a packaged runtime. The packager also stages the local help/license documents for that view; those packaging changes have not been executed.
 
-Focused offscreen regressions and the full isolated PySide6 suite pass (179 tests). This is source and automated UI wiring validation only; no interactive desktop review, executable build, installer, or release was performed. Existing scene/project core, validation, undo, `.nexus`, and product direction remain unchanged.
+Focused offscreen regressions and the current isolated PySide6 suite pass (193 tests). This is source and automated UI wiring validation only; no interactive desktop review, executable build, installer, or release was performed. Existing scene/project core, validation, undo, `.nexus`, and product direction remain unchanged.
 
 ## Selective edge bevel — 2026-12-17
 

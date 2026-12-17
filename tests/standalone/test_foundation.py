@@ -22,6 +22,7 @@ import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
+from aurora_standalone.auto_recovery import AutoRecoveryStore
 from aurora_standalone.collada_export import ColladaExportError, export_collada
 from aurora_standalone.collada_io import ColladaImportError, import_collada
 from aurora_standalone.gltf_io import GltfImportError, import_gltf
@@ -33,6 +34,7 @@ from aurora_standalone.live_mesh import (
 from aurora_standalone.maya_ascii_io import MayaAsciiImportError, import_maya_ascii
 from aurora_standalone.project_format import NexusFormatError, load_project, save_project
 from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
+from aurora_standalone.preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.scene import Material, MeshData, Scene, SceneError
@@ -731,6 +733,146 @@ class StandaloneBuildPreparationTests(unittest.TestCase):
                         script.index("Push-Location $repo"))
 
 
+class PreferencesServiceTests(unittest.TestCase):
+    class MemorySettings:
+        def __init__(self, values=None):
+            self.values = dict(values or {})
+
+        def value(self, key, default=None, **_kwargs):
+            return self.values.get(key, default)
+
+        def setValue(self, key, value):
+            self.values[key] = value
+
+        def remove(self, key):
+            self.values.pop(key, None)
+
+        def sync(self):
+            pass
+
+    def test_migrates_legacy_unit_and_fills_safe_defaults(self):
+        backend = self.MemorySettings({"standalone/display_unit": "cm"})
+        preferences = Preferences(backend)
+        self.assertEqual("cm", preferences.value("standalone/default_display_unit"))
+        self.assertEqual(1, preferences.value("standalone/preferences_schema"))
+        for key, value in PREFERENCE_DEFAULTS.items():
+            expected = "cm" if key == "standalone/default_display_unit" else value
+            self.assertEqual(expected, preferences.value(key))
+
+    def test_normalizes_invalid_values_without_discarding_valid_preferences(self):
+        backend = self.MemorySettings({
+            "standalone/preferences_schema": 1,
+            "standalone/default_display_unit": "parsec",
+            "standalone/auto_recovery_enabled": "false",
+            "standalone/auto_recovery_interval_minutes": 999,
+            "standalone/auto_recovery_retention": "bad",
+            "standalone/recent_project_limit": 3,
+        })
+        preferences = Preferences(backend)
+        self.assertEqual("m", preferences.value("standalone/default_display_unit"))
+        self.assertFalse(preferences.value("standalone/auto_recovery_enabled"))
+        self.assertEqual(60, preferences.value("standalone/auto_recovery_interval_minutes"))
+        self.assertEqual(5, preferences.value("standalone/auto_recovery_retention"))
+        self.assertEqual(3, preferences.value("standalone/recent_project_limit"))
+
+
+class DiagnosticsServiceTests(unittest.TestCase):
+    def test_diagnostics_write_only_to_a_bounded_local_log_file(self):
+        import logging
+        from aurora_standalone.diagnostics import configure_diagnostics
+
+        logger = logging.getLogger("aurora_standalone")
+        previous_handlers = list(logger.handlers)
+        logger.handlers = []
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                configured, path = configure_diagnostics(directory)
+                configured.info("startup source test")
+                for handler in configured.handlers:
+                    handler.flush()
+                self.assertTrue(path.is_file())
+                self.assertIn("startup source test", path.read_text(encoding="utf-8"))
+                self.assertLessEqual(path.stat().st_size, 2 * 1024 * 1024)
+                for handler in configured.handlers:
+                    handler.close()
+                configured.handlers.clear()
+        finally:
+            for handler in logger.handlers:
+                handler.close()
+            logger.handlers = previous_handlers
+class AutoRecoveryStoreTests(unittest.TestCase):
+    def test_snapshot_round_trip_retains_project_assets_and_prunes_old_entries(self):
+        from aurora_standalone.viewport import ViewportLayout
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = AutoRecoveryStore(directory, retention=2)
+            scene = Scene()
+            obj = scene.add_box("Recovered House", (4, 5, 3))
+            material = scene.add_material(Material(
+                name="Wood", texture_maps={"diffuse": "asset:wood"},
+            ))
+            obj.material_id = material.id
+            payload = {
+                "scene_data": scene.to_dict(),
+                "viewport_data": ViewportLayout().to_dict(),
+                "display_unit": "cm",
+                "assets": {"asset:wood": b"embedded image bytes"},
+                "media_types": {"asset:wood": "image/png"},
+                "project_name": "Recovered House",
+                "project_id": None,
+                "created_at": None,
+                "source_project_path": "C:/Projects/House.nexus",
+            }
+            first = store.write(**payload)
+            project = load_scene_project(first.snapshot_path)
+            self.assertEqual("Recovered House", next(iter(project.scene.objects.values())).name)
+            self.assertEqual("cm", project.display_unit)
+            self.assertEqual(b"embedded image bytes", project.metadata.read_asset("asset:wood"))
+            self.assertEqual("C:/Projects/House.nexus", store.entries()[0].source_project_path)
+
+            store.write(**payload)
+            third = store.write(**payload)
+            entries = store.entries()
+            self.assertEqual(2, len(entries))
+            self.assertEqual(third.snapshot_path, entries[0].snapshot_path)
+            self.assertFalse(first.snapshot_path.exists())
+            store.remove(entries[0])
+            self.assertEqual(1, len(store.entries()))
+
+    def test_invalid_snapshot_is_not_registered_or_left_partial(self):
+        from aurora_standalone.viewport import ViewportLayout
+
+        with tempfile.TemporaryDirectory() as directory:
+            store = AutoRecoveryStore(directory)
+            with self.assertRaises(ValueError):
+                store.write(
+                    scene_data={"not": "a scene"}, viewport_data=ViewportLayout().to_dict(),
+                    display_unit="m", assets={}, media_types={}, project_name="Broken",
+                )
+            self.assertEqual((), store.entries())
+
+    def test_store_prunes_old_snapshots_to_respect_aggregate_disk_limit(self):
+        from aurora_standalone import auto_recovery
+        from aurora_standalone.viewport import ViewportLayout
+
+        scene = Scene()
+        scene.add_box("Recovery", (1.0, 1.0, 1.0))
+        payload = {
+            "scene_data": scene.to_dict(), "viewport_data": ViewportLayout().to_dict(),
+            "display_unit": "m", "assets": {}, "media_types": {}, "project_name": "Recovery",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            store = AutoRecoveryStore(directory, retention=10)
+            first = store.write(**payload)
+            limit = first.snapshot_path.stat().st_size + 128
+            with patch.object(auto_recovery, "MAX_RECOVERY_STORE_BYTES", limit):
+                second = store.write(**payload)
+            entries = store.entries()
+            self.assertEqual(1, len(entries))
+            self.assertEqual(second.snapshot_path, entries[0].snapshot_path)
+            self.assertLessEqual(sum(item.snapshot_path.stat().st_size for item in entries), limit)
+
+
 class ViewportProjectionTests(unittest.TestCase):
     def test_all_orthographic_directions_project_geometry(self):
         scene = Scene()
@@ -987,6 +1129,41 @@ class TextOutlineTests(unittest.TestCase):
 
 
 class OperationAndRecoveryTests(unittest.TestCase):
+    def test_import_scene_merge_is_transactional_and_undoable(self):
+        scene = Scene()
+        original = scene.add_box("Existing", (1.0, 1.0, 1.0))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        staged = Scene()
+        imported = staged.add_box("Imported", (2.0, 3.0, 4.0))
+
+        result = engine.merge_imported_scene(staged, (imported.id,), "obj")
+
+        self.assertEqual((imported.id,), result.created_object_ids)
+        self.assertEqual({original.id, imported.id}, set(scene.objects))
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+        self.assertTrue(engine.redo())
+        self.assertEqual({original.id, imported.id}, set(scene.objects))
+
+    def test_import_scene_merge_rejects_collisions_without_mutation(self):
+        scene = Scene()
+        existing = scene.add_box("Existing", (1.0, 1.0, 1.0))
+        engine = OperationEngine(scene)
+        staged = Scene()
+        imported = staged.add_box("Collision", (1.0, 1.0, 1.0))
+        imported.id = existing.id
+        staged.objects = {existing.id: imported}
+        staged.selected_object_ids = [existing.id]
+        staged.active_object_id = existing.id
+        before = scene.to_dict()
+
+        with self.assertRaises(OperationError):
+            engine.merge_imported_scene(staged, (existing.id,), "obj")
+
+        self.assertEqual(before, scene.to_dict())
+        self.assertFalse(engine.undo())
+
     def test_cloth_sheet_simulation_persists_and_undoes_as_one_operation(self):
         scene = Scene()
         engine = OperationEngine(scene)
@@ -2481,11 +2658,16 @@ class DesktopShellWiringTests(unittest.TestCase):
     def setUpClass(cls):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PySide6.QtCore import QSettings, Qt
-        from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTextBrowser
+        from PySide6.QtWidgets import (
+            QApplication, QCheckBox, QComboBox, QDialog, QPushButton, QSpinBox, QTextBrowser,
+        )
 
         cls.app = QApplication.instance() or QApplication([])
         cls.push_button_class = QPushButton
+        cls.checkbox_class = QCheckBox
+        cls.combo_class = QComboBox
         cls.dialog_class = QDialog
+        cls.spin_class = QSpinBox
         cls.text_browser_class = QTextBrowser
         cls.qt = Qt
         cls.qsettings_class = QSettings
@@ -2648,13 +2830,204 @@ class DesktopShellWiringTests(unittest.TestCase):
             copied = self.app.clipboard().text()
             self.assertIn("Aurora Nexus", copied)
             self.assertIn("Standalone development build", copied)
-            self.assertIn("Persistent log folder: not configured", copied)
-            self.assertIn("Persistent log folder: not configured", copied)
+            self.assertIn("Persistent log folder:", copied)
+            self.assertIn("Local logs rotate at 2 MiB", copied)
             self.assertTrue(captured)
         finally:
             window.close()
             window.deleteLater()
             self.app.processEvents()
+
+    def test_preferences_apply_updates_units_history_and_recovery(self):
+        window = self._new_window()
+        captured = []
+        try:
+            def apply_preferences(dialog):
+                captured.append(dialog)
+                units = dialog.findChild(self.combo_class)
+                units.setCurrentIndex(units.findData("cm"))
+                spins = dialog.findChildren(self.spin_class)
+                recent = next(widget for widget in spins if widget.suffix() == " projects")
+                interval = next(widget for widget in spins if widget.suffix() == " minutes")
+                retention = next(widget for widget in spins if widget.suffix() == " snapshots")
+                recent.setValue(4)
+                interval.setValue(9)
+                retention.setValue(3)
+                recovery = next(widget for widget in dialog.findChildren(self.checkbox_class)
+                                if "recovery" in widget.text().casefold())
+                recovery.setChecked(False)
+                apply_button = next(button for button in dialog.findChildren(self.push_button_class)
+                                    if button.text() == "Apply")
+                apply_button.click()
+                return 0
+
+            with patch.object(self.dialog_class, "exec", new=apply_preferences):
+                window.show_preferences()
+            self.assertEqual("cm", window.settings.value("standalone/default_display_unit"))
+            self.assertEqual(4, window.settings.value("standalone/recent_project_limit"))
+            self.assertEqual(9, window.settings.value("standalone/auto_recovery_interval_minutes"))
+            self.assertEqual(3, window.settings.value("standalone/auto_recovery_retention"))
+            self.assertFalse(window.settings.value("standalone/auto_recovery_enabled"))
+            self.assertEqual("cm", window.display_unit)
+            self.assertFalse(window._auto_recovery_timer.isActive())
+            self.assertTrue(captured)
+        finally:
+            window._confirm_discard = lambda: True
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_automatic_recovery_worker_restores_unsaved_scene(self):
+        from aurora_standalone.auto_recovery import AutoRecoveryStore
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                window.auto_recovery_store = AutoRecoveryStore(directory, retention=3)
+                window.scene.add_box("Unsaved recovered object", (3.0, 4.0, 2.0))
+                window.mark_dirty()
+                window._create_auto_recovery_snapshot()
+                self.assertTrue(window._auto_recovery_busy)
+                self.assertTrue(window._auto_recovery_pool.waitForDone(10000))
+                self.app.processEvents()
+                entries = window.auto_recovery_store.entries()
+                self.assertEqual(1, len(entries))
+                self.assertFalse(window._auto_recovery_busy)
+                window.scene.add_box("Later unsaved object", (1.0, 1.0, 1.0))
+                labels = [f"{entry.display_name}  [{index + 1}]"
+                          for index, entry in enumerate(entries)]
+                with patch("aurora_standalone.qt_app.QInputDialog.getItem",
+                           return_value=(labels[0], True)):
+                    window.recover_automatic_snapshot()
+                self.assertEqual(["Unsaved recovered object"],
+                                 [obj.name for obj in window.scene.objects.values()])
+                self.assertIsNone(window.project_path)
+                self.assertTrue(window.dirty)
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_model_import_runs_off_thread_then_commits_as_one_undoable_change(self):
+        from aurora_standalone.qt_app import QFileDialog
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        errors = []
+        window.report_error = errors.append
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "triangle.obj"
+                source.write_text("o Imported\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="utf-8")
+                with patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")):
+                    window.import_model()
+                deadline = time.monotonic() + 5
+                while window._import_worker is not None and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(0.005)
+                self.assertIsNone(window._import_worker, "import worker did not finish")
+                self.assertFalse(errors)
+                self.assertEqual(["Imported"], [obj.name for obj in window.scene.objects.values()])
+                self.assertEqual(1, len(window.engine._undo))
+                window.undo()
+                self.assertEqual({}, window.scene.objects)
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_import_result_is_discarded_if_user_changes_projects_during_parse(self):
+        from aurora_standalone.qt_app import QFileDialog
+        from aurora_standalone.universal_import import UniversalImportResult
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        entered = threading.Event()
+        release = threading.Event()
+
+        def slow_import(path, staged, **kwargs):
+            entered.set()
+            self.assertTrue(release.wait(3), "test importer was not released")
+            obj = staged.add_box("Staged import", (1.0, 1.0, 1.0))
+            return UniversalImportResult("obj", (obj.id,), ())
+
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "slow.obj"
+                source.write_text("ignored by test importer", encoding="utf-8")
+                with patch("aurora_standalone.qt_app.import_asset", side_effect=slow_import), \
+                     patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")):
+                    window.import_model()
+                    self.assertTrue(entered.wait(3), "import worker did not start")
+                    window.new_project()
+                    release.set()
+                    deadline = time.monotonic() + 5
+                    while window._import_worker is not None and time.monotonic() < deadline:
+                        self.app.processEvents()
+                        time.sleep(0.005)
+                self.assertIsNone(window._import_worker)
+                self.assertEqual({}, window.scene.objects)
+                self.assertIn("active project changed", window.statusBar().currentMessage())
+        finally:
+            release.set()
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_model_export_stages_and_publishes_off_thread(self):
+        from aurora_standalone.qt_app import QFileDialog
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        errors = []
+        window.report_error = errors.append
+        obj = window.scene.add_box("Exported", (1.0, 2.0, 3.0))
+        try:
+            with tempfile.TemporaryDirectory() as directory:
+                target = Path(directory) / "standalone.obj"
+                with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+                    window.export_model("obj")
+                deadline = time.monotonic() + 5
+                while window._export_worker is not None and time.monotonic() < deadline:
+                    self.app.processEvents()
+                    time.sleep(0.005)
+                self.assertIsNone(window._export_worker, "export worker did not finish")
+                self.assertFalse(errors)
+                self.assertTrue(target.is_file())
+                self.assertIn("o Exported", target.read_text(encoding="utf-8"))
+                self.assertFalse(list(Path(directory).glob(".aurora-export-*")))
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_export_publication_failure_restores_existing_file_set(self):
+        from aurora_standalone.qt_app import _ExportWorker
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            staging = root / "staging"
+            staging.mkdir()
+            target = root / "model.dae"
+            sidecar = root / "texture.png"
+            target.write_text("original DAE", encoding="utf-8")
+            sidecar.write_text("original texture", encoding="utf-8")
+            (staging / target.name).write_text("new DAE", encoding="utf-8")
+            (staging / sidecar.name).write_text("new texture", encoding="utf-8")
+            real_replace = os.replace
+
+            def fail_on_texture_publish(source, destination):
+                if Path(source).parent == staging and Path(source).name == sidecar.name:
+                    raise OSError("simulated sidecar publication error")
+                return real_replace(source, destination)
+
+            with patch("aurora_standalone.qt_app.os.replace", side_effect=fail_on_texture_publish):
+                with self.assertRaisesRegex(OSError, "simulated sidecar"):
+                    _ExportWorker._publish(staging, target)
+            self.assertEqual("original DAE", target.read_text(encoding="utf-8"))
+            self.assertEqual("original texture", sidecar.read_text(encoding="utf-8"))
+            self.assertFalse(list(root.glob(".aurora-export-backup-*")))
 
     def test_viewport_transform_gizmos_apply_validated_object_operations(self):
         from PySide6.QtCore import QPointF

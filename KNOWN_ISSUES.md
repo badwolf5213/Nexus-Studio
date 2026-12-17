@@ -1,5 +1,12 @@
 # Known issues
 
+## Standalone application foundation - current limits (2026-12-17)
+
+- Automatic recovery, Preferences, local rotating diagnostics, and staged background model I/O are implemented and covered by offscreen tests. Recovery keeps the most recent configured number of verified snapshots, with a hard 2 GiB aggregate cap. Existing parsers and serializers cannot be stopped in the middle of a file: cancellation discards the isolated result after the current operation returns. Import results are committed only if the same project and operation engine remain active; they are one undoable scene operation.
+- Multi-file output publication uses staging and rollback for normal filesystem errors. A process or machine crash during a multi-file DAE sidecar commit cannot provide filesystem-wide atomicity; a stale `.aurora-export-backup-*` folder may require manual recovery if rollback itself cannot restore a prior file. The application reports that folder path on rollback failure.
+- Preferences currently cover default units, recent-project count, and automatic-recovery settings; they do not yet provide a portable settings export/import or OS-credential management UI. Credentials for future standalone provider integrations must continue to use the OS vault and must not be placed in QSettings exports.
+- Source and offscreen tests do not establish the responsiveness of full-resolution multi-million-polygon imports/exports on user hardware, the appearance of the packaged GUI, or Viewer/grid interoperability. No build or visual GUI check was performed for the current foundation increment.
+
 ## Standalone text and units — current limits (2026-12-16)
 
 - Font-based 3D text and meter/centimeter/inch input are source-implemented and passed focused offscreen validation. Text is stored as mesh geometry: font and wording edits require recreation, and the chosen local font is not packed into `.nexus`. Only the selected font's ordinary outline contours have been exercised; broader font/ligature/degenerate-outline coverage is pending.

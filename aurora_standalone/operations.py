@@ -413,6 +413,72 @@ class OperationEngine:
         )
         return results[0]
 
+    def merge_imported_scene(
+        self,
+        imported_scene: Scene,
+        object_ids: Iterable[str],
+        format_name: str,
+    ) -> OperationResult:
+        """Transactionally merge a fully staged importer result on the scene owner thread."""
+        self._require_owner_thread()
+        if not isinstance(imported_scene, Scene) or not isinstance(format_name, str) or not format_name:
+            raise OperationError("Import result is invalid")
+        ids = tuple(object_ids)
+        if not ids or any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids):
+            raise OperationError("Import result must contain unique object IDs")
+        imported_scene.validate()
+        if any(item not in imported_scene.objects for item in ids):
+            raise OperationError("Import result references an object missing from its staged scene")
+        if set(imported_scene.protected_components) - set(imported_scene.objects) - set(imported_scene.materials):
+            raise OperationError("Import result contains invalid component protection data")
+        if set(imported_scene.objects) & set(self.scene.objects):
+            raise OperationError("Import result contains an object ID already present in the project")
+        if set(imported_scene.materials) & set(self.scene.materials):
+            raise OperationError("Import result contains a material ID already present in the project")
+
+        before = self.scene.to_dict()
+        protected_before = _protected_fingerprint(self.scene)
+        try:
+            self.scene.materials.update(imported_scene.materials)
+            self.scene.objects.update(imported_scene.objects)
+            self.scene.selected_object_ids = list(ids)
+            self.scene.active_object_id = ids[0]
+            self.scene.selection_mode = "object"
+            self.scene.component_object_id = None
+            self.scene.selected_vertex_indices = []
+            self.scene.selected_edges = []
+            self.scene.selected_face_indices = []
+            self.scene.validate()
+            if _protected_fingerprint(self.scene) != protected_before:
+                raise OperationError("Import rejected because it changed a protected project component")
+            after = self.scene.to_dict()
+            packed_before = _pack_history_state(before)
+            packed_after = _pack_history_state(after)
+        except BaseException as exc:
+            try:
+                _replace_scene(self.scene, Scene.from_dict(before))
+            except Exception as restore_exc:
+                raise OperationError(f"Import failed ({exc}); rollback also failed ({restore_exc})") from exc
+            if isinstance(exc, OperationError):
+                raise
+            if isinstance(exc, (SceneError, TypeError, ValueError, KeyError, IndexError, OverflowError)):
+                raise OperationError(f"Import transaction failed: {exc}") from exc
+            raise
+
+        self.generation += 1
+        self._undo.append((f"import {format_name}", packed_before, packed_after))
+        del self._undo[:-self.history_limit]
+        self._redo.clear()
+        geometry = {
+            "objects": len(self.scene.objects),
+            "vertices": sum(len(item.mesh.vertices) for item in self.scene.objects.values()),
+            "faces": sum(len(item.mesh.faces) for item in self.scene.objects.values()),
+        }
+        return OperationResult(
+            "import_scene", self.generation, ids, geometry,
+            {"format": format_name, "imported_objects": len(ids)},
+        )
+
     def execute_batch(
         self,
         requests: Iterable[OperationRequest],

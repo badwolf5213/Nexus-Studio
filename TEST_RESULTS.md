@@ -1,6 +1,14 @@
 # Test results
 
 
+## Standalone preferences, recovery and staged interchange - 2026-12-17
+
+- `py_compile` passed for the new preferences/recovery/diagnostics services, operation engine, standalone desktop shell, and regression suite.
+- Focused offscreen Qt tests passed for Preferences migration and Apply, automatic recovery restore of an unsaved project, import staging and one-step undo, discarding an import after the active project changes, staged OBJ export, snapshot retention including the aggregate storage cap, and local rotating diagnostics.
+- The complete isolated PySide6 suite passed: 193 tests, 0 failures.
+- No packaged executable, installer, workflow, release, live grid action, or visual GUI check was performed for this increment.
+
+
 ## File actions, recent projects, and About - 2026-12-17
 
 - Python bytecode compilation passed for `aurora_standalone/qt_app.py` and `tests/standalone/test_foundation.py`.
