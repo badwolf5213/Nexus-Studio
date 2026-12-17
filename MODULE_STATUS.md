@@ -1,5 +1,9 @@
 # Aurora Nexus Module Status
 
+## Command panel sizing and desktop session state — 2026-12-17
+
+The command tabs now use scrollable pages, so their widest content hint no longer prevents resizing the right dock. The command dock has a 220-pixel minimum and a 300-pixel first-run target. QMainWindow enforces a 720×560 lower bound and retains geometry plus dock/toolbar arrangement. Application settings persist the active command tab, tool/component modes, snapping, display unit, create/text/line/modifier control values, and independent viewport configuration. They restore safely when the app restarts; invalid saved viewport JSON is ignored. Regression coverage verifies window dimensions, command dock width and visibility, active tab/tool, units, a creation field, text input, snap settings, and viewport count/camera distance across two instances using isolated settings. Source/runtime UI wiring is tested offscreen; visual drag-handle appearance still needs desktop review.
+
 ## Standalone viewport transform gizmos — 2026-12-17
 
 Select, Move, Rotate, and Scale can be activated from the left toolbar and Quick Access bar. Move supports view-plane and projected local-axis dragging with optional grid snapping; Rotate uses axis-oriented projected rings; Scale supports local-axis and uniform dragging. The scene follows the cursor during drag, Escape cancels, and release commits a multi-object selection as one undoable operation batch. Selected descendants of selected parents are skipped; protected roots block the transform. Rotation and scale act on each object's origin; shared group-pivot rotation/scale is still outstanding. The full isolated suite passes 173 tests. The controls have not yet had visual desktop review.

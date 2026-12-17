@@ -1,5 +1,14 @@
 # Test results
 
+## Resizable command panel and session persistence — 2026-12-17
+
+- `py_compile` passed for the modified desktop application and tests.
+- Offscreen Qt regression verified a 760×700 window, a user-adjusted command dock width, active command tab, transform tool, display units, viewport count, and saved camera distance restore in a second application instance.
+- The test now supplies isolated INI settings so it does not overwrite the user's application preferences.
+- The full isolated PySide6 suite passed: 174 tests, 0 failures.
+- A fresh one-folder executable was built at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-ResizableSession\AuroraNexus\AuroraNexus.exe`.
+- The executable has not been launched for GUI review; visual panel resizing and preference restoration on the packaged build remain for Nikki to inspect.
+
 ## Interactive viewport transform gizmos — 2026-12-17
 
 - `py_compile` passed for the viewport UI, renderer helpers, and regression tests.

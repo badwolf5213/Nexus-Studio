@@ -1015,6 +1015,7 @@ class AuroraMainWindow(QMainWindow):
             self.snap_spacing.setValue(float(self.settings.value("standalone/snap_spacing", 0.25)))
         except (TypeError, ValueError):
             self.snap_spacing.setValue(0.25)
+        self._restore_last_used_controls()
         self._sync_active_view_control()
 
     def _schedule_session_save(self):
@@ -1032,10 +1033,72 @@ class AuroraMainWindow(QMainWindow):
         self.settings.setValue("standalone/selection_mode", self.selection_mode.currentData() or "object")
         self.settings.setValue("standalone/snap_enabled", self.snap_toggle.isChecked())
         self.settings.setValue("standalone/snap_spacing", self.snap_spacing.value())
+        controls = {}
+        for key, widget in self._last_used_controls().items():
+            if isinstance(widget, QLineEdit):
+                controls[key] = widget.text()
+            elif isinstance(widget, QComboBox):
+                controls[key] = widget.currentData()
+            elif isinstance(widget, QCheckBox):
+                controls[key] = widget.isChecked()
+            elif isinstance(widget, (QDoubleSpinBox, QSpinBox)):
+                controls[key] = widget.value()
+        self.settings.setValue("standalone/last_used_controls", json.dumps(controls, separators=(",", ":")))
         self.settings.setValue(
             "standalone/viewport_layout", json.dumps(self.layout.to_dict(), separators=(",", ":"))
         )
         self.settings.sync()
+
+    def _last_used_controls(self):
+        controls = {
+            "create/name": self.create_name,
+            "line/radius": self.line_radius,
+            "line/sides": self.line_sides,
+            "text/content": self.text_content,
+            "text/name": self.text_object_name,
+            "text/font": self.font_path,
+            "text/height": self.text_height,
+            "text/depth": self.text_depth,
+            "modifier/type": self.modifier_type,
+            "modifier/axis": self.modifier_axis,
+            "modifier/mirror_merge": self.modifier_mirror_merge,
+            "modifier/bevel_width": self.modifier_bevel_width,
+            "modifier/bevel_segments": self.modifier_bevel_segments,
+            "modifier/shell_thickness": self.modifier_shell_thickness,
+            "modifier/subdivision_levels": self.modifier_subdivision_levels,
+        }
+        controls.update({f"create/dimension_{axis.lower()}": field
+                         for axis, field in zip("XYZ", self.dimensions)})
+        controls.update({f"line/start_{axis.lower()}": field
+                         for axis, field in zip("XYZ", self.line_start)})
+        controls.update({f"line/end_{axis.lower()}": field
+                         for axis, field in zip("XYZ", self.line_end)})
+        return controls
+
+    def _restore_last_used_controls(self):
+        raw = self.settings.value("standalone/last_used_controls", "")
+        if not isinstance(raw, str) or not raw:
+            return
+        try:
+            values = json.loads(raw)
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return
+        if not isinstance(values, dict):
+            return
+        for key, widget in self._last_used_controls().items():
+            value = values.get(key)
+            if isinstance(widget, QLineEdit) and isinstance(value, str):
+                widget.setText(value)
+            elif isinstance(widget, QComboBox):
+                index = widget.findData(value)
+                if index >= 0:
+                    widget.setCurrentIndex(index)
+            elif isinstance(widget, (QDoubleSpinBox, QSpinBox)):
+                if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                        and math.isfinite(float(value))):
+                    widget.setValue(value)
+            elif isinstance(widget, QCheckBox) and type(value) is bool:
+                widget.setChecked(value)
 
     def eventFilter(self, watched, event):  # noqa: N802
         if (event.type() == QEvent.Type.Resize
@@ -2429,6 +2492,7 @@ class AuroraMainWindow(QMainWindow):
 
     def _build_toolbar(self):
         toolbar = QToolBar("Modeling")
+        toolbar.setObjectName("AuroraModelingToolbar")
         toolbar.setOrientation(Qt.Orientation.Vertical)
         toolbar.setMovable(False)
         self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, toolbar)
