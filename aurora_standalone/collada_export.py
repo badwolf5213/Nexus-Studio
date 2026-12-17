@@ -12,6 +12,12 @@ from .obj_io import _world_point
 from .scene import Scene, SceneError
 
 
+# NLG Viewer COLLADA mesh import accepts polygon lists up to this many corners
+# (crates/aurora-assets/src/import_mesh/collada.rs). Keep this export-side
+# guard aligned so a DAE intended for that viewer is not silently rejected.
+NLG_COLLADA_MAX_POLYGON_CORNERS = 4096
+
+
 class ColladaExportError(ValueError):
     """Invalid scene data or an unsafe COLLADA export request."""
 
@@ -47,6 +53,11 @@ def export_collada(
         obj = scene.objects[object_id]
         if obj.parent_id is not None:
             raise ColladaExportError("COLLADA export of parented objects is not supported; unparent them first")
+        if any(len(face) > NLG_COLLADA_MAX_POLYGON_CORNERS for face in obj.mesh.faces):
+            raise ColladaExportError(
+                "NLG Viewer cannot import a COLLADA polygon with more than "
+                f"{NLG_COLLADA_MAX_POLYGON_CORNERS:,} corners; triangulate or split the oversized polygon first"
+            )
         objects.append(obj)
 
     target = Path(path).expanduser().resolve()

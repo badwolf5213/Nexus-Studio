@@ -18,7 +18,7 @@ import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
-from aurora_standalone.collada_export import export_collada
+from aurora_standalone.collada_export import ColladaExportError, export_collada
 from aurora_standalone.collada_io import ColladaImportError, import_collada
 from aurora_standalone.gltf_io import GltfImportError, import_gltf
 from aurora_standalone.gpu_viewport import build_mesh_buffers, build_mesh_geometry, view_projection
@@ -2309,6 +2309,24 @@ class ColladaImportTests(unittest.TestCase):
         self.assertEqual("UVMap", imported.mesh.active_uv_map)
         self.assertAlmostEqual(2.875, min(point[2] for point in imported.mesh.vertices))
         self.assertAlmostEqual(3.5, min(point[0] for point in imported.mesh.vertices))
+
+    def test_opensim_collada_export_rejects_polygons_above_nlg_viewer_limit(self):
+        scene = Scene()
+        obj = scene.add_box("Large polygon", (1.0, 1.0, 1.0))
+        corners = 4097
+        obj.mesh.vertices = [
+            (math.cos(2.0 * math.pi * index / corners), math.sin(2.0 * math.pi * index / corners), 0.0)
+            for index in range(corners)
+        ]
+        obj.mesh.faces = [tuple(range(corners))]
+        obj.mesh.uv_maps.clear()
+        obj.mesh.active_uv_map = None
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "too_many_corners.dae"
+            with self.assertRaisesRegex(ColladaExportError, "NLG Viewer cannot import.*4,096 corners"):
+                export_collada(path, scene, (obj.id,))
+            self.assertFalse(path.exists())
 
     def test_high_poly_safety_limits_are_raised_for_scene_import(self):
         from aurora_standalone import collada_io
