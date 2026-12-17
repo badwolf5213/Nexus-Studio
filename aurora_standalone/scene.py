@@ -163,9 +163,9 @@ class MeshData:
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
 
-    def bevel_all_edges(self, width: float) -> None:
+    def bevel_all_edges(self, width: float, segments: int = 1) -> None:
         from .mesh_ops import bevel_all_edges
-        bevel_all_edges(self, width)
+        bevel_all_edges(self, width, segments)
 
     def extrude_face(self, face_index: int, distance: float) -> tuple[int, ...]:
         """Extrude one polygon along its Newell normal, adding cap and side faces."""
@@ -2134,8 +2134,8 @@ class Scene:
         if self.component_object_id == object_id:
             self.set_object_selection(list(self.selected_object_ids), self.active_object_id)
 
-    def bevel_mesh(self, object_id: str, width: float) -> None:
-        self._object(object_id).mesh.bevel_all_edges(width)
+    def bevel_mesh(self, object_id: str, width: float, segments: int = 1) -> None:
+        self._object(object_id).mesh.bevel_all_edges(width, segments)
         if self.component_object_id == object_id:
             self.set_object_selection(list(self.selected_object_ids), self.active_object_id)
 

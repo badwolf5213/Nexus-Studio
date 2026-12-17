@@ -16,6 +16,7 @@ PACKAGES = {
     "numpy",
     "mapbox_earcut",
     "zstandard",
+    "manifold3d",
     "pyinstaller",
     "pillow",
     "packaging",

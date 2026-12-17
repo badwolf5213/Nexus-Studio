@@ -29,16 +29,19 @@ def _normal(points):
     return (nx, ny, nz), (nx / length, ny / length, nz / length)
 
 
-def _bevel_closed_manifold(mesh: MeshData, width: float) -> MeshData:
-    """Create one-segment edge strips and vertex caps on a closed manifold mesh."""
+def _bevel_closed_manifold(mesh: MeshData, width: float, segments: int = 1) -> MeshData:
+    """Create segmented quadratic edge profiles and vertex caps on a closed manifold mesh."""
     width = _number(width, "Bevel width")
     if width <= 0.0:
         raise SceneError("Bevel width must be greater than zero")
+    if type(segments) is not int or not 1 <= segments <= 16:
+        raise SceneError("Bevel segments must be an integer from 1 to 16")
     if not mesh.faces:
         raise SceneError("Cannot bevel a mesh without polygons")
 
     face_normals = []
     face_corner_ids: dict[tuple[int, int], int] = {}
+    edge_profile_ids: dict[tuple[int, int], list[int]] = {}
     edge_occurrences: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
     incident_edges: dict[int, set[tuple[int, int]]] = defaultdict(set)
     incident_faces: dict[int, list[int]] = defaultdict(list)
@@ -123,6 +126,42 @@ def _bevel_closed_manifold(mesh: MeshData, width: float) -> MeshData:
         raise SceneError("Cannot bevel a mesh with inconsistent polygon winding")
     if any(len(edges) < 3 for edges in incident_edges.values()):
         raise SceneError("Bevel needs at least three edges around every mesh vertex")
+    output_vertices = len(vertices) + 2 * len(edge_occurrences) * (segments - 1)
+    output_faces = len(mesh.faces) + len(edge_occurrences) * segments + len(incident_edges)
+    if output_vertices > 2_000_000 or output_faces > 2_000_000:
+        raise SceneError("Bevel would exceed the two-million-vertex or face safety limit")
+
+    signed_volume = 0.0
+    volume_origin = mesh.vertices[0]
+    for face in mesh.faces:
+        origin = tuple(mesh.vertices[face[0]][axis] - volume_origin[axis] for axis in range(3))
+        for index in range(1, len(face) - 1):
+            left = tuple(mesh.vertices[face[index]][axis] - volume_origin[axis] for axis in range(3))
+            right = tuple(mesh.vertices[face[index + 1]][axis] - volume_origin[axis] for axis in range(3))
+            cross = (left[1] * right[2] - left[2] * right[1],
+                     left[2] * right[0] - left[0] * right[2],
+                     left[0] * right[1] - left[1] * right[0])
+            signed_volume += _dot3(origin, cross) / 6.0
+    if not math.isfinite(signed_volume) or abs(signed_volume) <= 1e-12:
+        raise SceneError("Cannot determine the inside of this mesh for beveling")
+    extent = max(max(point[axis] for point in mesh.vertices)
+                 - min(point[axis] for point in mesh.vertices) for axis in range(3))
+    convexity_tolerance = max(extent * 1e-8, 1e-10)
+    for edge, occurrences in edge_occurrences.items():
+        face_a, start, end = occurrences[0]
+        face_b = occurrences[1][0]
+        probe = next((index for index in mesh.faces[face_b] if index not in edge), None)
+        if probe is None:
+            raise SceneError("Cannot verify the bevel angle across a mesh edge")
+        normal = face_normals[face_a]
+        normal_length = math.sqrt(_dot3(normal, normal))
+        side = _dot3(tuple(mesh.vertices[probe][axis] - mesh.vertices[start][axis]
+                           for axis in range(3)), tuple(value / normal_length for value in normal))
+        if abs(side) <= convexity_tolerance:
+            raise SceneError("Bevel does not support coplanar faces sharing an edge")
+        if (signed_volume > 0.0 and side > convexity_tolerance) or (
+                signed_volume < 0.0 and side < -convexity_tolerance):
+            raise SceneError("This bevel operation requires convex mesh edges")
 
     faces = [tuple(face_corner_ids[(face_index, vertex)] for vertex in face)
              for face_index, face in enumerate(mesh.faces)]
@@ -131,12 +170,34 @@ def _bevel_closed_manifold(mesh: MeshData, width: float) -> MeshData:
     for edge, occurrences in edge_occurrences.items():
         face_a, start, end = occurrences[0]
         face_b = occurrences[1][0]
-        faces.append((face_corner_ids[(face_a, end)], face_corner_ids[(face_a, start)],
-                      face_corner_ids[(face_b, start)], face_corner_ids[(face_b, end)]))
-        edge_length = math.dist(mesh.vertices[start], mesh.vertices[end]) - 2.0 * width
-        for uv_faces in uv_maps.values():
-            uv_faces.append([(0.0, 0.0), (max(edge_length, 1e-6), 0.0),
-                             (max(edge_length, 1e-6), width), (0.0, width)])
+        row_ids = []
+        for side_a, side_b in ((start, start), (end, end)):
+            row = [face_corner_ids[(face_a, side_a)]]
+            for step in range(1, segments):
+                t = step / segments
+                point_a = vertices[face_corner_ids[(face_a, side_a)]]
+                point_b = vertices[face_corner_ids[(face_b, side_b)]]
+                control = mesh.vertices[side_a]
+                row.append(len(vertices))
+                vertices.append(tuple(
+                    (1.0 - t) ** 2 * point_a[axis]
+                    + 2.0 * (1.0 - t) * t * control[axis]
+                    + t ** 2 * point_b[axis]
+                    for axis in range(3)
+                ))
+            row.append(face_corner_ids[(face_b, side_b)])
+            row_ids.append(row)
+            edge_profile_ids[(edge, side_a)] = row
+
+        edge_length = max(math.dist(mesh.vertices[start], mesh.vertices[end]) - 2.0 * width, 1e-6)
+        for step in range(segments):
+            faces.append((row_ids[1][step], row_ids[0][step],
+                          row_ids[0][step + 1], row_ids[1][step + 1]))
+            for uv_faces in uv_maps.values():
+                low = step / segments
+                high = (step + 1) / segments
+                uv_faces.append([(edge_length, low * width), (0.0, low * width),
+                                 (0.0, high * width), (edge_length, high * width)])
 
     for vertex_index, edges_at_vertex in incident_edges.items():
         edge_faces = {edge: [entry[0] for entry in edge_occurrences[edge]] for edge in edges_at_vertex}
@@ -160,7 +221,18 @@ def _bevel_closed_manifold(mesh: MeshData, width: float) -> MeshData:
                 break
         if current != start_face or len(ordered_faces) != len(neighbors):
             raise SceneError("Bevel requires a single manifold face fan at each vertex")
-        cap = [face_corner_ids[(face_index, vertex_index)] for face_index in ordered_faces]
+        cap = []
+        for index, face_index in enumerate(ordered_faces):
+            next_face = ordered_faces[(index + 1) % len(ordered_faces)]
+            cap.append(face_corner_ids[(face_index, vertex_index)])
+            shared = next((edge for edge in edges_at_vertex
+                           if {entry[0] for entry in edge_occurrences[edge]} == {face_index, next_face}), None)
+            if shared is None:
+                raise SceneError("Cannot find the bevel profile between adjacent faces")
+            profile = edge_profile_ids[(shared, vertex_index)]
+            if edge_occurrences[shared][0][0] != face_index:
+                profile = list(reversed(profile))
+            cap.extend(profile[1:-1])
         cap_points = [vertices[index] for index in cap]
         cap_normal, cap_unit = _normal(cap_points)
         expected = tuple(sum(face_normals[index][axis] for index in set(incident_faces[vertex_index]))
@@ -198,8 +270,8 @@ def _bevel_closed_manifold(mesh: MeshData, width: float) -> MeshData:
     return candidate
 
 
-def bevel_all_edges(mesh: MeshData, width: float) -> None:
-    candidate = _bevel_closed_manifold(mesh, width)
+def bevel_all_edges(mesh: MeshData, width: float, segments: int = 1) -> None:
+    candidate = _bevel_closed_manifold(mesh, width, segments)
     mesh.vertices = candidate.vertices
     mesh.faces = candidate.faces
     mesh.uv_maps = candidate.uv_maps

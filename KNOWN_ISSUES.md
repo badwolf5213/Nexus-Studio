@@ -7,6 +7,12 @@
 - The current standalone material UI supports diffuse color and scene-level UV creation/transforms; image map import/assignment, bump/normal/specular editing, texture rendering and complete asset-preserving project editing are not yet migrated. Alice, Motion/rigging and animation are also not connected to this standalone shell.
 - These focused feature checks do not complete interactive GUI acceptance or make the standalone application ready for a test build. See `AURORA_STANDALONE_FOUNDATION.md` and `NEXT_STEPS.md`.
 
+## Standalone mesh modeling limits — current (2026-12-16)
+
+- All-edge bevel supports 1–16 segments on closed, consistently wound meshes with convex polygon faces and convex edge relationships. It is destructive and uses a bounded quadratic profile approximation. Selective edge/face bevel, coplanar adjacent faces, concave/non-manifold input, and automatic self-intersection repair are unsupported; keep the operation undoable and test complex source meshes on a copy.
+- Booleans require already-valid closed oriented manifold inputs. They do not weld or repair open/non-manifold meshes, return triangle geometry, and preserve only the target's object-level material. Per-face material slots and mixed target/cutter material transfer are not implemented.
+- The 122-test source suite passed in an isolated Python 3.11 environment. A fresh offscreen test that instantiated the entire window and exercised the new bevel controls did not complete reliably; the bevel control has not received desktop visual validation. No new executable/package was created.
+
 ## Native Windows build infrastructure — current findings (2026-12-15)
 
 - The manual workflow was not dispatched. VSCodium's installed GitHub Actions workflow language support reports no editor Problems; no server-side validation or execution is claimed.

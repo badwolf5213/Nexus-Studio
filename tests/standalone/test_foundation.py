@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import gzip
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -941,6 +942,89 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(engine.undo())
         self.assertEqual(before, scene.to_dict())
 
+    def test_multi_segment_bevel_builds_curved_manifold_profile_with_uvs_and_undo(self):
+        scene = Scene()
+        obj = scene.add_box("Rounded cube", (2, 2, 2))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        result = engine.execute("bevel_mesh", {
+            "object_id": obj.id, "width": 0.1, "segments": 3,
+        })
+        mesh = scene.objects[obj.id].mesh
+        self.assertEqual(3, result.details["segments"])
+        self.assertEqual(50, len(mesh.faces))
+        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+        edge_uses = {}
+        for face in mesh.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge = (min(start, end), max(start, end))
+                edge_uses.setdefault(edge, []).append((start, end))
+        self.assertTrue(all(len(uses) == 2 and uses[0] == uses[1][::-1]
+                            for uses in edge_uses.values()))
+        # Intermediate edge-profile vertices bow away from their straight chord.
+        linear_first_sample = tuple(
+            (2.0 / 3.0) * mesh.vertices[0][axis] + (1.0 / 3.0) * mesh.vertices[8][axis]
+            for axis in range(3)
+        )
+        self.assertGreater(math.dist(mesh.vertices[24], linear_first_sample), 0.01)
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_bevel_segment_count_is_validated_without_scene_changes(self):
+        scene = Scene()
+        obj = scene.add_box("Cube", (2, 2, 2))
+        engine = OperationEngine(scene)
+        for invalid in (0, 17, True, 1.5):
+            before = scene.to_dict()
+            with self.subTest(segments=invalid), self.assertRaises(OperationError):
+                engine.execute("bevel_mesh", {
+                    "object_id": obj.id, "width": 0.1, "segments": invalid,
+                })
+            self.assertEqual(before, scene.to_dict())
+
+    def test_multi_segment_bevel_supports_closed_primitives_and_rejects_concave_torus(self):
+        primitives = (
+            ("create_box", {"name": "Box", "dimensions": (2, 2, 2)}),
+            ("create_sphere", {"name": "Sphere", "radius": 1, "segments": 12, "rings": 8}),
+            ("create_cylinder", {"name": "Cylinder", "radius": 1, "depth": 2, "segments": 12}),
+            ("create_cone", {"name": "Cone", "radius": 1, "depth": 2, "segments": 12}),
+            ("create_capsule", {"name": "Capsule", "radius": 0.5, "height": 2,
+                                "segments": 12, "hemisphere_rings": 4}),
+        )
+        for operation, parameters in primitives:
+            with self.subTest(primitive=parameters["name"]):
+                scene = Scene()
+                engine = OperationEngine(scene)
+                created = engine.execute(operation, parameters)
+                object_id = created.created_object_ids[0]
+                result = engine.execute("bevel_mesh", {
+                    "object_id": object_id, "width": 0.01, "segments": 3,
+                })
+                self.assertEqual(3, result.details["segments"])
+                mesh = scene.objects[object_id].mesh
+                self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+                edge_uses = {}
+                for face in mesh.faces:
+                    for start, end in zip(face, face[1:] + face[:1]):
+                        key = (min(start, end), max(start, end))
+                        edge_uses.setdefault(key, []).append((start, end))
+                self.assertTrue(all(len(uses) == 2 and uses[0] == uses[1][::-1]
+                                    for uses in edge_uses.values()))
+
+        scene = Scene()
+        engine = OperationEngine(scene)
+        created = engine.execute("create_torus", {
+            "name": "Torus", "major_radius": 1, "minor_radius": 0.25,
+            "major_segments": 12, "minor_segments": 8,
+        })
+        object_id = created.created_object_ids[0]
+        before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "convex"):
+            engine.execute("bevel_mesh", {
+                "object_id": object_id, "width": 0.01, "segments": 3,
+            })
+        self.assertEqual(before, scene.to_dict())
+
     def test_bevel_rejects_open_surface_and_excessive_width_safely(self):
         scene = Scene()
         panel = scene.add_plane("Open panel", 1, 1)
@@ -1442,6 +1526,127 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(errors)
         self.assertIn("owner thread", errors[0])
         self.assertEqual((0.0, 0.0, 0.0), scene.objects[obj.id].position)
+
+
+@unittest.skipUnless(
+    importlib.util.find_spec("manifold3d") and importlib.util.find_spec("numpy"),
+    "mesh Boolean kernel dependencies are not installed in this interpreter",
+)
+class BooleanMeshTests(unittest.TestCase):
+    @staticmethod
+    def _pair():
+        scene = Scene()
+        target = scene.add_box("Target", (2, 2, 2))
+        cutter = scene.add_box("Cutter", (2, 2, 2))
+        target.position = (10, 0, 0)
+        cutter.position = (11, 0, 0)
+        return scene, target, cutter, OperationEngine(scene)
+
+    def test_boolean_operations_preserve_uv_manifold_topology_and_target_transform(self):
+        for mode, expected_volume in (("union", 12.0), ("difference", 4.0), ("intersection", 4.0)):
+            with self.subTest(mode=mode):
+                scene, target, cutter, engine = self._pair()
+                before = scene.to_dict()
+                result = engine.execute("boolean_mesh", {
+                    "target_id": target.id, "cutter_id": cutter.id, "operation": mode,
+                })
+                self.assertAlmostEqual(expected_volume, result.details["volume"], places=7)
+                self.assertEqual(target.id, result.details["target_id"])
+                self.assertEqual(cutter.id, result.details["cutter_id"])
+                self.assertFalse(result.details["removed_cutter"])
+                self.assertEqual((10, 0, 0), scene.objects[target.id].position)
+                self.assertIn(cutter.id, scene.objects)
+                mesh = scene.objects[target.id].mesh
+                self.assertTrue(mesh.faces)
+                self.assertTrue(all(len(face) == 3 for face in mesh.faces))
+                self.assertIn("UVMap", mesh.uv_maps)
+                self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+                self.assertTrue(all(math.isfinite(value) for face in mesh.uv_maps["UVMap"]
+                                    for uv in face for value in uv))
+                edge_uses = {}
+                for face in mesh.faces:
+                    for start, end in zip(face, face[1:] + face[:1]):
+                        edge = (min(start, end), max(start, end))
+                        edge_uses.setdefault(edge, []).append((start, end))
+                self.assertTrue(all(len(uses) == 2 and uses[0] == uses[1][::-1]
+                                    for uses in edge_uses.values()))
+                self.assertTrue(engine.undo())
+                self.assertEqual(before, scene.to_dict())
+
+    def test_boolean_can_remove_cutter_explicitly_and_undo_restores_both_objects(self):
+        scene, target, cutter, engine = self._pair()
+        before = scene.to_dict()
+        result = engine.execute("boolean_mesh", {
+            "target_id": target.id, "cutter_id": cutter.id, "operation": "difference",
+            "remove_cutter": True,
+        })
+        self.assertTrue(result.details["removed_cutter"])
+        self.assertNotIn(cutter.id, scene.objects)
+        self.assertEqual([target.id], scene.selected_object_ids)
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_boolean_respects_object_transforms_and_preserves_target_material(self):
+        scene, target, cutter, engine = self._pair()
+        target.scale = (2.0, 1.0, 1.0)
+        target.rotation_degrees = (0.0, 0.0, 90.0)
+        cutter.rotation_degrees = (0.0, 0.0, 90.0)
+        cutter.scale = (-1.0, 1.0, 1.0)
+        cutter.position = (10.0, 2.0, 0.0)
+        target_material = scene.add_material(Material(name="Walnut", diffuse_color=(0.3, 0.15, 0.07, 1.0)))
+        cutter_material = scene.add_material(Material(name="Stone", diffuse_color=(0.5, 0.5, 0.5, 1.0)))
+        target.material_id = target_material.id
+        cutter.material_id = cutter_material.id
+        result = engine.execute("boolean_mesh", {
+            "target_id": target.id, "cutter_id": cutter.id, "operation": "union",
+        })
+        self.assertAlmostEqual(20.0, result.details["volume"], places=7)
+        self.assertEqual(target_material.id, scene.objects[target.id].material_id)
+        self.assertEqual("Target object material retained; per-face material slots are not available.",
+                         result.details["material_policy"])
+        self.assertIn(cutter_material.id, scene.materials)
+
+    def test_protected_cutter_can_be_used_read_only_but_not_removed(self):
+        scene, target, cutter, engine = self._pair()
+        engine.protect(cutter.id, "Approved cutting template")
+        engine.execute("boolean_mesh", {
+            "target_id": target.id, "cutter_id": cutter.id, "operation": "difference",
+        })
+        self.assertIn(cutter.id, scene.objects)
+        self.assertTrue(engine.undo())
+        before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "Protected"):
+            engine.execute("boolean_mesh", {
+                "target_id": target.id, "cutter_id": cutter.id, "operation": "difference",
+                "remove_cutter": True,
+            })
+        self.assertEqual(before, scene.to_dict())
+
+    def test_boolean_rejects_invalid_or_empty_results_without_scene_changes(self):
+        scene, target, cutter, engine = self._pair()
+        before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "different mesh objects"):
+            engine.execute("boolean_mesh", {
+                "target_id": target.id, "cutter_id": target.id, "operation": "union",
+            })
+        with self.assertRaisesRegex(OperationError, "empty"):
+            scene.objects[cutter.id].position = (30, 0, 0)
+            before = scene.to_dict()
+            engine.execute("boolean_mesh", {
+                "target_id": target.id, "cutter_id": cutter.id, "operation": "intersection",
+            })
+        self.assertEqual(before, scene.to_dict())
+
+        scene = Scene()
+        target = scene.add_box("Target", (2, 2, 2))
+        cutter = scene.add_plane("Open cutter", 2, 2)
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute("boolean_mesh", {
+                "target_id": target.id, "cutter_id": cutter.id, "operation": "union",
+            })
+        self.assertEqual(before, scene.to_dict())
 
 
 class ObjInterchangeTests(unittest.TestCase):

@@ -1029,12 +1029,39 @@ class AuroraMainWindow(QMainWindow):
         self.bevel_width = self._number(0.05, 0.000001, 100_000.0)
         self.bevel_width_label = QLabel(f"Bevel width ({self.display_unit})")
         weld_layout.addRow(self.bevel_width_label, self.bevel_width)
-        bevel_button = QPushButton("Bevel All Edges (1 Segment)")
+        self.bevel_segments = QSpinBox()
+        self.bevel_segments.setRange(1, 16)
+        self.bevel_segments.setValue(1)
+        self.bevel_segments.setToolTip("More segments create a smoother multi-step bevel profile.")
+        weld_layout.addRow("Bevel segments", self.bevel_segments)
+        bevel_button = QPushButton("Bevel All Edges")
         bevel_button.setToolTip(
-            "Destructively bevel every edge on a closed, consistently wound manifold mesh."
+            "Destructively bevel every edge on a closed, consistently wound manifold mesh. "
+            "Multi-segment profiles use a bounded quadratic curve approximation."
         )
         bevel_button.clicked.connect(self.bevel_active_mesh)
         weld_layout.addRow(bevel_button)
+        boolean_group = QGroupBox("Boolean (Closed Meshes)")
+        boolean_layout = QFormLayout(boolean_group)
+        self.boolean_mode = QComboBox()
+        for label, value in (("Union", "union"), ("Difference (Target − Cutter)", "difference"),
+                             ("Intersection", "intersection")):
+            self.boolean_mode.addItem(label, value)
+        boolean_layout.addRow("Operation", self.boolean_mode)
+        self.boolean_remove_cutter = QCheckBox("Delete cutter after success")
+        self.boolean_remove_cutter.setToolTip(
+            "Off by default so the source mesh stays available. Protected cutters cannot be removed."
+        )
+        boolean_layout.addRow(self.boolean_remove_cutter)
+        boolean_button = QPushButton("Apply to Active Target")
+        boolean_button.setToolTip(
+            "Use the active object as target and the other selected mesh as cutter. "
+            "Both inputs must be closed, oriented manifolds. The target material is retained; "
+            "per-face material slots are not supported yet. UV data is carried through the result."
+        )
+        boolean_button.clicked.connect(self.boolean_selected_meshes)
+        boolean_layout.addRow(boolean_button)
+        weld_layout.addRow(boolean_group)
         self.weld_distance = self._number(0.001, 0.000001, 100_000.0)
         self.weld_distance_label = QLabel(f"Weld distance ({self.display_unit})")
         weld_layout.addRow(self.weld_distance_label, self.weld_distance)
@@ -2063,7 +2090,33 @@ class AuroraMainWindow(QMainWindow):
             self.report_error("Select a mesh object before beveling edges.")
             return
         width = self.bevel_width.value() * self._unit_to_meters(self.display_unit)
-        self._run("bevel_mesh", {"object_id": obj.id, "width": width})
+        self._run("bevel_mesh", {
+            "object_id": obj.id, "width": width, "segments": self.bevel_segments.value(),
+        })
+
+    def boolean_selected_meshes(self):
+        target = self.active_object()
+        selected_ids = list(self.scene.selected_object_ids)
+        cutters = [object_id for object_id in selected_ids if object_id != self.scene.active_object_id]
+        if target is None or self.scene.active_object_id not in selected_ids or len(selected_ids) != 2 or len(cutters) != 1:
+            self.report_error("Select exactly two mesh objects and make the target active; the other is the cutter.")
+            return
+        cutter_id = cutters[0]
+        if target.id not in self.scene.objects or cutter_id not in self.scene.objects:
+            self.report_error("Both selected objects must still exist in the scene.")
+            return
+        result = self._run("boolean_mesh", {
+            "target_id": target.id,
+            "cutter_id": cutter_id,
+            "operation": self.boolean_mode.currentData(),
+            "remove_cutter": self.boolean_remove_cutter.isChecked(),
+        })
+        if result is not None:
+            self.statusBar().showMessage(
+                f"Boolean {result.details['operation']} complete: "
+                f"{result.details['faces']:,} triangles; source cutter "
+                f"{'removed' if result.details['removed_cutter'] else 'retained'}", 6000,
+            )
 
     def flip_selected_faces(self):
         selection = self._selected_faces(require_disconnected=False)

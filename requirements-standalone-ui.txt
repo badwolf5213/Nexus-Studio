@@ -6,3 +6,5 @@ mapbox-earcut==2.1.0
 numpy==2.4.6
 # Required to read Zstandard-compressed .blend projects without invoking Blender.
 zstandard==0.26.0
+# Apache-2.0, native manifold triangle-mesh Boolean kernel; PyPI provides a CPython 3.11 Windows x64 wheel.
+manifold3d==3.5.5

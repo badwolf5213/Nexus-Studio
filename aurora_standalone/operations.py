@@ -667,10 +667,19 @@ class OperationEngine:
                         "faces": len(mesh.faces), "thickness": args["thickness"]}
 
         def bevel_mesh(scene: Scene, args: Mapping[str, Any]):
-            scene.bevel_mesh(args["object_id"], args["width"])
+            segments = args.get("segments", 1)
+            scene.bevel_mesh(args["object_id"], args["width"], segments)
             mesh = scene.objects[args["object_id"]].mesh
             return (), {"object_id": args["object_id"], "vertices": len(mesh.vertices),
-                        "faces": len(mesh.faces), "width": args["width"], "segments": 1}
+                        "faces": len(mesh.faces), "width": args["width"], "segments": segments}
+
+        def boolean_mesh(scene: Scene, args: Mapping[str, Any]):
+            from .boolean_ops import boolean_mesh as apply_boolean
+            details = apply_boolean(
+                scene, args["target_id"], args["cutter_id"], args["operation"],
+                remove_cutter=args.get("remove_cutter", False),
+            )
+            return (), details
 
         def delete_mesh_vertices(scene: Scene, args: Mapping[str, Any]):
             vertices, faces = scene.delete_vertices(args["object_id"], args["vertex_indices"])
@@ -980,7 +989,9 @@ class OperationEngine:
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
             ("triangulate_faces", {"object_id", "face_indices"}, set(), triangulate_faces, ("object_id",)),
             ("solidify_mesh", {"object_id", "thickness"}, set(), solidify_mesh, ("object_id",)),
-            ("bevel_mesh", {"object_id", "width"}, set(), bevel_mesh, ("object_id",)),
+            ("bevel_mesh", {"object_id", "width"}, {"segments"}, bevel_mesh, ("object_id",)),
+            ("boolean_mesh", {"target_id", "cutter_id", "operation"}, {"remove_cutter"},
+             boolean_mesh, ("target_id",)),
             ("delete_mesh_faces", {"object_id", "face_indices"}, set(), delete_mesh_faces, ("object_id",)),
             ("delete_mesh_vertices", {"object_id", "vertex_indices"}, set(), delete_mesh_vertices, ("object_id",)),
             ("fill_mesh_boundary", {"object_id", "edges"}, set(), fill_mesh_boundary, ("object_id",)),

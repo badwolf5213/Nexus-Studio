@@ -229,3 +229,9 @@ GitHub Asset Library registration is untested.
 - Source changes rename Info Log/File View captions in C++ and update the launcher to brand every top-level engine window and icon. Existing Alpha executables do not include these changes.
 - Python AST syntax passed for the changed Python integration files. Workspace/operator/registration/branding source assertions and an in-memory preview-topbar insertion check passed. `git diff --check` passed with only line-ending normalization notices. The successful preview workflow remains unchanged.
 - No runtime, GUI or visual tests were run. No Blender runtime was available in the checked locations. Native compilation, preview packaging and installer work remain prohibited for this pass.
+
+## Standalone modeling source pass — 2026-12-16
+
+- The isolated Python 3.11 environment passed all **122** standalone tests, including five Manifold3D Boolean tests and multi-segment bevel coverage. The system interpreter also passed 122 tests and skipped the five cases that require the optional Manifold3D wheel.
+- Focused bevel checks passed for one and three segments, closed edge incidence on five built-in convex primitives, UV coverage, curved intermediate points, torus rejection, invalid segment values, and undo. `compileall` and `git diff --check` passed.
+- A fresh full-window offscreen Qt bevel smoke did not complete reliably, so it is not counted as successful UI validation. No desktop visual test, application build, package, installer, workflow or release was run.
