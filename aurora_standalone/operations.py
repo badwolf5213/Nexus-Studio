@@ -625,6 +625,11 @@ class OperationEngine:
             obj = scene.add_mesh(args["name"], mesh)
             return (obj.id,), {"object_name": obj.name}
 
+        def create_line(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_line(args["name"], args["points"], args["radius"], args.get("sides", 8))
+            return (obj.id,), {"object_name": obj.name, "vertices": len(obj.mesh.vertices),
+                               "faces": len(obj.mesh.faces), "control_points": len(args["points"])}
+
         def move(scene: Scene, args: Mapping[str, Any]):
             scene.move_object(args["object_id"], args["delta"])
             return (), {"object_id": args["object_id"]}
@@ -782,6 +787,20 @@ class OperationEngine:
             return (), {"object_id": args["object_id"],
                         "created_vertex_indices": list(vertex_indices),
                         "split_edges": [list(edge) for edge in split_edges],
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
+        def knife_cut_face(scene: Scene, args: Mapping[str, Any]):
+            edges = scene.knife_cut_face(args["object_id"], args["face_index"],
+                                         args["first_edge_index"], args["first_factor"],
+                                         args["second_edge_index"], args["second_factor"])
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "cut_edges": [list(edge) for edge in edges],
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
+        def loop_cut(scene: Scene, args: Mapping[str, Any]):
+            edges = scene.loop_cut(args["object_id"], args["seed_edges"], args.get("factor", 0.5))
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "cut_edges": [list(edge) for edge in edges],
                         "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
 
         def flip_face_winding(scene: Scene, args: Mapping[str, Any]):
@@ -1097,6 +1116,7 @@ class OperationEngine:
             ("create_capsule", {"name", "radius", "height"}, {"segments", "hemisphere_rings"}, create_capsule, ()),
             ("create_sphere", {"name", "radius"}, {"segments", "rings"}, create_sphere, ()),
             ("create_custom_mesh", {"name", "vertices", "faces"}, set(), create_custom_mesh, ()),
+            ("create_line", {"name", "points", "radius"}, {"sides"}, create_line, ()),
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
             ("move_object_world", {"object_id", "delta"}, set(), move_world, ("object_id",)),
             ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
@@ -1125,6 +1145,9 @@ class OperationEngine:
             ("bridge_mesh_boundaries", {"object_id", "edges"}, set(), bridge_mesh_boundaries, ("object_id",)),
             ("extrude_boundary_edges", {"object_id", "edges", "delta"}, set(), extrude_boundary_edges, ("object_id",)),
             ("subdivide_edges", {"object_id", "edges", "segments"}, set(), subdivide_edges, ("object_id",)),
+            ("knife_cut_face", {"object_id", "face_index", "first_edge_index", "first_factor",
+                                 "second_edge_index", "second_factor"}, set(), knife_cut_face, ("object_id",)),
+            ("loop_cut", {"object_id", "seed_edges"}, {"factor"}, loop_cut, ("object_id",)),
             ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color"}, create_material, ()),

@@ -890,6 +890,7 @@ class AuroraMainWindow(QMainWindow):
         self._build_alice_panel()
         self._build_toolbar()
         self._build_menus()
+        self._build_quick_access_toolbar()
         self.resizeDocks([self.command_dock], [280], Qt.Orientation.Horizontal)
         self._live_mesh_pool = QThreadPool(self)
         self._live_mesh_pool.setMaxThreadCount(1)
@@ -1233,6 +1234,27 @@ class AuroraMainWindow(QMainWindow):
             button.clicked.connect(lambda checked=False, operation=op: self.create_primitive(operation))
             grid.addWidget(button, index // 2, index % 2)
         layout.addWidget(box)
+        line_group = QGroupBox("Lines / Splines")
+        line_form = QFormLayout(line_group)
+        self.line_start = [self._number(0.0) for _ in range(3)]
+        self.line_end = [self._number(2.0 if axis == 0 else 0.0) for axis in range(3)]
+        for fields in (self.line_start, self.line_end):
+            for axis, field in zip("XYZ", fields):
+                field.setPrefix(f"{axis} ")
+        self.line_radius = self._number(0.01, 0.0001, 1000.0)
+        self.line_sides = QSpinBox()
+        self.line_sides.setRange(3, 64)
+        self.line_sides.setValue(8)
+        line_form.addRow("Start position", self._number_triple(self.line_start))
+        line_form.addRow("End position", self._number_triple(self.line_end))
+        self.line_radius_label = QLabel(f"Tube radius ({self.display_unit})")
+        line_form.addRow(self.line_radius_label, self.line_radius)
+        line_form.addRow("Tube sides", self.line_sides)
+        create_line = QPushButton("Create Editable Line")
+        create_line.setToolTip("Create a UV-mapped tube mesh along the entered 3D line.")
+        create_line.clicked.connect(self.create_line_object)
+        line_form.addRow(create_line)
+        layout.addWidget(line_group)
         text_group = QGroupBox("3D Text")
         text_form = QFormLayout(text_group)
         self.text_content = QLineEdit("Aurora Nexus")
@@ -1288,7 +1310,9 @@ class AuroraMainWindow(QMainWindow):
             field.setValue(field.value() * display_ratio)
         for field in (self.face_distance, self.inset_amount, self.weld_distance, self.shell_thickness,
                       self.bevel_width,
-                      *getattr(self, "vertex_delta_fields", []), self.text_height, self.text_depth):
+                      *getattr(self, "vertex_delta_fields", []), self.text_height, self.text_depth,
+                      *getattr(self, "line_start", []), *getattr(self, "line_end", []),
+                      *([self.line_radius] if hasattr(self, "line_radius") else [])):
             field.setValue(field.value() * display_ratio)
         self.settings.setValue("standalone/display_unit", new_unit)
         self.dimensions_label.setText(f"Dimensions ({new_unit})")
@@ -1301,6 +1325,8 @@ class AuroraMainWindow(QMainWindow):
             self.vertex_delta_label.setText(f"Move selected vertices / edge endpoints ({new_unit})")
         self.text_height_label.setText(f"Height ({new_unit})")
         self.text_depth_label.setText(f"Depth ({new_unit})")
+        if hasattr(self, "line_radius_label"):
+            self.line_radius_label.setText(f"Tube radius ({new_unit})")
         if hasattr(self, "modifier_distance_labels"):
             for label, name in zip(self.modifier_distance_labels,
                                    ("Merge distance", "Bevel width", "Shell thickness")):
@@ -1593,6 +1619,25 @@ class AuroraMainWindow(QMainWindow):
         flip_faces.clicked.connect(self.flip_selected_faces)
         face_buttons.addWidget(flip_faces)
         face_content_layout.addLayout(face_buttons)
+        knife_form = QFormLayout()
+        self.knife_first_edge = QSpinBox()
+        self.knife_first_edge.setRange(0, 4095)
+        self.knife_first_factor = self._number(0.5, 0.001, 0.999)
+        self.knife_second_edge = QSpinBox()
+        self.knife_second_edge.setRange(0, 4095)
+        self.knife_second_factor = self._number(0.5, 0.001, 0.999)
+        knife_form.addRow("First edge corner / position", self._edge_fraction_row(
+            self.knife_first_edge, self.knife_first_factor))
+        knife_form.addRow("Second edge corner / position", self._edge_fraction_row(
+            self.knife_second_edge, self.knife_second_factor))
+        face_content_layout.addLayout(knife_form)
+        knife_cut = QPushButton("Knife Cut Selected Polygon")
+        knife_cut.setToolTip(
+            "Cut one polygon between two of its perimeter edges. Edge corner numbers are zero-based; "
+            "positions run from 0 to 1 along each edge. Shared edge points and UVs are preserved."
+        )
+        knife_cut.clicked.connect(self.knife_cut_selected_face)
+        face_content_layout.addWidget(knife_cut)
         layout.addWidget(CollapsibleSection("Polygon Editing", face_content, expanded=True))
         shell_group = QGroupBox("Shell / Solidify")
         shell_layout = QFormLayout(shell_group)
@@ -1691,6 +1736,18 @@ class AuroraMainWindow(QMainWindow):
         select_loop.setToolTip("Continue selected edges through opposite edges of adjacent quad polygons")
         select_loop.clicked.connect(self.select_edge_loop)
         vertex_layout.addWidget(select_loop)
+        self.loop_cut_factor = self._number(0.5, 0.001, 0.999)
+        loop_cut_row = QHBoxLayout()
+        loop_cut_row.addWidget(QLabel("Cut position"))
+        loop_cut_row.addWidget(self.loop_cut_factor)
+        vertex_layout.addLayout(loop_cut_row)
+        loop_cut_button = QPushButton("Insert Quad Loop Cut")
+        loop_cut_button.setToolTip(
+            "Insert new geometry through connected quad faces starting from selected edges. "
+            "Non-quad faces stop the loop; cut points are shared across adjacent faces."
+        )
+        loop_cut_button.clicked.connect(self.insert_loop_cut)
+        vertex_layout.addWidget(loop_cut_button)
         subdivision_row = QHBoxLayout()
         self.edge_subdivision_segments = QSpinBox()
         self.edge_subdivision_segments.setRange(2, 64)
@@ -1830,6 +1887,17 @@ class AuroraMainWindow(QMainWindow):
         for axis, field in zip(("U", "V"), fields):
             field.setPrefix(f"{axis} ")
             row.addWidget(field)
+        return widget
+
+    @staticmethod
+    def _edge_fraction_row(edge, factor):
+        widget = QWidget()
+        row = QHBoxLayout(widget)
+        row.setContentsMargins(0, 0, 0, 0)
+        edge.setPrefix("Edge ")
+        factor.setPrefix("t ")
+        row.addWidget(edge)
+        row.addWidget(factor)
         return widget
 
     @staticmethod
@@ -2141,14 +2209,6 @@ class AuroraMainWindow(QMainWindow):
         toolbar.addAction(move)
         select.triggered.connect(lambda: self._set_tool_mode("select", select, move))
         move.triggered.connect(lambda: self._set_tool_mode("move", move, select))
-        self.snap_toggle = QCheckBox("Snap")
-        self.snap_toggle.setToolTip("Round Move Handle translations to the world-space increment")
-        toolbar.addWidget(self.snap_toggle)
-        self.snap_spacing = self._number(0.25, 0.0001, 100_000.0)
-        self.snap_spacing.setPrefix("m ")
-        self.snap_spacing.setMaximumWidth(88)
-        self.snap_spacing.setToolTip("World-space move increment in meters")
-        toolbar.addWidget(self.snap_spacing)
         frame = QAction("Frame Selected", self)
         frame.setToolTip("Center and zoom the active view around selected objects")
         frame.triggered.connect(self.frame_selected)
@@ -2159,6 +2219,55 @@ class AuroraMainWindow(QMainWindow):
         toolbar.addSeparator()
         toolbar.addAction(self._undo_action())
         toolbar.addAction(self._redo_action())
+
+    def _build_quick_access_toolbar(self):
+        toolbar = QToolBar("Quick Access")
+        toolbar.setObjectName("AuroraQuickAccessToolbar")
+        toolbar.setMovable(False)
+        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
+        toolbar.addAction(self._undo_action())
+        toolbar.addAction(self._redo_action())
+        toolbar.addSeparator()
+        move = QAction("Move", self)
+        move.setToolTip("Activate the viewport Move handle")
+        move.triggered.connect(lambda: self._set_tool_mode("move", move, self._select_action))
+        select = QAction("Select", self)
+        select.setToolTip("Select objects in the active viewport")
+        select.triggered.connect(lambda: self._set_tool_mode("select", select, move))
+        self._select_action = select
+        toolbar.addAction(select)
+        toolbar.addAction(move)
+        for label, transform in (("Rotate", "Rotation (°)"), ("Scale", "Scale")):
+            action = QAction(label, self)
+            action.setToolTip(f"Open the selected object's numeric {label.lower()} controls")
+            action.triggered.connect(lambda checked=False, key=transform: self._focus_transform_control(key))
+            toolbar.addAction(action)
+        toolbar.addSeparator()
+        knife = QAction("Knife Cut", self)
+        knife.setToolTip("Cut the selected polygon across two opposite perimeter edges")
+        knife.triggered.connect(self.knife_cut_selected_face)
+        toolbar.addAction(knife)
+        loop = QAction("Loop Cut", self)
+        loop.setToolTip("Insert a quad loop from the currently selected edge")
+        loop.triggered.connect(self.insert_loop_cut)
+        toolbar.addAction(loop)
+        toolbar.addSeparator()
+        self.snap_toggle = QCheckBox("Snap")
+        self.snap_toggle.setToolTip("Snap Move Handle translations to the world-space increment")
+        toolbar.addWidget(self.snap_toggle)
+        self.snap_spacing = self._number(0.25, 0.0001, 100_000.0)
+        self.snap_spacing.setPrefix("m ")
+        self.snap_spacing.setMaximumWidth(88)
+        self.snap_spacing.setToolTip("World-space move increment in meters")
+        toolbar.addWidget(self.snap_spacing)
+        self.quick_access_toolbar = toolbar
+
+    def _focus_transform_control(self, key: str):
+        self.command_tabs.setCurrentIndex(1)
+        fields = self.transform_fields.get(key, ())
+        if fields:
+            fields[0].setFocus(Qt.FocusReason.ShortcutFocusReason)
+            fields[0].selectAll()
 
     def _set_tool_mode(self, mode: str, active_action: QAction, other_action: QAction):
         active_action.setChecked(True)
@@ -3006,6 +3115,23 @@ class AuroraMainWindow(QMainWindow):
                 self._last_generated_create_name = f"{primitive.title()}_{len(self.scene.objects) + 1:03}"
                 self.create_name.setText(self._last_generated_create_name)
 
+    def create_line_object(self):
+        factor = self._unit_to_meters(self.display_unit)
+        points = [tuple(field.value() * factor for field in self.line_start),
+                  tuple(field.value() * factor for field in self.line_end)]
+        name = self.create_name.text().strip()
+        if not name or name == "Object":
+            name = "Line"
+        was_empty = not self.scene.objects
+        result = self._run("create_line", {
+            "name": name,
+            "points": points,
+            "radius": self.line_radius.value() * factor,
+            "sides": self.line_sides.value(),
+        })
+        if was_empty and result and result.created_object_ids:
+            self.frame_all()
+
     def choose_text_font(self):
         path, _ = QFileDialog.getOpenFileName(
             self, "Choose a Font for 3D Text", "", "Font Files (*.ttf *.otf)"
@@ -3370,6 +3496,42 @@ class AuroraMainWindow(QMainWindow):
         if result is not None:
             self.statusBar().showMessage(
                 f"Selected edge loop ({result.details['selected_count']} edges)", 4000,
+            )
+
+    def knife_cut_selected_face(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select a mesh object before using Knife Cut.")
+            return
+        face_index = (self.scene.selected_face_indices[0]
+                      if self.scene.selection_mode == "face" and self.scene.selected_face_indices
+                      else self.face_index.value())
+        result = self._run("knife_cut_face", {
+            "object_id": obj.id,
+            "face_index": face_index,
+            "first_edge_index": self.knife_first_edge.value(),
+            "first_factor": self.knife_first_factor.value(),
+            "second_edge_index": self.knife_second_edge.value(),
+            "second_factor": self.knife_second_factor.value(),
+        })
+        if result is not None:
+            self.statusBar().showMessage(
+                f"Knife cut inserted; mesh now has {result.details['faces']} polygons", 4000,
+            )
+
+    def insert_loop_cut(self):
+        obj = self.active_object()
+        if obj is None or self.scene.selection_mode != "edge" or not self.scene.selected_edges:
+            self.report_error("Select one or more quad mesh edges in Edge mode to start a loop cut.")
+            return
+        result = self._run("loop_cut", {
+            "object_id": obj.id,
+            "seed_edges": [list(edge) for edge in self.scene.selected_edges],
+            "factor": self.loop_cut_factor.value(),
+        })
+        if result is not None:
+            self.statusBar().showMessage(
+                f"Loop cut inserted across {result.details['faces']} resulting polygons", 4000,
             )
 
     def subdivide_selected_edges(self):

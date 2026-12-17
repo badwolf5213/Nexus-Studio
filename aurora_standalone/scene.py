@@ -873,6 +873,173 @@ class MeshData:
                                for left, right in zip(chain, chain[1:]))
         return tuple(index for indices in split_vertices.values() for index in indices), tuple(sorted(split_edges))
 
+    def _cut_faces(self, edge_fractions: dict[tuple[int, int], float],
+                   face_edge_pairs: dict[int, tuple[tuple[int, int], tuple[int, int]]]
+                   ) -> list[tuple[int, int]]:
+        """Split requested polygons and their shared edges, preserving corner data."""
+        if not edge_fractions or not face_edge_pairs:
+            raise SceneError("The cut did not cross any polygon faces")
+        if len(self.vertices) + len(edge_fractions) > 2_000_000:
+            raise SceneError("Cut would exceed the two-million-vertex safety limit")
+        vertices = list(self.vertices)
+        inserted: dict[tuple[int, int], int] = {}
+        for edge, factor in edge_fractions.items():
+            start, end = edge
+            inserted[edge] = len(vertices)
+            vertices.append(tuple(self.vertices[start][axis] * (1.0 - factor)
+                                  + self.vertices[end][axis] * factor for axis in range(3)))
+
+        expanded_faces: list[list[int]] = []
+        expanded_uvs: dict[str, list[list[Vec2]]] = {name: [] for name in self.uv_maps}
+        for face_index, face in enumerate(self.faces):
+            ring: list[int] = []
+            ring_uvs: dict[str, list[Vec2]] = {name: [] for name in self.uv_maps}
+            for corner, (start, end) in enumerate(zip(face, face[1:] + face[:1])):
+                next_corner = (corner + 1) % len(face)
+                ring.append(start)
+                for name, uv_faces in self.uv_maps.items():
+                    ring_uvs[name].append(uv_faces[face_index][corner])
+                edge = (min(start, end), max(start, end))
+                vertex_index = inserted.get(edge)
+                if vertex_index is None:
+                    continue
+                local_factor = edge_fractions[edge] if start < end else 1.0 - edge_fractions[edge]
+                ring.append(vertex_index)
+                for name, uv_faces in self.uv_maps.items():
+                    first_uv, second_uv = uv_faces[face_index][corner], uv_faces[face_index][next_corner]
+                    ring_uvs[name].append(tuple(first_uv[channel]
+                                                + (second_uv[channel] - first_uv[channel]) * local_factor
+                                                for channel in range(2)))
+            expanded_faces.append(ring)
+            for name in self.uv_maps:
+                expanded_uvs[name].append(ring_uvs[name])
+
+        output_faces: list[tuple[int, ...]] = []
+        output_uvs: dict[str, list[list[Vec2]]] = {name: [] for name in self.uv_maps}
+        output_materials: list[str | None] = []
+        cut_edges: set[tuple[int, int]] = set()
+        for face_index, ring in enumerate(expanded_faces):
+            pair = face_edge_pairs.get(face_index)
+            if pair is None:
+                output_faces.append(tuple(ring))
+                for name in self.uv_maps:
+                    output_uvs[name].append(expanded_uvs[name][face_index])
+                if self.face_material_ids:
+                    output_materials.append(self.face_material_ids[face_index])
+                continue
+            first, second = inserted.get(pair[0]), inserted.get(pair[1])
+            if first is None or second is None or first == second:
+                raise SceneError("A cut face is missing distinct edge intersections")
+            first_pos, second_pos = ring.index(first), ring.index(second)
+
+            def path(start: int, end: int) -> list[int]:
+                indices = [start]
+                while indices[-1] != end and len(indices) <= len(ring):
+                    indices.append((indices[-1] + 1) % len(ring))
+                if indices[-1] != end or len(indices) < 3:
+                    raise SceneError("Cut would create a degenerate polygon")
+                return indices
+
+            for corners in (path(first_pos, second_pos), path(second_pos, first_pos)):
+                output_faces.append(tuple(ring[index] for index in corners))
+                for name in self.uv_maps:
+                    output_uvs[name].append([expanded_uvs[name][face_index][index] for index in corners])
+                if self.face_material_ids:
+                    output_materials.append(self.face_material_ids[face_index])
+            cut_edges.add((min(first, second), max(first, second)))
+
+        candidate = MeshData(vertices, output_faces, output_uvs, self.active_uv_map, output_materials)
+        candidate.validate()
+        self.vertices = candidate.vertices
+        self.faces = candidate.faces
+        self.face_material_ids = candidate.face_material_ids
+        self.uv_maps = candidate.uv_maps
+        self.active_uv_map = candidate.active_uv_map
+        return sorted(cut_edges)
+
+    def knife_cut_face(self, face_index: int, first_edge_index: int, first_factor: float,
+                       second_edge_index: int, second_factor: float) -> list[tuple[int, int]]:
+        """Cut one polygon between two edge points; edge corner indices are zero-based."""
+        if type(face_index) is not int or not 0 <= face_index < len(self.faces):
+            raise SceneError("Knife cut face index is outside the mesh")
+        face = self.faces[face_index]
+        if (type(first_edge_index) is not int or type(second_edge_index) is not int
+                or not 0 <= first_edge_index < len(face) or not 0 <= second_edge_index < len(face)):
+            raise SceneError("Knife edge corner index is outside the selected polygon")
+        first_factor = _number(first_factor, "First knife edge factor")
+        second_factor = _number(second_factor, "Second knife edge factor")
+        if not 0.0 < first_factor < 1.0 or not 0.0 < second_factor < 1.0:
+            raise SceneError("Knife edge factors must be strictly between 0 and 1")
+        if first_edge_index == second_edge_index:
+            raise SceneError("Knife cut must cross two different polygon edges")
+        fractions: dict[tuple[int, int], float] = {}
+        cut_pair = []
+        for corner, factor in ((first_edge_index, first_factor), (second_edge_index, second_factor)):
+            start, end = face[corner], face[(corner + 1) % len(face)]
+            edge = (min(start, end), max(start, end))
+            fractions[edge] = factor if start < end else 1.0 - factor
+            cut_pair.append(edge)
+        return self._cut_faces(fractions, {face_index: (cut_pair[0], cut_pair[1])})
+
+    def loop_cut(self, seed_edges: list[tuple[int, int]], factor: float = 0.5) -> list[tuple[int, int]]:
+        """Insert a continuous quad loop from a seed edge, sharing new edge vertices."""
+        factor = _number(factor, "Loop cut position")
+        if not 0.0 < factor < 1.0:
+            raise SceneError("Loop cut position must be strictly between 0 and 1")
+        if not isinstance(seed_edges, list) or not seed_edges:
+            raise SceneError("Select an edge to start a loop cut")
+        edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
+        for face_index, face in enumerate(self.faces):
+            for start, end in zip(face, face[1:] + face[:1]):
+                edge_faces[(min(start, end), max(start, end))].append(face_index)
+        fractions: dict[tuple[int, int], float] = {}
+        pending = []
+        for edge in seed_edges:
+            if not isinstance(edge, (list, tuple)) or len(edge) != 2:
+                raise SceneError("Loop cut seed must contain two vertex indices")
+            if any(type(index) is not int or not 0 <= index < len(self.vertices) for index in edge):
+                raise SceneError("Loop cut seed references a missing vertex")
+            key = (min(edge), max(edge))
+            if key[0] == key[1] or key not in edge_faces:
+                raise SceneError("Loop cut seed edge does not exist")
+            if key not in fractions:
+                fractions[key] = factor
+                pending.append(key)
+
+        face_pairs: dict[int, tuple[tuple[int, int], tuple[int, int]]] = {}
+        while pending:
+            edge = pending.pop()
+            for face_index in edge_faces[edge]:
+                face = self.faces[face_index]
+                if len(face) != 4:
+                    continue
+                corner = next((index for index in range(4)
+                               if (min(face[index], face[(index + 1) % 4]),
+                                   max(face[index], face[(index + 1) % 4])) == edge), None)
+                if corner is None:
+                    continue
+                directed = (face[corner], face[(corner + 1) % 4])
+                opposite_directed = (face[(corner + 2) % 4], face[(corner + 3) % 4])
+                opposite = (min(opposite_directed), max(opposite_directed))
+                if face_index in face_pairs:
+                    if set(face_pairs[face_index]) != {edge, opposite}:
+                        raise SceneError("Loop cut reaches a quad through conflicting paths")
+                    continue
+                face_pairs[face_index] = (edge, opposite)
+                local_factor = fractions[edge] if directed[0] < directed[1] else 1.0 - fractions[edge]
+                opposite_local = 1.0 - local_factor
+                opposite_factor = (opposite_local if opposite_directed[0] < opposite_directed[1]
+                                   else 1.0 - opposite_local)
+                existing = fractions.get(opposite)
+                if existing is not None and abs(existing - opposite_factor) > 1e-8:
+                    raise SceneError("Loop cut cannot keep a consistent position around this quad loop")
+                if existing is None:
+                    fractions[opposite] = opposite_factor
+                    pending.append(opposite)
+        if not face_pairs:
+            raise SceneError("Loop cut requires a seed edge adjacent to a quad polygon")
+        return self._cut_faces(fractions, face_pairs)
+
     def triangulate_faces(self, face_indices: list[int]) -> dict[int, tuple[int, ...]]:
         """Triangulate selected simple planar polygons with ear clipping and preserve UV corners."""
         if not isinstance(face_indices, list) or not face_indices:
@@ -2071,6 +2238,71 @@ class Scene:
             raise SceneError("Scene geometry must be MeshData")
         return self._add_object(name, mesh)
 
+    def add_line(self, name: str, points: list[Vec3], radius: float = 0.01,
+                 sides: int = 8) -> SceneObject:
+        """Create an editable tube mesh following a 3D polyline."""
+        if not isinstance(points, list) or len(points) < 2 or len(points) > 4096:
+            raise SceneError("A line needs between two and 4,096 control points")
+        if type(sides) is not int or not 3 <= sides <= 64:
+            raise SceneError("Line profile resolution must be from 3 to 64 sides")
+        radius = _number(radius, "Line radius")
+        if radius <= 0:
+            raise SceneError("Line radius must be greater than zero")
+        path = [_vector(point, 3, "Line control point") for point in points]
+        if any(math.dist(path[index], path[index + 1]) <= 1e-9 for index in range(len(path) - 1)):
+            raise SceneError("Adjacent line control points must be distinct")
+        tangents = []
+        for index in range(len(path)):
+            if index == 0:
+                tangent = tuple(path[1][axis] - path[0][axis] for axis in range(3))
+            elif index == len(path) - 1:
+                tangent = tuple(path[-1][axis] - path[-2][axis] for axis in range(3))
+            else:
+                tangent = tuple(path[index + 1][axis] - path[index - 1][axis] for axis in range(3))
+            length = math.sqrt(sum(value * value for value in tangent))
+            if length <= 1e-9:
+                raise SceneError("Line has a reversing or degenerate control-point tangent")
+            tangents.append(tuple(value / length for value in tangent))
+        vertices: list[Vec3] = []
+        for point, tangent in zip(path, tangents):
+            reference = min(((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+                            key=lambda axis: abs(sum(axis[i] * tangent[i] for i in range(3))))
+            normal = (tangent[1] * reference[2] - tangent[2] * reference[1],
+                      tangent[2] * reference[0] - tangent[0] * reference[2],
+                      tangent[0] * reference[1] - tangent[1] * reference[0])
+            length = math.sqrt(sum(value * value for value in normal))
+            normal = tuple(value / length for value in normal)
+            binormal = (tangent[1] * normal[2] - tangent[2] * normal[1],
+                        tangent[2] * normal[0] - tangent[0] * normal[2],
+                        tangent[0] * normal[1] - tangent[1] * normal[0])
+            for side in range(sides):
+                angle = 2.0 * math.pi * side / sides
+                vertices.append(tuple(point[axis] + radius * (normal[axis] * math.cos(angle)
+                                   + binormal[axis] * math.sin(angle)) for axis in range(3)))
+        faces: list[tuple[int, ...]] = []
+        uv_faces: list[list[Vec2]] = []
+        lengths = [0.0]
+        for index in range(len(path) - 1):
+            lengths.append(lengths[-1] + math.dist(path[index], path[index + 1]))
+            for side in range(sides):
+                following = (side + 1) % sides
+                faces.append((index * sides + side, index * sides + following,
+                              (index + 1) * sides + following, (index + 1) * sides + side))
+                uv_faces.append([(side / sides, lengths[index]), (following / sides, lengths[index]),
+                                 (following / sides, lengths[index + 1]), (side / sides, lengths[index + 1])])
+        faces.append(tuple(reversed(tuple(range(sides)))))
+        uv_faces.append([(0.5 + 0.5 * math.cos(2 * math.pi * side / sides),
+                          0.5 + 0.5 * math.sin(2 * math.pi * side / sides))
+                         for side in reversed(range(sides))])
+        last_ring = (len(path) - 1) * sides
+        faces.append(tuple(last_ring + side for side in range(sides)))
+        uv_faces.append([(0.5 + 0.5 * math.cos(2 * math.pi * side / sides),
+                          0.5 + 0.5 * math.sin(2 * math.pi * side / sides))
+                         for side in range(sides)])
+        mesh = MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap")
+        mesh.validate()
+        return self.add_mesh(name, mesh)
+
     def duplicate_object(self, object_id: str, name: str, offset: Vec3 = (0.0, 0.0, 0.0)) -> SceneObject:
         """Create an independent copy of an object and its mesh data."""
         source = self._object(object_id)
@@ -2509,6 +2741,21 @@ class Scene:
         vertex_indices, split_edges = self._object(object_id).mesh.subdivide_edges(edges, segments)
         self.set_component_selection(object_id, "edge", list(split_edges))
         return vertex_indices, split_edges
+
+    def knife_cut_face(self, object_id: str, face_index: int, first_edge_index: int,
+                       first_factor: float, second_edge_index: int, second_factor: float
+                       ) -> list[tuple[int, int]]:
+        edges = self._object(object_id).mesh.knife_cut_face(
+            face_index, first_edge_index, first_factor, second_edge_index, second_factor,
+        )
+        self.set_component_selection(object_id, "edge", edges)
+        return edges
+
+    def loop_cut(self, object_id: str, seed_edges: list[tuple[int, int]],
+                 factor: float = 0.5) -> list[tuple[int, int]]:
+        edges = self._object(object_id).mesh.loop_cut(seed_edges, factor)
+        self.set_component_selection(object_id, "edge", edges)
+        return edges
 
     def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
         obj = self._object(object_id)

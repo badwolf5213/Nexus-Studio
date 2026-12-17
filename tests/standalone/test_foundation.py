@@ -70,6 +70,15 @@ def _minimal_blend_v1() -> bytes:
     ))
 
 
+def _mesh_edge_use_counts(mesh: MeshData) -> dict[tuple[int, int], int]:
+    counts = {}
+    for face in mesh.faces:
+        for start, end in zip(face, face[1:] + face[:1]):
+            edge = (min(start, end), max(start, end))
+            counts[edge] = counts.get(edge, 0) + 1
+    return counts
+
+
 class NexusProjectTests(unittest.TestCase):
     def test_single_file_round_trip_and_asset_integrity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -189,6 +198,59 @@ class SceneModelTests(unittest.TestCase):
             stl_path = Path(directory) / "mirrored.stl"
             export_stl(stl_path, scene)
             self.assertEqual(24, struct.unpack("<I", stl_path.read_bytes()[80:84])[0])
+
+    def test_quad_loop_cut_inserts_closed_uv_mapped_geometry_and_undoes(self):
+        scene = Scene()
+        obj = scene.add_box("Loop cut box", (2, 2, 2))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        seed = [list(sorted(obj.mesh.edges)[0])]
+        result = engine.execute("loop_cut", {
+            "object_id": obj.id, "seed_edges": seed, "factor": 0.5,
+        })
+        self.assertEqual(12, result.details["vertices"])
+        self.assertEqual(10, result.details["faces"])
+        self.assertEqual(4, len(result.details["cut_edges"]))
+        self.assertEqual(len(obj.mesh.faces), len(obj.mesh.uv_maps["UVMap"]))
+        edge_uses = {}
+        for face in obj.mesh.faces:
+            for a, b in zip(face, face[1:] + face[:1]):
+                key = (min(a, b), max(a, b))
+                edge_uses[key] = edge_uses.get(key, 0) + 1
+        self.assertTrue(all(count == 2 for count in edge_uses.values()))
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_knife_cut_splits_polygon_and_interpolates_uv_corners(self):
+        scene = Scene()
+        obj = scene.add_plane("Knife target", 2, 2)
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        result = engine.execute("knife_cut_face", {
+            "object_id": obj.id, "face_index": 0, "first_edge_index": 0,
+            "first_factor": 0.5, "second_edge_index": 2, "second_factor": 0.5,
+        })
+        self.assertEqual(2, len(obj.mesh.faces))
+        self.assertEqual(6, len(obj.mesh.vertices))
+        self.assertEqual(1, len(result.details["cut_edges"]))
+        self.assertEqual(len(obj.mesh.faces), len(obj.mesh.uv_maps["UVMap"]))
+        self.assertEqual({4, 5}, set(result.details["cut_edges"][0]))
+        self.assertEqual(6, sum(1 for count in _mesh_edge_use_counts(obj.mesh).values() if count == 1))
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_editable_line_is_closed_uv_mapped_mesh(self):
+        scene = Scene()
+        engine = OperationEngine(scene)
+        result = engine.execute("create_line", {
+            "name": "Polyline", "points": [(0, 0, 0), (1, 0, 0), (1, 1, 0)],
+            "radius": 0.05, "sides": 8,
+        })
+        obj = scene.objects[result.created_object_ids[0]]
+        self.assertEqual(24, len(obj.mesh.vertices))
+        self.assertEqual(18, len(obj.mesh.faces))
+        self.assertEqual(len(obj.mesh.faces), len(obj.mesh.uv_maps["UVMap"]))
+        self.assertTrue(all(count == 2 for count in _mesh_edge_use_counts(obj.mesh).values()))
 
     def test_face_material_assignments_survive_common_mesh_edits(self):
         material = Material(name="Inlaid stone")
@@ -2212,9 +2274,10 @@ class DesktopShellWiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QPushButton
 
         cls.app = QApplication.instance() or QApplication([])
+        cls.push_button_class = QPushButton
 
     def test_main_window_docks_and_nexus_project_round_trip(self):
         from aurora_standalone.scene_project import load_scene_project
@@ -2229,6 +2292,14 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertEqual("Command Panel", window.command_dock.windowTitle())
             self.assertEqual("Scene Explorer", window.explorer_dock.windowTitle())
             self.assertEqual("Alice", window.alice_dock.windowTitle())
+            quick_access = {action.text() for action in window.quick_access_toolbar.actions()}
+            self.assertTrue({"Undo", "Redo", "Rotate", "Scale", "Knife Cut", "Loop Cut"}
+                            <= quick_access)
+            self.assertIsNotNone(window.snap_toggle.parent())
+            button_labels = {button.text() for button in window.findChildren(self.push_button_class)}
+            self.assertIn("Create Editable Line", button_labels)
+            self.assertIn("Knife Cut Selected Polygon", button_labels)
+            self.assertIn("Insert Quad Loop Cut", button_labels)
             self.assertEqual(
                 ["Create", "Modify", "UV / Materials", "Hierarchy", "Motion", "Display", "Utilities"],
                 [window.command_dock.widget().tabText(index)
