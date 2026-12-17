@@ -11,7 +11,8 @@
 
 - All-edge bevel supports 1–16 segments on closed, consistently wound meshes with convex polygon faces and convex edge relationships. It is destructive and uses a bounded quadratic profile approximation. Selective edge/face bevel, coplanar adjacent faces, concave/non-manifold input, and automatic self-intersection repair are unsupported; keep the operation undoable and test complex source meshes on a copy.
 - Booleans require already-valid closed oriented manifold inputs. They do not weld or repair open/non-manifold meshes, return triangle geometry, and preserve only the target's object-level material. Per-face material slots and mixed target/cutter material transfer are not implemented.
-- The 122-test source suite passed in an isolated Python 3.11 environment. A fresh offscreen test that instantiated the entire window and exercised the new bevel controls did not complete reliably; the bevel control has not received desktop visual validation. No new executable/package was created.
+- The 124-test source suite passed in an isolated Python 3.11 environment. A fresh offscreen test that instantiated the entire window and exercised the new bevel controls did not complete reliably; the bevel control has not received desktop visual validation. No new executable/package was created.
+- Undo snapshots are now losslessly compressed but still serialize the complete scene on every edit. High-poly per-operation latency and practical 80-step memory use need measurements on representative user scenes; the small local benchmark is not sufficient to qualify them.
 
 ## Native Windows build infrastructure — current findings (2026-12-15)
 

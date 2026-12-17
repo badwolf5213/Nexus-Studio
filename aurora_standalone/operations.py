@@ -13,6 +13,7 @@ import tempfile
 import threading
 from typing import Any, Callable, Iterable, Mapping
 import uuid
+import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 
@@ -71,6 +72,26 @@ def _canonical_json(value: Any) -> bytes:
 
 def _reject_nonfinite(value: str) -> None:
     raise OperationError(f"Invalid non-finite value in checkpoint: {value}")
+
+
+def _pack_history_state(state: Mapping[str, Any]) -> bytes:
+    """Store a deterministic, lossless scene snapshot using fast compression."""
+    return zlib.compress(_canonical_json(state), level=1)
+
+
+def _unpack_history_json(payload: bytes) -> bytes:
+    try:
+        return zlib.decompress(payload)
+    except zlib.error as exc:
+        raise OperationError(f"Undo history snapshot is corrupt: {exc}") from exc
+
+
+def _unpack_history_state(payload: bytes) -> Scene:
+    try:
+        state = json.loads(_unpack_history_json(payload), parse_constant=_reject_nonfinite)
+        return Scene.from_dict(state)
+    except (zlib.error, UnicodeDecodeError, json.JSONDecodeError, SceneError, TypeError, ValueError) as exc:
+        raise OperationError(f"Undo history snapshot is invalid: {exc}") from exc
 
 
 class RecoveryManager:
@@ -287,8 +308,8 @@ class OperationEngine:
         self.history_limit = history_limit
         self.generation = 0
         self._owner_thread_id = threading.get_ident()
-        self._undo: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
-        self._redo: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
+        self._undo: list[tuple[str, bytes, bytes]] = []
+        self._redo: list[tuple[str, bytes, bytes]] = []
         self._specs: dict[str, _OperationSpec] = {}
         self._register_builtins()
 
@@ -299,6 +320,11 @@ class OperationEngine:
     @property
     def protected_components(self) -> dict[str, str]:
         return self.scene.protected_components
+
+    @property
+    def undo_storage_bytes(self) -> int:
+        """Approximate in-memory payload bytes retained by undo and redo history."""
+        return sum(len(before) + len(after) for _, before, after in (*self._undo, *self._redo))
 
     def protect(self, component_id: str, label: str | None = None) -> None:
         self._require_owner_thread()
@@ -384,8 +410,19 @@ class OperationEngine:
 
         after = self.scene.to_dict()
         if before != after:
+            try:
+                packed_before = _pack_history_state(before)
+                packed_after = _pack_history_state(after)
+            except Exception as exc:
+                try:
+                    _replace_scene(self.scene, Scene.from_dict(before))
+                except Exception as restore_exc:
+                    raise OperationError(
+                        f"Operation succeeded but undo storage failed ({exc}); rollback also failed ({restore_exc})"
+                    ) from exc
+                raise OperationError(f"Operation rolled back because undo history could not be stored: {exc}") from exc
             self.generation += 1
-            self._undo.append((f"{len(batch)} operation batch", before, after))
+            self._undo.append((f"{len(batch)} operation batch", packed_before, packed_after))
             del self._undo[:-self.history_limit]
             self._redo.clear()
         return tuple(
@@ -398,11 +435,16 @@ class OperationEngine:
         if not self._undo:
             return False
         label, before, after = self._undo.pop()
-        current = self.scene.to_dict()
-        if current != after:
+        try:
+            matches = _canonical_json(self.scene.to_dict()) == _unpack_history_json(after)
+            restored = _unpack_history_state(before)
+        except OperationError:
+            self._undo.append((label, before, after))
+            raise
+        if not matches:
             self._undo.append((label, before, after))
             raise OperationError("Scene changed outside the operation engine; refusing unsafe undo")
-        _replace_scene(self.scene, Scene.from_dict(before))
+        _replace_scene(self.scene, restored)
         self._redo.append((label, before, after))
         self.generation += 1
         return True
@@ -412,10 +454,16 @@ class OperationEngine:
         if not self._redo:
             return False
         label, before, after = self._redo.pop()
-        if self.scene.to_dict() != before:
+        try:
+            matches = _canonical_json(self.scene.to_dict()) == _unpack_history_json(before)
+            restored = _unpack_history_state(after)
+        except OperationError:
+            self._redo.append((label, before, after))
+            raise
+        if not matches:
             self._redo.append((label, before, after))
             raise OperationError("Scene changed outside the operation engine; refusing unsafe redo")
-        _replace_scene(self.scene, Scene.from_dict(after))
+        _replace_scene(self.scene, restored)
         self._undo.append((label, before, after))
         self.generation += 1
         return True
@@ -427,8 +475,14 @@ class OperationEngine:
         self.recovery.create(self.scene, "Before checkpoint restore")
         self.recovery.restore(self.scene, checkpoint_id)
         after = self.scene.to_dict()
+        try:
+            packed_before = _pack_history_state(before)
+            packed_after = _pack_history_state(after)
+        except Exception as exc:
+            _replace_scene(self.scene, Scene.from_dict(before))
+            raise OperationError(f"Checkpoint restore rolled back because undo history could not be stored: {exc}") from exc
         self.generation += 1
-        self._undo.append(("restore checkpoint", before, after))
+        self._undo.append(("restore checkpoint", packed_before, packed_after))
         del self._undo[:-self.history_limit]
         self._redo.clear()
 

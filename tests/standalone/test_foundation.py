@@ -12,6 +12,7 @@ import struct
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
@@ -580,6 +581,35 @@ class OperationAndRecoveryTests(unittest.TestCase):
             engine.execute("create_plane", {"name": f"Plane {index}", "width": 1, "depth": 1})
         self.assertEqual(80, sum(engine.undo() for _ in range(82)))
         self.assertEqual(2, len(scene.objects))
+
+    def test_undo_history_uses_lossless_compression_and_keeps_undo_redo(self):
+        scene = Scene()
+        obj = scene.add_box("History mesh", (2, 2, 2))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        engine.execute("move_object", {"object_id": obj.id, "delta": (1, 0, 0)})
+        after = scene.to_dict()
+        raw_size = len(json.dumps(before, separators=(",", ":")).encode("utf-8"))
+        raw_size += len(json.dumps(after, separators=(",", ":")).encode("utf-8"))
+        self.assertGreater(engine.undo_storage_bytes, 0)
+        self.assertLess(engine.undo_storage_bytes, raw_size)
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+        self.assertTrue(engine.redo())
+        self.assertEqual(after, scene.to_dict())
+
+    def test_failed_undo_snapshot_storage_rolls_back_the_scene(self):
+        scene = Scene()
+        obj = scene.add_box("Recovery test", (2, 2, 2))
+        engine = OperationEngine(scene)
+        before = scene.to_dict()
+        generation = engine.generation
+        with patch("aurora_standalone.operations._pack_history_state", side_effect=MemoryError("simulated")):
+            with self.assertRaisesRegex(OperationError, "undo history could not be stored"):
+                engine.execute("move_object", {"object_id": obj.id, "delta": (1, 0, 0)})
+        self.assertEqual(before, scene.to_dict())
+        self.assertEqual(generation, engine.generation)
+        self.assertFalse(engine.undo())
 
     def test_connected_element_selection_expands_by_shared_edges_and_undoes(self):
         scene = Scene()

@@ -232,6 +232,6 @@ GitHub Asset Library registration is untested.
 
 ## Standalone modeling source pass — 2026-12-16
 
-- The isolated Python 3.11 environment passed all **122** standalone tests, including five Manifold3D Boolean tests and multi-segment bevel coverage. The system interpreter also passed 122 tests and skipped the five cases that require the optional Manifold3D wheel.
-- Focused bevel checks passed for one and three segments, closed edge incidence on five built-in convex primitives, UV coverage, curved intermediate points, torus rejection, invalid segment values, and undo. `compileall` and `git diff --check` passed.
+- The isolated Python 3.11 environment passed all **124** standalone tests, including five Manifold3D Boolean tests and multi-segment bevel coverage. The system interpreter also passed 124 tests and skipped the five cases that require the optional Manifold3D wheel.
+- Focused bevel checks passed for one and three segments, closed edge incidence on five built-in convex primitives, UV coverage, curved intermediate points, torus rejection, invalid segment values, and undo. Compressed undo/redo, snapshot size reduction, and rollback after a simulated compression failure also passed. A local 20,000-triangle operation sample retained 0.60 MiB of compressed before/after history versus 2.38 MiB of uncompressed JSON; one 0.29-second sample is not a performance guarantee. `compileall` and `git diff --check` passed.
 - A fresh full-window offscreen Qt bevel smoke did not complete reliably, so it is not counted as successful UI validation. No desktop visual test, application build, package, installer, workflow or release was run.
