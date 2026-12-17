@@ -1,5 +1,14 @@
 # Test results
 
+
+## File actions, recent projects, and About - 2026-12-17
+
+- Python bytecode compilation passed for `aurora_standalone/qt_app.py` and `tests/standalone/test_foundation.py`.
+- Offscreen Qt regressions passed for File shortcuts, deduplicated recent-project persistence, dialog folder selection, missing-project removal, `.nexus` save/open through the existing confirmation path, and About contents/copy action.
+- The full isolated PySide6 suite passed: 179 tests, 0 failures.
+- The Windows one-folder packaging script was updated to stage README, standalone guide, and license documents. It was not executed; no build or package was created.
+- No interactive GUI visual check was performed. No standalone release version is assigned, and the prepared package build metadata has not been exercised. Persistent diagnostic logs remain unimplemented; About does not present the upstream engine version as Aurora's.
+
 ## Resizable command panel and session persistence — 2026-12-17
 
 - `py_compile` passed for the modified desktop application and tests.

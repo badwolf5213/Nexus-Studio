@@ -719,6 +719,12 @@ class StandaloneBuildPreparationTests(unittest.TestCase):
         script = (root / "build_files" / "standalone" / "build-standalone.ps1").read_text(encoding="utf-8")
         self.assertIn("PyInstaller", script)
         self.assertIn("PIL", script)
+        for document in ("README.md", "AURORA_STANDALONE_FOUNDATION.md", "COPYING",
+                         "doc\\license\\GPL-license.txt", "release\\license\\license.md"):
+            self.assertIn(f'"{document}"', script)
+        self.assertIn('"--add-data", ((Join-Path $repo $document) + ";."))', script)
+        self.assertIn("nexus-build-info.json", script)
+        self.assertIn("rev-parse --verify HEAD", script)
 
 
 class ViewportProjectionTests(unittest.TestCase):
@@ -2471,10 +2477,12 @@ class DesktopShellWiringTests(unittest.TestCase):
     def setUpClass(cls):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PySide6.QtCore import QSettings, Qt
-        from PySide6.QtWidgets import QApplication, QPushButton
+        from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QTextBrowser
 
         cls.app = QApplication.instance() or QApplication([])
         cls.push_button_class = QPushButton
+        cls.dialog_class = QDialog
+        cls.text_browser_class = QTextBrowser
         cls.qt = Qt
         cls.qsettings_class = QSettings
         cls.settings_dir = tempfile.TemporaryDirectory()
@@ -2561,6 +2569,84 @@ class DesktopShellWiringTests(unittest.TestCase):
             saved = next(iter(reopened.scene.objects.values()))
             self.assertEqual("UVMap", saved.mesh.active_uv_map)
             self.assertEqual(len(saved.mesh.faces), len(saved.mesh.uv_maps["UVMap"]))
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_file_actions_recent_projects_and_last_used_directory(self):
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        errors = []
+        window.report_error = errors.append
+        try:
+            self.assertEqual(
+                {"new": "Ctrl+N", "open": "Ctrl+O", "save": "Ctrl+S", "save_as": "Ctrl+Shift+S"},
+                {key: action.shortcut().toString() for key, action in window.file_actions.items()},
+            )
+            menu_titles = [action.text() for action in window.menuBar().actions()]
+            self.assertIn("Help", menu_titles)
+            self.assertEqual("No Recent Projects", window.recent_projects_menu.actions()[0].text())
+            with tempfile.TemporaryDirectory() as directory:
+                project_path = Path(directory) / "Recent.nexus"
+                window.scene.add_box("Persisted Object", (2.0, 3.0, 4.0))
+                self.assertTrue(window._save_to(project_path))
+                self.assertEqual([str(project_path.resolve())], window._recent_project_paths())
+                self.assertEqual(directory, window.settings.value("standalone/last_project_directory"))
+                recent_action = window.recent_projects_menu.actions()[0]
+                self.assertEqual(str(project_path.resolve()), recent_action.data())
+                self.assertTrue(recent_action.isEnabled())
+
+                # Re-saving the same project must move it to the front, not duplicate it.
+                self.assertTrue(window._save_to(project_path))
+                self.assertEqual([str(project_path.resolve())], window._recent_project_paths())
+
+                window.new_project()
+                self.assertTrue(window._open_recent_project(str(project_path)))
+                self.assertEqual("Persisted Object", next(iter(window.scene.objects.values())).name)
+                self.assertEqual(str(Path(directory) / "Untitled.nexus"),
+                                 window._dialog_start_path("Untitled.nexus"))
+
+                project_path.unlink()
+                window._refresh_recent_projects_menu()
+                missing_action = window.recent_projects_menu.actions()[0]
+                self.assertTrue(missing_action.isEnabled())
+                self.assertIn("Missing", missing_action.text())
+                missing_action.trigger()
+                self.assertEqual([], window._recent_project_paths())
+                self.assertTrue(errors)
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_about_dialog_reports_development_state_and_copies_details(self):
+        window = self._new_window()
+        captured = []
+        try:
+            def inspect_dialog(dialog):
+                captured.append(dialog)
+                pages = dialog.findChildren(self.text_browser_class)
+                self.assertEqual(4, len(pages))
+                page_text = [page.toPlainText() for page in pages]
+                all_text = "\n".join(page_text)
+                self.assertIn("no standalone release version assigned", all_text)
+                self.assertIn("not embedded", all_text)
+                self.assertIn("GNU GENERAL PUBLIC LICENSE", all_text)
+                self.assertIn("Blender Foundation", all_text)
+                copy = next(button for button in dialog.findChildren(self.push_button_class)
+                            if button.text() == "Copy Application Info")
+                copy.click()
+                return 0
+
+            with patch.object(self.dialog_class, "exec", new=inspect_dialog):
+                window.show_about_dialog()
+            copied = self.app.clipboard().text()
+            self.assertIn("Aurora Nexus", copied)
+            self.assertIn("Standalone development build", copied)
+            self.assertIn("Persistent log folder: not configured", copied)
+            self.assertIn("Persistent log folder: not configured", copied)
+            self.assertTrue(captured)
         finally:
             window.close()
             window.deleteLater()

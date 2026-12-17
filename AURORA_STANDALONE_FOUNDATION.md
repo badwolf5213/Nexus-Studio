@@ -1,5 +1,14 @@
 # Aurora Nexus Standalone Foundation
 
+
+## Everyday application controls - source implemented, offscreen UI tested - 2026-12-17
+
+The standalone shell now has shared File menu actions for New Project, Open Project, Save Project, and Save Project As with Ctrl+N, Ctrl+O, Ctrl+S, and Ctrl+Shift+S shortcuts. The same QAction handles both menu activation and keyboard invocation. Open Recent stores up to ten deduplicated full `.nexus` paths in QSettings, shows parent folders for same-name disambiguation, exposes Clear Recent Projects, removes missing files when selected, and uses the existing dirty-project confirmation and typed project loader. Open/Save dialogs start from the active project's folder or the last successfully opened/saved folder. Cancelling Open does not prompt to discard work.
+
+Help > About shows local README, standalone guide, and upstream license acknowledgments, with copyable application/runtime details. It explicitly identifies this as a standalone development build because no canonical standalone release version is assigned. The one-folder packager is prepared to embed its source revision and UTC build date in `nexus-build-info.json`; this has not been verified in a packaged runtime. Persistent application logs are not yet implemented. The packager also stages the local help/license documents for that view; those packaging changes have not been executed.
+
+Focused offscreen regressions and the full isolated PySide6 suite pass (179 tests). This is source and automated UI wiring validation only; no interactive desktop review, executable build, installer, or release was performed. Existing scene/project core, validation, undo, `.nexus`, and product direction remain unchanged.
+
 ## Selective edge bevel — 2026-12-17
 
 The Modify panel's Bevel Selected Edges tool cuts only the selected, non-touching edges of a closed convex manifold. It supports the existing 1–16 segment profile control, fills endpoint caps, interpolates UV coordinates on adjacent faces, copies face material assignments, and leaves bevel-band edges selected. The operation rejects open/non-manifold or inconsistently wound meshes, concave/coplanar selected edges, overlapping edge selections, and widths that consume adjacent edges. The complete 172-test isolated suite passed, including common primitive fixtures and undo. This is destructive mesh editing; it does not yet support adjacent selected edges, open surfaces, concave edges, or weighted/angle-limited edge selection. GUI appearance is not visually validated.

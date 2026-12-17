@@ -1,5 +1,10 @@
 # Repository migration
 
+
+## Current standalone application-controls increment - 2026-12-17
+
+Implemented shared File menu/shortcut actions, persistent Open Recent and last-used project folders, a Help > About view with copyable runtime details and local help/license documents, and packager staging for those documents. No standalone release version or embedded source revision is assigned; About labels this accurately. Persistent diagnostics/logging, centralized Preferences, automatic recovery UI, and background import/export remain open foundation work. The isolated PySide6 suite passed 179 tests after this increment. No package was generated and the GUI was not visually reviewed.
+
 ### Resizable command panel and application session persistence — 2026-12-17
 
 The command panel's seven pages now live in width-resizable scroll areas. This removes the child-form size-hint constraint that had forced the dock to roughly 1,000 pixels wide; the dock can shrink to 220 pixels and its width is adjustable alongside Scene Explorer and Alice. The main window has an explicit 720×560 minimum so oversized toolbar and viewport-control hints cannot expand it beyond the user's monitor. QSettings now stores/restores window geometry, dock/toolbar arrangement and sizes, command tab, transform and component modes, snapping, display units, create/text/line and modifier values, and the full independent viewport layout (count, active view, view direction, zoom, pan, shading, grid, overlays). Changes are debounced and state is saved again on accepted close. New projects reuse the last application viewport layout, while opening a `.nexus` project continues to use its saved layout. A regression uses isolated INI settings and verifies window/dock dimensions, tab, tool, unit, a creation value, text, and viewport restoration. Full runtime visual review remains pending.

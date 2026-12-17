@@ -22,6 +22,18 @@ $pythonPath = $pythonCommand.Source
 if ($LASTEXITCODE -ne 0) { throw "The selected Python environment is missing standalone build dependencies." }
 
 $brand = Join-Path $repo "build_files\aurora\branding"
+$applicationDocs = @(
+    "README.md",
+    "AURORA_STANDALONE_FOUNDATION.md",
+    "COPYING",
+    "doc\license\GPL-license.txt",
+    "release\license\license.md"
+)
+foreach ($document in $applicationDocs) {
+    if (-not (Test-Path -LiteralPath (Join-Path $repo $document) -PathType Leaf)) {
+        throw "Required in-app documentation or license notice is missing: $document"
+    }
+}
 foreach ($name in @("AN_Emblem.png", "AN_Logo.png")) {
     if (-not (Test-Path -LiteralPath (Join-Path $brand $name) -PathType Leaf)) {
         throw "Required Aurora artwork is missing: $name"
@@ -31,9 +43,23 @@ foreach ($name in @("AN_Emblem.png", "AN_Logo.png")) {
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("AuroraNexus-PyInstaller-" + [guid]::NewGuid().ToString("N"))
 $stage = Join-Path $work "stage"
 $icon = Join-Path $work "AN_Emblem.ico"
+$buildInfo = Join-Path $work "nexus-build-info.json"
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
 try {
+    $sourceRevision = "Not embedded"
+    $revisionOutput = & git -C $repo rev-parse --verify HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $revisionOutput) { $sourceRevision = $revisionOutput.Trim() }
+    $buildMetadata = @{
+        source_revision = $sourceRevision
+        build_date = [DateTime]::UtcNow.ToString("o")
+    } | ConvertTo-Json
+    [System.IO.File]::WriteAllText(
+        $buildInfo,
+        $buildMetadata,
+        [System.Text.UTF8Encoding]::new($false)
+    )
+
     & $pythonPath -c "from PIL import Image; from pathlib import Path; im=Image.open(r'$($brand.Replace("'", "''"))\AN_Emblem.png').convert('RGBA'); im.save(r'$($icon.Replace("'", "''"))', format='ICO', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $icon)) { throw "Could not create the Windows executable icon." }
 
@@ -46,8 +72,12 @@ try {
         "--add-data", ((Join-Path $brand "AN_Emblem.png") + ";nexus-art"),
         "--add-data", ($icon + ";nexus-art"),
         "--add-data", ((Join-Path $brand "AN_Logo.png") + ";nexus-art"),
+        "--add-data", ($buildInfo + ";."),
         (Join-Path $PSScriptRoot "entrypoint.py")
     )
+    foreach ($document in $applicationDocs) {
+        $args += @("--add-data", ((Join-Path $repo $document) + ";."))
+    }
     Push-Location $repo
     try { & $pythonPath @args }
     finally { Pop-Location }

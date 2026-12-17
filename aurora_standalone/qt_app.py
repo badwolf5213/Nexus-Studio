@@ -7,6 +7,8 @@ import math
 import hashlib
 import json
 import mimetypes
+import os
+import platform
 import sys
 import threading
 import uuid
@@ -15,7 +17,7 @@ from pathlib import Path
 try:
     from PySide6.QtCore import (
         QByteArray, QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QRunnable, QSettings,
-        QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot,
+        QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot, qVersion,
     )
     from PySide6.QtGui import (
         QAction, QColor, QIcon, QImage, QImageReader, QMatrix4x4, QPainter, QPen,
@@ -25,8 +27,9 @@ try:
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
     from PySide6.QtWidgets import (
         QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
-        QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow,
-        QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QSplashScreen, QTabWidget, QToolBar,
+        QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
+        QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox,
+        QSplashScreen, QTabWidget, QTextBrowser, QToolBar,
         QToolButton,
         QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
@@ -126,6 +129,7 @@ _MAX_DIFFUSE_TEXTURE_PIXELS = 67_108_864
 _MAX_UV_PREVIEW_IMAGE_PIXELS = 16_777_216
 _MAX_GPU_TEXTURE_CACHE_BYTES = 128 * 1024 * 1024
 _MAX_GPU_TEXTURE_CACHE_IMAGES = 16
+_MAX_RECENT_PROJECTS = 10
 
 
 class _LiveMeshBuildSignals(QObject):
@@ -2667,9 +2671,23 @@ class AuroraMainWindow(QMainWindow):
 
     def _build_menus(self):
         file_menu = self.menuBar().addMenu("File")
-        for label, callback in (("New", self.new_project), ("Open…", self.open_project),
-                                ("Save", self.save_project), ("Save As…", self.save_project_as),
-                                ("Import Model…", self.import_model),
+        self.file_actions = {}
+        for key, label, shortcut, callback in (
+            ("new", "New Project", "Ctrl+N", self.new_project),
+            ("open", "Open Project…", "Ctrl+O", self.open_project),
+            ("save", "Save Project", "Ctrl+S", self.save_project),
+            ("save_as", "Save Project As…", "Ctrl+Shift+S", self.save_project_as),
+        ):
+            action = QAction(label, self)
+            action.setShortcut(shortcut)
+            action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+            action.triggered.connect(callback)
+            self.file_actions[key] = action
+            file_menu.addAction(action)
+        self.recent_projects_menu = file_menu.addMenu("Open Recent")
+        self._refresh_recent_projects_menu()
+        file_menu.addSeparator()
+        for label, callback in (("Import Model…", self.import_model),
                                 ("Export OpenSim COLLADA (.dae)…", lambda: self.export_model("dae")),
                                 ("Export OBJ…", lambda: self.export_model("obj")),
                                 ("Export STL…", lambda: self.export_model("stl"))):
@@ -2687,6 +2705,156 @@ class AuroraMainWindow(QMainWindow):
         for dock in self._docks.values():
             if dock is not self.command_dock:
                 view_menu.addAction(dock.toggleViewAction())
+        help_menu = self.menuBar().addMenu("Help")
+        about_action = help_menu.addAction("About Aurora Nexus…")
+        about_action.triggered.connect(self.show_about_dialog)
+
+    def _recent_project_paths(self) -> list[str]:
+        raw = self.settings.value("standalone/recent_projects", [])
+        if isinstance(raw, str):
+            raw = [raw] if raw else []
+        if not isinstance(raw, (list, tuple)):
+            return []
+        result = []
+        seen = set()
+        for item in raw:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            path = str(Path(item).expanduser().resolve(strict=False))
+            key = os.path.normcase(path)
+            if key not in seen:
+                result.append(path)
+                seen.add(key)
+            if len(result) >= _MAX_RECENT_PROJECTS:
+                break
+        return result
+
+    def _remember_recent_project(self, path: str | Path):
+        resolved = str(Path(path).expanduser().resolve(strict=False))
+        key = os.path.normcase(resolved)
+        recent = [item for item in self._recent_project_paths()
+                  if os.path.normcase(item) != key]
+        self.settings.setValue("standalone/recent_projects", [resolved, *recent][:_MAX_RECENT_PROJECTS])
+        self.settings.setValue("standalone/last_project_directory", str(Path(resolved).parent))
+        self.settings.sync()
+        self._refresh_recent_projects_menu()
+
+    def _refresh_recent_projects_menu(self):
+        menu = getattr(self, "recent_projects_menu", None)
+        if menu is None:
+            return
+        menu.clear()
+        paths = self._recent_project_paths()
+        if not paths:
+            empty = menu.addAction("No Recent Projects")
+            empty.setEnabled(False)
+        else:
+            for path in paths:
+                project = Path(path)
+                missing = not project.is_file()
+                suffix = "  (Missing; select to remove)" if missing else ""
+                action = menu.addAction(f"{project.name}  |  {project.parent}{suffix}")
+                action.setToolTip(path)
+                action.setData(path)
+                action.setEnabled(True)
+                action.triggered.connect(lambda _checked=False, target=path: self._open_recent_project(target))
+        menu.addSeparator()
+        clear = menu.addAction("Clear Recent Projects")
+        clear.setEnabled(bool(paths))
+        clear.triggered.connect(self._clear_recent_projects)
+
+    def _clear_recent_projects(self):
+        self.settings.remove("standalone/recent_projects")
+        self.settings.sync()
+        self._refresh_recent_projects_menu()
+
+    def _dialog_start_path(self, default_name: str = "") -> str:
+        if self.project_path is not None and self.project_path.parent.is_dir():
+            return str(self.project_path.parent / default_name) if default_name else str(self.project_path.parent)
+        saved = str(self.settings.value("standalone/last_project_directory", "") or "")
+        directory = Path(saved).expanduser() if saved else Path.home()
+        if not directory.is_dir():
+            directory = Path.home()
+        return str(directory / default_name) if default_name else str(directory)
+
+    def _open_recent_project(self, path: str):
+        project = Path(path)
+        if not project.is_file():
+            self._clear_missing_recent_project(path)
+            self.report_error(f"Recent project could not be found and was removed from the list:\n{path}")
+            return False
+        return self._open_project_path(project)
+
+    def _clear_missing_recent_project(self, path: str):
+        key = os.path.normcase(str(Path(path).resolve(strict=False)))
+        recent = [item for item in self._recent_project_paths()
+                  if os.path.normcase(item) != key]
+        self.settings.setValue("standalone/recent_projects", recent)
+        self.settings.sync()
+        self._refresh_recent_projects_menu()
+
+    def show_about_dialog(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("About Aurora Nexus")
+        dialog.setWindowIcon(self.windowIcon())
+        dialog.resize(680, 520)
+        layout = QVBoxLayout(dialog)
+        heading = QLabel("Aurora Nexus — Standalone Modeling")
+        heading.setStyleSheet("font-size: 18px; font-weight: 700; color: #53c8ba")
+        layout.addWidget(heading)
+        docs_root = Path(__file__).resolve().parents[1]
+        build_info = {}
+        build_info_path = docs_root / "nexus-build-info.json"
+        if build_info_path.is_file():
+            try:
+                loaded_info = json.loads(build_info_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_info, dict):
+                    build_info = loaded_info
+            except (OSError, ValueError):
+                pass
+        commit = os.environ.get("AURORA_BUILD_COMMIT") or build_info.get(
+            "source_revision", "Not embedded in this development build"
+        )
+        build_date = os.environ.get("AURORA_BUILD_DATE") or build_info.get("build_date", "Not embedded")
+        details = (
+            "Standalone development build — no standalone release version assigned\n"
+            f"Source revision: {commit}\nBuild date: {build_date}\n"
+            f"Platform: {platform.platform()}\nPython: {platform.python_version()}\n"
+            f"Qt: {qVersion()}\n\n"
+            "Persistent log folder: not configured in this development build.\n\n"
+            "Aurora Nexus owns this standalone scene, viewport, modeling and .nexus project implementation.\n"
+            "Developed by Aurora Systems. Imagine it. Create it. Bring it to life."
+        )
+        detail_view = QTextBrowser(dialog)
+        detail_view.setPlainText(details)
+        detail_view.setOpenExternalLinks(False)
+        tabs = QTabWidget(dialog)
+        tabs.addTab(detail_view, "Application")
+        for label, filename in (("README", "README.md"),
+                                ("Standalone Guide", "AURORA_STANDALONE_FOUNDATION.md")):
+            browser = QTextBrowser(dialog)
+            document = docs_root / filename
+            browser.setPlainText(document.read_text(encoding="utf-8", errors="replace")
+                                 if document.is_file() else f"{filename} is not included with this runtime.")
+            tabs.addTab(browser, label)
+        license_browser = QTextBrowser(dialog)
+        license_parts = []
+        for filename in ("COPYING", "doc/license/GPL-license.txt", "release/license/license.md"):
+            document = docs_root / filename
+            if document.is_file():
+                license_parts.append(f"===== {filename} =====\n" +
+                                     document.read_text(encoding="utf-8", errors="replace"))
+        license_browser.setPlainText("\n\n".join(license_parts) or
+                                     "License acknowledgments are not included with this runtime.")
+        tabs.insertTab(1, license_browser, "Licenses")
+        layout.addWidget(tabs, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=dialog)
+        copy = buttons.addButton("Copy Application Info", QDialogButtonBox.ButtonRole.ActionRole)
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(details))
+        buttons.rejected.connect(dialog.reject)
+        buttons.accepted.connect(dialog.accept)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     def _undo_action(self):
         if not hasattr(self, "_undo_menu_action"):
@@ -4628,11 +4796,16 @@ class AuroraMainWindow(QMainWindow):
         self._update_window_title()
 
     def open_project(self):
-        if not self._confirm_discard():
-            return
-        path, _ = QFileDialog.getOpenFileName(self, "Open Aurora Project", "", "Aurora Nexus Project (*.nexus)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open Aurora Project", self._dialog_start_path(), "Aurora Nexus Project (*.nexus)"
+        )
         if not path:
-            return
+            return False
+        return self._open_project_path(Path(path))
+
+    def _open_project_path(self, path: Path):
+        if not self._confirm_discard():
+            return False
         try:
             opened = load_scene_project(path)
             project_assets: dict[str, bytes] = {}
@@ -4677,9 +4850,12 @@ class AuroraMainWindow(QMainWindow):
             self.refresh_scene()
             self.command_dock.setEnabled(not self._read_only_assets)
             self.explorer_dock.setEnabled(True)
-            self.setWindowTitle(f"Aurora Nexus — {Path(path).name}")
+            self._remember_recent_project(path)
+            self._update_window_title()
+            return True
         except (ValueError, OSError) as exc:
             self.report_error(f"Could not open project: {exc}")
+            return False
 
     def save_project(self):
         if self.project_path is None:
@@ -4687,8 +4863,10 @@ class AuroraMainWindow(QMainWindow):
         return self._save_to(self.project_path)
 
     def save_project_as(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save Aurora Project", "Untitled.nexus",
-                                              "Aurora Nexus Project (*.nexus)")
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Aurora Project", self._dialog_start_path("Untitled.nexus"),
+            "Aurora Nexus Project (*.nexus)"
+        )
         if not path:
             return False
         return self._save_to(Path(path))
@@ -4712,7 +4890,8 @@ class AuroraMainWindow(QMainWindow):
             self.project_id = project.project_id
             self.created_at = project.created_at
             self.dirty = False
-            self.setWindowTitle(f"Aurora Nexus — {path.name}")
+            self._remember_recent_project(path)
+            self._update_window_title()
             self.statusBar().showMessage(f"Saved {path.name}", 4000)
             return True
         except (ValueError, OSError) as exc:
