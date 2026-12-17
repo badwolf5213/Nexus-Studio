@@ -299,3 +299,9 @@ GitHub Asset Library registration is untested.
 
 - Added an offscreen full-window check for the six horizontal command tabs, dedicated Command Panel/Scene Explorer/Alice docks, and `.nexus` save/reopen with a UV-mapped object, four-view layout, and centimeter display setting.
 - The new focused test passed. Full-suite validation passed: all 157 tests in the pinned UI environment; base Python ran 157 with 11 optional Qt/Manifold3D cases skipped. `compileall` and `git diff --check` passed.
+
+## Local standalone Windows build - 2026-12-17
+
+- PyInstaller 6.22.3 completed successfully from source commit `3d893c229488fd4b5cef479cc5ccd44fa8b9de05` using the isolated Python 3.11.9 environment. Output is `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217`; the executable is 5,321,019 bytes and the one-folder runtime totals 146,317,230 bytes across 259 files.
+- Confirmed that the output includes Qt OpenGL, NumPy, Zstandard, Mapbox Earcut, Manifold3D's `.pyd`, Aurora artwork and license notices. PyInstaller reports expected optional/conditional missing imports and the `--collect-all manifold3d` package warning; the required extension is present.
+- The built executable was deliberately not launched; interactive startup, graphics, import and modeling behavior are awaiting Nikki's test. This did not invoke GitHub Actions or create an Alpha distribution, installer, or release.
