@@ -946,11 +946,17 @@ class UVEditorCanvas(QWidget):
         self.zoom, self.pan = 1.0, QPointF()
         self.update()
 
-    def _diffuse_preview(self, obj):
-        if not self.show_diffuse_texture or not obj.material_id:
+    def _material_map_preview(self, obj):
+        if not self.show_diffuse_texture:
             return None, None
-        material = self.window.scene.materials.get(obj.material_id)
-        asset_id = material.texture_maps.get("diffuse") if material else None
+        role = self.window.material_map_role.currentData() if hasattr(self.window, "material_map_role") else "diffuse"
+        role = role or "diffuse"
+        selected_material = self.window.material_select.currentData() if hasattr(self.window, "material_select") else None
+        material_id = selected_material or obj.material_id
+        if not material_id:
+            return None, None
+        material = self.window.scene.materials.get(material_id)
+        asset_id = material.texture_maps.get(role) if material else None
         if not asset_id:
             return None, None
         payload = self.window._project_assets.get(asset_id)
@@ -962,32 +968,36 @@ class UVEditorCanvas(QWidget):
         self._texture_cache_image = QImage()
         self._texture_cache_error = None
         if not isinstance(payload, bytes):
-            self._texture_cache_error = "Diffuse image is not embedded in this project"
+            self._texture_cache_error = f"{role.title()} image is not embedded in this project"
             return None, self._texture_cache_error
         buffer = QBuffer()
         buffer.setData(QByteArray(payload))
         if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
-            self._texture_cache_error = "Could not open the embedded diffuse image"
+            self._texture_cache_error = f"Could not open the embedded {role} image"
             return None, self._texture_cache_error
         reader = QImageReader(buffer)
         reader.setDecideFormatFromContent(True)
         reader.setAutoTransform(True)
         dimensions = reader.size()
         if not dimensions.isValid() or dimensions.width() < 1 or dimensions.height() < 1:
-            self._texture_cache_error = reader.errorString() or "Diffuse image dimensions are invalid"
+            self._texture_cache_error = reader.errorString() or f"{role.title()} image dimensions are invalid"
             buffer.close()
             return None, self._texture_cache_error
         if dimensions.width() * dimensions.height() > _MAX_UV_PREVIEW_IMAGE_PIXELS:
-            self._texture_cache_error = "Diffuse preview is limited to 16 megapixels"
+            self._texture_cache_error = f"{role.title()} preview is limited to 16 megapixels"
             buffer.close()
             return None, self._texture_cache_error
         image = reader.read()
         buffer.close()
         if image.isNull():
-            self._texture_cache_error = reader.errorString() or "Diffuse image could not be decoded"
+            self._texture_cache_error = reader.errorString() or f"{role.title()} image could not be decoded"
             return None, self._texture_cache_error
         self._texture_cache_image = image
         return image, None
+
+    def _diffuse_preview(self, obj):
+        """Compatibility alias retained for existing callers and focused tests."""
+        return self._material_map_preview(obj)
 
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
@@ -1006,6 +1016,10 @@ class UVEditorCanvas(QWidget):
                 painter.setOpacity(0.88)
                 painter.drawImage(QRectF(x0, y0, x1 - x0, y1 - y0), image)
                 painter.restore()
+                role = self.window.material_map_role.currentData() if hasattr(self.window, "material_map_role") else "diffuse"
+                if role and role != "diffuse":
+                    painter.setPen(QColor(220, 231, 235))
+                    painter.drawText(12, 22, f"Raw {role} map image (inspection only; not material shading)")
         painter.setPen(QPen(QColor(46, 64, 73), 1))
         for step in range(5):
             value = step / 4
@@ -1657,10 +1671,16 @@ class AuroraMainWindow(QMainWindow):
         self.uv_allow_rotation.setChecked(True)
         self.uv_allow_rotation.setToolTip("Rotate islands in quarter turns when that improves shelf placement.")
         controls.addWidget(self.uv_allow_rotation)
-        self.uv_show_diffuse = QCheckBox("Diffuse Preview")
+        self.uv_show_diffuse = QCheckBox("Map Image Preview")
         self.uv_show_diffuse.setChecked(True)
-        self.uv_show_diffuse.setToolTip("Show the active material's embedded diffuse image behind the UV layout.")
+        self.uv_show_diffuse.setToolTip("Show the selected material map image behind the UV layout. This is a raw image inspection, not renderer shading.")
         controls.addWidget(self.uv_show_diffuse)
+        self.uv_map_role = QComboBox()
+        for label, role in (("Diffuse", "diffuse"), ("Bump", "bump"), ("Normal", "normal"),
+                            ("Specular", "specular"), ("Alpha", "alpha")):
+            self.uv_map_role.addItem(label, role)
+        self.uv_map_role.setToolTip("Select which assigned material image to inspect behind the UV layout.")
+        controls.addWidget(self.uv_map_role)
         select_islands = QPushButton("Select UV Island(s)")
         select_islands.setToolTip("Expand the selected mesh faces to complete UV-connected islands.")
         select_islands.clicked.connect(self.select_uv_islands)
@@ -1678,6 +1698,7 @@ class AuroraMainWindow(QMainWindow):
         layout.addLayout(controls)
         self.uv_canvas = UVEditorCanvas(self)
         self.uv_show_diffuse.toggled.connect(self.set_uv_diffuse_preview)
+        self.uv_map_role.currentIndexChanged.connect(self._sync_uv_map_role)
         layout.addWidget(self.uv_canvas, 1)
         self.uv_dock = self._dock("UV Editor", panel, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.uv_dock.setMinimumHeight(220)
@@ -2400,25 +2421,34 @@ class AuroraMainWindow(QMainWindow):
         self.material_select = QComboBox()
         self.material_select.currentIndexChanged.connect(self._refresh_diffuse_texture_status)
         material_layout.addWidget(self.material_select)
+        self.material_map_role = QComboBox()
+        for label, role in (("Diffuse", "diffuse"), ("Bump", "bump"), ("Normal", "normal"),
+                            ("Specular", "specular"), ("Alpha", "alpha")):
+            self.material_map_role.addItem(label, role)
+        self.material_map_role.setToolTip("Choose the traditional image-map role to inspect, assign, replace or remove.")
+        self.material_map_role.currentIndexChanged.connect(self._refresh_diffuse_texture_status)
+        material_layout.addWidget(self.material_map_role)
         for label, handler in (
             ("Create & Assign", self.create_assign_material),
             ("Assign Selected", self.assign_selected_material),
             ("Assign to Selected Faces", self.assign_material_to_selected_faces),
             ("Use Object Material on Faces", self.reset_selected_face_material),
             ("Diffuse Color…", self.choose_diffuse_color),
-            ("Load Diffuse Texture…", self.load_diffuse_texture),
-            ("Clear Diffuse Texture", self.clear_diffuse_texture),
+            ("Load / Replace Selected Map…", self.load_material_map),
+            ("Remove Selected Map", self.clear_material_map),
         ):
             button = QPushButton(label)
             button.clicked.connect(handler)
             material_layout.addWidget(button)
-        self.diffuse_texture_status = QLabel("Diffuse texture: none")
+        self.diffuse_texture_status = QLabel("Select a material map.")
         self.diffuse_texture_status.setWordWrap(True)
         material_layout.addWidget(self.diffuse_texture_status)
         material_layout.addWidget(self._notice_label(
-            "Diffuse images are saved in the .nexus project and included as sidecars for COLLADA export. "
-            "Per-face material assignments are preserved. The OpenSim mesh upload path carries diffuse "
-            "textures; other map roles remain project-only."
+            "All five map roles are embedded in .nexus files. The GPU viewport and UV editor preview diffuse "
+            "images only; CPU viewport fallback shows material color only. UV Map Image Preview can inspect "
+            "any assigned role as a raw image. OBJ/MTL imports and exports all five roles. COLLADA import/export "
+            "and the OpenSim upload path currently support diffuse only; other roles are retained in the project "
+            "but are not rendered or transferred by those paths."
         ))
         layout.addWidget(CollapsibleSection("Traditional Materials", material_group, expanded=True))
         fabric_content = QWidget()
@@ -3787,14 +3817,39 @@ class AuroraMainWindow(QMainWindow):
         self._refresh_diffuse_texture_status()
 
     def _refresh_diffuse_texture_status(self, *_args):
+        if hasattr(self, "material_map_role") and hasattr(self, "uv_map_role"):
+            role = self.material_map_role.currentData()
+            uv_index = self.uv_map_role.findData(role)
+            if uv_index >= 0 and uv_index != self.uv_map_role.currentIndex():
+                blocker = QSignalBlocker(self.uv_map_role)
+                self.uv_map_role.setCurrentIndex(uv_index)
+                del blocker
         if hasattr(self, "diffuse_texture_status"):
             material = self.scene.materials.get(self.material_select.currentData())
-            asset_id = material.texture_maps.get("diffuse") if material else None
-            if asset_id:
-                state = "embedded" if asset_id in self._project_assets else "missing from project"
-                self.diffuse_texture_status.setText(f"Diffuse texture: {state} ({asset_id[:28]})")
-            else:
-                self.diffuse_texture_status.setText("Diffuse texture: none")
+            role = self.material_map_role.currentData() if hasattr(self, "material_map_role") else "diffuse"
+            role = role or "diffuse"
+            roles = ("diffuse", "bump", "normal", "specular", "alpha")
+            lines = []
+            for map_role in roles:
+                asset_id = material.texture_maps.get(map_role) if material else None
+                state = ("MISSING asset" if asset_id not in self._project_assets else "assigned") if asset_id else "none"
+                lines.append(f"{map_role.title()}: {state}" + (f" ({asset_id[:20]})" if asset_id else ""))
+            asset_id = material.texture_maps.get(role) if material else None
+            if asset_id and asset_id not in self._project_assets:
+                lines.append(f"ERROR: selected {role} image is missing from the project assets.")
+            lines.append("Use: GPU viewport previews diffuse only; CPU fallback shows material color only.")
+            lines.append("UV editor inspects the selected map as a raw image; this is not map shading.")
+            lines.append("OBJ/MTL imports and exports all five roles. COLLADA import/export currently supports diffuse only.")
+            self.diffuse_texture_status.setText("\n".join(lines))
+        if hasattr(self, "uv_canvas"):
+            self.uv_canvas.update()
+
+    def _sync_uv_map_role(self, index: int):
+        if hasattr(self, "material_map_role") and hasattr(self, "uv_map_role"):
+            role = self.uv_map_role.itemData(index)
+            material_index = self.material_map_role.findData(role)
+            if material_index >= 0 and material_index != self.material_map_role.currentIndex():
+                self.material_map_role.setCurrentIndex(material_index)
 
     def _refresh_selection_set_controls(self):
         if not hasattr(self, "selection_set_combo"):
@@ -4276,16 +4331,18 @@ class AuroraMainWindow(QMainWindow):
                 "diffuse_color": (color.redF(), color.greenF(), color.blueF(), color.alphaF()),
             })
 
-    def load_diffuse_texture(self):
+    def load_material_map(self):
         if not self._ensure_editable():
             return
         material_id = self.material_select.currentData()
         if material_id is None or material_id not in self.scene.materials:
-            self.report_error("Select or create a material before loading a diffuse texture.")
+            self.report_error("Select or create a material before loading a map image.")
             return
+        role = self.material_map_role.currentData() if hasattr(self, "material_map_role") else "diffuse"
+        role = role or "diffuse"
         filename, _ = QFileDialog.getOpenFileName(
             self,
-            "Load Diffuse Texture",
+            f"Load {role.title()} Map Image",
             "",
             "Supported images (*.png *.jpg *.jpeg *.bmp *.tga *.jp2 *.j2k *.j2c)",
         )
@@ -4295,7 +4352,7 @@ class AuroraMainWindow(QMainWindow):
         try:
             size = path.stat().st_size
             if size < 1 or size > _MAX_DIFFUSE_TEXTURE_BYTES:
-                raise ValueError(f"Diffuse texture must be between 1 byte and {_MAX_DIFFUSE_TEXTURE_BYTES // (1024 * 1024)} MiB.")
+                raise ValueError(f"Map image must be between 1 byte and {_MAX_DIFFUSE_TEXTURE_BYTES // (1024 * 1024)} MiB.")
             with path.open("rb") as stream:
                 payload = stream.read(_MAX_DIFFUSE_TEXTURE_BYTES + 1)
             if len(payload) != size or len(payload) > _MAX_DIFFUSE_TEXTURE_BYTES:
@@ -4316,14 +4373,14 @@ class AuroraMainWindow(QMainWindow):
                 if not reader.canRead():
                     detail = reader.errorString() or "unsupported or malformed image"
                     buffer.close()
-                    raise ValueError(f"Could not read diffuse texture: {detail}")
+                    raise ValueError(f"Could not read map image: {detail}")
                 dimensions = reader.size()
                 image_format = bytes(reader.format()).decode("ascii", errors="ignore").casefold()
                 buffer.close()
                 if not dimensions.isValid() or dimensions.width() < 1 or dimensions.height() < 1:
-                    raise ValueError("Diffuse texture has invalid dimensions.")
+                    raise ValueError("Map image has invalid dimensions.")
                 if dimensions.width() * dimensions.height() > _MAX_DIFFUSE_TEXTURE_PIXELS:
-                    raise ValueError("Diffuse texture exceeds the 67-megapixel upload safety limit.")
+                    raise ValueError("Map image exceeds the 67-megapixel upload safety limit.")
             media_types = {
                 "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
                 "bmp": "image/bmp", "tga": "image/x-tga", "jp2": "image/jp2",
@@ -4333,7 +4390,7 @@ class AuroraMainWindow(QMainWindow):
             if media_type is None:
                 media_type = mimetypes.guess_type(path.name)[0]
             if media_type not in set(media_types.values()):
-                raise ValueError("OpenSim DAE diffuse textures must be PNG, JPEG, BMP, TGA or JPEG 2000.")
+                raise ValueError("Map images must be PNG, JPEG, BMP, TGA or JPEG 2000.")
 
             asset_id = f"sha256:{hashlib.sha256(payload).hexdigest()}"
             if asset_id not in self._project_assets:
@@ -4344,7 +4401,7 @@ class AuroraMainWindow(QMainWindow):
             self._project_media_types[asset_id] = media_type
             result = self._run("set_material_map", {
                 "material_id": material_id,
-                "role": "diffuse",
+                "role": role,
                 "asset_id": asset_id,
             })
             if result is None and not any(
@@ -4353,18 +4410,31 @@ class AuroraMainWindow(QMainWindow):
                 self._project_assets.pop(asset_id, None)
                 self._project_media_types.pop(asset_id, None)
         except (OSError, ValueError) as exc:
-            self.report_error(f"Could not load diffuse texture: {exc}")
+            self.report_error(f"Could not load {role} map: {exc}")
 
-    def clear_diffuse_texture(self):
+    def load_diffuse_texture(self):
+        """Compatibility wrapper for integrations that still call the old diffuse action."""
+        if hasattr(self, "material_map_role"):
+            self.material_map_role.setCurrentIndex(self.material_map_role.findData("diffuse"))
+        self.load_material_map()
+
+    def clear_material_map(self):
         material_id = self.material_select.currentData()
         if material_id is None or material_id not in self.scene.materials:
             self.report_error("Select a material first.")
             return
+        role = self.material_map_role.currentData() if hasattr(self, "material_map_role") else "diffuse"
         self._run("set_material_map", {
             "material_id": material_id,
-            "role": "diffuse",
+            "role": role or "diffuse",
             "asset_id": None,
         })
+
+    def clear_diffuse_texture(self):
+        """Compatibility wrapper for integrations that still call the old diffuse action."""
+        if hasattr(self, "material_map_role"):
+            self.material_map_role.setCurrentIndex(self.material_map_role.findData("diffuse"))
+        self.clear_material_map()
 
     def _run(self, operation_id: str, parameters: dict):
         if not self._ensure_editable():

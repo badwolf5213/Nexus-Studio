@@ -1,5 +1,9 @@
 # Aurora Nexus Module Status
 
+## Standalone classic material maps - 2026-12-17
+
+**Implemented in source; offscreen tested; visual review pending.** The existing five-role material model now exposes assign/replace/remove controls for diffuse, bump, normal, specular, and alpha images. Mutations use the validated undo engine; embedded image assets stay available for undo and `.nexus` save/reopen. The UI reports which roles are assigned/missing and explains renderer/export support. The UV Editor previews any selected map as raw image data behind UVs. GPU viewport shading uses diffuse only with active UVs; CPU fallback uses material color only. OBJ/MTL imports and exports all five roles. Standalone COLLADA import/export currently carries diffuse only; OpenSim/Northern Lights Viewer handling of additional roles is not verified. Coverage and current limitations are recorded in `AURORA_STANDALONE_FOUNDATION.md`, `KNOWN_ISSUES.md`, and `TEST_RESULTS.md`.
+
 ## Standalone application foundation - 2026-12-17
 
 Versioned Preferences, safe-default migration, resettable workspace, monitor-aware window restoration, persistent rotating local diagnostics, and automatic `.nexus` recovery are implemented in source. Recovery is user-restorable from File > Restore Automatic Recovery and bounded by configured snapshot count plus a 2 GiB aggregate cap. Model imports stage parser results in isolated worker scenes and merge transactionally on the owner thread as undoable operations. OBJ/STL/DAE parsers and serializers support cooperative cancellation/progress at bounded geometry and record intervals; export output remains staged and rollback-protected. BLEND, Maya ASCII, glTF/GLB and 3DS parsing remain noninterruptible mid-file; export preflight/scene validation and modifier evaluation also remain noninterruptible. Focused offscreen Qt coverage exercises cancellation and rollback; see `AURORA_STANDALONE_FOUNDATION.md` and `TEST_RESULTS.md` for exact verification.

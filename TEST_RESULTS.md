@@ -1,6 +1,13 @@
 # Test results
 
 
+## Standalone classic material maps - 2026-12-17
+
+- Focused tests passed for all five map roles in `.nexus` save/reopen with embedded payloads; assignment, replacement and removal through UI operations; undo/redo restoration; malformed/missing image rejection without scene changes; raw normal-map inspection behind UVs; and GPU mesh batch generation using diffuse only.
+- Existing OBJ/MTL round-trip coverage verifies diffuse, bump, normal, specular and alpha mappings and image sidecars. Existing COLLADA coverage verifies diffuse sidecar import/export and rejection of a missing diffuse asset; COLLADA non-diffuse map transfer is not implemented or claimed.
+- `python -m compileall -q aurora_standalone tests/standalone` passed. `git diff --check` passed.
+- Full isolated PySide6 suite: 208 tests, 0 failures. Visual desktop inspection was attempted but the Windows Computer Use bridge could not connect; visual status is pending. No current executable was used, and no build, package, installer, workflow, release or external viewer/grid operation was started.
+
 ## Wavefront OBJ materials and texture sidecars - 2026-12-17
 
 - `python -m compileall -q aurora_standalone tests/standalone` passed.

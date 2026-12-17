@@ -1,5 +1,13 @@
 # Aurora Nexus Standalone Foundation
 
+## Traditional material maps - implemented in source, offscreen tested - 2026-12-17
+
+The existing `Material.texture_maps` model now has a standalone panel workflow for selecting a material and assigning, replacing, or removing diffuse, bump, normal, specular, and alpha images. Assignments remain typed, undoable scene operations. Images are validated against existing size, pixel, and supported-format limits, embedded in the project asset store, and retained on replacement/removal so undo and redo remain valid. Missing or malformed images are reported without changing the material. `.nexus` saves retain all referenced map roles and image payloads together and reject dangling asset references.
+
+The UV Editor can inspect the selected map as a raw image behind the active UV layout; non-diffuse images are explicitly labeled as inspection only, not simulated shading. The GPU viewport samples diffuse maps only, using active UVs and per-face material assignments. The CPU fallback renders material colors only. Neither viewport claims bump relief, tangent-space normal lighting, specular response, or alpha-map compositing. OBJ/MTL import/export covers all five map roles and content-addressed sidecars. COLLADA import/export currently supports diffuse maps only; other roles remain embedded in `.nexus` and are not transferred by those paths. No viewer-specific COLLADA extension was added without verified OpenSim/Northern Lights Viewer support.
+
+Coverage includes five-role `.nexus` asset round-trip, UI assign/replace/remove with undo/redo, malformed and missing image rejection, UV raw-normal-image preview, and GPU-batch assertions that only diffuse enters the textured stream. Existing OBJ tests cover all five MTL roles; DAE tests cover diffuse texture round-trip and missing diffuse rejection. The full isolated PySide6 suite passes 208 tests. Visual desktop inspection could not run because the Windows Computer Use bridge was unavailable; no packaged executable was used.
+
 
 ## Current foundation completion - 2026-12-17
 

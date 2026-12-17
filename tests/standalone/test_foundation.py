@@ -912,6 +912,21 @@ class ViewportProjectionTests(unittest.TestCase):
         first_vertex = struct.unpack_from("<12f", geometry.textured_triangles["image:panel"], 0)
         self.assertEqual((0.125, 0.25), first_vertex[10:12])
 
+    def test_gpu_material_preview_uses_diffuse_only_and_keeps_other_roles_unshaded(self):
+        scene = Scene()
+        maps = {role: f"image:{role}" for role in ("diffuse", "bump", "normal", "specular", "alpha")}
+        material = scene.add_material(Material(name="Classic maps", diffuse_color=(1, 1, 1, 1), texture_maps=maps))
+        obj = scene.add_mesh("Mapped face", MeshData(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)],
+            {"UVMap": [[(0, 0), (1, 0), (0, 1)]]}, "UVMap",
+        ))
+        obj.material_id = material.id
+        geometry = build_mesh_geometry(
+            scene, ViewportLayout().viewports[0], assets={asset: b"fixture" for asset in maps.values()},
+        )
+        self.assertEqual({"image:diffuse"}, set(geometry.textured_triangles))
+        self.assertEqual({"image:diffuse"}, set(geometry.textured_vertex_counts))
+
     def test_gpu_viewport_uses_assigned_diffuse_color_for_each_face(self):
         scene = Scene()
         obj = scene.add_box("Two-tone box", (1, 1, 1))
@@ -2651,6 +2666,29 @@ class UvDiffusePreviewTests(unittest.TestCase):
         self.assertLess(disabled.red(), enabled.red())
         canvas.close()
 
+    def test_uv_canvas_can_inspect_normal_map_as_raw_image(self):
+        from types import SimpleNamespace
+        from PySide6.QtWidgets import QComboBox
+        from aurora_standalone.scene import Material, Scene
+
+        scene = Scene()
+        obj = scene.add_plane("Normal map inspection", 1, 1)
+        material = scene.add_material(Material(name="Normal", texture_maps={"normal": "asset:normal"}))
+        obj.material_id = material.id
+        role = QComboBox()
+        role.addItem("Diffuse", "diffuse")
+        role.addItem("Normal", "normal")
+        role.setCurrentIndex(1)
+        canvas = self.canvas_type(SimpleNamespace(
+            scene=scene, _project_assets={"asset:normal": self._png((128, 128, 255, 255))},
+            material_map_role=role,
+        ))
+        image, error = canvas._material_map_preview(obj)
+        self.assertIsNone(error)
+        self.assertIsNotNone(image)
+        self.assertEqual((128, 128, 255, 255), image.pixelColor(0, 0).getRgb())
+        canvas.close()
+
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "standalone Qt dependencies are not installed")
 class DesktopShellWiringTests(unittest.TestCase):
@@ -2755,6 +2793,96 @@ class DesktopShellWiringTests(unittest.TestCase):
             saved = next(iter(reopened.scene.objects.values()))
             self.assertEqual("UVMap", saved.mesh.active_uv_map)
             self.assertEqual(len(saved.mesh.faces), len(saved.mesh.uv_maps["UVMap"]))
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_classic_material_maps_assign_replace_remove_undo_and_save(self):
+        from PySide6.QtGui import QColor, QImage
+        from aurora_standalone.scene import Material
+        from aurora_standalone.scene_project import load_scene_project
+
+        window = self._new_window()
+        try:
+            obj = window.scene.add_box("Map test", (1, 1, 1))
+            material = window.scene.add_material(Material(name="Classic material"))
+            obj.material_id = material.id
+            window._refresh_material_controls(obj)
+
+            def write_png(path: Path, color):
+                image = QImage(4, 4, QImage.Format.Format_RGBA8888)
+                image.fill(QColor(*color))
+                self.assertTrue(image.save(str(path), "PNG"))
+
+            with tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                first, second = folder / "bump-a.png", folder / "bump-b.png"
+                write_png(first, (128, 128, 128, 255))
+                write_png(second, (220, 220, 220, 255))
+                window.material_map_role.setCurrentIndex(window.material_map_role.findData("bump"))
+                with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                           side_effect=[(str(first), ""), (str(second), "")]):
+                    window.load_material_map()
+                    first_id = window.scene.materials[material.id].texture_maps["bump"]
+                    window.load_material_map()
+                second_id = window.scene.materials[material.id].texture_maps["bump"]
+                self.assertNotEqual(first_id, second_id)
+                self.assertIn(first_id, window._project_assets)  # Undo can still restore the replaced image.
+                window.undo()
+                self.assertEqual(first_id, window.scene.materials[material.id].texture_maps["bump"])
+                window.redo()
+                self.assertEqual(second_id, window.scene.materials[material.id].texture_maps["bump"])
+                window.clear_material_map()
+                self.assertNotIn("bump", window.scene.materials[material.id].texture_maps)
+                window.undo()
+                self.assertEqual(second_id, window.scene.materials[material.id].texture_maps["bump"])
+
+                for role in ("diffuse", "normal", "specular", "alpha"):
+                    self.assertIsNotNone(window._run("set_material_map", {
+                        "material_id": material.id, "role": role, "asset_id": second_id,
+                    }))
+                with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                           return_value=(str(folder / "missing.png"), "")), \
+                     patch.object(window, "report_error") as report_error:
+                    window.load_material_map()
+                    report_error.assert_called_once()
+                    self.assertIn("Could not load bump map", report_error.call_args.args[0])
+
+                self.assertIn("Diffuse: assigned", window.diffuse_texture_status.text())
+                self.assertIn("OBJ/MTL imports and exports all five roles", window.diffuse_texture_status.text())
+                output = folder / "maps.nexus"
+                self.assertTrue(window._save_to(output))
+                reopened = load_scene_project(output)
+                restored = reopened.scene.materials[material.id]
+                self.assertEqual({"diffuse", "bump", "normal", "specular", "alpha"},
+                                 set(restored.texture_maps))
+                self.assertEqual(window._project_assets[second_id], reopened.metadata.read_asset(second_id))
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_classic_map_ui_rejects_malformed_image_without_scene_change(self):
+        from aurora_standalone.scene import Material
+
+        window = self._new_window()
+        try:
+            obj = window.scene.add_box("Invalid image target", (1, 1, 1))
+            material = window.scene.add_material(Material(name="Invalid image material"))
+            obj.material_id = material.id
+            window._refresh_material_controls(obj)
+            before = dict(window.scene.materials[material.id].texture_maps)
+            with tempfile.TemporaryDirectory() as directory:
+                invalid = Path(directory) / "invalid.png"
+                invalid.write_bytes(b"not an image")
+                with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                           return_value=(str(invalid), "")), \
+                     patch.object(window, "report_error") as report_error:
+                    window.load_material_map()
+                self.assertEqual(before, window.scene.materials[material.id].texture_maps)
+                report_error.assert_called_once()
+                self.assertIn("Could not load diffuse map", report_error.call_args.args[0])
         finally:
             window.close()
             window.deleteLater()
