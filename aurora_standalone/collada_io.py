@@ -13,16 +13,18 @@ import xml.etree.ElementTree as ET
 from .scene import MeshData, Scene, SceneError
 
 
-MAX_DAE_BYTES = 256 * 1024 * 1024
+# COLLADA is verbose text. Geometry limits are separate from byte limits so a
+# compact but pathological document cannot allocate unbounded Python objects.
+MAX_DAE_BYTES = 2 * 1024 * 1024 * 1024
 MAX_XML_ELEMENTS = 500_000
 MAX_XML_DEPTH = 256
-MAX_DAE_FLOATS = 12_000_000
-MAX_DAE_POLYGONS = 2_000_000
-MAX_DAE_VERTICES = 2_000_000
+MAX_DAE_FLOATS = 60_000_000
+MAX_DAE_POLYGONS = 5_000_000
+MAX_DAE_VERTICES = 5_000_000
 MAX_DAE_GEOMETRIES = 100_000
 MAX_DAE_INSTANCES = 100_000
-MAX_DAE_INDICES = 6_000_000
-MAX_DAE_INDEX_TEXT_BYTES = 64 * 1024 * 1024
+MAX_DAE_INDICES = 30_000_000
+MAX_DAE_INDEX_TEXT_BYTES = 256 * 1024 * 1024
 
 
 class ColladaImportError(ValueError):
@@ -141,7 +143,7 @@ def _source_arrays(mesh_element):
         values = _text_numbers(array)
         total_floats += len(values)
         if total_floats > MAX_DAE_FLOATS:
-            raise ColladaImportError("COLLADA mesh exceeds the 12,000,000-float safety limit")
+            raise ColladaImportError(f"COLLADA mesh exceeds the {MAX_DAE_FLOATS:,}-float safety limit")
         declared_array_count = _int_value(array.get("count", str(len(values))), "float array count")
         stride = _int_value(accessor.get("stride", "1"), "accessor stride")
         offset = _int_value(accessor.get("offset", "0"), "accessor offset")
@@ -178,7 +180,7 @@ def _make_mesh(geometry):
     total_indices = 0
     for primitive in mesh_element:
         kind = _tag(primitive)
-        if kind not in {"triangles", "polylist", "polygons"}:
+        if kind not in {"triangles", "polylist", "polygons", "trifans", "tristrips"}:
             continue
         inputs = _children(primitive, "input")
         if not inputs:
@@ -230,6 +232,25 @@ def _make_mesh(geometry):
                     flat_polygon[index:index + tuple_width]
                     for index in range(0, len(flat_polygon), tuple_width)
                 ])
+        elif kind in {"trifans", "tristrips"}:
+            if not p_elements:
+                raise ColladaImportError(f"COLLADA <{kind}> has no index strips")
+            records = []
+            for polygon_element in p_elements:
+                flat = _text_indices(polygon_element.text)
+                if len(flat) % tuple_width:
+                    raise ColladaImportError(f"COLLADA <{kind}> has an incomplete vertex tuple")
+                strip = [flat[index:index + tuple_width] for index in range(0, len(flat), tuple_width)]
+                if len(strip) < 3:
+                    raise ColladaImportError(f"COLLADA <{kind}> contains fewer than three vertices")
+                if kind == "trifans":
+                    records.extend((strip[0], strip[index], strip[index + 1])
+                                   for index in range(1, len(strip) - 1))
+                else:
+                    records.extend((strip[index], strip[index + 1], strip[index + 2])
+                                   if index % 2 == 0 else
+                                   (strip[index + 1], strip[index], strip[index + 2])
+                                   for index in range(len(strip) - 2))
         else:
             if len(p_elements) != 1:
                 raise ColladaImportError(f"COLLADA <{kind}> must contain one index list")
@@ -241,7 +262,7 @@ def _make_mesh(geometry):
                 if len(tuples) % 3:
                     raise ColladaImportError("COLLADA triangle list does not contain groups of three")
                 records = [tuples[index:index + 3] for index in range(0, len(tuples), 3)]
-            else:
+            elif kind == "polylist":
                 counts = _text_indices(next(iter(_children(primitive, "vcount")), None).text if _children(primitive, "vcount") else "")
                 cursor = 0
                 records = []
@@ -254,7 +275,7 @@ def _make_mesh(geometry):
                     raise ColladaImportError("COLLADA polylist has unreferenced indices")
         total_indices += sum(len(polygon) * tuple_width for polygon in records)
         if total_indices > MAX_DAE_INDICES:
-            raise ColladaImportError("COLLADA mesh exceeds the 6,000,000-index safety limit")
+            raise ColladaImportError(f"COLLADA mesh exceeds the {MAX_DAE_INDICES:,}-index safety limit")
         declared_polygon_count = primitive.get("count")
         if declared_polygon_count is not None and _int_value(declared_polygon_count, "primitive count") != len(records):
             raise ColladaImportError(f"COLLADA <{kind}> count does not match its polygon data")
@@ -285,7 +306,7 @@ def _make_mesh(geometry):
     if not faces:
         raise ColladaImportError("COLLADA mesh contains no supported triangles, polylist, or polygons")
     if len(raw_vertices) > MAX_DAE_VERTICES:
-        raise ColladaImportError("COLLADA mesh exceeds the 2,000,000-vertex import limit")
+        raise ColladaImportError(f"COLLADA mesh exceeds the {MAX_DAE_VERTICES:,}-vertex import limit")
     mesh = MeshData(raw_vertices, faces)
     # The loop-local vertices above deliberately preserve per-corner texture seams.
     if any_uv:
@@ -300,11 +321,11 @@ def _make_mesh(geometry):
 
 def _text_indices(value: str | None) -> list[int]:
     if value is not None and len(value.encode("utf-8")) > MAX_DAE_INDEX_TEXT_BYTES:
-        raise ColladaImportError("COLLADA index text exceeds the 64 MiB safety limit")
+        raise ColladaImportError(f"COLLADA index text exceeds the {MAX_DAE_INDEX_TEXT_BYTES // (1024 * 1024)} MiB safety limit")
     try:
         tokens = (value or "").split()
         if len(tokens) > MAX_DAE_INDICES:
-            raise ColladaImportError("COLLADA index list exceeds the 6,000,000-index safety limit")
+            raise ColladaImportError(f"COLLADA index list exceeds the {MAX_DAE_INDICES:,}-index safety limit")
         return [int(item) for item in tokens]
     except ColladaImportError:
         raise
@@ -342,36 +363,86 @@ def _geometry_instances(root, geometries):
     return instances
 
 
+def _reject_dtd_entities(source: Path) -> None:
+    """Reject DTD/entity declarations without loading a large XML document."""
+    pattern = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+    overlap = b""
+    with source.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            data = overlap + chunk
+            if pattern.search(data):
+                raise ColladaImportError("COLLADA DTD and entity declarations are not accepted")
+            overlap = data[-64:]
+
+
+def _stream_collada_root(source: Path):
+    """Build a small document tree while converting and releasing each mesh element."""
+    root = None
+    stack = []
+    elements = 0
+    geometries = {}
+    meshes = {}
+    geometry_errors = {}
+    iterator = ET.iterparse(source, events=("start", "end"))
+    try:
+        for event, element in iterator:
+            if event == "start":
+                elements += 1
+                if elements > MAX_XML_ELEMENTS:
+                    raise ColladaImportError("COLLADA XML exceeds the 500,000-element limit")
+                if len(stack) + 1 > MAX_XML_DEPTH:
+                    raise ColladaImportError("COLLADA XML nesting exceeds the 256-level safety limit")
+                if root is None:
+                    root = element
+                stack.append(element)
+                continue
+
+            if _tag(element) == "geometry" and len(stack) >= 2:
+                geometry_id = element.get("id")
+                if not geometry_id or geometry_id in geometries:
+                    raise ColladaImportError("COLLADA contains a missing or duplicate geometry ID")
+                if len(geometries) >= MAX_DAE_GEOMETRIES:
+                    raise ColladaImportError("COLLADA file contains too many geometry definitions")
+                stub = ET.Element(element.tag, {key: value for key, value in element.attrib.items()
+                                                if key in {"id", "name"}})
+                geometries[geometry_id] = stub
+                try:
+                    meshes[geometry_id] = _make_mesh(element)
+                except ColladaImportError as exc:
+                    # Ignore unsupported, unreferenced geometry; report it if
+                    # the scene actually instantiates it below.
+                    geometry_errors[geometry_id] = exc
+                parent = stack[-2]
+                parent.remove(element)
+                parent.append(stub)
+            stack.pop()
+        if root is None:
+            raise ColladaImportError("COLLADA document is empty")
+        return root, geometries, meshes, geometry_errors
+    finally:
+        close = getattr(iterator, "close", None)
+        if close is not None:
+            close()
+
+
 def import_collada(path: str | os.PathLike[str], scene: Scene) -> ColladaImportResult:
-    """Import polygon geometry and primary UVs from bounded COLLADA 1.4 files."""
+    """Stream bounded COLLADA 1.4 files and import polygon geometry and primary UVs."""
     source = Path(path).expanduser()
     try:
         if source.suffix.casefold() != ".dae":
             raise ColladaImportError("COLLADA import requires a .dae file")
         if source.stat().st_size > MAX_DAE_BYTES:
-            raise ColladaImportError("COLLADA file exceeds the 256 MiB import limit")
-        with source.open("rb") as stream:
-            payload = stream.read(MAX_DAE_BYTES + 1)
-        if len(payload) > MAX_DAE_BYTES:
-            raise ColladaImportError("COLLADA file exceeds the 256 MiB import limit")
-        if re.search(rb"<!\s*(DOCTYPE|ENTITY)", payload, flags=re.IGNORECASE):
-            raise ColladaImportError("COLLADA DTD and entity declarations are not accepted")
-        root = ET.fromstring(payload)
+            raise ColladaImportError("COLLADA file exceeds the 2 GiB import limit")
+        _reject_dtd_entities(source)
+        try:
+            root, geometries, meshes, geometry_errors = _stream_collada_root(source)
+        except MemoryError as exc:
+            raise ColladaImportError("Insufficient memory while parsing COLLADA; the scene was not changed") from exc
     except ColladaImportError:
         raise
     except (OSError, ET.ParseError, UnicodeError) as exc:
         raise ColladaImportError(f"Could not read COLLADA file: {exc}") from exc
 
-    elements = list(root.iter())
-    if len(elements) > MAX_XML_ELEMENTS:
-        raise ColladaImportError("COLLADA XML exceeds the 2,000,000-element limit")
-    # Check nesting iteratively to avoid recursion on hostile XML trees.
-    stack = [(root, 1)]
-    while stack:
-        element, depth = stack.pop()
-        if depth > MAX_XML_DEPTH:
-            raise ColladaImportError("COLLADA XML nesting exceeds the 256-level safety limit")
-        stack.extend((child, depth + 1) for child in element)
     if _tag(root) != "COLLADA" or root.get("version", "1.4.1") not in {"1.4.0", "1.4.1"}:
         raise ColladaImportError("Only COLLADA 1.4.0 and 1.4.1 are supported")
 
@@ -391,17 +462,8 @@ def import_collada(path: str | os.PathLike[str], scene: Scene) -> ColladaImportR
     if not math.isfinite(unit_scale) or unit_scale <= 0 or up_axis not in {"X_UP", "Y_UP", "Z_UP"}:
         raise ColladaImportError("COLLADA unit or up-axis setting is unsupported")
 
-    geometry_list = [geometry for library in _children(root, "library_geometries") for geometry in _children(library, "geometry")]
-    geometries = {}
-    for geometry in geometry_list:
-        geometry_id = geometry.get("id")
-        if not geometry_id or geometry_id in geometries:
-            raise ColladaImportError("COLLADA contains a missing or duplicate geometry ID")
-        geometries[geometry_id] = geometry
     if not geometries:
         raise ColladaImportError("COLLADA file contains no geometry library")
-    if len(geometries) > MAX_DAE_GEOMETRIES:
-        raise ColladaImportError("COLLADA file contains too many geometry definitions")
     instances = _geometry_instances(root, geometries)
     if not instances:
         raise ColladaImportError("COLLADA scene contains no supported mesh instances")
@@ -409,29 +471,63 @@ def import_collada(path: str | os.PathLike[str], scene: Scene) -> ColladaImportR
     prepared = []
     total_vertices = 0
     total_faces = 0
+    instance_counts: dict[str, int] = {}
+    for geometry, _, _ in instances:
+        geometry_id = geometry.get("id", "")
+        instance_counts[geometry_id] = instance_counts.get(geometry_id, 0) + 1
     for geometry, name, matrix in instances:
         if not name or len(name.encode("utf-8")) > 512 or any(ord(char) < 32 for char in name):
             raise ColladaImportError("COLLADA object name is invalid or exceeds 512 bytes")
-        mesh = _make_mesh(geometry)
+        geometry_id = geometry.get("id", "")
+        if geometry_id in geometry_errors:
+            raise geometry_errors[geometry_id]
+        mesh = meshes.get(geometry_id)
+        if mesh is None:
+            raise ColladaImportError("COLLADA scene references a geometry without supported mesh data")
         total_vertices += len(mesh.vertices)
         total_faces += len(mesh.faces)
         if total_vertices > MAX_DAE_VERTICES or total_faces > MAX_DAE_POLYGONS:
             raise ColladaImportError("COLLADA scene exceeds standalone vertex or polygon limits")
-        transformed = MeshData(
-            [_point(matrix, point, unit_scale, up_axis) for point in mesh.vertices],
-            mesh.faces,
-            mesh.uv_maps,
-            mesh.active_uv_map,
-        )
+        # Most exports contain one instance per geometry. Transform that mesh
+        # in place to avoid holding a second full high-poly vertex array.
+        if instance_counts[geometry_id] == 1:
+            transformed = mesh
+            for index, point in enumerate(transformed.vertices):
+                transformed.vertices[index] = _point(matrix, point, unit_scale, up_axis)
+            meshes.pop(geometry_id, None)
+        else:
+            transformed = MeshData(
+                [_point(matrix, point, unit_scale, up_axis) for point in mesh.vertices],
+                mesh.faces,
+                mesh.uv_maps,
+                mesh.active_uv_map,
+            )
         transformed.validate()
         prepared.append((name, transformed))
 
-    candidate = Scene.from_dict(scene.to_dict())
-    created = tuple(candidate.add_mesh(name, mesh).id for name, mesh in prepared)
-    candidate.validate()
-    for object_id in created:
-        scene.objects[object_id] = candidate.objects[object_id]
-    return ColladaImportResult(created, (
+    # The parser and every imported mesh have already been validated. Adding
+    # through Scene's normal path preserves selection behavior without cloning
+    # every existing project mesh (which multiplied high-poly memory use).
+    previous_state = (
+        scene.active_object_id, list(scene.selected_object_ids), scene.selection_mode,
+        scene.component_object_id, list(scene.selected_vertex_indices),
+        list(scene.selected_edges), list(scene.selected_face_indices),
+    )
+    previous_ids = set(scene.objects)
+    created = []
+    try:
+        for name, mesh in prepared:
+            created.append(scene.add_mesh(name, mesh).id)
+    except (MemoryError, SceneError) as exc:
+        for object_id in set(scene.objects) - previous_ids:
+            scene.objects.pop(object_id, None)
+        (scene.active_object_id, scene.selected_object_ids, scene.selection_mode,
+         scene.component_object_id, scene.selected_vertex_indices, scene.selected_edges,
+         scene.selected_face_indices) = previous_state
+        if isinstance(exc, MemoryError):
+            raise ColladaImportError("Insufficient memory to add this COLLADA geometry; the scene was restored") from exc
+        raise ColladaImportError(f"Could not add COLLADA geometry; the scene was restored: {exc}") from exc
+    return ColladaImportResult(tuple(created), (
         "Node transforms and unit/up-axis conversion are baked into imported vertices; scene hierarchy is flattened.",
         "Materials, textures, skinning, animation, cameras, lights, and strips/fans are not imported.",
     ))

@@ -18,6 +18,7 @@ import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
+from aurora_standalone.collada_export import export_collada
 from aurora_standalone.collada_io import ColladaImportError, import_collada
 from aurora_standalone.gltf_io import GltfImportError, import_gltf
 from aurora_standalone.gpu_viewport import build_mesh_buffers, build_mesh_geometry, view_projection
@@ -2289,6 +2290,44 @@ class ColladaImportTests(unittest.TestCase):
             with self.assertRaisesRegex(ColladaImportError, "DTD and entity"):
                 import_collada(path, scene)
             self.assertEqual(before, set(scene.objects))
+
+    def test_opensim_collada_export_round_trips_world_transform_polygons_and_uvs(self):
+        scene = Scene()
+        obj = scene.add_box("House wall", (2.0, 1.0, 0.25))
+        obj.position = (4.0, -2.0, 3.0)
+        obj.rotation_degrees = (0.0, 0.0, 90.0)
+        obj.mesh.uv_maps["UVMap"] = [[(0.0, 0.0)] * len(face) for face in obj.mesh.faces]
+        obj.mesh.active_uv_map = "UVMap"
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_collada(Path(directory) / "house.dae", scene, (obj.id,))
+            imported_scene = Scene()
+            result = import_collada(path, imported_scene)
+        self.assertEqual(1, len(result.object_ids))
+        imported = imported_scene.objects[result.object_ids[0]]
+        self.assertEqual("House wall", imported.name)
+        self.assertEqual(6, len(imported.mesh.faces))
+        self.assertEqual("UVMap", imported.mesh.active_uv_map)
+        self.assertAlmostEqual(2.875, min(point[2] for point in imported.mesh.vertices))
+        self.assertAlmostEqual(3.5, min(point[0] for point in imported.mesh.vertices))
+
+    def test_high_poly_safety_limits_are_raised_for_scene_import(self):
+        from aurora_standalone import collada_io
+        self.assertEqual(2 * 1024 * 1024 * 1024, collada_io.MAX_DAE_BYTES)
+        self.assertEqual(5_000_000, collada_io.MAX_DAE_VERTICES)
+        self.assertEqual(5_000_000, collada_io.MAX_DAE_POLYGONS)
+        self.assertEqual(30_000_000, collada_io.MAX_DAE_INDICES)
+
+    def test_triangle_fan_and_strip_primitives_are_imported(self):
+        primitives = (
+            '<trifans count="1"><input semantic="VERTEX" source="#vertices" offset="0"/><p>0 1 2</p></trifans>',
+            '<tristrips count="1"><input semantic="VERTEX" source="#vertices" offset="0"/><p>0 1 2</p></tristrips>',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            for index, primitive in enumerate(primitives):
+                path = self._write_dae(directory, primitive)
+                scene = Scene()
+                result = import_collada(path, scene)
+                self.assertEqual(1, len(scene.objects[result.object_ids[0]].mesh.faces), index)
 
 
 class GltfImportTests(unittest.TestCase):

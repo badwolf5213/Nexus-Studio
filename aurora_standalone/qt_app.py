@@ -31,6 +31,7 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
         "from requirements-standalone-ui.txt."
     ) from exc
 
+from .collada_export import export_collada
 from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .scene import Scene
@@ -1385,6 +1386,7 @@ class AuroraMainWindow(QMainWindow):
     def _utilities_page(self):
         page, layout = self._page_layout("Project and Interchange")
         for label, callback in (("Import Model…", self.import_model),
+                                ("Export OpenSim COLLADA (.dae)…", lambda: self.export_model("dae")),
                                 ("Export Selected OBJ…", lambda: self.export_model("obj")),
                                 ("Export Selected STL…", lambda: self.export_model("stl")),
                                 ("Create Recovery Checkpoint…", self.write_checkpoint)):
@@ -1593,7 +1595,9 @@ class AuroraMainWindow(QMainWindow):
         file_menu = self.menuBar().addMenu("File")
         for label, callback in (("New", self.new_project), ("Open…", self.open_project),
                                 ("Save", self.save_project), ("Save As…", self.save_project_as),
-                                ("Import Model…", self.import_model), ("Export OBJ…", lambda: self.export_model("obj")),
+                                ("Import Model…", self.import_model),
+                                ("Export OpenSim COLLADA (.dae)…", lambda: self.export_model("dae")),
+                                ("Export OBJ…", lambda: self.export_model("obj")),
                                 ("Export STL…", lambda: self.export_model("stl"))):
             action = QAction(label, self)
             action.triggered.connect(callback)
@@ -2522,7 +2526,7 @@ class AuroraMainWindow(QMainWindow):
         if not path:
             return
         try:
-            exporter = export_obj if extension == "obj" else export_stl
+            exporter = {"dae": export_collada, "obj": export_obj, "stl": export_stl}[extension]
             exporter(path, self.scene, selected)
             self.statusBar().showMessage(f"Exported {Path(path).name}", 4000)
         except (OSError, ValueError) as exc:

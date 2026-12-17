@@ -24,5 +24,9 @@ Use the corresponding Bforartists executable for that fork. Validate DAE against
 
 Status: source prototype, not compiled, runtime-tested, schema-validated or verified in OpenSim.
 
+## Standalone application path
+
+The Blender-free standalone branch now provides a separate static DAE export action in File and Utilities. It writes COLLADA 1.4.1, meter units, Z-up, baked object transforms, polygon faces, active UVs and diffuse colors. DAE import supports triangles, polylist, polygons, triangle fans and strips; real Copperwind static meshes up to 183.337 MiB have been imported in local source profiling. The standalone export omits texture files, face-split materials, rigs, animation, LODs and physics geometry. It is for manual upload through a compatible OpenSim viewer, not direct upload into a grid. Schema validation and upload against Aurora Viewer/OpenSim remain unperformed. OpenSimulator's upload path is viewer-mediated and depends on grid mesh-upload configuration; viewer LOD and physics settings affect upload and in-world behavior. See the [OpenSimulator mesh overview](https://opensimulator.dev/wiki/Mesh) and [mesh upload guide](https://opensimulator.dev/wiki/How_To_Upload_Mesh).
+
 ## CI and XML names
 The isolated smoke workflow loads the committed modules into portable upstream Blender, not a compiled fork. It checks generated DAE fixtures against the Khronos COLLADA 1.4.1 schema on Linux. Object/material names are converted to XML-safe names in export only; collisions among normalized object names are rejected. Source names remain unchanged.

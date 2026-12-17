@@ -252,3 +252,11 @@ GitHub Asset Library registration is untested.
 - On the same synthetic 50,000-triangle scene, source geometry preparation measured 0.8071 seconds before and 0.4246 seconds after, with an unchanged 5.72 MiB triangle stream. This is one before/after sample, not a sustained frame-rate or production benchmark.
 - Regression coverage checks triangle positions, flat normal direction, default material color, output size, and the full viewport test suite. The isolated environment passed 131 tests; system Python passed 121 and skipped ten optional dependency/UI cases. `compileall` and `git diff --check` passed.
 - High-poly geometry preparation and direct CPU picking still run synchronously on the UI thread. GPU frame rate, dense-scene edit latency, larger scenes, and cross-driver behavior remain unqualified.
+
+## OpenSim COLLADA and high-poly import follow-up - 2026-12-16
+
+- The standalone COLLADA importer now streams geometry XML, accepts triangle fan/strip primitives in addition to triangles/polylist/polygons, and commits imports without cloning the existing scene. Hard limits are 2 GiB per DAE, 5 million scene vertices, 5 million polygons, 30 million indices and 60 million floats per geometry.
+- Added a static COLLADA 1.4.1 exporter connected to the File and Utilities menus. It emits meter/Z-up geometry with baked object transforms, polygon topology, active UVs and diffuse colors. A source regression exports a transformed UV-mapped box and imports it back.
+- The full standard-library suite passed: 134 tests run, 124 passed and ten optional dependency tests skipped. `compileall` and `git diff --check` passed.
+- Local Copperwind fixtures imported: 49.169 MiB / 483,553 vertices / 307,492 faces; 71.197 MiB / 753,840 vertices / 251,280 faces; 183.337 MiB / 1,252,393 vertices / 1,779,888 faces. CPU viewport-buffer preparation took 1.99, 2.19 and 9.81 seconds respectively. The largest run observed 1.18 GiB minimum free RAM. A 443 MiB manor was not attempted.
+- These are source importer and CPU buffer-preparation observations, not graphical frame-rate, viewer-upload, COLLADA XSD or OpenSim grid validation. The standalone exporter omits texture transfer, per-face material assignments, rigs, LOD and physics mesh generation; direct authenticated grid upload is not implemented.
