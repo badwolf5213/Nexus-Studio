@@ -386,6 +386,12 @@ class MeshData:
         from .mesh_ops import bevel_all_edges
         bevel_all_edges(self, width, segments)
 
+    def bevel_selected_edges(
+        self, selected_edges: list[tuple[int, int]], width: float, segments: int = 1,
+    ) -> tuple[tuple[int, int], ...]:
+        from .mesh_ops import bevel_selected_edges
+        return bevel_selected_edges(self, selected_edges, width, segments)
+
     def extrude_face(self, face_index: int, distance: float) -> tuple[int, ...]:
         """Extrude one polygon along its Newell normal, adding cap and side faces."""
         if type(face_index) is not int or not 0 <= face_index < len(self.faces):
@@ -2903,6 +2909,15 @@ class Scene:
         self._object(object_id).mesh.bevel_all_edges(width, segments)
         if self.component_object_id == object_id:
             self.set_object_selection(list(self.selected_object_ids), self.active_object_id)
+
+    def bevel_selected_mesh_edges(
+        self, object_id: str, edges: list[tuple[int, int]], width: float, segments: int = 1,
+    ) -> tuple[tuple[int, int], ...]:
+        obj = self._object(object_id)
+        result = obj.mesh.bevel_selected_edges(edges, width, segments)
+        if self.component_object_id == object_id:
+            self.set_component_selection(object_id, "edge", list(result))
+        return result
 
     def delete_faces(self, object_id: str, face_indices: list[int]) -> tuple[int, int]:
         """Remove selected polygons and orphaned vertices without losing UV corner data."""

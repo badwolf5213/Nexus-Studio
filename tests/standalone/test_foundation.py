@@ -1562,6 +1562,107 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(engine.undo())
         self.assertEqual(before, scene.to_dict())
 
+    def test_selected_edge_bevel_preserves_closed_topology_uvs_materials_and_undo(self):
+        scene = Scene()
+        obj = scene.add_box("Selective bevel", (2.0, 2.0, 2.0))
+        material = scene.add_material(Material(name="Paint"))
+        obj.mesh.face_material_ids = [material.id] * len(obj.mesh.faces)
+        edge = sorted(obj.mesh.edges)[0]
+        scene.set_component_selection(obj.id, "edge", [edge])
+        before = scene.to_dict()
+        engine = OperationEngine(scene)
+        result = engine.execute("bevel_selected_edges", {
+            "object_id": obj.id, "edges": [list(edge)], "width": 0.1, "segments": 2,
+        })
+        mesh = scene.objects[obj.id].mesh
+        self.assertEqual(14, len(mesh.vertices))
+        self.assertEqual(10, len(mesh.faces))
+        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+        self.assertEqual(len(mesh.faces), len(mesh.face_material_ids))
+        self.assertTrue(all(material_id == material.id for material_id in mesh.face_material_ids))
+        edge_uses = {}
+        for face in mesh.faces:
+            for start, end in zip(face, face[1:] + face[:1]):
+                key = (min(start, end), max(start, end))
+                edge_uses.setdefault(key, []).append((start, end))
+        self.assertTrue(all(len(uses) == 2 and uses[0] == uses[1][::-1]
+                            for uses in edge_uses.values()))
+        self.assertEqual([tuple(edge) for edge in result.details["result_edges"]],
+                         scene.selected_edges)
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_selected_edge_bevel_supports_separate_edges_and_rejects_touching_selection(self):
+        scene = Scene()
+        obj = scene.add_box("Two bevels", (2.0, 2.0, 2.0))
+        edges = sorted(obj.mesh.edges)
+        result = OperationEngine(scene).execute("bevel_selected_edges", {
+            "object_id": obj.id, "edges": [list(edges[0]), list(edges[-1])], "width": 0.1,
+        })
+        self.assertEqual(16, result.details["vertices"])
+        self.assertEqual(12, result.details["faces"])
+        scene = Scene()
+        obj = scene.add_box("Touching bevels", (2.0, 2.0, 2.0))
+        edges = sorted(obj.mesh.edges)
+        before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "share endpoints"):
+            OperationEngine(scene).execute("bevel_selected_edges", {
+                "object_id": obj.id, "edges": [list(edges[0]), list(next(
+                    edge for edge in edges[1:] if set(edge).intersection(edges[0])
+                ))], "width": 0.1,
+            })
+        self.assertEqual(before, scene.to_dict())
+
+    def test_selected_edge_bevel_rejects_open_or_inconsistently_wound_meshes(self):
+        scene = Scene()
+        panel = scene.add_plane("Open panel", 1.0, 1.0)
+        edge = sorted(panel.mesh.edges)[0]
+        before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "closed two-manifold"):
+            OperationEngine(scene).execute("bevel_selected_edges", {
+                "object_id": panel.id, "edges": [list(edge)], "width": 0.1,
+            })
+        self.assertEqual(before, scene.to_dict())
+
+        scene = Scene()
+        cube = scene.add_box("Bad winding", (2.0, 2.0, 2.0))
+        cube.mesh.faces[0] = tuple(reversed(cube.mesh.faces[0]))
+        edge = sorted(cube.mesh.edges)[0]
+        before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "consistent polygon winding"):
+            OperationEngine(scene).execute("bevel_selected_edges", {
+                "object_id": cube.id, "edges": [list(edge)], "width": 0.1,
+            })
+        self.assertEqual(before, scene.to_dict())
+
+    def test_selected_edge_bevel_handles_common_closed_primitives(self):
+        primitives = (
+            ("create_box", {"name": "Box", "dimensions": (2, 2, 2)}, 0.1),
+            ("create_sphere", {"name": "Sphere", "radius": 1, "segments": 8, "rings": 6}, 0.01),
+            ("create_cylinder", {"name": "Cylinder", "radius": 1, "depth": 2, "segments": 8}, 0.01),
+            ("create_cone", {"name": "Cone", "radius": 1, "depth": 2, "segments": 8}, 0.01),
+            ("create_capsule", {"name": "Capsule", "radius": 0.5, "height": 2,
+                                "segments": 8, "hemisphere_rings": 3}, 0.01),
+        )
+        for operation, parameters, width in primitives:
+            with self.subTest(primitive=parameters["name"]):
+                scene = Scene()
+                engine = OperationEngine(scene)
+                object_id = engine.execute(operation, parameters).created_object_ids[0]
+                obj = scene.objects[object_id]
+                edge = sorted(obj.mesh.edges)[0]
+                result = engine.execute("bevel_selected_edges", {
+                    "object_id": object_id, "edges": [list(edge)], "width": width, "segments": 2,
+                })
+                mesh = obj.mesh
+                self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+                directed = {}
+                for face in mesh.faces:
+                    for start, end in zip(face, face[1:] + face[:1]):
+                        directed.setdefault(tuple(sorted((start, end))), []).append((start, end))
+                self.assertTrue(all(len(uses) == 2 and uses[0] == uses[1][::-1]
+                                    for uses in directed.values()))
+
     def test_multi_segment_bevel_builds_curved_manifold_profile_with_uvs_and_undo(self):
         scene = Scene()
         obj = scene.add_box("Rounded cube", (2, 2, 2))
@@ -2377,6 +2478,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIsNotNone(window.snap_toggle.parent())
             button_labels = {button.text() for button in window.findChildren(self.push_button_class)}
             self.assertIn("Create Editable Line", button_labels)
+            self.assertIn("Bevel Selected Edges", button_labels)
             self.assertIn("Knife Cut Selected Polygon", button_labels)
             self.assertIn("Insert Quad Loop Cut", button_labels)
             self.assertEqual(

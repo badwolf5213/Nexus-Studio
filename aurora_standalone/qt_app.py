@@ -1722,6 +1722,13 @@ class AuroraMainWindow(QMainWindow):
         )
         bevel_button.clicked.connect(self.bevel_active_mesh)
         weld_layout.addRow(bevel_button)
+        selected_bevel = QPushButton("Bevel Selected Edges")
+        selected_bevel.setToolTip(
+            "Chamfer selected, non-touching edges on a closed convex manifold. "
+            "The selected edge band is split into the chosen number of profile segments."
+        )
+        selected_bevel.clicked.connect(self.bevel_selected_edges)
+        weld_layout.addRow(selected_bevel)
         boolean_group = QGroupBox("Boolean (Closed Meshes)")
         boolean_layout = QFormLayout(boolean_group)
         self.boolean_mode = QComboBox()
@@ -3532,6 +3539,21 @@ class AuroraMainWindow(QMainWindow):
         width = self.bevel_width.value() * self._unit_to_meters(self.display_unit)
         self._run("bevel_mesh", {
             "object_id": obj.id, "width": width, "segments": self.bevel_segments.value(),
+        })
+
+    def bevel_selected_edges(self):
+        obj = self.active_object()
+        edges = list(self.scene.selected_edges)
+        if (obj is None or self.scene.selection_mode != "edge"
+                or self.scene.component_object_id != obj.id or not edges):
+            self.report_error("Switch to Edge selection and select one or more edges to bevel.")
+            return
+        width = self.bevel_width.value() * self._unit_to_meters(self.display_unit)
+        self._run("bevel_selected_edges", {
+            "object_id": obj.id,
+            "edges": [list(edge) for edge in edges],
+            "width": width,
+            "segments": self.bevel_segments.value(),
         })
 
     def boolean_selected_meshes(self):

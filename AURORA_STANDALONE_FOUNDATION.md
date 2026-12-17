@@ -1,5 +1,9 @@
 # Aurora Nexus Standalone Foundation
 
+## Selective edge bevel — 2026-12-17
+
+The Modify panel's Bevel Selected Edges tool cuts only the selected, non-touching edges of a closed convex manifold. It supports the existing 1–16 segment profile control, fills endpoint caps, interpolates UV coordinates on adjacent faces, copies face material assignments, and leaves bevel-band edges selected. The operation rejects open/non-manifold or inconsistently wound meshes, concave/coplanar selected edges, overlapping edge selections, and widths that consume adjacent edges. The complete 172-test isolated suite passed, including common primitive fixtures and undo. This is destructive mesh editing; it does not yet support adjacent selected edges, open surfaces, concave edges, or weighted/angle-limited edge selection. GUI appearance is not visually validated.
+
 ## Latest modeling increment — 2026-12-17
 
 The Modifier Stack now offers non-destructive Catmull-Clark subdivision at one to three levels. It shares computed edge and face points between polygons, preserves boundary creases, retains per-corner UV seams and per-face materials, and is included in evaluated viewport, picking, and export geometry. Non-manifold input is rejected; each evaluation pass is bounded to 500,000 vertices and faces. The regression suite confirms the cube refinement counts, UV/material propagation, project persistence, and undo. The source and Qt wiring are validated, but this increment has not yet been included in a packaged executable or visually inspected.

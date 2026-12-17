@@ -754,6 +754,16 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "vertices": len(mesh.vertices),
                         "faces": len(mesh.faces), "width": args["width"], "segments": segments}
 
+        def bevel_selected_edges(scene: Scene, args: Mapping[str, Any]):
+            segments = args.get("segments", 1)
+            result_edges = scene.bevel_selected_mesh_edges(
+                args["object_id"], args["edges"], args["width"], segments,
+            )
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "vertices": len(mesh.vertices),
+                        "faces": len(mesh.faces), "width": args["width"], "segments": segments,
+                        "result_edges": [list(edge) for edge in result_edges]}
+
         def boolean_mesh(scene: Scene, args: Mapping[str, Any]):
             from .boolean_ops import boolean_mesh as apply_boolean
             details = apply_boolean(
@@ -1162,6 +1172,8 @@ class OperationEngine:
             ("triangulate_faces", {"object_id", "face_indices"}, set(), triangulate_faces, ("object_id",)),
             ("solidify_mesh", {"object_id", "thickness"}, set(), solidify_mesh, ("object_id",)),
             ("bevel_mesh", {"object_id", "width"}, {"segments"}, bevel_mesh, ("object_id",)),
+            ("bevel_selected_edges", {"object_id", "edges", "width"}, {"segments"},
+             bevel_selected_edges, ("object_id",)),
             ("boolean_mesh", {"target_id", "cutter_id", "operation"}, {"remove_cutter"},
              boolean_mesh, ("target_id",)),
             ("delete_mesh_faces", {"object_id", "face_indices"}, set(), delete_mesh_faces, ("object_id",)),

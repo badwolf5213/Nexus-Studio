@@ -1,5 +1,12 @@
 # Test results
 
+## Selective edge bevel — 2026-12-17
+
+- Python syntax compilation passed for the mesh operation, scene wrapper, operation registry, Qt UI, and regression tests.
+- The full isolated PySide6 suite passed: 172 tests, no skips.
+- Regression checks verify one- and two-edge bevels, multi-segment output, manifold winding, UV and face-material retention, selected output edges, undo/rollback, unsafe mesh rejection, and box/sphere/cylinder/cone/capsule input.
+- A fresh standalone one-folder test executable was built. It has not been launched for interactive/visual inspection.
+
 ## Catmull-Clark modifier — 2026-12-17
 
 - Changed modules passed `py_compile`; the isolated PySide6 suite passed all 168 tests with no skips.
