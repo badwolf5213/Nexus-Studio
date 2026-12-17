@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import hashlib
 from html import escape
+import math
 import os
 from pathlib import Path
 import tempfile
 from typing import Mapping
 
-from .obj_io import _world_point
 from .scene import Scene, SceneError
+from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
 
 
 # NLG Viewer COLLADA mesh import accepts polygon lists up to this many corners
@@ -125,14 +126,29 @@ def export_collada(
         if not isinstance(object_id, str) or object_id not in scene.objects:
             raise ColladaExportError(f"Unknown scene object: {object_id}")
         obj = scene.objects[object_id]
-        if obj.parent_id is not None:
-            raise ColladaExportError("COLLADA export of parented objects is not supported; unparent them first")
         if any(len(face) > NLG_COLLADA_MAX_POLYGON_CORNERS for face in obj.mesh.faces):
             raise ColladaExportError(
                 "NLG Viewer cannot import a COLLADA polygon with more than "
                 f"{NLG_COLLADA_MAX_POLYGON_CORNERS:,} corners; triangulate or split the oversized polygon first"
             )
         objects.append(obj)
+    try:
+        world_matrices = _world_matrices(scene)
+    except (ViewportRenderError, KeyError, OverflowError, ValueError) as exc:
+        raise ColladaExportError(f"Cannot export object hierarchy: {exc}") from exc
+
+    world_reflections = {}
+    for obj in objects:
+        matrix = world_matrices[obj.id]
+        a, b, c = (tuple(matrix[row][column] for column in range(3)) for row in range(3))
+        determinant = (
+            a[0] * (b[1] * c[2] - b[2] * c[1])
+            - a[1] * (b[0] * c[2] - b[2] * c[0])
+            + a[2] * (b[0] * c[1] - b[1] * c[0])
+        )
+        if not math.isfinite(determinant) or determinant == 0.0:
+            raise ColladaExportError(f"{obj.name}: world transform is not finite and invertible")
+        world_reflections[obj.id] = determinant < 0.0
 
     asset_payloads = assets or {}
     asset_types = media_types or {}
@@ -169,6 +185,10 @@ def export_collada(
             asset_id = material.texture_maps.get("diffuse") if material else None
             if not asset_id:
                 continue
+            if not mesh.active_uv_map or mesh.active_uv_map not in mesh.uv_maps:
+                raise ColladaExportError(
+                    f"{obj.name}: material {material.name!r} has a diffuse texture but the mesh has no active UV map"
+                )
             payload = asset_payloads.get(asset_id)
             if not isinstance(payload, bytes) or not payload:
                 raise ColladaExportError(f"Diffuse texture asset is missing from the project: {asset_id}")
@@ -220,8 +240,14 @@ def export_collada(
                 geometry_id = f"geometry-{index}"
                 stream.write(f'<geometry id="{geometry_id}" name="{_xml(label)}"><mesh>')
                 stream.write(f'<source id="positions-{index}"><float_array id="positions-array-{index}" count="{len(mesh.vertices) * 3}">')
+                matrix = world_matrices[obj.id]
                 for point in mesh.vertices:
-                    stream.write(" ".join(f"{value:.9g}" for value in _world_point(obj, point)) + " ")
+                    world = _transform_point(matrix, point)
+                    if any(not math.isfinite(value) or abs(value) > 3.402823466e38 for value in world):
+                        raise ColladaExportError(
+                            f"{obj.name}: transformed geometry exceeds the COLLADA float range"
+                        )
+                    stream.write(" ".join(f"{value:.9g}" for value in world) + " ")
                 stream.write(f'</float_array><technique_common><accessor source="#positions-array-{index}" count="{len(mesh.vertices)}" stride="3">')
                 stream.write('<param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>')
                 stream.write('</accessor></technique_common></source>')
@@ -255,10 +281,12 @@ def export_collada(
                     stream.write('</vcount><p>')
                     for face_index in face_indices:
                         face = mesh.faces[face_index]
-                        for corner_index, vertex_index in enumerate(face):
+                        corner_indices = range(len(face) - 1, -1, -1) if world_reflections[obj.id] else range(len(face))
+                        for uv_corner in corner_indices:
+                            vertex_index = face[uv_corner]
                             stream.write(str(vertex_index))
                             if uv_faces is not None:
-                                stream.write(f" {uv_offsets[face_index] + corner_index}")
+                                stream.write(f" {uv_offsets[face_index] + uv_corner}")
                             stream.write(" ")
                     stream.write('</p></polylist>')
                 stream.write('</mesh></geometry>\n')
@@ -284,7 +312,13 @@ def export_collada(
                 stream.write('<bind_material><technique_common>')
                 for entry in object_material_slots[index][1]:
                     effect_index = entry["effect_index"]
-                    stream.write(f'<instance_material symbol="{entry["symbol"]}" target="#material-{effect_index}"/>')
+                    stream.write(f'<instance_material symbol="{entry["symbol"]}" target="#material-{effect_index}">')
+                    if effect_index in texture_refs:
+                        stream.write(
+                            '<bind_vertex_input semantic="UVSET0" '
+                            'input_semantic="TEXCOORD" input_set="0"/>'
+                        )
+                    stream.write('</instance_material>')
                 stream.write('</technique_common></bind_material>')
                 stream.write('</instance_geometry></node>')
             stream.write('</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#scene"/></scene></COLLADA>\n')

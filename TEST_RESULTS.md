@@ -4,9 +4,17 @@
 
 - `python -m py_compile aurora_standalone/live_mesh.py tests/standalone/test_foundation.py` passed.
 - `python -m unittest tests.standalone.test_foundation.LiveMeshSnapshotTests -q` passed: 8 tests.
-- `python -m unittest tests.standalone.test_foundation -q` passed: 153 tests, 10 optional skips.
+- `python -m unittest tests.standalone.test_foundation -q` passed: 155 tests, 10 optional skips.
 - Added coverage for ancestor transform baking, flattening nested selected parts to the selected root, parent-inherited reflections, and rejection of offsets above the Northern Lights Viewer’s 65,536 m protocol bound. Transformed vertex values outside float32 range now fail with an actionable error.
 - These are source tests and a synthetic local receiver fixture. No PySide6 GUI, actual Viewer session, grid operation, package, or build was run.
+
+## COLLADA material binding and assembly export checks — 2026-12-17
+
+- `python -m unittest tests.standalone.test_foundation.ColladaImportTests -q` passed: 12 tests.
+- `python -m py_compile aurora_standalone/collada_export.py tests/standalone/test_foundation.py` passed.
+- Export now emits standard `bind_vertex_input` links from the `UVSET0` material semantic to `TEXCOORD` set 0, including per-face material groups. A textured material without an active UV map is rejected rather than exported as an unmapped texture.
+- Parented objects are now exported with their complete world transforms baked into geometry. Mirrored hierarchy transforms reverse face winding while retaining corner-to-UV associations.
+- Tests parse generated XML and check material/UV bindings, different diffuse images per face, missing-UV rejection, transformed assembly positions, and mirrored face/UV order. This is not XSD validation or a viewer/grid upload test.
 
 ## Blender-free text modeling and display units — 2026-12-16
 

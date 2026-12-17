@@ -2666,6 +2666,31 @@ class ColladaImportTests(unittest.TestCase):
         self.assertAlmostEqual(2.875, min(point[2] for point in imported.mesh.vertices))
         self.assertAlmostEqual(3.5, min(point[0] for point in imported.mesh.vertices))
 
+    def test_collada_export_bakes_parent_transforms_and_preserves_uvs_when_mirrored(self):
+        scene = Scene()
+        parent = scene.add_box("Assembly root", (1, 1, 1))
+        child = scene.add_mesh("Textured child", MeshData(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)],
+            {"UVMap": [[(0, 0), (1, 0), (0, 1)]]}, "UVMap",
+        ))
+        parent.position = (10, 0, 0)
+        parent.scale = (-2, 2, 1)
+        scene.set_parent(child.id, parent.id)
+        child.position = (1, 0, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_collada(Path(directory) / "assembly.dae", scene, (child.id,))
+            root = ET.parse(path).getroot()
+        ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        positions = [float(value) for value in root.findtext(
+            "c:library_geometries/c:geometry/c:mesh/c:source/c:float_array", namespaces=ns
+        ).split()]
+        self.assertEqual([8.0, 0.0, 0.0, 6.0, 0.0, 0.0, 8.0, 2.0, 0.0], positions)
+        polygon = root.find("c:library_geometries/c:geometry/c:mesh/c:polylist", ns)
+        self.assertEqual("3", polygon.findtext("c:vcount", namespaces=ns))
+        self.assertEqual(["2", "2", "1", "1", "0", "0"],
+                         polygon.findtext("c:p", namespaces=ns).split())
+
     def test_opensim_collada_export_writes_diffuse_texture_sidecars_and_bindings(self):
         import zlib
 
@@ -2703,6 +2728,14 @@ class ColladaImportTests(unittest.TestCase):
             texture = root.find("c:library_effects/c:effect/c:profile_COMMON/c:technique/c:lambert/c:diffuse/c:texture", ns)
             self.assertIsNotNone(texture)
             self.assertEqual("sampler-0", texture.get("texture"))
+            self.assertEqual("UVSET0", texture.get("texcoord"))
+            uv_binding = root.find(
+                "c:library_visual_scenes/c:visual_scene/c:node/c:instance_geometry/"
+                "c:bind_material/c:technique_common/c:instance_material/c:bind_vertex_input", ns,
+            )
+            self.assertIsNotNone(uv_binding)
+            self.assertEqual({"semantic": "UVSET0", "input_semantic": "TEXCOORD", "input_set": "0"},
+                             uv_binding.attrib)
             sampler = root.find("c:library_effects/c:effect/c:profile_COMMON/c:newparam[@sid='sampler-0']/c:sampler2D/c:source", ns)
             self.assertEqual("surface-0", sampler.text)
             surface = root.find("c:library_effects/c:effect/c:profile_COMMON/c:newparam[@sid='surface-0']/c:surface/c:init_from", ns)
@@ -2756,6 +2789,13 @@ class ColladaImportTests(unittest.TestCase):
             self.assertEqual(2, len(root.findall(
                 "c:library_geometries/c:geometry/c:mesh/c:polylist", ns
             )))
+            material_bindings = root.findall(
+                "c:library_visual_scenes/c:visual_scene/c:node/c:instance_geometry/"
+                "c:bind_material/c:technique_common/c:instance_material", ns,
+            )
+            self.assertEqual(2, len(material_bindings))
+            self.assertTrue(all(binding.find("c:bind_vertex_input", ns) is not None
+                                for binding in material_bindings))
             imported_scene = Scene()
             imported = import_collada(path, imported_scene)
         result_obj = imported_scene.objects[imported.object_ids[0]]
@@ -2788,6 +2828,19 @@ class ColladaImportTests(unittest.TestCase):
             path = Path(directory) / "missing_texture.dae"
             with self.assertRaisesRegex(ColladaExportError, "Diffuse texture asset is missing"):
                 export_collada(path, scene, (obj.id,), assets={})
+            self.assertFalse(path.exists())
+
+    def test_opensim_collada_export_rejects_textured_material_without_active_uv_map(self):
+        scene = Scene()
+        material = scene.add_material(Material(name="Unmapped", texture_maps={"diffuse": "image"}))
+        obj = scene.add_box("Unmapped object", (1.0, 1.0, 1.0))
+        obj.material_id = material.id
+        obj.mesh.uv_maps.clear()
+        obj.mesh.active_uv_map = None
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "unmapped.dae"
+            with self.assertRaisesRegex(ColladaExportError, "no active UV map"):
+                export_collada(path, scene, (obj.id,), assets={"image": b"unused"})
             self.assertFalse(path.exists())
 
     def test_collada_texture_import_rejects_paths_outside_the_source_folder(self):
