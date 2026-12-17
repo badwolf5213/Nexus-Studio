@@ -8,6 +8,7 @@ import hashlib
 import mimetypes
 import sys
 import threading
+import uuid
 from pathlib import Path
 
 try:
@@ -1300,6 +1301,10 @@ class AuroraMainWindow(QMainWindow):
             self.vertex_delta_label.setText(f"Move selected vertices / edge endpoints ({new_unit})")
         self.text_height_label.setText(f"Height ({new_unit})")
         self.text_depth_label.setText(f"Depth ({new_unit})")
+        if hasattr(self, "modifier_distance_labels"):
+            for label, name in zip(self.modifier_distance_labels,
+                                   ("Merge distance", "Bevel width", "Shell thickness")):
+                label.setText(f"{name} ({new_unit})")
         for group in self.transform_unit_boxes:
             group.setTitle(f"Position ({new_unit})")
         self.refresh_scene()
@@ -1315,8 +1320,120 @@ class AuroraMainWindow(QMainWindow):
         self.weld_distance.setRange(0.000001 / factor, 100_000.0 / factor)
         self.shell_thickness.setRange(0.000001 / factor, 100_000.0 / factor)
         self.bevel_width.setRange(0.000001 / factor, 100_000.0 / factor)
+        for field in (getattr(self, "modifier_mirror_merge", None),
+                      getattr(self, "modifier_bevel_width", None),
+                      getattr(self, "modifier_shell_thickness", None)):
+            if field is not None:
+                field.setRange(0.0 if field is getattr(self, "modifier_mirror_merge", None)
+                               else 0.000001 / factor, 100_000.0 / factor)
         for field in getattr(self, "vertex_delta_fields", []):
             field.setRange(-100_000.0 / factor, 100_000.0 / factor)
+
+    def _refresh_modifier_controls(self, active):
+        if not hasattr(self, "modifier_stack"):
+            return
+        selected_id = self.modifier_stack.currentData()
+        blocker = QSignalBlocker(self.modifier_stack)
+        self.modifier_stack.clear()
+        if active is not None:
+            for modifier in active.modifiers:
+                label = modifier["name"] + (" (disabled)" if not modifier["enabled"] else "")
+                self.modifier_stack.addItem(label, modifier["id"])
+            restored_index = self.modifier_stack.findData(selected_id)
+            if restored_index >= 0:
+                self.modifier_stack.setCurrentIndex(restored_index)
+        self.modifier_stack.setEnabled(active is not None and self.modifier_stack.count() > 0)
+        del blocker
+        self._load_modifier_controls()
+
+    def _selected_modifier(self):
+        obj = self.active_object()
+        modifier_id = self.modifier_stack.currentData() if hasattr(self, "modifier_stack") else None
+        if obj is None or modifier_id is None:
+            return None, None
+        modifier = next((item for item in obj.modifiers if item["id"] == modifier_id), None)
+        return obj, modifier
+
+    def _load_modifier_controls(self, *_args):
+        if not hasattr(self, "modifier_stack"):
+            return
+        _obj, modifier = self._selected_modifier()
+        enabled = modifier is not None
+        self.modifier_enabled.setEnabled(enabled)
+        blocker = QSignalBlocker(self.modifier_enabled)
+        self.modifier_enabled.setChecked(bool(modifier and modifier["enabled"]))
+        del blocker
+        for widget in (self.modifier_axis, self.modifier_mirror_merge,
+                       self.modifier_bevel_width, self.modifier_bevel_segments,
+                       self.modifier_shell_thickness):
+            widget.setEnabled(enabled)
+        if modifier is None:
+            return
+        params = modifier["parameters"]
+        factor = self._unit_to_meters(self.display_unit)
+        if modifier["type"] == "mirror":
+            self.modifier_axis.setCurrentText(params["axis"])
+            self.modifier_mirror_merge.setValue(params["merge_distance"] / factor)
+        elif modifier["type"] == "bevel":
+            self.modifier_bevel_width.setValue(params["width"] / factor)
+            self.modifier_bevel_segments.setValue(params["segments"])
+        elif modifier["type"] == "shell":
+            self.modifier_shell_thickness.setValue(params["thickness"] / factor)
+
+    def add_modifier(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select an object before adding a modifier.")
+            return
+        kind = self.modifier_type.currentData()
+        factor = self._unit_to_meters(self.display_unit)
+        parameters = {
+            "mirror": {"axis": "X", "merge_distance": 0.0001 * factor},
+            "bevel": {"width": 0.05 * factor, "segments": 1},
+            "shell": {"thickness": 0.05 * factor},
+        }[kind]
+        name = {"mirror": "Mirror", "bevel": "Bevel", "shell": "Shell"}[kind]
+        modifiers = [dict(item, parameters=dict(item["parameters"])) for item in obj.modifiers]
+        modifiers.append({"id": str(uuid.uuid4()), "name": name, "type": kind,
+                          "enabled": True, "parameters": parameters})
+        self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
+
+    def apply_modifier_parameters(self, *_args):
+        obj, modifier = self._selected_modifier()
+        if obj is None or modifier is None:
+            return
+        modifiers = [dict(item, parameters=dict(item["parameters"])) for item in obj.modifiers]
+        selected = next(item for item in modifiers if item["id"] == modifier["id"])
+        selected["enabled"] = self.modifier_enabled.isChecked()
+        factor = self._unit_to_meters(self.display_unit)
+        if selected["type"] == "mirror":
+            selected["parameters"] = {"axis": self.modifier_axis.currentText(),
+                                       "merge_distance": self.modifier_mirror_merge.value() * factor}
+        elif selected["type"] == "bevel":
+            selected["parameters"] = {"width": self.modifier_bevel_width.value() * factor,
+                                       "segments": self.modifier_bevel_segments.value()}
+        elif selected["type"] == "shell":
+            selected["parameters"] = {"thickness": self.modifier_shell_thickness.value() * factor}
+        self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
+
+    def remove_modifier(self):
+        obj, modifier = self._selected_modifier()
+        if obj is not None and modifier is not None:
+            modifiers = [dict(item, parameters=dict(item["parameters"]))
+                         for item in obj.modifiers if item["id"] != modifier["id"]]
+            self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
+
+    def move_modifier(self, delta: int):
+        obj, modifier = self._selected_modifier()
+        if obj is None or modifier is None:
+            return
+        modifiers = [dict(item, parameters=dict(item["parameters"])) for item in obj.modifiers]
+        index = next(i for i, item in enumerate(modifiers) if item["id"] == modifier["id"])
+        target = index + delta
+        if not 0 <= target < len(modifiers):
+            return
+        modifiers[index], modifiers[target] = modifiers[target], modifiers[index]
+        self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
 
     def _modify_page(self):
         page, layout = self._page_layout("Selected Object")
@@ -1327,6 +1444,55 @@ class AuroraMainWindow(QMainWindow):
         rename.clicked.connect(self.rename_active)
         name_row.addWidget(rename)
         layout.addLayout(name_row)
+        modifier_content = QWidget()
+        modifier_layout = QVBoxLayout(modifier_content)
+        modifier_layout.setContentsMargins(0, 0, 0, 0)
+        self.modifier_stack = QComboBox()
+        self.modifier_stack.setToolTip("Non-destructive modifiers on the selected object")
+        modifier_layout.addWidget(self.modifier_stack)
+        add_row = QHBoxLayout()
+        self.modifier_type = QComboBox()
+        for label, value in (("Mirror", "mirror"), ("Bevel", "bevel"), ("Shell", "shell")):
+            self.modifier_type.addItem(label, value)
+        add_row.addWidget(self.modifier_type, 1)
+        add_modifier = QPushButton("Add")
+        add_modifier.clicked.connect(self.add_modifier)
+        add_row.addWidget(add_modifier)
+        remove_modifier = QPushButton("Remove")
+        remove_modifier.clicked.connect(self.remove_modifier)
+        add_row.addWidget(remove_modifier)
+        modifier_layout.addLayout(add_row)
+        order_row = QHBoxLayout()
+        for label, delta in (("Move Up", -1), ("Move Down", 1)):
+            button = QPushButton(label)
+            button.clicked.connect(lambda checked=False, amount=delta: self.move_modifier(amount))
+            order_row.addWidget(button)
+        self.modifier_enabled = QCheckBox("Enabled")
+        self.modifier_enabled.setChecked(True)
+        self.modifier_enabled.toggled.connect(self.apply_modifier_parameters)
+        order_row.addWidget(self.modifier_enabled)
+        modifier_layout.addLayout(order_row)
+        self.modifier_axis = QComboBox()
+        self.modifier_axis.addItems(["X", "Y", "Z"])
+        self.modifier_mirror_merge = self._number(0.0001, 0.0, 1000.0)
+        self.modifier_bevel_width = self._number(0.05, 0.000001, 100_000.0)
+        self.modifier_bevel_segments = QSpinBox()
+        self.modifier_bevel_segments.setRange(1, 16)
+        self.modifier_shell_thickness = self._number(0.05, 0.000001, 100_000.0)
+        modifier_form = QFormLayout()
+        modifier_form.addRow("Mirror axis", self.modifier_axis)
+        self.modifier_distance_labels = [QLabel(f"{label} ({self.display_unit})")
+                                         for label in ("Merge distance", "Bevel width", "Shell thickness")]
+        modifier_form.addRow(self.modifier_distance_labels[0], self.modifier_mirror_merge)
+        modifier_form.addRow(self.modifier_distance_labels[1], self.modifier_bevel_width)
+        modifier_form.addRow("Bevel segments", self.modifier_bevel_segments)
+        modifier_form.addRow(self.modifier_distance_labels[2], self.modifier_shell_thickness)
+        modifier_layout.addLayout(modifier_form)
+        apply_modifier = QPushButton("Apply Modifier Settings")
+        apply_modifier.clicked.connect(self.apply_modifier_parameters)
+        modifier_layout.addWidget(apply_modifier)
+        self.modifier_stack.currentIndexChanged.connect(self._load_modifier_controls)
+        layout.addWidget(CollapsibleSection("Modifier Stack", modifier_content, expanded=True))
         edit_level = QWidget()
         edit_level_layout = QVBoxLayout(edit_level)
         edit_level_layout.setContentsMargins(0, 0, 0, 0)
@@ -2242,6 +2408,7 @@ class AuroraMainWindow(QMainWindow):
             self.face_index.setRange(0, max(0, len(active.mesh.faces) - 1))
             if self.scene.selection_mode == "face" and self.scene.selected_face_indices:
                 self.face_index.setValue(self.scene.selected_face_indices[0])
+        self._refresh_modifier_controls(active)
         self._sync_display_controls()
         self._refresh_uv_controls(active)
         self._refresh_material_controls(active)
@@ -3643,18 +3810,33 @@ def main(argv: list[str] | None = None) -> int:
     surface_format.setVersion(2, 1)
     surface_format.setDepthBufferSize(24)
     QSurfaceFormat.setDefaultFormat(surface_format)
+    # Windows otherwise groups a Python-launched build under a generic host
+    # process in the taskbar. Give Aurora its own stable shell identity.
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "AuroraSystems.AuroraNexus"
+            )
+        except (AttributeError, OSError):
+            pass
     application = QApplication(argv if argv is not None else sys.argv)
     application.setApplicationName("Aurora Nexus")
     application.setOrganizationName("Aurora Systems")
-    branding_candidates = (
+    branding_candidates = tuple(filter(None, (
+        Path(getattr(sys, "_MEIPASS")) / "nexus-art"
+        if getattr(sys, "_MEIPASS", None) else None,
         Path(sys.executable).resolve().parent / "nexus-art",
         Path(__file__).resolve().parents[1] / "build_files" / "aurora" / "branding",
-    )
+    )))
     branding_dir = next((directory for directory in branding_candidates
                          if (directory / "AN_Emblem.png").is_file()), None)
     splash = None
     if branding_dir is not None:
-        icon = QIcon(str(branding_dir / "AN_Emblem.png"))
+        icon_file = branding_dir / "AN_Emblem.ico"
+        if not icon_file.is_file():
+            icon_file = branding_dir / "AN_Emblem.png"
+        icon = QIcon(str(icon_file))
         application.setWindowIcon(icon)
         logo = QPixmap(str(branding_dir / "AN_Logo.png"))
         if not logo.isNull():
@@ -3671,7 +3853,7 @@ def main(argv: list[str] | None = None) -> int:
             application.processEvents()
     window = AuroraMainWindow()
     if branding_dir is not None:
-        window.setWindowIcon(QIcon(str(branding_dir / "AN_Emblem.png")))
+        window.setWindowIcon(icon)
     window.show()
     if splash is not None:
         splash.finish(window)

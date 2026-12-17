@@ -13,7 +13,7 @@ import re
 import tempfile
 from typing import Mapping
 
-from .scene import Scene, SceneError
+from .scene import Scene, SceneError, SceneObject
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
 
 
@@ -142,7 +142,10 @@ def export_collada(
     for object_id in selected:
         if not isinstance(object_id, str) or object_id not in scene.objects:
             raise ColladaExportError(f"Unknown scene object: {object_id}")
-        obj = scene.objects[object_id]
+        source_obj = scene.objects[object_id]
+        obj = SceneObject.from_dict(source_obj.to_dict())
+        if obj.modifiers:
+            obj.mesh = obj.mesh.evaluated(obj.modifiers)
         if any(len(face) > NLG_COLLADA_MAX_POLYGON_CORNERS for face in obj.mesh.faces):
             raise ColladaExportError(
                 "NLG Viewer cannot import a COLLADA polygon with more than "

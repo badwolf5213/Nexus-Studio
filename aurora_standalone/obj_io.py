@@ -430,7 +430,10 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
     for object_id in selected:
         if object_id not in scene.objects:
             raise ObjFormatError(f"Unknown scene object: {object_id}")
-        obj = scene.objects[object_id]
+        source_obj = scene.objects[object_id]
+        obj = SceneObject.from_dict(source_obj.to_dict())
+        if obj.modifiers:
+            obj.mesh = obj.mesh.evaluated(obj.modifiers)
         if obj.parent_id is not None:
             raise ObjFormatError("OBJ export of parented objects is not supported yet; unparent or export the hierarchy later")
         if any(ord(char) < 32 for char in obj.name):

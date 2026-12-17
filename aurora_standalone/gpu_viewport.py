@@ -183,17 +183,21 @@ def build_mesh_geometry(
     for obj in scene.objects.values():
         if obj.id in hidden:
             continue
-        world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
+        mesh = (obj.mesh.evaluated(obj.modifiers)
+                if obj.modifiers and not (scene.component_object_id == obj.id
+                                          and scene.selection_mode in {"vertex", "edge", "face"})
+                else obj.mesh)
+        world = [_transform_point(matrices[obj.id], vertex) for vertex in mesh.vertices]
         material = scene.materials.get(obj.material_id) if obj.material_id else None
         base = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)
-        uv_name = obj.mesh.active_uv_map or next(iter(obj.mesh.uv_maps), None)
-        uv_faces = obj.mesh.uv_maps.get(uv_name, []) if uv_name else []
+        uv_name = mesh.active_uv_map or next(iter(mesh.uv_maps), None)
+        uv_faces = mesh.uv_maps.get(uv_name, []) if uv_name else []
         selected = viewport.overlays_visible and obj.id in selected_ids
         if viewport.shading != "wireframe":
-            for face_index, face in enumerate(obj.mesh.faces):
+            for face_index, face in enumerate(mesh.faces):
                 face_material_id = (
-                    obj.mesh.face_material_ids[face_index]
-                    if obj.mesh.face_material_ids else None
+                    mesh.face_material_ids[face_index]
+                    if mesh.face_material_ids else None
                 ) or obj.material_id
                 face_material = scene.materials.get(face_material_id) if face_material_id else None
                 face_base = face_material.diffuse_color if face_material else base
@@ -236,7 +240,7 @@ def build_mesh_geometry(
                                                    *face_uvs[index]))
         if viewport.shading == "wireframe" or selected:
             edge_stream = selected_edges if selected else regular_edges
-            for start, end in obj.mesh.edges:
+            for start, end in mesh.edges:
                 put_edge(edge_stream, world[start], world[end])
         if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
             for index, point in enumerate(world):

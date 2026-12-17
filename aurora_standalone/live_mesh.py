@@ -215,7 +215,7 @@ def build_snapshot(
 
     for obj in objects:
         check_cancelled()
-        mesh = obj.mesh
+        mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
         matrix = world_matrices[obj.id]
         world_origin = world_origins[obj.id]
         transformed = []

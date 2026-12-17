@@ -148,6 +148,48 @@ class SceneModelTests(unittest.TestCase):
         self.assertTrue(engine.undo())
         self.assertEqual([], scene.objects[obj.id].mesh.face_material_ids)
 
+    def test_non_destructive_modifiers_persist_evaluate_and_undo(self):
+        scene = Scene()
+        obj = scene.add_box("Mirrored box", (2, 2, 2))
+        before = scene.to_dict()
+        engine = OperationEngine(scene)
+        modifier = {
+            "id": "f617b853-2da2-44a5-975a-39f27932d079",
+            "name": "Mirror",
+            "type": "mirror",
+            "enabled": True,
+            "parameters": {"axis": "X", "merge_distance": 0.0001},
+        }
+        result = engine.execute("set_object_modifiers", {
+            "object_id": obj.id, "modifiers": [modifier],
+        })
+        self.assertEqual(16, result.details["evaluated_vertices"])
+        evaluated = obj.mesh.evaluated(obj.modifiers)
+        self.assertEqual(12, len(evaluated.faces))
+        self.assertEqual(12, len(evaluated.uv_maps["UVMap"]))
+        reopened = Scene.from_dict(scene.to_dict())
+        self.assertEqual([modifier], reopened.objects[obj.id].modifiers)
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+
+    def test_exports_use_evaluated_modifier_geometry(self):
+        scene = Scene()
+        obj = scene.add_box("Export mirror", (2, 2, 2))
+        obj.modifiers = [{
+            "id": "43c26810-e09d-48a4-85d1-d69731761f71",
+            "name": "Mirror",
+            "type": "mirror",
+            "enabled": True,
+            "parameters": {"axis": "X", "merge_distance": 0.0001},
+        }]
+        with tempfile.TemporaryDirectory() as directory:
+            obj_path = Path(directory) / "mirrored.obj"
+            export_obj(obj_path, scene)
+            self.assertEqual(16, sum(line.startswith("v ") for line in obj_path.read_text().splitlines()))
+            stl_path = Path(directory) / "mirrored.stl"
+            export_stl(stl_path, scene)
+            self.assertEqual(24, struct.unpack("<I", stl_path.read_bytes()[80:84])[0])
+
     def test_face_material_assignments_survive_common_mesh_edits(self):
         material = Material(name="Inlaid stone")
         for edit in ("extrude", "inset", "shell", "fill"):

@@ -1,5 +1,11 @@
 # Aurora Nexus Standalone Foundation
 
+## Latest modeling increment — 2026-12-17
+
+The Modify panel now contains a persistent non-destructive Mirror, Bevel, and Shell stack. Each modifier has validated typed parameters, enable/disable, remove, and reorder controls. Stack edits use the transaction/undo engine; evaluation occurs on detached mesh copies, preserves mirrored UV corners and per-face material assignments, and is used for object-mode viewport rendering/picking, COLLADA/OBJ/STL exports, and Live Mesh snapshots. Component editing remains attached to the base mesh to avoid changing saved vertex/edge/face indices under modifiers. These three modifier types reuse the existing Mirror/Bevel/Shell geometry algorithms; the stack does not yet include subdivision, selective bevel, or a broad Max-equivalent modifier catalog. Source validation is pending and no runtime or visual verification was run for this increment.
+
+The Windows standalone packager already assigns the official emblem to the executable. It now also bundles the generated multi-resolution emblem ICO for the Qt window and assigns Aurora Nexus a stable Windows taskbar application identity. The official logo remains the splash artwork. The current test executable predates this packaging/source change, so its icon is unchanged until a future build.
+
 ## Product requirements
 
 - Aurora Nexus runs without installing, bundling, or calling Blender at runtime.
@@ -94,7 +100,7 @@ The UI dependency is pinned to the PySide6 Essentials wheel `6.12.1`, which prov
 
 ## Local standalone executable build
 
-`requirements-standalone-build.txt` pins the UI requirements plus PyInstaller 6.22.3 and Pillow 13.0.0. In an isolated Python 3.11 environment, install those requirements and run `build_files/standalone/build-standalone.ps1 -Python <venv-python.exe>`. It creates a one-folder development executable and stages the official Aurora artwork plus application and runtime dependency license notices outside the repository. The latest output is `C:\src\Aurora-Nexus-Standalone-Test-Build-20261216-EdgeCompact\AuroraNexus\AuroraNexus.exe`; packaging completed, but this executable was not launched. It predates the current selection-set and bevel/shell UI changes and is not current for them. No installer, Alpha distribution or release was made. The standalone runtime remains a prototype with Alice, Motion, advanced bevel/boolean workflows and modifiers, traditional texture display, and many existing application features not yet migrated. Rebuild after later source changes before treating this executable as current.
+`requirements-standalone-build.txt` pins the UI requirements plus PyInstaller 6.22.3 and Pillow 13.0.0. In an isolated Python 3.11 environment, install those requirements and run `build_files/standalone/build-standalone.ps1 -Python <venv-python.exe>`. It creates a one-folder development executable and stages the official Aurora artwork plus application and runtime dependency license notices outside the repository. The latest output is `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-ModifiersBranding\AuroraNexus\AuroraNexus.exe`; packaging completed successfully, including `AN_Emblem.ico`, `AN_Emblem.png`, and `AN_Logo.png` under PyInstaller's `_internal\nexus-art` path. The executable has not been launched, so GUI startup, taskbar/window branding, and splash display remain unverified. No installer, GitHub Actions package, Alpha distribution, or release was made. The standalone runtime remains a prototype with Alice, Motion, a limited three-type modifier stack, advanced bevel/boolean workflows, and many existing application features not yet migrated. Use this newly built executable for the next local GUI review.
 
 ## Current implementation status — 2026-12-16
 

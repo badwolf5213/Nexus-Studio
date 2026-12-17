@@ -44,6 +44,7 @@ try {
         "--icon", $icon, "--collect-all", "mapbox_earcut", "--collect-all", "manifold3d",
         "--hidden-import", "zstandard",
         "--add-data", ((Join-Path $brand "AN_Emblem.png") + ";nexus-art"),
+        "--add-data", ($icon + ";nexus-art"),
         "--add-data", ((Join-Path $brand "AN_Logo.png") + ";nexus-art"),
         (Join-Path $PSScriptRoot "entrypoint.py")
     )

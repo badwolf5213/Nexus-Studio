@@ -52,6 +52,62 @@ class MeshData:
     # Otherwise this list is indexed exactly like faces; None also inherits.
     face_material_ids: list[str | None] = field(default_factory=list)
 
+    def mirrored(self, axis: str = "X", merge_distance: float = 0.0001) -> MeshData:
+        """Return a mirrored mesh while preserving per-corner UVs and face materials."""
+        if axis not in {"X", "Y", "Z"}:
+            raise SceneError("Mirror axis must be X, Y, or Z")
+        merge_distance = _number(merge_distance, "Mirror merge distance")
+        if merge_distance < 0:
+            raise SceneError("Mirror merge distance cannot be negative")
+        component = "XYZ".index(axis)
+        vertices = list(self.vertices)
+        reflected: list[int] = []
+        for point in self.vertices:
+            if abs(point[component]) <= merge_distance:
+                reflected.append(len(reflected))
+            else:
+                mirrored = list(point)
+                mirrored[component] = -mirrored[component]
+                reflected.append(len(vertices))
+                vertices.append(tuple(mirrored))
+        faces = list(self.faces)
+        mirrored_sources = []
+        for source_index, face in enumerate(self.faces):
+            mirrored_face = tuple(reflected[index] for index in reversed(face))
+            if len(set(mirrored_face)) < 3 or all(reflected[index] == index for index in face):
+                continue
+            faces.append(mirrored_face)
+            mirrored_sources.append(source_index)
+        uv_maps = {}
+        for name, uv_faces in self.uv_maps.items():
+            uv_maps[name] = list(uv_faces) + [list(reversed(uv_faces[index]))
+                                               for index in mirrored_sources]
+        material_ids = []
+        if self.face_material_ids:
+            material_ids = list(self.face_material_ids)
+            material_ids.extend(self.face_material_ids[index] for index in mirrored_sources)
+        result = MeshData(vertices, faces, uv_maps, self.active_uv_map, material_ids)
+        result.validate()
+        return result
+
+    def evaluated(self, modifiers: list[dict[str, Any]]) -> MeshData:
+        """Evaluate supported non-destructive modifiers on a detached mesh copy."""
+        result = MeshData.from_dict(self.to_dict())
+        for modifier in modifiers:
+            if not modifier.get("enabled", True):
+                continue
+            params = modifier["parameters"]
+            kind = modifier["type"]
+            if kind == "mirror":
+                result = result.mirrored(params["axis"], params["merge_distance"])
+            elif kind == "bevel":
+                result.bevel_all_edges(params["width"], params["segments"])
+            elif kind == "shell":
+                result.solidify(params["thickness"])
+            else:
+                raise SceneError(f"Unsupported modifier type: {kind!r}")
+        return result
+
     def _inherit_face_materials(self, candidate: MeshData) -> None:
         """Carry assignments across unchanged polygons in a mesh edit."""
         if not self.face_material_ids:
@@ -1292,6 +1348,52 @@ class Material:
         return material
 
 
+_MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
+    "mirror": {"axis": "X", "merge_distance": 0.0001},
+    "bevel": {"width": 0.05, "segments": 1},
+    "shell": {"thickness": 0.05},
+}
+
+
+def validate_modifiers(modifiers: Any) -> None:
+    if not isinstance(modifiers, list) or len(modifiers) > 128:
+        raise SceneError("Modifier stack must be a list of at most 128 modifiers")
+    identifiers: set[str] = set()
+    for index, modifier in enumerate(modifiers):
+        if not isinstance(modifier, Mapping):
+            raise SceneError(f"Modifier {index} must be an object")
+        modifier_id = modifier.get("id")
+        try:
+            uuid.UUID(modifier_id)
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise SceneError(f"Modifier {index} must have a UUID") from exc
+        if modifier_id in identifiers:
+            raise SceneError("Modifier IDs must be unique within an object")
+        identifiers.add(modifier_id)
+        name, kind, enabled, parameters = (modifier.get(key) for key in ("name", "type", "enabled", "parameters"))
+        if not isinstance(name, str) or not name.strip() or len(name) > 128:
+            raise SceneError(f"Modifier {index} name is invalid")
+        if kind not in _MODIFIER_DEFAULTS:
+            raise SceneError(f"Unsupported modifier type: {kind!r}")
+        if type(enabled) is not bool:
+            raise SceneError(f"Modifier {index} enabled state must be boolean")
+        if not isinstance(parameters, Mapping) or set(parameters) != set(_MODIFIER_DEFAULTS[kind]):
+            raise SceneError(f"{name} parameters do not match its {kind} modifier type")
+        if kind == "mirror":
+            if parameters["axis"] not in {"X", "Y", "Z"}:
+                raise SceneError("Mirror axis must be X, Y, or Z")
+            if _number(parameters["merge_distance"], "Mirror merge distance") < 0:
+                raise SceneError("Mirror merge distance cannot be negative")
+        elif kind == "bevel":
+            if _number(parameters["width"], "Bevel width") <= 0:
+                raise SceneError("Bevel width must be greater than zero")
+            segments = parameters["segments"]
+            if type(segments) is not int or not 1 <= segments <= 16:
+                raise SceneError("Bevel segments must be an integer from 1 to 16")
+        elif _number(parameters["thickness"], "Shell thickness") <= 0:
+            raise SceneError("Shell thickness must be greater than zero")
+
+
 @dataclass
 class SceneObject:
     id: str
@@ -1303,6 +1405,7 @@ class SceneObject:
     material_id: str | None = None
     parent_id: str | None = None
     hidden: bool = False
+    modifiers: list[dict[str, Any]] = field(default_factory=list)
 
     def validate(self) -> None:
         try:
@@ -1323,6 +1426,7 @@ class SceneObject:
             raise SceneError("Object visibility state must be boolean")
         if self.material_id is not None and not isinstance(self.material_id, str):
             raise SceneError("Material ID must be a string or null")
+        validate_modifiers(self.modifiers)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1335,6 +1439,7 @@ class SceneObject:
             "material_id": self.material_id,
             "parent_id": self.parent_id,
             "hidden": self.hidden,
+            "modifiers": self.modifiers,
         }
 
     @classmethod
@@ -1351,6 +1456,7 @@ class SceneObject:
             material_id=data.get("material_id"),
             parent_id=data.get("parent_id"),
             hidden=data.get("hidden", False),
+            modifiers=data.get("modifiers", []),
         )
         obj.validate()
         return obj
@@ -1370,6 +1476,16 @@ class Scene:
     selected_face_indices: list[int] = field(default_factory=list)
     selection_sets: dict[str, dict[str, Any]] = field(default_factory=dict)
     units: str = "meters"
+
+    def set_object_modifiers(self, object_id: str, modifiers: list[dict[str, Any]]) -> None:
+        """Replace an object's modifier stack after validating its evaluated result."""
+        obj = self._object(object_id)
+        candidate = [dict(item, parameters=dict(item.get("parameters", {}))) for item in modifiers]
+        validate_modifiers(candidate)
+        # Evaluate before changing persistent state so an invalid parameter or
+        # topology failure cannot leave a broken modifier stack behind.
+        obj.mesh.evaluated(candidate)
+        obj.modifiers = candidate
 
     def add_material(self, material: Material | None = None) -> Material:
         material = material or Material()

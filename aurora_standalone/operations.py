@@ -641,6 +641,14 @@ class OperationEngine:
             scene.scale_object(args["object_id"], args["factors"])
             return (), {"object_id": args["object_id"]}
 
+        def set_modifiers(scene: Scene, args: Mapping[str, Any]):
+            scene.set_object_modifiers(args["object_id"], args["modifiers"])
+            obj = scene.objects[args["object_id"]]
+            evaluated = obj.mesh.evaluated(obj.modifiers)
+            return (), {"object_id": obj.id, "modifier_count": len(obj.modifiers),
+                        "evaluated_vertices": len(evaluated.vertices),
+                        "evaluated_faces": len(evaluated.faces)}
+
         def move_vertex(scene: Scene, args: Mapping[str, Any]):
             scene.move_vertex(args["object_id"], args["vertex_index"], args["delta"])
             return (), {"object_id": args["object_id"], "vertex_index": args["vertex_index"]}
@@ -1093,6 +1101,7 @@ class OperationEngine:
             ("move_object_world", {"object_id", "delta"}, set(), move_world, ("object_id",)),
             ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
+            ("set_object_modifiers", {"object_id", "modifiers"}, set(), set_modifiers, ("object_id",)),
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
             ("move_vertices", {"object_id", "vertex_indices", "delta"}, set(), move_vertices, ("object_id",)),
             ("move_edges", {"object_id", "edges", "delta"}, set(), move_edges, ("object_id",)),

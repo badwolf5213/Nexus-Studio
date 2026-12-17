@@ -203,7 +203,8 @@ def scene_bounds(scene: Scene) -> tuple[Vec3, Vec3] | None:
         if object_id in hidden:
             continue
         matrix = matrices[object_id]
-        for point in obj.mesh.vertices:
+        mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
+        for point in mesh.vertices:
             transformed = _transform_point(matrix, point)
             for axis, value in enumerate(transformed):
                 minima[axis] = min(minima[axis], value)
@@ -218,10 +219,11 @@ def object_bounds(scene: Scene, object_id: str) -> tuple[Vec3, Vec3]:
     if object_id not in scene.objects:
         raise ViewportRenderError(f"Unknown object: {object_id}")
     obj = scene.objects[object_id]
-    if not obj.mesh.vertices:
+    mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
+    if not mesh.vertices:
         raise ViewportRenderError(f"{obj.name} has no vertices to align")
     matrix = _world_matrices(scene)[object_id]
-    points = [_transform_point(matrix, vertex) for vertex in obj.mesh.vertices]
+    points = [_transform_point(matrix, vertex) for vertex in mesh.vertices]
     if any(not math.isfinite(value) for point in points for value in point):
         raise ViewportRenderError(f"{obj.name} has non-finite world-space geometry")
     return (
@@ -402,11 +404,12 @@ def projected_object_rects(scene: Scene, viewport: ViewportState, width: int, he
     hidden = hidden_object_ids(scene)
     result = {}
     for obj in scene.objects.values():
-        if obj.id in hidden or not obj.mesh.vertices:
+        mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
+        if obj.id in hidden or not mesh.vertices:
             continue
         minima = [math.inf, math.inf, math.inf]
         maxima = [-math.inf, -math.inf, -math.inf]
-        for vertex in obj.mesh.vertices:
+        for vertex in mesh.vertices:
             for axis, coordinate in enumerate(vertex):
                 minima[axis] = min(minima[axis], coordinate)
                 maxima[axis] = max(maxima[axis], coordinate)
@@ -492,7 +495,11 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
         if obj.id in scene.protected_components:
             # Protection changes edit permissions, not rendering visibility.
             pass
-        world_vertices = [_transform_point(matrices[obj.id], point) for point in obj.mesh.vertices]
+        mesh = (obj.mesh.evaluated(obj.modifiers)
+                if obj.modifiers and not (scene.component_object_id == obj.id
+                                          and scene.selection_mode in {"vertex", "edge", "face"})
+                else obj.mesh)
+        world_vertices = [_transform_point(matrices[obj.id], point) for point in mesh.vertices]
         if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
             for vertex_index, world_point in enumerate(world_vertices):
                 projected = _project(world_point, camera, width, height)
@@ -502,7 +509,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
         material = scene.materials.get(obj.material_id) if obj.material_id else None
         base_color = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)
         is_selected = viewport.overlays_visible and obj.id in selected_objects
-        for face_index, face in enumerate(obj.mesh.faces):
+        for face_index, face in enumerate(mesh.faces):
             source_points = [world_vertices[index] for index in face]
             projected = [_project(point, camera, width, height) for point in source_points]
             if any(point is None for point in projected):
@@ -511,8 +518,8 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
             selected_face = (viewport.overlays_visible and scene.component_object_id == obj.id
                              and face_index in scene.selected_face_indices)
             face_material_id = (
-                obj.mesh.face_material_ids[face_index]
-                if obj.mesh.face_material_ids else None
+                mesh.face_material_ids[face_index]
+                if mesh.face_material_ids else None
             ) or obj.material_id
             face_material = scene.materials.get(face_material_id) if face_material_id else None
             face_color = face_material.diffuse_color if face_material else base_color
@@ -533,7 +540,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                                                "component_edge" if component_edge else "mesh",
                                                obj.id if component_edge else None, indices if component_edge else None))
         if is_selected and viewport.shading != "wireframe":
-            for start_index, end_index in obj.mesh.edges:
+            for start_index, end_index in mesh.edges:
                 start = _project(world_vertices[start_index], camera, width, height)
                 end = _project(world_vertices[end_index], camera, width, height)
                 if start is not None and end is not None:
@@ -567,16 +574,18 @@ def _point_in_polygon(point: tuple[float, float], polygon: Iterable[tuple[float,
     return inside
 
 
-def _pick_object_faces_numpy(obj, world_matrix, camera, width: int, height: int, x: float, y: float):
+def _pick_object_faces_numpy(obj, world_matrix, camera, width: int, height: int, x: float, y: float,
+                             mesh=None):
     """Vectorized point-in-projected-face search; return nearest (depth, face index)."""
     try:
         import numpy as np
     except ImportError:  # Keep renderer/picking usable in minimal source environments.
         return False, None
-    if not obj.mesh.vertices or not obj.mesh.faces:
+    mesh = mesh or obj.mesh
+    if not mesh.vertices or not mesh.faces:
         return True, None
 
-    local = np.asarray(obj.mesh.vertices, dtype=np.float64)
+    local = np.asarray(mesh.vertices, dtype=np.float64)
     matrix = np.asarray(world_matrix, dtype=np.float64)
     world = local @ matrix[:3, :3].T + matrix[:3, 3]
     relative = world - np.asarray(camera.position, dtype=np.float64)
@@ -594,7 +603,7 @@ def _pick_object_faces_numpy(obj, world_matrix, camera, width: int, height: int,
 
     groups: dict[int, list[tuple[int, ...]]] = {}
     face_indices: dict[int, list[int]] = {}
-    for index, face in enumerate(obj.mesh.faces):
+    for index, face in enumerate(mesh.faces):
         groups.setdefault(len(face), []).append(face)
         face_indices.setdefault(len(face), []).append(index)
 
@@ -713,14 +722,15 @@ def pick_scene(
     for obj in scene.objects.values():
         if obj.id in hidden:
             continue
+        mesh = obj.mesh.evaluated(obj.modifiers) if mode == "object" and obj.modifiers else obj.mesh
         numpy_available, candidate = _pick_object_faces_numpy(
-            obj, matrices[obj.id], camera, width, height, x, y
+            obj, matrices[obj.id], camera, width, height, x, y, mesh
         )
         if not numpy_available:
             # NumPy is optional for source consumers. Preserve a correct scalar
             # path when it is unavailable.
-            world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
-            for face_index, face in enumerate(obj.mesh.faces):
+            world = [_transform_point(matrices[obj.id], vertex) for vertex in mesh.vertices]
+            for face_index, face in enumerate(mesh.faces):
                 projected = [_project(world[index], camera, width, height) for index in face]
                 if any(item is None for item in projected):
                     continue
