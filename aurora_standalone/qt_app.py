@@ -775,6 +775,10 @@ class AuroraMainWindow(QMainWindow):
         self.uv_padding.setToolTip("Empty space reserved around each island and the 0–1 tile border.")
         controls.addWidget(QLabel("Padding"))
         controls.addWidget(self.uv_padding)
+        self.uv_allow_rotation = QCheckBox("Allow 90° rotation")
+        self.uv_allow_rotation.setChecked(True)
+        self.uv_allow_rotation.setToolTip("Rotate islands in quarter turns when that improves shelf placement.")
+        controls.addWidget(self.uv_allow_rotation)
         select_islands = QPushButton("Select UV Island(s)")
         select_islands.setToolTip("Expand the selected mesh faces to complete UV-connected islands.")
         select_islands.clicked.connect(self.select_uv_islands)
@@ -782,7 +786,7 @@ class AuroraMainWindow(QMainWindow):
         pack_islands = QPushButton("Pack Selected Islands")
         pack_islands.setToolTip(
             "Uniformly scale and shelf-pack islands seeded by selected mesh faces into the 0–1 tile. "
-            "This basic packer does not rotate islands."
+            "Packing uses axis-aligned island bounds and optional quarter-turn rotation."
         )
         pack_islands.clicked.connect(self.pack_uv_islands)
         controls.addWidget(pack_islands)
@@ -1765,12 +1769,13 @@ class AuroraMainWindow(QMainWindow):
             return
         result = self._run("pack_uv_islands", {
             "object_id": obj.id, "map_name": map_name, "face_indices": face_indices,
-            "padding": self.uv_padding.value(),
+            "padding": self.uv_padding.value(), "allow_rotation": self.uv_allow_rotation.isChecked(),
         })
         if result is not None:
             self.statusBar().showMessage(
                 f"Packed {result.details['island_count']} UV islands "
-                f"({len(result.details['face_indices'])} faces)", 5000
+                f"({len(result.details['face_indices'])} faces, "
+                f"{result.details['rotated_islands']} rotated)", 5000
             )
 
     def open_uv_editor(self):

@@ -1466,6 +1466,7 @@ class Scene:
 
     def pack_uv_islands(
         self, object_id: str, map_name: str, seed_face_indices: list[int], padding: float = 0.02,
+        allow_rotation: bool = True,
     ) -> dict[str, Any]:
         """Pack selected UV islands into the unit tile using uniform-scale shelf packing."""
         obj = self._object(object_id)
@@ -1478,6 +1479,8 @@ class Scene:
         padding = _number(padding, "UV island padding")
         if not 0.0 <= padding <= 0.25:
             raise SceneError("UV island padding must be between 0 and 0.25")
+        if type(allow_rotation) is not bool:
+            raise SceneError("UV island rotation setting must be a boolean")
         if map_name not in obj.mesh.uv_maps:
             raise SceneError(f"Unknown UV map: {map_name}")
         seed_set = set(seed_face_indices)
@@ -1505,15 +1508,32 @@ class Scene:
             x, y, row_height = padding, padding, 0.0
             positions = {}
             for group, min_u, min_v, width, height in ordered:
-                scaled_width, scaled_height = width * scale, height * scale
-                if x + scaled_width > 1.0 - padding + 1e-12:
+                orientations = [(width, height, False)]
+                if allow_rotation and abs(width - height) > 1e-12:
+                    orientations.append((height, width, True))
+                fitting = [option for option in orientations
+                           if x + option[0] * scale <= 1.0 - padding + 1e-12
+                           and y + max(row_height, option[1] * scale) <= 1.0 - padding + 1e-12]
+                if fitting:
+                    oriented_width, oriented_height, rotated = min(
+                        fitting,
+                        key=lambda option: (max(row_height, option[1] * scale),
+                                            x + option[0] * scale, option[2]),
+                    )
+                else:
                     x, y = padding, y + row_height + padding
                     row_height = 0.0
-                if y + scaled_height > 1.0 - padding + 1e-12:
-                    return None
-                positions[group] = (x - min_u * scale, y - min_v * scale)
-                x += scaled_width + padding
-                row_height = max(row_height, scaled_height)
+                    fitting = [option for option in orientations
+                               if x + option[0] * scale <= 1.0 - padding + 1e-12
+                               and y + option[1] * scale <= 1.0 - padding + 1e-12]
+                    if not fitting:
+                        return None
+                    oriented_width, oriented_height, rotated = min(
+                        fitting, key=lambda option: (option[1], option[0], option[2])
+                    )
+                positions[group] = (x, y, rotated)
+                x += oriented_width * scale + padding
+                row_height = max(row_height, oriented_height * scale)
             return positions
 
         low, high = 0.0, max_scale
@@ -1531,11 +1551,17 @@ class Scene:
         transformed_faces = sorted({face for group in islands for face in group})
         candidate_maps = {name: [list(coords) for coords in faces]
                           for name, faces in obj.mesh.uv_maps.items()}
-        for group, _, _, _, _ in bounds:
-            offset_u, offset_v = best[group]
+        rotated_count = 0
+        for group, island_min_u, island_min_v, island_width, island_height in bounds:
+            offset_u, offset_v, rotated = best[group]
+            if rotated:
+                rotated_count += 1
             for face_index in group:
                 candidate_maps[map_name][face_index] = [
-                    (uv[0] * low + offset_u, uv[1] * low + offset_v)
+                    ((offset_u + (island_height - (uv[1] - island_min_v)) * low,
+                      offset_v + (uv[0] - island_min_u) * low) if rotated else
+                     (offset_u + (uv[0] - island_min_u) * low,
+                      offset_v + (uv[1] - island_min_v) * low))
                     for uv in uv_faces[face_index]
                 ]
         candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
@@ -1543,7 +1569,8 @@ class Scene:
         candidate.validate()
         obj.mesh = candidate
         self.set_component_selection(object_id, "face", transformed_faces)
-        return {"island_count": len(islands), "face_indices": transformed_faces, "scale": low}
+        return {"island_count": len(islands), "face_indices": transformed_faces,
+                "scale": low, "rotated_islands": rotated_count}
 
     def add_box(self, name: str, dimensions: Vec3) -> SceneObject:
         width, depth, height = _vector(dimensions, 3, "Box dimensions")

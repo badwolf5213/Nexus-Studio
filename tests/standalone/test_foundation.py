@@ -538,6 +538,39 @@ class OperationAndRecoveryTests(unittest.TestCase):
             })
         self.assertEqual(before, degenerate.to_dict())
 
+    def test_uv_island_pack_can_rotate_quarter_turns_to_improve_shelf_fit(self):
+        scene = Scene()
+        obj = scene.add_mesh("Rotatable islands", MeshData(
+            [(0, 0, 0), (3, 0, 0), (3, 1, 0), (0, 1, 0),
+             (4, 0, 0), (5, 0, 0), (5, 3, 0), (4, 3, 0)],
+            [(0, 1, 2, 3), (4, 5, 6, 7)],
+            {"UVMap": [
+                [(0, 0), (3, 0), (3, 1), (0, 1)],
+                [(4, 0), (5, 0), (5, 3), (4, 3)],
+            ]},
+        ))
+        engine = OperationEngine(scene)
+        without_rotation = engine.execute("pack_uv_islands", {
+            "object_id": obj.id, "map_name": "UVMap", "face_indices": [0, 1],
+            "padding": 0.02, "allow_rotation": False,
+        })
+        scale_without_rotation = without_rotation.details["scale"]
+        self.assertEqual(0, without_rotation.details["rotated_islands"])
+        self.assertTrue(engine.undo())
+        with_rotation = engine.execute("pack_uv_islands", {
+            "object_id": obj.id, "map_name": "UVMap", "face_indices": [0, 1],
+            "padding": 0.02, "allow_rotation": True,
+        })
+        self.assertEqual(1, with_rotation.details["rotated_islands"])
+        self.assertGreater(with_rotation.details["scale"], scale_without_rotation)
+        self.assertAlmostEqual(0.96 / 3.0, with_rotation.details["scale"], places=6)
+        for face in scene.objects[obj.id].mesh.uv_maps["UVMap"]:
+            for u, v in face:
+                self.assertGreaterEqual(u, 0.02 - 1e-8)
+                self.assertGreaterEqual(v, 0.02 - 1e-8)
+                self.assertLessEqual(u, 0.98 + 1e-8)
+                self.assertLessEqual(v, 0.98 + 1e-8)
+
     def test_default_undo_history_retains_exactly_eighty_operations(self):
         scene = Scene()
         engine = OperationEngine(scene)
