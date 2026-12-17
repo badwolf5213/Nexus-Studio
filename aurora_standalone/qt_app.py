@@ -2526,9 +2526,40 @@ class AuroraMainWindow(QMainWindow):
         if not path:
             return
         try:
-            exporter = {"dae": export_collada, "obj": export_obj, "stl": export_stl}[extension]
-            exporter(path, self.scene, selected)
-            self.statusBar().showMessage(f"Exported {Path(path).name}", 4000)
+            if extension == "dae":
+                export_collada(
+                    path,
+                    self.scene,
+                    selected,
+                    assets=self._project_assets,
+                    media_types=self._project_media_types,
+                )
+                selected_materials = {
+                    self.scene.objects[object_id].material_id
+                    for object_id in selected
+                    if self.scene.objects[object_id].material_id in self.scene.materials
+                }
+                diffuse_assets = {
+                    self.scene.materials[material_id].texture_maps["diffuse"]
+                    for material_id in selected_materials
+                    if "diffuse" in self.scene.materials[material_id].texture_maps
+                }
+                extra_maps = {
+                    role
+                    for material_id in selected_materials
+                    for role in self.scene.materials[material_id].texture_maps
+                    if role != "diffuse"
+                }
+                message = f"Exported {Path(path).name}"
+                if diffuse_assets:
+                    message += " with diffuse texture sidecar files"
+                if extra_maps:
+                    message += "; bump, normal, specular and alpha maps are not carried by the viewer upload workflow"
+                self.statusBar().showMessage(message, 8000)
+            else:
+                exporter = {"obj": export_obj, "stl": export_stl}[extension]
+                exporter(path, self.scene, selected)
+                self.statusBar().showMessage(f"Exported {Path(path).name}", 4000)
         except (OSError, ValueError) as exc:
             self.report_error(str(exc))
 

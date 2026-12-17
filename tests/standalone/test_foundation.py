@@ -14,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+import xml.etree.ElementTree as ET
 import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
@@ -2309,6 +2310,59 @@ class ColladaImportTests(unittest.TestCase):
         self.assertEqual("UVMap", imported.mesh.active_uv_map)
         self.assertAlmostEqual(2.875, min(point[2] for point in imported.mesh.vertices))
         self.assertAlmostEqual(3.5, min(point[0] for point in imported.mesh.vertices))
+
+    def test_opensim_collada_export_writes_diffuse_texture_sidecars_and_bindings(self):
+        import zlib
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+        png += chunk(b"IDAT", zlib.compress(b"\x00\xff\x40\x20\xff")) + chunk(b"IEND", b"")
+        scene = Scene()
+        material = scene.add_material(Material(name="Copper", texture_maps={"diffuse": "copper-image"}))
+        obj = scene.add_box("Copper trim", (1.0, 0.1, 0.1))
+        obj.material_id = material.id
+        obj.mesh.uv_maps["UVMap"] = [[(0.0, 0.0)] * len(face) for face in obj.mesh.faces]
+        obj.mesh.active_uv_map = "UVMap"
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_collada(
+                Path(directory) / "trim.dae",
+                scene,
+                (obj.id,),
+                assets={"copper-image": png},
+                media_types={"copper-image": "image/png"},
+            )
+            root = ET.parse(path).getroot()
+            ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+            self.assertEqual(
+                ["asset", "library_effects", "library_geometries", "library_images", "library_materials", "library_visual_scenes", "scene"],
+                [item.tag.rsplit("}", 1)[-1] for item in root],
+            )
+            image = root.find("c:library_images/c:image", ns)
+            self.assertIsNotNone(image)
+            image_path = image.findtext("c:init_from", namespaces=ns)
+            self.assertIsNotNone(image_path)
+            self.assertEqual(png, (path.parent / image_path).read_bytes())
+            texture = root.find("c:library_effects/c:effect/c:profile_COMMON/c:technique/c:lambert/c:diffuse/c:texture", ns)
+            self.assertIsNotNone(texture)
+            self.assertEqual("sampler-0", texture.get("texture"))
+            sampler = root.find("c:library_effects/c:effect/c:profile_COMMON/c:newparam[@sid='sampler-0']/c:sampler2D/c:source", ns)
+            self.assertEqual("surface-0", sampler.text)
+            surface = root.find("c:library_effects/c:effect/c:profile_COMMON/c:newparam[@sid='surface-0']/c:surface/c:init_from", ns)
+            self.assertEqual("image-0", surface.text)
+
+    def test_opensim_collada_export_fails_if_a_diffuse_texture_asset_is_missing(self):
+        scene = Scene()
+        material = scene.add_material(Material(name="Missing", texture_maps={"diffuse": "absent"}))
+        obj = scene.add_box("Textured object", (1.0, 1.0, 1.0))
+        obj.material_id = material.id
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "missing_texture.dae"
+            with self.assertRaisesRegex(ColladaExportError, "Diffuse texture asset is missing"):
+                export_collada(path, scene, (obj.id,), assets={})
+            self.assertFalse(path.exists())
 
     def test_opensim_collada_export_rejects_polygons_above_nlg_viewer_limit(self):
         scene = Scene()

@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+import hashlib
 from html import escape
 import os
 from pathlib import Path
 import tempfile
+from typing import Mapping
 
 from .obj_io import _world_point
 from .scene import Scene, SceneError
@@ -16,6 +18,74 @@ from .scene import Scene, SceneError
 # (crates/aurora-assets/src/import_mesh/collada.rs). Keep this export-side
 # guard aligned so a DAE intended for that viewer is not silently rejected.
 NLG_COLLADA_MAX_POLYGON_CORNERS = 4096
+
+_IMAGE_EXTENSIONS = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/bmp": "bmp",
+    "image/tga": "tga",
+    "image/x-tga": "tga",
+    "image/jp2": "jp2",
+    "image/j2k": "j2k",
+    "image/j2c": "j2c",
+}
+
+
+def _texture_extension(payload: bytes, media_type: str | None) -> str:
+    """Choose a viewer-readable sidecar extension without trusting asset names."""
+    detected = None
+    if payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        detected = "png"
+    elif payload.startswith(b"\xff\xd8\xff"):
+        detected = "jpg"
+    elif payload.startswith(b"BM"):
+        detected = "bmp"
+    elif payload.startswith(b"\xff\x4f"):
+        detected = "j2c"
+    elif payload[4:12] == b"jP  \r\n\x87\n":
+        detected = "jp2"
+
+    declared = _IMAGE_EXTENSIONS.get((media_type or "").casefold())
+    if detected and declared and detected != declared and {detected, declared} != {"j2c", "j2k"}:
+        raise ColladaExportError(f"Diffuse texture data does not match its declared media type ({media_type})")
+    extension = detected or declared
+    if extension is None:
+        raise ColladaExportError(
+            "Diffuse texture format is unsupported; use PNG, JPEG, BMP, TGA or JPEG 2000 before COLLADA export"
+        )
+    return extension
+
+
+def _write_texture_sidecar(path: Path, payload: bytes) -> None:
+    """Create a sidecar without overwriting an existing user file."""
+    if path.is_symlink():
+        raise ColladaExportError(f"Refusing to replace a texture symlink: {path.name}")
+    if path.exists():
+        if not path.is_file() or path.stat().st_size != len(payload):
+            raise ColladaExportError(f"A different file already exists at texture path {path.name}")
+        digest = hashlib.sha256()
+        with path.open("rb") as existing:
+            while chunk := existing.read(1024 * 1024):
+                digest.update(chunk)
+        if digest.hexdigest() != hashlib.sha256(payload).hexdigest():
+            raise ColladaExportError(f"A different file already exists at texture path {path.name}")
+        return
+
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", prefix=f".{path.name}.", suffix=".tmp", dir=path.parent, delete=False) as stream:
+            temporary = stream.name
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        temporary = None
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
 
 
 class ColladaExportError(ValueError):
@@ -30,12 +100,16 @@ def export_collada(
     path: str | os.PathLike[str],
     scene: Scene,
     object_ids: tuple[str, ...] | None = None,
+    *,
+    assets: Mapping[str, bytes] | None = None,
+    media_types: Mapping[str, str] | None = None,
 ) -> Path:
     """Write a meter-based, Z-up COLLADA 1.4.1 static mesh for viewer upload.
 
-    Polygons and source scene geometry are preserved.
-    This emits conventional diffuse colors and active per-corner UVs; it does not
-    serialize rigs, fitted weights, animations, texture files, or physics meshes.
+    Polygons and source scene geometry are preserved with transforms baked into
+    positions. Diffuse images are written as content-addressed sidecar files and
+    referenced through standard COLLADA image/material bindings. Other map roles,
+    rigs, fitted weights, animations, and physics meshes are not serialized.
     """
     try:
         scene.validate()
@@ -60,6 +134,27 @@ def export_collada(
             )
         objects.append(obj)
 
+    asset_payloads = assets or {}
+    asset_types = media_types or {}
+    texture_refs: dict[str, tuple[str, int]] = {}
+    texture_payloads: dict[str, tuple[str, bytes]] = {}
+    texture_indices: dict[str, int] = {}
+    for index, obj in enumerate(objects):
+        material = scene.materials.get(obj.material_id) if obj.material_id else None
+        asset_id = material.texture_maps.get("diffuse") if material else None
+        if not asset_id:
+            continue
+        payload = asset_payloads.get(asset_id)
+        if not isinstance(payload, bytes) or not payload:
+            raise ColladaExportError(f"Diffuse texture asset is missing from the project: {asset_id}")
+        extension = _texture_extension(payload, asset_types.get(asset_id))
+        digest = hashlib.sha256(payload).hexdigest()
+        filename = f"AuroraTexture_{digest}.{extension}"
+        if filename not in texture_payloads:
+            texture_indices[filename] = len(texture_payloads)
+            texture_payloads[filename] = (digest, payload)
+        texture_refs[str(index)] = (filename, texture_indices[filename])
+
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
@@ -78,15 +173,19 @@ def export_collada(
                 material = scene.materials.get(obj.material_id) if obj.material_id else None
                 rgba = material.diffuse_color if material else (0.8, 0.8, 0.8, 1.0)
                 color = " ".join(f"{component:.9g}" for component in rgba)
-                stream.write(f'<effect id="effect-{index}"><profile_COMMON><technique sid="common">'
-                             f'<lambert><diffuse><color>{color}</color></diffuse></lambert>'
-                             f'</technique></profile_COMMON></effect>\n')
-            stream.write('</library_effects><library_materials>\n')
-            for index, obj in enumerate(objects):
-                label = obj.name.strip() or f"Object {index + 1}"
-                stream.write(f'<material id="material-{index}" name="{_xml(label)}">'
-                             f'<instance_effect url="#effect-{index}"/></material>\n')
-            stream.write('</library_materials><library_geometries>\n')
+                texture = texture_refs.get(str(index))
+                if texture:
+                    _, image_index = texture
+                    stream.write(f'<effect id="effect-{index}"><profile_COMMON>'
+                                 f'<newparam sid="surface-{index}"><surface type="2D"><init_from>image-{image_index}</init_from></surface></newparam>'
+                                 f'<newparam sid="sampler-{index}"><sampler2D><source>surface-{index}</source></sampler2D></newparam>'
+                                 f'<technique sid="common"><lambert><diffuse><texture texture="sampler-{index}" texcoord="UVSET0"/></diffuse></lambert>'
+                                 f'</technique></profile_COMMON></effect>\n')
+                else:
+                    stream.write(f'<effect id="effect-{index}"><profile_COMMON><technique sid="common">'
+                                 f'<lambert><diffuse><color>{color}</color></diffuse></lambert>'
+                                 f'</technique></profile_COMMON></effect>\n')
+            stream.write('</library_effects><library_geometries>\n')
             for index, obj in enumerate(objects):
                 mesh = obj.mesh
                 mesh.validate()
@@ -126,7 +225,19 @@ def export_collada(
                         stream.write(" ")
                     uv_offset += len(face)
                 stream.write('</p></polylist></mesh></geometry>\n')
-            stream.write('</library_geometries><library_visual_scenes><visual_scene id="scene" name="Aurora Nexus Scene">')
+            stream.write('</library_geometries>')
+            if texture_payloads:
+                stream.write('<library_images>\n')
+                for index, filename in enumerate(texture_payloads):
+                    stream.write(f'<image id="image-{index}" name="{_xml(filename)}"><init_from>{_xml(filename)}</init_from></image>\n')
+                stream.write('</library_images>')
+            stream.write('<library_materials>\n')
+            for index, obj in enumerate(objects):
+                label = obj.name.strip() or f"Object {index + 1}"
+                stream.write(f'<material id="material-{index}" name="{_xml(label)}">'
+                             f'<instance_effect url="#effect-{index}"/></material>\n')
+            stream.write('</library_materials>')
+            stream.write('<library_visual_scenes><visual_scene id="scene" name="Aurora Nexus Scene">')
             for index, obj in enumerate(objects):
                 label = obj.name.strip() or f"Object {index + 1}"
                 stream.write(f'<node id="node-{index}" name="{_xml(label)}"><instance_geometry url="#geometry-{index}">')
@@ -135,6 +246,8 @@ def export_collada(
             stream.write('</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#scene"/></scene></COLLADA>\n')
             stream.flush()
             os.fsync(stream.fileno())
+        for filename, (_, payload) in texture_payloads.items():
+            _write_texture_sidecar(target.parent / filename, payload)
         os.replace(temporary, target)
         temporary = None
     except ColladaExportError:
