@@ -254,6 +254,24 @@ class SceneModelTests(unittest.TestCase):
 
 
 class ViewportProjectionTests(unittest.TestCase):
+    def test_gpu_triangle_fast_path_preserves_positions_normals_and_material_color(self):
+        scene = Scene()
+        scene.add_mesh("single triangle", MeshData(
+            [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 1.0)],
+            [(0, 1, 2)],
+        ))
+        geometry = build_mesh_geometry(scene, ViewportLayout().viewports[0])
+        self.assertEqual(3, geometry.triangle_vertices)
+        vertices = [struct.unpack_from("<10f", geometry.triangles, offset)
+                    for offset in range(0, len(geometry.triangles), 40)]
+        for vertex, expected_position in zip(vertices, ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 1.0))):
+            self.assertEqual(expected_position, vertex[:3])
+            self.assertAlmostEqual(0.0, vertex[3], places=6)
+            self.assertAlmostEqual(-math.sqrt(0.5), vertex[4], places=6)
+            self.assertAlmostEqual(math.sqrt(0.5), vertex[5], places=6)
+            for actual, expected in zip(vertex[6:], (0.58, 0.64, 0.72, 1.0)):
+                self.assertAlmostEqual(expected, actual, places=6)
+
     def test_gpu_streams_expand_polygons_and_keep_scene_geometry_world_space(self):
         scene = Scene()
         box = scene.add_box("GPU mesh", (2.0, 2.0, 2.0))

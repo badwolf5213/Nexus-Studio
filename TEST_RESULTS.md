@@ -241,6 +241,14 @@ GitHub Asset Library registration is untested.
 - Added regression coverage for the repository's Blender 2.72 multi-object fixture: nine stored meshes, stable names, and representative object transforms import without Blender.
 - Added a real Blender 2.78 Zstandard-compressed hierarchy fixture check: all 13 meshes import and 12 parent links remain within the imported set.
 - Added an actual Blender 2.83 Zstandard fixture check for first-UV-layer import, plus an additional Zstandard compressed payload generated from the legacy gzip fixture; gzip and modern Blender 4.5 fixture checks remain passing.
-- The isolated Python 3.11 suite passed all 130 tests. The system Python ran the same 130 tests: 120 passed and ten skipped cases require optional Manifold3D, Qt, or Zstandard dependencies.
+- The isolated Python 3.11 suite passed all 131 tests. The system Python ran the same 131 tests: 121 passed and ten skipped cases require optional Manifold3D, Qt, or Zstandard dependencies.
 - `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed. No GUI, package, installer, release, or GitHub Actions workflow was run.
 - Limitations are unchanged: this imports stored polygon meshes, object transforms, supported mesh-parent links, and the first UV map; modifiers are not evaluated and materials, textures, curves, armatures, animation, linked libraries, and collections are not reconstructed.
+
+## High-poly triangle preparation follow-up — 2026-12-16
+
+- The standalone viewport uses OpenGL for model rasterization. QPainter is used for labels and the explicit fallback when OpenGL initialization or drawing fails.
+- Added a direct path for already-triangulated mesh faces that skips the generic polygon triangulator and per-face temporary polygon/triangle objects.
+- On the same synthetic 50,000-triangle scene, source geometry preparation measured 0.8071 seconds before and 0.4246 seconds after, with an unchanged 5.72 MiB triangle stream. This is one before/after sample, not a sustained frame-rate or production benchmark.
+- Regression coverage checks triangle positions, flat normal direction, default material color, output size, and the full viewport test suite. The isolated environment passed 131 tests; system Python passed 121 and skipped ten optional dependency/UI cases. `compileall` and `git diff --check` passed.
+- High-poly geometry preparation and direct CPU picking still run synchronously on the UI thread. GPU frame rate, dense-scene edit latency, larger scenes, and cross-driver behavior remain unqualified.

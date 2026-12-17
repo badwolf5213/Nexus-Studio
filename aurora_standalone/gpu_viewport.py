@@ -131,6 +131,19 @@ def _triangulate(points: list[Vec3]) -> list[tuple[int, int, int]]:
     return result
 
 
+def _triangle_normal(first: Vec3, second: Vec3, third: Vec3) -> Vec3:
+    """Return the normalized face normal without allocating a polygon list."""
+    ab_x, ab_y, ab_z = second[0] - first[0], second[1] - first[1], second[2] - first[2]
+    ac_x, ac_y, ac_z = third[0] - first[0], third[1] - first[1], third[2] - first[2]
+    nx = ab_y * ac_z - ab_z * ac_y
+    ny = ab_z * ac_x - ab_x * ac_z
+    nz = ab_x * ac_y - ab_y * ac_x
+    length = math.sqrt(nx * nx + ny * ny + nz * nz)
+    if length <= 1e-15 or not math.isfinite(length):
+        return (0.0, 0.0, 1.0)
+    return (nx / length, ny / length, nz / length)
+
+
 def build_mesh_geometry(
     scene: Scene, viewport: ViewportState, *, validate_scene: bool = True
 ) -> GpuMeshGeometry:
@@ -168,11 +181,21 @@ def build_mesh_geometry(
         selected = viewport.overlays_visible and obj.id in selected_ids
         if viewport.shading != "wireframe":
             for face_index, face in enumerate(obj.mesh.faces):
-                polygon = [world[index] for index in face]
-                normal = _face_normal(polygon)
                 tint = (selection if viewport.overlays_visible
                         and scene.component_object_id == obj.id
                         and face_index in scene.selected_face_indices else base)
+                if len(face) == 3:
+                    first, second, third = (world[index] for index in face)
+                    normal = _triangle_normal(first, second, third)
+                    # Most imported high-poly meshes are already triangulated.
+                    # Avoid allocating a polygon list, triangulation tuple list,
+                    # and three per-vertex intermediate tuples for every face.
+                    triangles.extend((*first, *normal, *tint,
+                                      *second, *normal, *tint,
+                                      *third, *normal, *tint))
+                    continue
+                polygon = [world[index] for index in face]
+                normal = _face_normal(polygon)
                 for tri in _triangulate(polygon):
                     for index in tri:
                         put_vertex(triangles, polygon[index], normal, tint)
