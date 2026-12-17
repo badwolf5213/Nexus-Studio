@@ -1,5 +1,13 @@
 # Test results
 
+## Live Mesh protocol-boundary and hierarchy checks — 2026-12-17
+
+- `python -m py_compile aurora_standalone/live_mesh.py tests/standalone/test_foundation.py` passed.
+- `python -m unittest tests.standalone.test_foundation.LiveMeshSnapshotTests -q` passed: 8 tests.
+- `python -m unittest tests.standalone.test_foundation -q` passed: 153 tests, 10 optional skips.
+- Added coverage for ancestor transform baking, flattening nested selected parts to the selected root, parent-inherited reflections, and rejection of offsets above the Northern Lights Viewer’s 65,536 m protocol bound. Transformed vertex values outside float32 range now fail with an actionable error.
+- These are source tests and a synthetic local receiver fixture. No PySide6 GUI, actual Viewer session, grid operation, package, or build was run.
+
 ## Blender-free text modeling and display units — 2026-12-16
 
 - The standalone source suite passed: `compileall` completed and `unittest discover -s tests/standalone` ran 78 tests successfully.

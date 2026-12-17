@@ -319,6 +319,69 @@ class SceneModelTests(unittest.TestCase):
 
 
 class LiveMeshSnapshotTests(unittest.TestCase):
+    def test_snapshot_bakes_unselected_ancestor_transforms_and_links_nested_parts_to_root(self):
+        scene = Scene()
+        root = scene.add_box("Assembly root", (2, 2, 2))
+        helper = scene.add_box("Unselected transform parent", (1, 1, 1))
+        child = scene.add_mesh("Selected child", MeshData(
+            [(1, 0, 0), (2, 0, 0), (1, 1, 0)], [(0, 1, 2)],
+        ))
+        root.position = (10, 20, 0)
+        root.rotation_degrees = (0, 0, 90)
+        root.scale = (2, 2, 2)
+        helper.position = (1, 0, 0)
+        child.position = (1, 0, 0)
+        scene.set_parent(helper.id, root.id)
+        scene.set_parent(child.id, helper.id)
+        scene.set_object_selection([root.id, child.id], root.id)
+
+        copied_scene = Scene.from_dict(capture_snapshot_source(scene))
+        self.assertIn(helper.id, copied_scene.objects)
+        self.assertEqual([], copied_scene.objects[helper.id].mesh.vertices)
+        snapshot = build_snapshot(copied_scene)
+
+        child_entry = next(item for item in snapshot["meshes"] if item["source_id"] == child.id)
+        self.assertEqual({"parent": root.id, "offset": [0.0, 4.0, 0.0]}, child_entry["link"])
+        first_vertex = base64.b64decode(child_entry["faces"][0]["packed"]["vertices"])
+        self.assertEqual((0.0, 2.0, 0.0), struct.unpack_from("<3f", first_vertex))
+
+    def test_snapshot_rejects_link_offsets_outside_viewer_limit(self):
+        scene = Scene()
+        root = scene.add_box("Root", (1, 1, 1))
+        child = scene.add_box("Remote child", (1, 1, 1))
+        child.position = (65_536.01, 0, 0)
+        scene.set_parent(child.id, root.id)
+        scene.set_object_selection([root.id, child.id], root.id)
+        with self.assertRaisesRegex(LiveMeshError, "Viewer limit of 65536 meters"):
+            build_snapshot(scene)
+
+    def test_snapshot_rejects_geometry_outside_viewer_float_range(self):
+        scene = Scene()
+        obj = scene.add_mesh("Oversized vertex", MeshData(
+            [(1e39, 0, 0), (0, 1, 0), (0, 0, 1)], [(0, 1, 2)],
+        ))
+        scene.set_object_selection([obj.id], obj.id)
+        with self.assertRaisesRegex(LiveMeshError, "exceeds the Viewer float range"):
+            build_snapshot(scene)
+
+    def test_snapshot_accounts_for_reflection_from_parent_transform(self):
+        scene = Scene()
+        parent = scene.add_box("Mirrored parent", (1, 1, 1))
+        child = scene.add_mesh("Child", MeshData(
+            [(0, 0, 0), (1, 0, 0), (0, 1, 0)], [(0, 1, 2)],
+        ))
+        parent.scale = (-1, 1, 1)
+        scene.set_parent(child.id, parent.id)
+        scene.set_object_selection([parent.id, child.id], parent.id)
+        snapshot = build_snapshot(scene)
+        child_entry = next(item for item in snapshot["meshes"] if item["source_id"] == child.id)
+        indices = struct.unpack("<3I", base64.b64decode(child_entry["faces"][0]["packed"]["indices"]))
+        self.assertEqual((0, 1, 2), indices)
+        vertices = base64.b64decode(child_entry["faces"][0]["packed"]["vertices"])
+        self.assertEqual((0.0, 0.0, 1.0), struct.unpack_from("<3f", vertices, 12))
+        positions = [struct.unpack_from("<3f", vertices, offset) for offset in (0, 52, 104)]
+        self.assertEqual([(0, 0, 0), (0, 1, 0), (-1, 0, 0)], positions)
+
     def test_local_receiver_accepts_authenticated_framed_multimaterial_snapshot(self):
         scene = Scene()
         red = scene.add_material(Material(name="Red", diffuse_color=(1, 0, 0, 1)))

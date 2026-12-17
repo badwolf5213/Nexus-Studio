@@ -14,8 +14,9 @@ are unverified.** `aurora_standalone/live_mesh.py` implements an Aurora-owned
 static-mesh exporter and authenticated loopback sender. The Utilities tab has
 Start Preview, Send Update, and Stop controls. The user selects the desired
 objects and starts a connection to the Viewer (default port 17655). Updates are
-explicit; edits do not yet auto-sync. The sender retries a local connection and
-reports the receiver response in the panel.
+explicit by default; the user can opt into debounced automatic snapshots. The
+sender retries a local connection and reports the receiver response in the
+panel.
 
 The sender uses the Viewer receiver protocol observed in the read-only local
 `NLG-Veiwer` checkout at commit `5b30a0fc`: `AURBLD2\n`, the 64-byte session
@@ -25,8 +26,11 @@ snapshots. It connects only to `127.0.0.1`; it does not open a network listener
 or send data to a grid. It checks the static-mesh and packed-geometry features
 before sending, and bounds the transfer to 32 objects, 600,000 triangle
 corners, and the Viewer 64 MiB frame limit. Geometry uses packed finite float
-records and includes object rotation/scale, UV coordinates when present, object
-diffuse color, and selected parent offsets.
+records and includes world-baked object and ancestor rotation/scale, UV
+coordinates when present, diffuse material data, and selected root-relative
+offsets. Selected nested parts are flattened into root linksets. Linked offsets
+over the Viewer limit of 65,536 meters and transformed vertices outside its
+finite 32-bit float range are rejected before sending.
 
 The sender supports static meshes, up to 32 per-face material surfaces per
 object, per-face diffuse colors, and embedded diffuse images referenced by
@@ -41,8 +45,8 @@ non-planar, or over-1,024-corner polygons fail clearly rather than being
 triangulated inaccurately. Automatic updates remain opt-in. Stopping the
 sender closes its connection; use the Viewer Live Mesh **Stop and remove**
 control to clear an already received local preview. Source tests establish
-snapshot structure only; they do not prove that the Viewer accepted or rendered
-the mesh.
+snapshot structure and a local authenticated receiver handshake only; they do
+not prove that the actual Viewer accepted or rendered the mesh.
 
 ## Viewer and licensing findings
 

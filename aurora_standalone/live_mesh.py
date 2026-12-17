@@ -17,6 +17,7 @@ from typing import Any, Mapping
 import uuid
 
 from .scene import MeshData, Scene, SceneError, SceneObject
+from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
 
 
 MAGIC = b"AURBLD2\n"
@@ -24,6 +25,7 @@ MAX_TOKEN_BYTES = 64
 MAX_FRAME_BYTES = 64 * 1024 * 1024
 MAX_OBJECTS = 32
 MAX_CORNERS = 600_000
+MAX_LINK_OFFSET_METERS = 65_536.0
 _CORNER = struct.Struct("<3f3f2f4B4f")
 MAX_REPLY_BYTES = 8 * 1024 * 1024
 
@@ -50,17 +52,6 @@ def _normalized(vector: tuple[float, float, float]) -> tuple[float, float, float
     return tuple(component / length for component in vector)
 
 
-def _transform(obj: SceneObject, point: tuple[float, float, float]):
-    scaled = tuple(point[i] * obj.scale[i] for i in range(3))
-    x, y, z = (math.radians(value) for value in obj.rotation_degrees)
-    cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
-    # Match the standalone editor's XYZ Euler controls (X, then Y, then Z).
-    rx = (scaled[0], cx * scaled[1] - sx * scaled[2], sx * scaled[1] + cx * scaled[2])
-    ry = (cy * rx[0] + sy * rx[2], rx[1], -sy * rx[0] + cy * rx[2])
-    rotated = (cz * ry[0] - sz * ry[1], sz * ry[0] + cz * ry[1], ry[2])
-    return rotated
-
-
 def _triangulate_face(mesh: MeshData, face: tuple[int, ...], face_index: int) -> tuple[tuple[int, int, int], ...]:
     """Return triangles as source face-corner indices, rejecting unsafe polygons."""
     if len(face) == 3:
@@ -76,7 +67,7 @@ def _triangulate_face(mesh: MeshData, face: tuple[int, ...], face_index: int) ->
 
 
 def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
-    """Copy only selected mesh data for an isolated, background snapshot build."""
+    """Copy selected meshes plus lightweight ancestors needed to bake transforms."""
     if scene.units != "meters":
         raise LiveMeshError("Live Mesh snapshots require scene dimensions in meters")
     ids = list(dict.fromkeys(scene.selected_object_ids or
@@ -87,18 +78,15 @@ def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
         raise LiveMeshError(f"Live Mesh supports at most {MAX_OBJECTS} selected objects per update")
     selected = set(ids)
     objects = []
+    copied_ids = set()
     material_ids = set()
     for object_id in ids:
         obj = scene.objects.get(object_id)
         if obj is None:
             raise LiveMeshError(f"Selected object no longer exists: {object_id}")
         obj.validate()
-        item = obj.to_dict()
-        # Detach children whose parent is not part of this snapshot so the
-        # copied scene remains independently valid.
-        if item["parent_id"] not in selected:
-            item["parent_id"] = None
-        objects.append(item)
+        objects.append(obj.to_dict())
+        copied_ids.add(obj.id)
         if obj.material_id:
             if obj.material_id not in scene.materials:
                 raise LiveMeshError(f"Selected object references a missing material: {obj.material_id}")
@@ -110,6 +98,22 @@ def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
                     raise LiveMeshError(f"Selected object references a missing face material: {face_material_id}")
                 scene.materials[face_material_id].validate()
                 material_ids.add(face_material_id)
+    # Keep just transform-bearing ancestor records for selected roots whose
+    # parents are not themselves being synchronized. Their mesh payloads and
+    # materials are irrelevant to the live snapshot and can be enormous.
+    for object_id in ids:
+        ancestor_id = scene.objects[object_id].parent_id
+        while ancestor_id is not None:
+            if ancestor_id not in scene.objects:
+                raise LiveMeshError(f"Selected object references a missing parent: {ancestor_id}")
+            if ancestor_id not in copied_ids:
+                ancestor = scene.objects[ancestor_id]
+                item = ancestor.to_dict()
+                item["mesh"] = MeshData([], []).to_dict()
+                item["material_id"] = None
+                objects.append(item)
+                copied_ids.add(ancestor_id)
+            ancestor_id = scene.objects[ancestor_id].parent_id
     materials = [scene.materials[item].to_dict() for item in sorted(material_ids)]
     active_id = scene.active_object_id if scene.active_object_id in selected else ids[0]
     return {
@@ -159,7 +163,45 @@ def build_snapshot(
         obj.validate()
         objects.append(obj)
 
-    by_id = {obj.id: obj for obj in objects}
+    selected_set = set(ids)
+    try:
+        world_matrices = _world_matrices(scene)
+    except (ViewportRenderError, KeyError, OverflowError, ValueError) as exc:
+        raise LiveMeshError(f"Cannot resolve selected object hierarchy: {exc}") from exc
+    world_origins = {
+        object_id: tuple(world_matrices[object_id][axis][3] for axis in range(3))
+        for object_id in ids
+    }
+    world_reflections = {}
+    for object_id in ids:
+        matrix = world_matrices[object_id]
+        a, b, c = (tuple(matrix[row][column] for column in range(3)) for row in range(3))
+        determinant = (
+            a[0] * (b[1] * c[2] - b[2] * c[1])
+            - a[1] * (b[0] * c[2] - b[2] * c[0])
+            + a[2] * (b[0] * c[1] - b[1] * c[0])
+        )
+        if not math.isfinite(determinant) or determinant == 0.0:
+            raise LiveMeshError(f"{scene.objects[object_id].name}: world transform is not finite and invertible")
+        world_reflections[object_id] = determinant < 0.0
+
+    def synchronized_root(obj: SceneObject) -> str | None:
+        current = obj.parent_id
+        root_id = None
+        visited = set()
+        while current is not None:
+            if current in visited:
+                raise LiveMeshError(f"{obj.name}: parent hierarchy contains a cycle")
+            visited.add(current)
+            if current in selected_set:
+                root_id = current
+            parent = scene.objects.get(current)
+            if parent is None:
+                raise LiveMeshError(f"{obj.name}: parent object is missing: {current}")
+            current = parent.parent_id
+        return root_id
+
+    root_ids = {obj.id: synchronized_root(obj) for obj in objects}
     meshes = []
     images: list[dict[str, Any]] = []
     image_ids: dict[str, int] = {}
@@ -174,11 +216,17 @@ def build_snapshot(
     for obj in objects:
         check_cancelled()
         mesh = obj.mesh
+        matrix = world_matrices[obj.id]
+        world_origin = world_origins[obj.id]
         transformed = []
         for vertex_index, vertex in enumerate(mesh.vertices):
             if vertex_index % 4096 == 0:
                 check_cancelled()
-            transformed.append(_transform(obj, vertex))
+            world = _transform_point(matrix, vertex)
+            point = tuple(world[axis] - world_origin[axis] for axis in range(3))
+            if any(not math.isfinite(value) or abs(value) > 3.402823466e38 for value in point):
+                raise LiveMeshError(f"{obj.name}: transformed geometry exceeds the Viewer float range")
+            transformed.append(point)
         uv_name = mesh.active_uv_map or next(iter(mesh.uv_maps), None)
         uv_faces = mesh.uv_maps.get(uv_name, []) if uv_name else []
         surface_data: dict[str | None, tuple[bytearray, bytearray, int]] = {}
@@ -203,7 +251,7 @@ def build_snapshot(
                 normal = _normalized((ab[1] * ac[2] - ab[2] * ac[1],
                                       ab[2] * ac[0] - ab[0] * ac[2],
                                       ab[0] * ac[1] - ab[1] * ac[0]))
-                if obj.scale[0] * obj.scale[1] * obj.scale[2] < 0:
+                if world_reflections[obj.id]:
                     triangle_corners = (triangle_corners[0], triangle_corners[2], triangle_corners[1])
                     tri = (tri[0], tri[2], tri[1])
                     normal = tuple(-component for component in normal)
@@ -267,10 +315,16 @@ def build_snapshot(
             "name": obj.name[:256], "source_id": obj.id, "joints": [], "inverse_bind": [],
             "faces": surfaces,
         }
-        parent = by_id.get(obj.parent_id or "")
-        if parent is not None and parent.id != obj.id:
-            offset = tuple(obj.position[axis] - parent.position[axis] for axis in range(3))
-            entry["link"] = {"parent": parent.id, "offset": list(offset)}
+        root_id = root_ids[obj.id]
+        if root_id is not None and root_id != obj.id:
+            offset = tuple(world_origins[obj.id][axis] - world_origins[root_id][axis]
+                           for axis in range(3))
+            if any(not math.isfinite(value) or abs(value) > MAX_LINK_OFFSET_METERS for value in offset):
+                raise LiveMeshError(
+                    f"{obj.name}: link offset exceeds the Viewer limit of "
+                    f"{MAX_LINK_OFFSET_METERS:g} meters from its selected root"
+                )
+            entry["link"] = {"parent": root_id, "offset": list(offset)}
         meshes.append(entry)
 
     check_cancelled()
