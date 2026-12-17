@@ -725,6 +725,10 @@ class StandaloneBuildPreparationTests(unittest.TestCase):
         self.assertIn('"--add-data", ((Join-Path $repo $document) + ";."))', script)
         self.assertIn("nexus-build-info.json", script)
         self.assertIn("rev-parse --verify HEAD", script)
+        self.assertLess(script.index("foreach ($document in $applicationDocs) {"),
+                        script.index('$args += (Join-Path $PSScriptRoot "entrypoint.py")'))
+        self.assertLess(script.index('$args += (Join-Path $PSScriptRoot "entrypoint.py")'),
+                        script.index("Push-Location $repo"))
 
 
 class ViewportProjectionTests(unittest.TestCase):

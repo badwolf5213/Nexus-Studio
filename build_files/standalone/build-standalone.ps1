@@ -72,12 +72,12 @@ try {
         "--add-data", ((Join-Path $brand "AN_Emblem.png") + ";nexus-art"),
         "--add-data", ($icon + ";nexus-art"),
         "--add-data", ((Join-Path $brand "AN_Logo.png") + ";nexus-art"),
-        "--add-data", ($buildInfo + ";."),
-        (Join-Path $PSScriptRoot "entrypoint.py")
+        "--add-data", ($buildInfo + ";.")
     )
     foreach ($document in $applicationDocs) {
         $args += @("--add-data", ((Join-Path $repo $document) + ";."))
     }
+    $args += (Join-Path $PSScriptRoot "entrypoint.py")
     Push-Location $repo
     try { & $pythonPath @args }
     finally { Pop-Location }
