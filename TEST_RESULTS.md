@@ -4,8 +4,8 @@
 
 - `python -m py_compile aurora_standalone/live_mesh.py tests/standalone/test_foundation.py` passed.
 - `python -m unittest tests.standalone.test_foundation.LiveMeshSnapshotTests -q` passed: 8 tests.
-- `python -m unittest tests.standalone.test_foundation -q` passed: 156 tests, 10 optional skips.
-- `C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe -m unittest tests.standalone.test_foundation -q` passed: all 156 tests, no skips.
+- `python -m unittest tests.standalone.test_foundation -q` passed: 157 tests, 11 optional Qt/Manifold3D skips.
+- `C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe -m unittest tests.standalone.test_foundation -q` passed: all 157 tests, no skips.
 - Added coverage for ancestor transform baking, flattening nested selected parts to the selected root, parent-inherited reflections, and rejection of offsets above the Northern Lights Viewer’s 65,536 m protocol bound. Transformed vertex values outside float32 range now fail with an actionable error.
 - These are source tests and a synthetic local receiver fixture. No PySide6 GUI, actual Viewer session, grid operation, package, or build was run.
 
@@ -293,4 +293,9 @@ GitHub Asset Library registration is untested.
 
 - Verified two distinct diffuse images assigned to separate polygons through DAE export, import and re-export. The generated material groups each retain their own diffuse sidecar, and the imported faces resolve back to the two original image payloads.
 - Added safe package texture resolution for DAE files in a `models` folder, explicit asset roots, and contained Windows absolute paths. Remote URLs, missing roots, roots that do not contain the DAE, and texture paths escaping the selected package remain rejected.
-- The focused COLLADA import/export tests passed (13 tests). The complete standalone foundation suite passed in the pinned UI environment (156 tests). No application package or installer was produced, and no GitHub Actions workflow or grid upload was run.
+- The focused COLLADA import/export tests passed (13 tests). The complete standalone foundation suite passed in the pinned UI environment (156 tests) before the desktop-shell test was added; the latest focused shell test also passed. No application package or installer was produced, and no GitHub Actions workflow or grid upload was run.
+
+## Desktop shell save/reopen wiring - 2026-12-17
+
+- Added an offscreen full-window check for the six horizontal command tabs, dedicated Command Panel/Scene Explorer/Alice docks, and `.nexus` save/reopen with a UV-mapped object, four-view layout, and centimeter display setting.
+- The new focused test passed. Full-suite validation passed: all 157 tests in the pinned UI environment; base Python ran 157 with 11 optional Qt/Manifold3D cases skipped. `compileall` and `git diff --check` passed.

@@ -2132,6 +2132,52 @@ class UvDiffusePreviewTests(unittest.TestCase):
         canvas.close()
 
 
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "standalone Qt dependencies are not installed")
+class DesktopShellWiringTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_main_window_docks_and_nexus_project_round_trip(self):
+        from aurora_standalone.scene_project import load_scene_project
+        from aurora_standalone.qt_app import AuroraMainWindow
+
+        window = AuroraMainWindow()
+        try:
+            self.assertIn("Aurora Nexus", window.windowTitle())
+            self.assertEqual("Command Panel", window.command_dock.windowTitle())
+            self.assertEqual("Scene Explorer", window.explorer_dock.windowTitle())
+            self.assertEqual("Alice", window.alice_dock.windowTitle())
+            self.assertEqual(
+                ["Create", "Modify", "Hierarchy", "Motion", "Display", "Utilities"],
+                [window.command_dock.widget().tabText(index)
+                 for index in range(window.command_dock.widget().count())],
+            )
+
+            obj = window.scene.add_box("OpenSim house", (20.0, 25.0, 8.0))
+            obj.mesh.uv_maps["UVMap"] = [[(0.0, 0.0)] * len(face) for face in obj.mesh.faces]
+            obj.mesh.active_uv_map = "UVMap"
+            window.layout.set_visible_count(4)
+            window.display_unit = "cm"
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "house.nexus"
+                self.assertTrue(window._save_to(path))
+                reopened = load_scene_project(path)
+            self.assertEqual("cm", reopened.display_unit)
+            self.assertEqual(4, reopened.viewport_layout.visible_count)
+            self.assertEqual(["OpenSim house"], [item.name for item in reopened.scene.objects.values()])
+            saved = next(iter(reopened.scene.objects.values()))
+            self.assertEqual("UVMap", saved.mesh.active_uv_map)
+            self.assertEqual(len(saved.mesh.faces), len(saved.mesh.uv_maps["UVMap"]))
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+
 class ObjInterchangeTests(unittest.TestCase):
     def test_obj_import_supports_groups_negative_indices_and_per_corner_uvs(self):
         source_text = """\
