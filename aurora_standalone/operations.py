@@ -87,11 +87,20 @@ def _unpack_history_json(payload: bytes) -> bytes:
         raise OperationError(f"Undo history snapshot is corrupt: {exc}") from exc
 
 
-def _unpack_history_state(payload: bytes) -> Scene:
+def _unpack_history_data(payload: bytes) -> dict[str, Any]:
     try:
         state = json.loads(_unpack_history_json(payload), parse_constant=_reject_nonfinite)
-        return Scene.from_dict(state)
-    except (zlib.error, UnicodeDecodeError, json.JSONDecodeError, SceneError, TypeError, ValueError) as exc:
+        if not isinstance(state, dict):
+            raise TypeError("snapshot root must be an object")
+        return state
+    except (zlib.error, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise OperationError(f"Undo history snapshot is invalid: {exc}") from exc
+
+
+def _unpack_history_state(payload: bytes) -> Scene:
+    try:
+        return Scene.from_dict(_unpack_history_data(payload))
+    except (SceneError, TypeError, ValueError) as exc:
         raise OperationError(f"Undo history snapshot is invalid: {exc}") from exc
 
 
@@ -277,6 +286,51 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     target.units = source.units
 
 
+def _history_guard_state(state: Mapping[str, Any]) -> bytes:
+    """Fingerprint scene content without viewport selection, which is UI context.
+
+    Selecting another object or component after an edit must not invalidate the
+    edit's undo record. Geometry, materials, hierarchy, protection and named
+    selection sets remain covered by the guard.
+    """
+    state = dict(state)
+    state.pop("selection", None)
+    state.pop("active_object_id", None)
+    return _canonical_json(state)
+
+
+def _preserve_compatible_selection(target: Scene, current: Scene) -> None:
+    """Keep the user's current selection across undo/redo when it still fits."""
+    original = (
+        target.active_object_id,
+        target.selected_object_ids,
+        target.selection_mode,
+        target.component_object_id,
+        target.selected_vertex_indices,
+        target.selected_edges,
+        target.selected_face_indices,
+    )
+    target.active_object_id = current.active_object_id
+    target.selected_object_ids = list(current.selected_object_ids)
+    target.selection_mode = current.selection_mode
+    target.component_object_id = current.component_object_id
+    target.selected_vertex_indices = list(current.selected_vertex_indices)
+    target.selected_edges = list(current.selected_edges)
+    target.selected_face_indices = list(current.selected_face_indices)
+    try:
+        target.validate()
+    except SceneError:
+        (
+            target.active_object_id,
+            target.selected_object_ids,
+            target.selection_mode,
+            target.component_object_id,
+            target.selected_vertex_indices,
+            target.selected_edges,
+            target.selected_face_indices,
+        ) = original
+
+
 def _protected_fingerprint(scene: Scene) -> dict[str, tuple[str, bytes]]:
     """Capture protected data so even a faulty registered handler cannot alter it."""
     result: dict[str, tuple[str, bytes]] = {}
@@ -437,7 +491,13 @@ class OperationEngine:
             return False
         label, before, after = self._undo.pop()
         try:
-            matches = _canonical_json(self.scene.to_dict()) == _unpack_history_json(after)
+            after_state = _unpack_history_data(after)
+            current_state = self.scene.to_dict()
+            matches = _history_guard_state(current_state) == _history_guard_state(after_state)
+            selection_changed_after_operation = (
+                current_state["selection"] != after_state["selection"]
+                or current_state["active_object_id"] != after_state["active_object_id"]
+            )
             restored = _unpack_history_state(before)
         except OperationError:
             self._undo.append((label, before, after))
@@ -445,6 +505,8 @@ class OperationEngine:
         if not matches:
             self._undo.append((label, before, after))
             raise OperationError("Scene changed outside the operation engine; refusing unsafe undo")
+        if selection_changed_after_operation:
+            _preserve_compatible_selection(restored, self.scene)
         _replace_scene(self.scene, restored)
         self._redo.append((label, before, after))
         self.generation += 1
@@ -456,7 +518,13 @@ class OperationEngine:
             return False
         label, before, after = self._redo.pop()
         try:
-            matches = _canonical_json(self.scene.to_dict()) == _unpack_history_json(before)
+            before_state = _unpack_history_data(before)
+            current_state = self.scene.to_dict()
+            matches = _history_guard_state(current_state) == _history_guard_state(before_state)
+            selection_changed_after_undo = (
+                current_state["selection"] != before_state["selection"]
+                or current_state["active_object_id"] != before_state["active_object_id"]
+            )
             restored = _unpack_history_state(after)
         except OperationError:
             self._redo.append((label, before, after))
@@ -464,6 +532,8 @@ class OperationEngine:
         if not matches:
             self._redo.append((label, before, after))
             raise OperationError("Scene changed outside the operation engine; refusing unsafe redo")
+        if selection_changed_after_undo:
+            _preserve_compatible_selection(restored, self.scene)
         _replace_scene(self.scene, restored)
         self._undo.append((label, before, after))
         self.generation += 1

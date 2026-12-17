@@ -280,3 +280,7 @@ Explicit local endpoint test action added. No live endpoint request or tests per
 ## GitHub Asset Library integration progress
 
 GitHub download registration in Asset Library added. No live transfers/tests/builds.
+
+## Standalone undo correction test build - 2026-12-17
+
+Built the corrected source with the pinned isolated Python environment using `build_files/standalone/build-standalone.ps1`. Test executable: `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-UndoFixFinal\AuroraNexus\AuroraNexus.exe`. Packaging completed; the executable was not launched, so packaged GUI/runtime behavior remains unverified. No installer, Alpha distribution, GitHub Actions run, or release was created.

@@ -355,3 +355,10 @@ GitHub Asset Library registration is untested.
 - PyInstaller 6.22.3 completed successfully from source commit `3d893c229488fd4b5cef479cc5ccd44fa8b9de05` using the isolated Python 3.11.9 environment. Output is `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217`; the executable is 5,321,019 bytes and the one-folder runtime totals 146,317,230 bytes across 259 files.
 - Confirmed that the output includes Qt OpenGL, NumPy, Zstandard, Mapbox Earcut, Manifold3D's `.pyd`, Aurora artwork and license notices. PyInstaller reports expected optional/conditional missing imports and the `--collect-all manifold3d` package warning; the required extension is present.
 - The built executable was deliberately not launched; interactive startup, graphics, import and modeling behavior are awaiting Nikki's test. This did not invoke GitHub Actions or create an Alpha distribution, installer, or release.
+
+## Rotation undo safety correction - 2026-12-17
+
+- Reproduced a history guard defect: transient selection context could invalidate an otherwise safe modeling undo. The guard now ignores current object/component selection and active-object context when comparing model content, then preserves that selection if compatible with the restored geometry. Real out-of-band geometry edits still block undo. Operation-authored selection changes remain undoable.
+- Added operation regression for rotate ? change selection ? undo ? redo, plus a viewport gizmo regression that undoes and redoes its committed rotation immediately.
+- The isolated PySide6 suite passed: 175 tests, 0 failures. The rotation gizmo UI regression passed.
+- Built a fresh local one-folder test executable at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-UndoFixFinal\AuroraNexus\AuroraNexus.exe`. It has not been launched; the GUI/runtime verification is Nikki's next interactive check. No installer, distribution package, workflow, or release was created.

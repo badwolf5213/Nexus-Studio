@@ -2198,6 +2198,24 @@ class OperationAndRecoveryTests(unittest.TestCase):
         with self.assertRaisesRegex(OperationError, "outside the operation engine"):
             engine.undo()
 
+    def test_rotation_undo_survives_selection_changes_and_preserves_selection(self):
+        scene = Scene()
+        first = scene.add_box("Rotated", (1, 1, 1))
+        second = scene.add_box("Selection target", (1, 1, 1))
+        engine = OperationEngine(scene)
+        engine.execute("rotate_object", {
+            "object_id": first.id, "delta_degrees": (0.0, 0.0, 45.0),
+        })
+        scene.set_object_selection([second.id], second.id)
+
+        self.assertTrue(engine.undo())
+        self.assertEqual((0.0, 0.0, 0.0), scene.objects[first.id].rotation_degrees)
+        self.assertEqual([second.id], scene.selected_object_ids)
+        self.assertEqual(second.id, scene.active_object_id)
+        self.assertTrue(engine.redo())
+        self.assertEqual((0.0, 0.0, 45.0), scene.objects[first.id].rotation_degrees)
+        self.assertEqual([second.id], scene.selected_object_ids)
+
     def test_recovery_checkpoint_restore_and_atomic_file_round_trip(self):
         scene = Scene()
         obj = scene.add_box("Foundation", (10, 10, 1))
@@ -2552,6 +2570,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         from PySide6.QtCore import QPointF
         window = self._new_window()
         window._confirm_discard = lambda: True
+        window.report_error = self.fail
         try:
             obj = window.scene.add_box("Gizmo target", (2.0, 2.0, 2.0))
             other = window.scene.add_box("Second gizmo target", (1.0, 1.0, 1.0))
@@ -2593,7 +2612,16 @@ class DesktopShellWiringTests(unittest.TestCase):
                 window._preview_transform_drag(canvas, QPointF(*ring[index]))
             window._finish_transform_drag(canvas, QPointF(*ring[48]))
             self.assertGreater(abs(window.scene.objects[obj.id].rotation_degrees[2]), 180.0)
+            rotated = window.scene.objects[obj.id].rotation_degrees
+            window.scene.set_object_selection([other.id], other.id)
+            window.undo()
+            self.assertEqual((0.0, 0.0, 0.0), window.scene.objects[obj.id].rotation_degrees)
+            self.assertEqual([other.id], window.scene.selected_object_ids)
+            window.redo()
+            self.assertEqual(rotated, window.scene.objects[obj.id].rotation_degrees)
+            self.assertEqual([other.id], window.scene.selected_object_ids)
 
+            window.scene.set_object_selection([obj.id], obj.id)
             window._set_transform_tool("scale")
             center, _axes = window._transform_gizmo(canvas)
             self.assertTrue(window._begin_transform_drag(canvas, QPointF(*center)))
