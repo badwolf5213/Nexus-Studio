@@ -46,8 +46,9 @@ from .text_geometry import create_text_mesh
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
-    object_bounds, object_world_origin, pick_scene, project_scene, project_world_point,
+    object_bounds, object_world_axes, object_world_origin, pick_scene, project_scene, project_world_point,
     hidden_object_ids, projected_object_rects, scene_bounds, viewport_drag_delta,
+    translate_object_world,
 )
 from .gpu_viewport import build_grid_buffer, build_mesh_geometry, view_projection
 
@@ -70,6 +71,15 @@ QStatusBar { background: #15222b; color: #8ccbc5; }
 QGroupBox { border: 1px solid #30424c; margin-top: 10px; padding-top: 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #53c8ba; }
 """
+
+
+def _distance_to_segment(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    dx, dy = bx - ax, by - ay
+    length_sq = dx * dx + dy * dy
+    if length_sq <= 1e-12:
+        return math.hypot(px - ax, py - ay)
+    amount = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length_sq))
+    return math.hypot(px - (ax + amount * dx), py - (ay + amount * dy))
 
 
 class CollapsibleSection(QWidget):
@@ -215,6 +225,7 @@ class ViewportCanvas(QOpenGLWidget):
         self.state = state
         self.setMinimumSize(150, 110)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._drag_button = Qt.MouseButton.NoButton
         self._last = QPointF()
         self._press_point = None
@@ -433,23 +444,48 @@ class ViewportCanvas(QOpenGLWidget):
             painter.setBrush(QColor(54, 191, 178, 42))
             painter.drawRect(rectangle)
         if (getattr(self.window, "transform_tool", None) is None
-                or self.window.transform_tool.currentData() != "move"
+                or self.window.transform_tool.currentData() not in {"move", "rotate", "scale"}
                 or self.window.scene.selection_mode != "object"):
             return
         object_id = self.window.scene.active_object_id
         if object_id not in self.window.scene.selected_object_ids:
             return
         try:
-            screen = self.window._move_handle_position(self)
-        except (ValueError, KeyError):
+            center, axes = self.window._transform_gizmo(self)
+        except (ValueError, KeyError, ArithmeticError):
             return
-        if screen is not None:
-            painter.setPen(QPen(QColor("#111820"), 2))
-            painter.setBrush(QColor("#40d7c5"))
-            painter.drawEllipse(QPointF(*screen), 7, 7)
-            painter.setPen(QPen(QColor("#eafffc"), 1))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(QPointF(*screen), 3, 3)
+        if center is None:
+            return
+        tool = self.window.transform_tool.currentData()
+        colors = (QColor("#ff6159"), QColor("#62d178"), QColor("#589bff"))
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if tool == "rotate":
+            rings = self.window._rotation_gizmo_rings(self)
+            for axis_index, (color, points) in enumerate(zip(colors, rings)):
+                if len(points) < 3:
+                    continue
+                painter.setPen(QPen(color, 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPolyline(QPolygonF([QPointF(*point) for point in points]))
+                label_point = points[len(points) // 8]
+                painter.setPen(QPen(color, 1))
+                painter.drawText(QPointF(*label_point), "XYZ"[axis_index])
+        else:
+            for axis_index, (endpoint, _world_axis, _screen_axis, _pixels_per_unit) in enumerate(axes):
+                if endpoint is None:
+                    continue
+                color = colors[axis_index]
+                painter.setPen(QPen(color, 3))
+                painter.drawLine(QPointF(*center), QPointF(*endpoint))
+                painter.setBrush(color)
+                painter.drawEllipse(QPointF(*endpoint), 5 if tool == "move" else 6,
+                                    5 if tool == "move" else 6)
+        painter.setPen(QPen(QColor("#101820"), 2))
+        painter.setBrush(QColor("#e6f7f7"))
+        painter.drawEllipse(QPointF(*center), 5 if tool == "move" else 7,
+                            5 if tool == "move" else 7)
+        painter.restore()
 
     def _paint_cpu_fallback(self):
         painter = QPainter(self)
@@ -494,6 +530,7 @@ class ViewportCanvas(QOpenGLWidget):
             painter.end()
 
     def mousePressEvent(self, event):  # noqa: N802
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
         self.window.layout.set_active(self.state.viewport_id)
         self.window.refresh_viewports()
         self._drag_button = event.button()
@@ -502,11 +539,17 @@ class ViewportCanvas(QOpenGLWidget):
             self._press_point = event.position()
             self._press_additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             self._selection_rect = None
-            if self.window._begin_move_drag(self, event.position()):
+            if self.window._begin_transform_drag(self, event.position()):
                 self._press_point = None
         event.accept()
 
     def mouseMoveEvent(self, event):  # noqa: N802
+        if self._drag_button == Qt.MouseButton.LeftButton and self.window._move_drag is not None:
+            self.window._preview_transform_drag(self, event.position())
+            self.update()
+            self.window.update_status()
+            event.accept()
+            return
         if self._drag_button == Qt.MouseButton.LeftButton and self._press_point is not None:
             if self.window.selection_mode.currentData() == "object":
                 movement = event.position() - self._press_point
@@ -541,12 +584,19 @@ class ViewportCanvas(QOpenGLWidget):
                 else:
                     self._select_at(event.position(), additive=self._press_additive)
             elif self.window._move_drag is not None:
-                self.window._finish_move_drag(self, event.position())
+                self.window._finish_transform_drag(self, event.position())
             self._press_point = None
             self._selection_rect = None
         self._drag_button = Qt.MouseButton.NoButton
         self.update()
         event.accept()
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and self.window._move_drag is not None:
+            self.window._cancel_transform_drag(self)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def contextMenuEvent(self, event):  # noqa: N802
         """Offer object actions on a right click without interfering with orbit drags."""
@@ -873,6 +923,8 @@ class AuroraMainWindow(QMainWindow):
             self.display_unit = "m"
         self._scene_generation = 0
         self._move_drag = None
+        self._left_tool_actions = {}
+        self._quick_tool_actions = {}
         self._gpu_geometry_cache = {}
         # QOpenGLWidget contexts inside this top-level window share OpenGL
         # resources. Keep one set of scene buffers for all viewport canvases;
@@ -1084,7 +1136,13 @@ class AuroraMainWindow(QMainWindow):
         self.transform_tool = QComboBox()
         self.transform_tool.addItem("Select", "select")
         self.transform_tool.addItem("Move", "move")
-        self.transform_tool.setToolTip("Select objects, or drag the active object's center handle to move it in the view plane")
+        self.transform_tool.addItem("Rotate", "rotate")
+        self.transform_tool.addItem("Scale", "scale")
+        self.transform_tool.setToolTip(
+            "Choose Select, Move, Rotate or Scale. Drag the colored viewport gizmo handles; "
+            "numeric fields remain available in Modify."
+        )
+        self.transform_tool.currentIndexChanged.connect(self._transform_tool_changed)
         controls.addWidget(QLabel("Units"))
         self.units_combo = QComboBox()
         for label, unit in (("Meters (m)", "m"), ("Centimeters (cm)", "cm"), ("Inches (in)", "in")):
@@ -2289,12 +2347,21 @@ class AuroraMainWindow(QMainWindow):
         move = QAction("Move", self)
         move.setCheckable(True)
         move.setToolTip(
-            "Drag the selected object's center handle to move it in the active view plane; "
+            "Drag the selected object's center handle to move it in the view plane; "
             "use numeric fields for axis-specific transforms."
         )
         toolbar.addAction(move)
-        select.triggered.connect(lambda: self._set_tool_mode("select", select, move))
-        move.triggered.connect(lambda: self._set_tool_mode("move", move, select))
+        rotate = QAction("Rotate", self)
+        rotate.setCheckable(True)
+        rotate.setToolTip("Drag a colored rotation ring around the selected object")
+        toolbar.addAction(rotate)
+        scale = QAction("Scale", self)
+        scale.setCheckable(True)
+        scale.setToolTip("Drag a colored scale handle; drag the center for uniform scale")
+        toolbar.addAction(scale)
+        self._left_tool_actions = {"select": select, "move": move, "rotate": rotate, "scale": scale}
+        for mode, action in self._left_tool_actions.items():
+            action.triggered.connect(lambda checked=False, selected=mode: self._set_transform_tool(selected))
         frame = QAction("Frame Selected", self)
         frame.setToolTip("Center and zoom the active view around selected objects")
         frame.triggered.connect(self.frame_selected)
@@ -2314,20 +2381,20 @@ class AuroraMainWindow(QMainWindow):
         toolbar.addAction(self._undo_action())
         toolbar.addAction(self._redo_action())
         toolbar.addSeparator()
-        move = QAction("Move", self)
-        move.setToolTip("Activate the viewport Move handle")
-        move.triggered.connect(lambda: self._set_tool_mode("move", move, self._select_action))
-        select = QAction("Select", self)
-        select.setToolTip("Select objects in the active viewport")
-        select.triggered.connect(lambda: self._set_tool_mode("select", select, move))
-        self._select_action = select
-        toolbar.addAction(select)
-        toolbar.addAction(move)
-        for label, transform in (("Rotate", "Rotation (°)"), ("Scale", "Scale")):
+        for mode, label in (("select", "Select"), ("move", "Move"),
+                            ("rotate", "Rotate"), ("scale", "Scale")):
             action = QAction(label, self)
-            action.setToolTip(f"Open the selected object's numeric {label.lower()} controls")
-            action.triggered.connect(lambda checked=False, key=transform: self._focus_transform_control(key))
+            action.setCheckable(True)
+            action.setChecked(mode == "select")
+            action.setToolTip({
+                "select": "Select objects in the active viewport",
+                "move": "Drag a move gizmo handle in the active viewport",
+                "rotate": "Drag a rotation gizmo ring in the active viewport",
+                "scale": "Drag a scale gizmo handle in the active viewport",
+            }[mode])
+            action.triggered.connect(lambda checked=False, selected=mode: self._set_transform_tool(selected))
             toolbar.addAction(action)
+            self._quick_tool_actions[mode] = action
         toolbar.addSeparator()
         knife = QAction("Knife Cut", self)
         knife.setToolTip("Cut the selected polygon across two opposite perimeter edges")
@@ -2356,10 +2423,34 @@ class AuroraMainWindow(QMainWindow):
             fields[0].selectAll()
 
     def _set_tool_mode(self, mode: str, active_action: QAction, other_action: QAction):
-        active_action.setChecked(True)
-        other_action.setChecked(False)
-        self.transform_tool.setCurrentIndex(self.transform_tool.findData(mode))
-        self.selection_mode.setCurrentIndex(0)
+        # Compatibility wrapper for older UI callbacks.
+        self._set_transform_tool(mode)
+
+    def _transform_tool_changed(self, index: int):
+        mode = self.transform_tool.itemData(index)
+        if mode:
+            self._sync_transform_tool_actions(mode)
+            if mode != "select" and self.selection_mode.currentData() != "object":
+                self.selection_mode.setCurrentIndex(0)
+            for canvas in self._canvases.values():
+                canvas.update()
+
+    def _sync_transform_tool_actions(self, mode: str):
+        for action_map in (getattr(self, "_left_tool_actions", {}),
+                           getattr(self, "_quick_tool_actions", {})):
+            for action_mode, action in action_map.items():
+                blocker = QSignalBlocker(action)
+                action.setChecked(action_mode == mode)
+                del blocker
+
+    def _set_transform_tool(self, mode: str):
+        index = self.transform_tool.findData(mode)
+        if index < 0:
+            return
+        self.transform_tool.setCurrentIndex(index)
+        self._sync_transform_tool_actions(mode)
+        if mode != "select" and self.selection_mode.currentData() != "object":
+            self.selection_mode.setCurrentIndex(0)
         for canvas in self._canvases.values():
             canvas.update()
 
@@ -2459,46 +2550,317 @@ class AuroraMainWindow(QMainWindow):
         )
         return projected[0] if projected is not None else None
 
-    def _begin_move_drag(self, canvas: ViewportCanvas, point: QPointF) -> bool:
-        if (self.transform_tool.currentData() != "move" or self.selection_mode.currentData() != "object"
+    def _transform_gizmo(self, canvas: ViewportCanvas):
+        object_id = self.scene.active_object_id
+        if object_id not in self.scene.objects:
+            return None, ()
+        origin = object_world_origin(self.scene, object_id)
+        projected = project_world_point(
+            canvas.state, max(1, canvas.width()), max(1, canvas.height()), origin,
+        )
+        if projected is None:
+            return None, ()
+        center = projected[0]
+        axes = []
+        for axis in object_world_axes(self.scene, object_id):
+            point = tuple(origin[index] + axis[index] for index in range(3))
+            axis_projection = project_world_point(
+                canvas.state, max(1, canvas.width()), max(1, canvas.height()), point,
+            )
+            if axis_projection is None:
+                axes.append((None, axis, (0.0, 0.0), 0.0))
+                continue
+            delta = (axis_projection[0][0] - center[0], axis_projection[0][1] - center[1])
+            pixels_per_unit = math.hypot(*delta)
+            if pixels_per_unit <= 0.15:
+                axes.append((None, axis, delta, pixels_per_unit))
+                continue
+            screen_axis = (delta[0] / pixels_per_unit, delta[1] / pixels_per_unit)
+            endpoint = (center[0] + screen_axis[0] * 64.0,
+                        center[1] + screen_axis[1] * 64.0)
+            axes.append((endpoint, axis, screen_axis, pixels_per_unit))
+        return center, tuple(axes)
+
+    def _rotation_gizmo_rings(self, canvas: ViewportCanvas):
+        object_id = self.scene.active_object_id
+        if object_id not in self.scene.objects:
+            return ()
+        origin = object_world_origin(self.scene, object_id)
+        basis = object_world_axes(self.scene, object_id)
+        center_projection = project_world_point(
+            canvas.state, max(1, canvas.width()), max(1, canvas.height()), origin,
+        )
+        if center_projection is None:
+            return ()
+        center = center_projection[0]
+        projected_basis = []
+        for axis in basis:
+            projection = project_world_point(
+                canvas.state, max(1, canvas.width()), max(1, canvas.height()),
+                tuple(origin[i] + axis[i] for i in range(3)),
+            )
+            projected_basis.append(None if projection is None else
+                                   (projection[0][0] - center[0], projection[0][1] - center[1]))
+        rings = []
+        for axis_index in range(3):
+            # Cyclic basis order gives the right-handed local rotation direction.
+            other = [(axis_index + 1) % 3, (axis_index + 2) % 3]
+            vectors = [projected_basis[index] for index in other]
+            lengths = [math.hypot(*vector) for vector in vectors if vector is not None]
+            if not lengths or max(lengths) <= 0.15:
+                rings.append(())
+                continue
+            world_radius = 46.0 / (sum(lengths) / len(lengths))
+            points = []
+            for step in range(65):
+                angle = step * math.tau / 64
+                point = tuple(origin[i] + world_radius * (
+                    math.cos(angle) * basis[other[0]][i] + math.sin(angle) * basis[other[1]][i]
+                ) for i in range(3))
+                projection = project_world_point(
+                    canvas.state, max(1, canvas.width()), max(1, canvas.height()), point,
+                )
+                if projection is None:
+                    points = []
+                    break
+                points.append(projection[0])
+            rings.append(tuple(points))
+        return tuple(rings)
+
+    def _begin_transform_drag(self, canvas: ViewportCanvas, point: QPointF) -> bool:
+        tool = self.transform_tool.currentData()
+        if (tool not in {"move", "rotate", "scale"} or self.selection_mode.currentData() != "object"
                 or self.scene.active_object_id not in self.scene.selected_object_ids):
             return False
         object_id = self.scene.active_object_id
-        if object_id in self.scene.protected_components:
-            self.statusBar().showMessage("The active object is protected and cannot be moved.", 3500)
+        object_ids = self._selected_transform_roots()
+        if any(target in self.scene.protected_components for target in object_ids):
+            self.statusBar().showMessage("A selected object is protected; transform cancelled.", 3500)
             return False
-        handle = self._move_handle_position(canvas)
-        if handle is None or math.hypot(point.x() - handle[0], point.y() - handle[1]) > 13.0:
+        center, axes = self._transform_gizmo(canvas)
+        if center is None:
             return False
+        center_distance = math.hypot(point.x() - center[0], point.y() - center[1])
+        axis_index = None
+        if tool == "rotate":
+            candidates = []
+            for index, ring in enumerate(self._rotation_gizmo_rings(canvas)):
+                if not ring:
+                    continue
+                distance = min(
+                    _distance_to_segment(point.x(), point.y(), *ring[i], *ring[i + 1])
+                    for i in range(len(ring) - 1)
+                )
+                candidates.append((distance, index))
+            if not candidates:
+                return False
+            error, axis_index = min(candidates)
+            if error > 8.0:
+                return False
+        elif tool == "move" and center_distance <= 11.0:
+            axis_index = None  # free move in the current view plane
+        elif tool == "scale" and center_distance <= 10.0:
+            axis_index = -1  # uniform scale
+        else:
+            distances = []
+            for index, (endpoint, _axis, _screen_axis, _pixels) in enumerate(axes):
+                if endpoint is not None:
+                    distances.append((math.hypot(point.x() - endpoint[0], point.y() - endpoint[1]), index))
+            if not distances:
+                return False
+            distance, axis_index = min(distances)
+            if distance > 12.0:
+                return False
+        if tool == "rotate":
+            start_angle = math.atan2(point.y() - center[1], point.x() - center[0])
+            ring = self._rotation_gizmo_rings(canvas)[axis_index]
+            first = (ring[0][0] - center[0], ring[0][1] - center[1])
+            second = (ring[1][0] - center[0], ring[1][1] - center[1])
+            ring_orientation = 1.0 if first[0] * second[1] - first[1] * second[0] >= 0 else -1.0
+        else:
+            start_angle = 0.0
+            ring_orientation = 1.0
         self._move_drag = {
             "object_id": object_id,
+            "object_ids": object_ids,
             "viewport_id": canvas.state.viewport_id,
+            "tool": tool,
+            "axis_index": axis_index,
             "start": point,
+            "center": center,
             "origin": object_world_origin(self.scene, object_id),
+            "axes": axes,
+            "start_angle": start_angle,
+            "last_pointer_angle": start_angle,
+            "accumulated_angle": 0.0,
+            "ring_orientation": ring_orientation,
+            "original_states": {
+                target: (self.scene.objects[target].position, self.scene.objects[target].rotation_degrees,
+                         self.scene.objects[target].scale)
+                for target in object_ids
+            },
+            "dirty_before": self.dirty,
+            "previewed": False,
         }
         return True
 
-    def _finish_move_drag(self, canvas: ViewportCanvas, point: QPointF):
+    def _selected_transform_roots(self):
+        """Return selected objects without descendants of selected parents."""
+        selected = set(self.scene.selected_object_ids)
+        roots = []
+        for object_id in self.scene.objects:
+            if object_id not in selected:
+                continue
+            parent_id = self.scene.objects[object_id].parent_id
+            visited = set()
+            nested = False
+            while parent_id is not None and parent_id not in visited:
+                visited.add(parent_id)
+                if parent_id in selected:
+                    nested = True
+                    break
+                parent = self.scene.objects.get(parent_id)
+                parent_id = parent.parent_id if parent else None
+            if not nested:
+                roots.append(object_id)
+        return roots
+
+    # Kept for older integrations that called the first move-only gizmo helper.
+    def _begin_move_drag(self, canvas: ViewportCanvas, point: QPointF) -> bool:
+        return self._begin_transform_drag(canvas, point)
+
+    def _finish_transform_drag(self, canvas: ViewportCanvas, point: QPointF):
         drag = self._move_drag
         self._move_drag = None
         if drag is None or canvas.state.viewport_id != drag["viewport_id"]:
+            if drag is not None:
+                self._restore_transform_drag(drag)
             return
         start = drag["start"]
         if math.hypot(point.x() - start.x(), point.y() - start.y()) < 2.0:
+            self._restore_transform_drag(drag)
+            self._refresh_transform_preview()
             return
         try:
-            delta = viewport_drag_delta(
-                canvas.state, max(1, canvas.width()), max(1, canvas.height()), drag["origin"],
-                point.x() - start.x(), point.y() - start.y(),
-            )
+            self._accumulate_rotation_drag(drag, point)
+            operation_id, parameters = self._transform_operation(drag, canvas, point)
+            self._restore_transform_drag(drag)
+            if parameters is not None:
+                self._run_transform_batch(operation_id, parameters)
+        except (ValueError, KeyError) as exc:
+            self._restore_transform_drag(drag)
+            self.report_error(str(exc))
+        self._refresh_transform_preview()
+
+    def _run_transform_batch(self, operation_id: str, parameters: dict):
+        if not self._ensure_editable():
+            return
+        object_ids = parameters.pop("object_ids")
+        requests = [OperationRequest(operation_id, {**parameters, "object_id": object_id})
+                    for object_id in object_ids]
+        try:
+            self.engine.execute_batch(requests)
+            self.mark_dirty()
+            self.refresh_scene()
+            self.statusBar().showMessage(f"Transformed {len(object_ids)} object(s)", 3000)
+        except (ValueError, KeyError, IndexError, OSError) as exc:
+            self.report_error(str(exc))
+
+    def _transform_operation(self, drag, canvas: ViewportCanvas, point: QPointF):
+        dx, dy = point.x() - drag["start"].x(), point.y() - drag["start"].y()
+        tool, axis_index = drag["tool"], drag["axis_index"]
+        object_id = drag["object_id"]
+        if tool == "move":
+            if axis_index is None:
+                delta = viewport_drag_delta(
+                    canvas.state, max(1, canvas.width()), max(1, canvas.height()), drag["origin"], dx, dy,
+                )
+            else:
+                _endpoint, axis, screen_axis, pixels_per_unit = drag["axes"][axis_index]
+                scalar = (dx * screen_axis[0] + dy * screen_axis[1]) / pixels_per_unit
+                delta = tuple(value * scalar for value in axis)
             if self.snap_toggle.isChecked():
                 step = self.snap_spacing.value()
                 delta = tuple(round((drag["origin"][axis] + value) / step) * step
-                                    - drag["origin"][axis] for axis, value in enumerate(delta))
-            if any(abs(value) > 1e-12 for value in delta):
-                self._run("move_object_world", {"object_id": drag["object_id"], "delta": delta})
+                              - drag["origin"][axis] for axis, value in enumerate(delta))
+            if not any(abs(value) > 1e-12 for value in delta):
+                return "move_object_world", None
+            return "move_object_world", {"object_ids": drag["object_ids"], "delta": delta}
+        if tool == "rotate":
+            delta_angle = drag["accumulated_angle"]
+            if abs(delta_angle) < 1e-6:
+                return "rotate_object", None
+            delta = tuple(delta_angle if i == axis_index else 0.0 for i in range(3))
+            return "rotate_object", {"object_ids": drag["object_ids"], "delta_degrees": delta}
+        if axis_index == -1:
+            exponent = max(-4.0, min(4.0, (dx - dy) / 180.0))
+            factors = (math.exp(exponent),) * 3
+        else:
+            _endpoint, _axis, screen_axis, _pixels = drag["axes"][axis_index]
+            exponent = max(-4.0, min(4.0, (dx * screen_axis[0] + dy * screen_axis[1]) / 100.0))
+            factors = tuple(math.exp(exponent) if i == axis_index else 1.0 for i in range(3))
+        if all(abs(value - 1.0) < 1e-8 for value in factors):
+            return "scale_object", None
+        return "scale_object", {"object_ids": drag["object_ids"], "factors": factors}
+
+    def _restore_transform_drag(self, drag):
+        for object_id, state in drag["original_states"].items():
+            obj = self.scene.objects.get(object_id)
+            if obj is not None:
+                obj.position, obj.rotation_degrees, obj.scale = state
+        self.dirty = drag["dirty_before"]
+        self._update_window_title()
+
+    def _preview_transform_drag(self, canvas: ViewportCanvas, point: QPointF):
+        drag = self._move_drag
+        if drag is None or canvas.state.viewport_id != drag["viewport_id"]:
+            return
+        try:
+            self._accumulate_rotation_drag(drag, point)
+            operation_id, parameters = self._transform_operation(drag, canvas, point)
+            self._restore_transform_drag(drag)
+            if parameters is not None:
+                for object_id in drag["object_ids"]:
+                    if operation_id == "move_object_world":
+                        translate_object_world(self.scene, object_id, parameters["delta"])
+                    elif operation_id == "rotate_object":
+                        self.scene.rotate_object(object_id, parameters["delta_degrees"])
+                    else:
+                        self.scene.scale_object(object_id, parameters["factors"])
+            drag["previewed"] = parameters is not None
+            self.dirty = True
+            self._update_window_title()
+            self._scene_generation += 1
+            for viewport in self._canvases.values():
+                viewport.update()
         except (ValueError, KeyError) as exc:
+            self._cancel_transform_drag(canvas)
             self.report_error(str(exc))
+
+    @staticmethod
+    def _accumulate_rotation_drag(drag, point: QPointF):
+        if drag["tool"] != "rotate":
+            return
+        angle = math.atan2(point.y() - drag["center"][1], point.x() - drag["center"][0])
+        delta = (angle - drag["last_pointer_angle"] + math.pi) % math.tau - math.pi
+        drag["accumulated_angle"] += math.degrees(delta) * drag["ring_orientation"]
+        drag["last_pointer_angle"] = angle
+
+    def _cancel_transform_drag(self, canvas: ViewportCanvas | None = None):
+        drag = self._move_drag
+        self._move_drag = None
+        if drag is None:
+            return
+        self._restore_transform_drag(drag)
+        self._refresh_transform_preview()
+
+    def _refresh_transform_preview(self):
+        self._scene_generation += 1
+        for canvas in self._canvases.values():
+            canvas.update()
+
+    def _finish_move_drag(self, canvas: ViewportCanvas, point: QPointF):
+        return self._finish_transform_drag(canvas, point)
 
     def select_objects_in_rect(self, canvas: ViewportCanvas, rectangle: QRectF, additive: bool):
         left, right = sorted((rectangle.left(), rectangle.right()))

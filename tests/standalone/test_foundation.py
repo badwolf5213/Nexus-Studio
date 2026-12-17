@@ -2531,6 +2531,65 @@ class DesktopShellWiringTests(unittest.TestCase):
             window.deleteLater()
             self.app.processEvents()
 
+    def test_viewport_transform_gizmos_apply_validated_object_operations(self):
+        from PySide6.QtCore import QPointF
+        from aurora_standalone.qt_app import AuroraMainWindow
+
+        window = AuroraMainWindow()
+        window._confirm_discard = lambda: True
+        try:
+            obj = window.scene.add_box("Gizmo target", (2.0, 2.0, 2.0))
+            other = window.scene.add_box("Second gizmo target", (1.0, 1.0, 1.0))
+            window.scene.objects[other.id].position = (4.0, 0.0, 0.0)
+            window.scene.set_object_selection([obj.id, other.id], obj.id)
+            canvas = window._canvases[window.layout.active_viewport_id]
+            canvas.resize(520, 360)
+            center, axes = window._transform_gizmo(canvas)
+            self.assertIsNotNone(center)
+            self.assertEqual(3, len(axes))
+            self.assertTrue(any(endpoint is not None for endpoint, *_ in axes))
+
+            window._set_transform_tool("move")
+            original_position = window.scene.objects[obj.id].position
+            other_position = window.scene.objects[other.id].position
+            start = QPointF(*center)
+            self.assertTrue(window._begin_transform_drag(canvas, start))
+            endpoint = QPointF(center[0] + 18, center[1] + 7)
+            window._preview_transform_drag(canvas, endpoint)
+            self.assertNotEqual(original_position, window.scene.objects[obj.id].position)
+            self.assertNotEqual(other_position, window.scene.objects[other.id].position)
+            window._finish_transform_drag(canvas, endpoint)
+            self.assertNotEqual((0.0, 0.0, 0.0), window.scene.objects[obj.id].position)
+            self.assertNotEqual(other_position, window.scene.objects[other.id].position)
+            window.undo()
+            self.assertEqual(original_position, window.scene.objects[obj.id].position)
+            self.assertEqual(other_position, window.scene.objects[other.id].position)
+            center, axes = window._transform_gizmo(canvas)
+            moved = window.scene.objects[obj.id].position
+
+            window.scene.set_object_selection([obj.id], obj.id)
+            window._set_transform_tool("rotate")
+            center, _axes = window._transform_gizmo(canvas)
+            ring = window._rotation_gizmo_rings(canvas)[2]
+            self.assertEqual(65, len(ring))
+            start = QPointF(*ring[0])
+            self.assertTrue(window._begin_transform_drag(canvas, start))
+            for index in range(8, 49, 8):
+                window._preview_transform_drag(canvas, QPointF(*ring[index]))
+            window._finish_transform_drag(canvas, QPointF(*ring[48]))
+            self.assertGreater(abs(window.scene.objects[obj.id].rotation_degrees[2]), 180.0)
+
+            window._set_transform_tool("scale")
+            center, _axes = window._transform_gizmo(canvas)
+            self.assertTrue(window._begin_transform_drag(canvas, QPointF(*center)))
+            window._finish_transform_drag(canvas, QPointF(center[0] + 18, center[1] - 18))
+            self.assertTrue(all(value > 1.0 for value in window.scene.objects[obj.id].scale))
+            self.assertEqual(moved, window.scene.objects[obj.id].position)
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
 
 class ObjInterchangeTests(unittest.TestCase):
     def test_obj_import_supports_groups_negative_indices_and_per_corner_uvs(self):

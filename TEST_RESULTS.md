@@ -1,5 +1,13 @@
 # Test results
 
+## Interactive viewport transform gizmos — 2026-12-17
+
+- `py_compile` passed for the viewport UI, renderer helpers, and regression tests.
+- The complete isolated PySide6 source suite passed: 173 tests, 0 failures.
+- Offscreen UI regression verified gizmo data, live multi-object Move preview and one-step undo, plus single-object Move/Rotate/Scale commits through the validated operation engine, including a 270-degree rotation drag.
+- A fresh one-folder test executable was generated at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-ModelingTools\AuroraNexus\AuroraNexus.exe` using the repository standalone build script. It has not yet been launched.
+- Visual desktop interaction, pointer feel, and high-poly drag performance remain unverified; the executable's GUI acceptance remains for Nikki's next test.
+
 ## Selective edge bevel — 2026-12-17
 
 - Python syntax compilation passed for the mesh operation, scene wrapper, operation registry, Qt UI, and regression tests.

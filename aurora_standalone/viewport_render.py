@@ -240,6 +240,21 @@ def object_world_origin(scene: Scene, object_id: str) -> Vec3:
     return matrix[0][3], matrix[1][3], matrix[2][3]
 
 
+def object_world_axes(scene: Scene, object_id: str) -> tuple[Vec3, Vec3, Vec3]:
+    """Return normalized world-space local axes, including parent transforms."""
+    if object_id not in scene.objects:
+        raise ViewportRenderError(f"Unknown object: {object_id}")
+    matrix = _world_matrices(scene)[object_id]
+    axes = []
+    for column in range(3):
+        axis = tuple(matrix[row][column] for row in range(3))
+        length = math.sqrt(sum(value * value for value in axis))
+        if not math.isfinite(length) or length <= 1e-12:
+            raise ViewportRenderError("Object transform has a degenerate axis")
+        axes.append(tuple(value / length for value in axis))
+    return tuple(axes)  # type: ignore[return-value]
+
+
 def translate_object_world(scene: Scene, object_id: str, delta: Vec3) -> None:
     """Move an object's origin by a world-space vector, preserving its parent."""
     obj = scene.objects.get(object_id)
