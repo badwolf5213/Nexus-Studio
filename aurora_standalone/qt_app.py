@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import math
+import hashlib
+import mimetypes
 import sys
 import threading
 from pathlib import Path
@@ -68,6 +70,8 @@ QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: 
 # dropping textures. Keep this UI-side working set bounded until project assets
 # are streamed directly between archives.
 _MAX_EDITABLE_PROJECT_ASSET_BYTES = 512 * 1024 * 1024
+_MAX_DIFFUSE_TEXTURE_BYTES = 256 * 1024 * 1024
+_MAX_DIFFUSE_TEXTURE_PIXELS = 67_108_864
 _MAX_UV_PREVIEW_IMAGE_PIXELS = 16_777_216
 
 
@@ -1260,6 +1264,7 @@ class AuroraMainWindow(QMainWindow):
         self.material_name = QLineEdit("Material")
         material_layout.addWidget(self.material_name)
         self.material_select = QComboBox()
+        self.material_select.currentIndexChanged.connect(self._refresh_diffuse_texture_status)
         material_layout.addWidget(self.material_select)
         material_buttons = QHBoxLayout()
         create_material = QPushButton("Create & Assign")
@@ -1268,12 +1273,22 @@ class AuroraMainWindow(QMainWindow):
         assign_material.clicked.connect(self.assign_selected_material)
         diffuse_color = QPushButton("Diffuse Color…")
         diffuse_color.clicked.connect(self.choose_diffuse_color)
+        load_diffuse_texture = QPushButton("Load Diffuse Texture…")
+        load_diffuse_texture.clicked.connect(self.load_diffuse_texture)
+        clear_diffuse_texture = QPushButton("Clear Diffuse Texture")
+        clear_diffuse_texture.clicked.connect(self.clear_diffuse_texture)
         material_buttons.addWidget(create_material)
         material_buttons.addWidget(assign_material)
         material_layout.addLayout(material_buttons)
         material_layout.addWidget(diffuse_color)
+        material_layout.addWidget(load_diffuse_texture)
+        material_layout.addWidget(clear_diffuse_texture)
+        self.diffuse_texture_status = QLabel("Diffuse texture: none")
+        self.diffuse_texture_status.setWordWrap(True)
+        material_layout.addWidget(self.diffuse_texture_status)
         material_layout.addWidget(self._notice_label(
-            "Traditional diffuse color is active. Texture image/map import and assignment have not migrated yet."
+            "Diffuse images are saved in the .nexus project and included as sidecars for COLLADA export. "
+            "The OpenSim mesh upload path carries diffuse textures; other map roles remain project-only."
         ))
         layout.addWidget(material_group)
         object_buttons = QHBoxLayout()
@@ -1734,6 +1749,17 @@ class AuroraMainWindow(QMainWindow):
         index = self.material_select.findData(active.material_id) if active and active.material_id else 0
         self.material_select.setCurrentIndex(max(0, index))
         del blocker
+        self._refresh_diffuse_texture_status()
+
+    def _refresh_diffuse_texture_status(self, *_args):
+        if hasattr(self, "diffuse_texture_status"):
+            material = self.scene.materials.get(self.material_select.currentData())
+            asset_id = material.texture_maps.get("diffuse") if material else None
+            if asset_id:
+                state = "embedded" if asset_id in self._project_assets else "missing from project"
+                self.diffuse_texture_status.setText(f"Diffuse texture: {state} ({asset_id[:28]})")
+            else:
+                self.diffuse_texture_status.setText("Diffuse texture: none")
 
     def _refresh_selection_set_controls(self):
         if not hasattr(self, "selection_set_combo"):
@@ -1933,6 +1959,96 @@ class AuroraMainWindow(QMainWindow):
                 "material_id": material_id,
                 "diffuse_color": (color.redF(), color.greenF(), color.blueF(), color.alphaF()),
             })
+
+    def load_diffuse_texture(self):
+        if not self._ensure_editable():
+            return
+        material_id = self.material_select.currentData()
+        if material_id is None or material_id not in self.scene.materials:
+            self.report_error("Select or create a material before loading a diffuse texture.")
+            return
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Load Diffuse Texture",
+            "",
+            "Supported images (*.png *.jpg *.jpeg *.bmp *.tga *.jp2 *.j2k *.j2c)",
+        )
+        if not filename:
+            return
+        path = Path(filename)
+        try:
+            size = path.stat().st_size
+            if size < 1 or size > _MAX_DIFFUSE_TEXTURE_BYTES:
+                raise ValueError(f"Diffuse texture must be between 1 byte and {_MAX_DIFFUSE_TEXTURE_BYTES // (1024 * 1024)} MiB.")
+            with path.open("rb") as stream:
+                payload = stream.read(_MAX_DIFFUSE_TEXTURE_BYTES + 1)
+            if len(payload) != size or len(payload) > _MAX_DIFFUSE_TEXTURE_BYTES:
+                raise ValueError("Diffuse texture changed while it was being read or exceeded the import limit.")
+
+            image_format = None
+            if payload.startswith(b"\xff\x4f"):
+                image_format = "j2c"
+            elif payload[4:12] == b"jP  \r\n\x87\n":
+                image_format = "jp2"
+            if image_format is None:
+                buffer = QBuffer()
+                buffer.setData(QByteArray(payload))
+                if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
+                    raise ValueError("Could not inspect the selected image file.")
+                reader = QImageReader(buffer)
+                reader.setDecideFormatFromContent(True)
+                if not reader.canRead():
+                    detail = reader.errorString() or "unsupported or malformed image"
+                    buffer.close()
+                    raise ValueError(f"Could not read diffuse texture: {detail}")
+                dimensions = reader.size()
+                image_format = bytes(reader.format()).decode("ascii", errors="ignore").casefold()
+                buffer.close()
+                if not dimensions.isValid() or dimensions.width() < 1 or dimensions.height() < 1:
+                    raise ValueError("Diffuse texture has invalid dimensions.")
+                if dimensions.width() * dimensions.height() > _MAX_DIFFUSE_TEXTURE_PIXELS:
+                    raise ValueError("Diffuse texture exceeds the 67-megapixel upload safety limit.")
+            media_types = {
+                "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+                "bmp": "image/bmp", "tga": "image/x-tga", "jp2": "image/jp2",
+                "j2k": "image/j2k", "j2c": "image/j2c", "jpeg2000": "image/jp2",
+            }
+            media_type = media_types.get(image_format)
+            if media_type is None:
+                media_type = mimetypes.guess_type(path.name)[0]
+            if media_type not in set(media_types.values()):
+                raise ValueError("OpenSim DAE diffuse textures must be PNG, JPEG, BMP, TGA or JPEG 2000.")
+
+            asset_id = f"sha256:{hashlib.sha256(payload).hexdigest()}"
+            if asset_id not in self._project_assets:
+                current_bytes = sum(len(value) for value in self._project_assets.values())
+                if current_bytes + len(payload) > _MAX_EDITABLE_PROJECT_ASSET_BYTES:
+                    raise ValueError("Adding this texture would exceed the 512 MiB editable project asset limit.")
+            self._project_assets[asset_id] = payload
+            self._project_media_types[asset_id] = media_type
+            result = self._run("set_material_map", {
+                "material_id": material_id,
+                "role": "diffuse",
+                "asset_id": asset_id,
+            })
+            if result is None and not any(
+                asset_id in material.texture_maps.values() for material in self.scene.materials.values()
+            ):
+                self._project_assets.pop(asset_id, None)
+                self._project_media_types.pop(asset_id, None)
+        except (OSError, ValueError) as exc:
+            self.report_error(f"Could not load diffuse texture: {exc}")
+
+    def clear_diffuse_texture(self):
+        material_id = self.material_select.currentData()
+        if material_id is None or material_id not in self.scene.materials:
+            self.report_error("Select a material first.")
+            return
+        self._run("set_material_map", {
+            "material_id": material_id,
+            "role": "diffuse",
+            "asset_id": None,
+        })
 
     def _run(self, operation_id: str, parameters: dict):
         if not self._ensure_editable():
