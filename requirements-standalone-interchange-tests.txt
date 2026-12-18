@@ -1,0 +1,2 @@
+# Optional independent COLLADA integration-test parser; never imported by Aurora runtime.
+pycollada==0.9.3
