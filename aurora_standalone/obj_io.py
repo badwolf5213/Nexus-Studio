@@ -451,6 +451,7 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
         scene.materials[material.id] = candidate.materials[material.id]
     for object_id in created:
         scene.objects[object_id] = candidate.objects[object_id]
+    warnings.append("OBJ authored vertex normals and smoothing-group behavior are not represented; the renderer recalculates normals from mesh geometry.")
     return ObjImportResult(tuple(created), tuple(dict.fromkeys(warnings)), assets, media_types)
 
 

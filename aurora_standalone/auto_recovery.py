@@ -14,6 +14,7 @@ from typing import Mapping
 
 from .scene import Scene
 from .scene_project import save_scene_project
+from .source_documents import SourceDocument
 from .viewport import ViewportLayout
 
 
@@ -60,6 +61,7 @@ class AutoRecoveryStore:
         display_unit: str,
         assets: Mapping[str, bytes],
         media_types: Mapping[str, str],
+        source_documents: tuple[SourceDocument, ...] = (),
         project_name: str,
         project_id: str | None = None,
         created_at: str | None = None,
@@ -90,6 +92,7 @@ class AutoRecoveryStore:
                 scene=scene,
                 assets=assets,
                 media_types=media_types,
+                source_documents=source_documents,
                 project_id=project_id,
                 created_at=created_at,
                 viewport_layout=viewport_layout,

@@ -51,6 +51,7 @@ from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
 from .scene_project import load_scene_project, save_scene_project
+from .source_documents import SourceDocument
 from .skeleton_import import SkeletonImportError, import_skeleton_file
 from .live_mesh import LiveMeshClient, LiveMeshError, build_snapshot, capture_snapshot_source
 from .stl_io import export_stl
@@ -1548,6 +1549,7 @@ class AuroraMainWindow(QMainWindow):
         self.created_at: str | None = None
         self._project_assets: dict[str, bytes] = {}
         self._project_media_types: dict[str, str] = {}
+        self._source_documents: list[SourceDocument] = []
         self._live_mesh_client: LiveMeshClient | None = None
         self._read_only_assets = False
         self.dirty = False
@@ -4093,6 +4095,9 @@ class AuroraMainWindow(QMainWindow):
         self._refresh_recent_projects_menu()
         recovery_action = file_menu.addAction("Restore Automatic Recovery…")
         recovery_action.triggered.connect(self.recover_automatic_snapshot)
+        export_source_action = file_menu.addAction("Export Preserved Original Source…")
+        export_source_action.setToolTip("Write an imported original file retained in this .nexus project")
+        export_source_action.triggered.connect(self.export_preserved_source)
         file_menu.addSeparator()
         for label, callback in (("Import Model…", self.import_model),
                                 ("Export OpenSim COLLADA (.dae)…", lambda: self.export_model("dae")),
@@ -4235,6 +4240,7 @@ class AuroraMainWindow(QMainWindow):
                 "display_unit": self.display_unit,
                 "assets": dict(self._project_assets),
                 "media_types": dict(self._project_media_types),
+                "source_documents": tuple(self._source_documents),
                 "project_name": self.project_path.stem if self.project_path else "Untitled",
                 "project_id": self.project_id,
                 "created_at": self.created_at,
@@ -6569,10 +6575,26 @@ class AuroraMainWindow(QMainWindow):
                 for key, value in incoming_media_types.items()
             ):
                 raise ValueError("Importer returned invalid media type metadata")
+            incoming_sources = result.source_documents
+            if not isinstance(incoming_sources, tuple):
+                raise ValueError("Importer returned invalid source-document metadata")
+            for source in incoming_sources:
+                if not isinstance(source, SourceDocument):
+                    raise ValueError("Importer returned an invalid source-document record")
+                source.validate()
+                payload = incoming_assets.get(source.asset_id)
+                if (not isinstance(payload, bytes) or len(payload) != source.size
+                        or hashlib.sha256(payload).hexdigest() != source.sha256
+                        or incoming_media_types.get(source.asset_id) != "application/vnd.aurora.source-document"):
+                    raise ValueError(f"Original source bytes are missing or damaged: {source.filename}")
             operation = self.engine.merge_imported_scene(staged, result.object_ids, result.format)
             for asset_id, payload in incoming_assets.items():
                 self._project_assets.setdefault(asset_id, payload)
             self._project_media_types.update(incoming_media_types)
+            existing_source_ids = {item.asset_id for item in self._source_documents}
+            self._source_documents.extend(
+                item for item in incoming_sources if item.asset_id not in existing_source_ids
+            )
             self.mark_dirty()
             self.refresh_scene()
             self.statusBar().showMessage(
@@ -6651,6 +6673,52 @@ class AuroraMainWindow(QMainWindow):
             self._export_pool.start(worker)
         except (OSError, ValueError, TypeError) as exc:
             self.report_error(str(exc))
+
+    def export_preserved_source(self):
+        if not self._source_documents:
+            QMessageBox.information(self, "Preserved Source Files", "This project has no preserved import sources.")
+            return
+        labels = [f"{item.filename} ({item.format}, {item.size:,} bytes)" for item in self._source_documents]
+        selected, accepted = QInputDialog.getItem(
+            self, "Export Preserved Original", "Choose the original source file:", labels, 0, False
+        )
+        if not accepted:
+            return
+        try:
+            source = self._source_documents[labels.index(selected)]
+            payload = self._project_assets.get(source.asset_id)
+            if payload is None and self.project_path is not None:
+                opened = load_scene_project(self.project_path)
+                payload = opened.metadata.read_asset(source.asset_id, max_bytes=source.size)
+            if (not isinstance(payload, bytes) or len(payload) != source.size
+                    or hashlib.sha256(payload).hexdigest() != source.sha256):
+                raise ValueError("The preserved source attachment is missing or failed its integrity check")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "Export Original Source", source.filename,
+                f"Original {source.format.upper()} (*{source.format});;All Files (*)",
+            )
+            if not path:
+                return
+            target = Path(path).expanduser().resolve()
+            if self.project_path is not None and target == self.project_path.resolve():
+                raise ValueError("Choose a different destination from the open .nexus project")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temp_name = None
+            try:
+                with tempfile.NamedTemporaryFile(prefix=f".{target.name}.", suffix=".tmp",
+                                                 dir=target.parent, delete=False) as stream:
+                    temp_name = stream.name
+                    stream.write(payload)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(temp_name, target)
+                temp_name = None
+            finally:
+                if temp_name is not None:
+                    Path(temp_name).unlink(missing_ok=True)
+            self.statusBar().showMessage(f"Restored original source file: {target.name}", 6000)
+        except (OSError, ValueError, IndexError) as exc:
+            self.report_error(f"Could not export preserved original source: {exc}")
 
     @Slot(object, object, bool)
     def _export_model_completed(self, path, error, cancelled: bool):
@@ -6744,6 +6812,7 @@ class AuroraMainWindow(QMainWindow):
         self.engine = OperationEngine(self.scene)
         self._project_assets = {}
         self._project_media_types = {}
+        self._source_documents = []
         self._read_only_assets = False
         self.command_dock.setEnabled(True)
         self.explorer_dock.setEnabled(True)
@@ -6806,6 +6875,7 @@ class AuroraMainWindow(QMainWindow):
             self.engine = OperationEngine(self.scene)
             self._project_assets = project_assets
             self._project_media_types = project_media_types
+            self._source_documents = list(opened.source_documents)
             self._read_only_assets = read_only_reason is not None
             unit_index = self.units_combo.findData(opened.display_unit)
             if unit_index >= 0:
@@ -6865,7 +6935,8 @@ class AuroraMainWindow(QMainWindow):
                                          created_at=self.created_at, viewport_layout=self.layout,
                                          display_unit=self.display_unit,
                                          assets=self._project_assets,
-                                         media_types=self._project_media_types)
+                                         media_types=self._project_media_types,
+                                         source_documents=tuple(self._source_documents))
             self.project_path = path
             self.project_id = project.project_id
             self.created_at = project.created_at

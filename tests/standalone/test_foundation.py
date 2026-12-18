@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import gzip
 import base64
+import hashlib
 import io
 import importlib.util
 import json
@@ -39,6 +40,7 @@ from aurora_standalone.operations import OperationEngine, OperationError, Operat
 from aurora_standalone.preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
+from aurora_standalone.source_documents import SourceDocument
 from aurora_standalone.scene import Material, MeshData, Scene, SceneError
 from aurora_standalone.text_geometry import _cap_triangle_faces, _ring_groups, create_text_mesh
 from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
@@ -417,6 +419,22 @@ class SceneModelTests(unittest.TestCase):
             self.assertEqual(material.id, reopened.scene.objects[obj.id].material_id)
             self.assertEqual({"diffuse": "oak-diffuse"}, reopened.scene.materials[material.id].texture_maps)
             self.assertEqual(b"image bytes", reopened.metadata.read_asset("oak-diffuse"))
+
+    def test_typed_scene_project_round_trips_original_source_attachment(self):
+        source_bytes = b"preserved original model bytes"
+        digest = hashlib.sha256(source_bytes).hexdigest()
+        source = SourceDocument(f"source:{digest}", "model.blend", ".blend", digest, len(source_bytes))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "source-preserved.nexus"
+            save_scene_project(
+                path, name="Source preservation", scene=Scene(),
+                assets={source.asset_id: source_bytes},
+                media_types={source.asset_id: "application/vnd.aurora.source-document"},
+                source_documents=(source,),
+            )
+            reopened = load_scene_project(path)
+            self.assertEqual((source,), reopened.source_documents)
+            self.assertEqual(source_bytes, reopened.metadata.read_asset(source.asset_id))
 
     def test_typed_scene_project_rejects_unpacked_texture_reference(self):
         scene = Scene()
@@ -2825,8 +2843,10 @@ class StandaloneRiggingTests(unittest.TestCase):
         with self.assertRaisesRegex(SceneError, "missing bone"):
             Scene.from_dict(malformed)
         malformed = scene.to_dict()
-        malformed["skeletons"][0]["mesh_object_id"] = None
-        with self.assertRaisesRegex(SceneError, "disagree"):
+        # The multi-mesh rig schema permits a missing legacy singular alias;
+        # reject an alias that conflicts with the authoritative binding list.
+        malformed["skeletons"][0]["mesh_object_id"] = "00000000-0000-0000-0000-000000000000"
+        with self.assertRaisesRegex(SceneError, "inconsistent"):
             Scene.from_dict(malformed)
 
 
@@ -4901,6 +4921,53 @@ class BlendImportTests(unittest.TestCase):
 
 
 class UniversalStandaloneImportTests(unittest.TestCase):
+    def test_staged_import_rejects_existing_identifier_collision_without_mutation(self):
+        from aurora_standalone.universal_import import UniversalImportResult, _commit_import
+
+        target = Scene()
+        existing = target.add_box("Keep this object", (1, 1, 1))
+        before = target.to_dict()
+        staged = Scene.from_dict(before)
+        result = UniversalImportResult("obj", (existing.id,), ())
+        with self.assertRaisesRegex(UniversalImportError, "conflict with existing scene data"):
+            _commit_import(target, staged, result)
+        self.assertEqual(before, target.to_dict())
+
+    def test_universal_import_preserves_original_bytes_and_budget_failure_is_atomic(self):
+        source_text = ("solid triangle\nfacet normal 0 0 1\nouter loop\n"
+                       "vertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\n"
+                       "endloop\nendfacet\nendsolid triangle\n")
+        original = source_text.encode("ascii")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "triangle.stl"
+            path.write_bytes(original)
+            scene = Scene()
+            existing = scene.add_box("Existing", (1, 1, 1))
+            before_ids = set(scene.objects)
+            result = import_asset(path, scene)
+            self.assertEqual(before_ids | set(result.object_ids), set(scene.objects))
+            self.assertEqual(1, len(result.source_documents))
+            source = result.source_documents[0]
+            self.assertEqual("triangle.stl", source.filename)
+            self.assertEqual(original, result.assets[source.asset_id])
+            self.assertIn("not a lossless scene converter", " ".join(result.warnings))
+            project_path = Path(directory) / "round-trip.nexus"
+            save_scene_project(
+                project_path, name="Round trip", scene=scene,
+                assets=result.assets, media_types=result.media_types,
+                source_documents=result.source_documents,
+            )
+            reopened = load_scene_project(project_path)
+            self.assertEqual(source, reopened.source_documents[0])
+            self.assertEqual(original, reopened.metadata.read_asset(source.asset_id))
+
+            rejected = Scene()
+            prior = rejected.add_box("Keep", (1, 1, 1))
+            prior_state = rejected.to_dict()
+            with self.assertRaisesRegex(UniversalImportError, "512 MiB project asset budget"):
+                import_asset(path, rejected, max_asset_bytes=len(original) - 1)
+            self.assertEqual(prior_state, rejected.to_dict())
+
     def test_dispatches_blend_and_preserves_import_warnings(self):
         fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "compositor" / "color" / "node_utility_blackbody.blend"
         if not fixture.is_file():

@@ -417,4 +417,5 @@ def import_3ds(path: str | os.PathLike[str], scene: Scene, *, scale: float = 1.0
         scene.materials[material_id] = candidate.materials[material_id]
     for object_id in ids:
         scene.objects[object_id] = candidate.objects[object_id]
+    warnings.add("3DS keyframe animation, separate pivots, smoothing-group shading, transparency, and non-diffuse maps are not represented.")
     return ThreeDSImportResult(ids, tuple(sorted(warnings)), assets, media_types)
