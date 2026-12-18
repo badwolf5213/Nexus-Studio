@@ -29,7 +29,7 @@ try:
     from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
     from PySide6.QtWidgets import (
-        QApplication, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
+        QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
         QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
         QPlainTextEdit, QSplashScreen, QTabWidget, QTextBrowser, QToolBar,
@@ -1119,6 +1119,10 @@ class UVEditorCanvas(QWidget):
         self._texture_cache_key = None
         self._texture_cache_image = QImage()
         self._texture_cache_error = None
+        self.tool = "select"
+        self.selected_uv_faces: set[int] = set()
+        self._selection_context = None
+        self._transform_drag = None
 
     def _active_uv(self):
         obj = self.window.scene.objects.get(self.window.scene.active_object_id)
@@ -1139,6 +1143,100 @@ class UVEditorCanvas(QWidget):
     def reset_view(self):
         self.zoom, self.pan = 1.0, QPointF()
         self.update()
+
+    def set_tool(self, tool: str):
+        if tool not in {"select", "move", "rotate", "scale"}:
+            raise ValueError(f"Unknown UV editor tool: {tool}")
+        self.tool = tool
+        self.update()
+
+    def select_all_uv_faces(self):
+        obj, _map_name, uv_faces = self._active_uv()
+        if obj is None or uv_faces is None:
+            self.window.statusBar().showMessage("Create or select a UV map first", 3500)
+            return
+        self.selected_uv_faces = set(range(len(uv_faces)))
+        self.window.scene.set_component_selection(obj.id, "face", sorted(self.selected_uv_faces))
+        self.window.mark_dirty()
+        self.window.refresh_scene()
+        self.update()
+
+    def clear_uv_selection(self):
+        obj, _map_name, _uv_faces = self._active_uv()
+        if obj is not None and (self.window.scene.component_object_id == obj.id
+                                and self.window.scene.selection_mode == "face"):
+            self.window.scene.set_component_selection(obj.id, "face", [])
+            self.window.mark_dirty()
+            self.window.refresh_scene()
+        self.selected_uv_faces.clear()
+        self.selected_corner = None
+        self.update()
+
+    def _sync_selection_context(self, obj, map_name):
+        context = (obj.id if obj else None, map_name)
+        scene = self.window.scene
+        if context != self._selection_context:
+            self._selection_context = context
+            self._transform_drag = None
+            self._drag = None
+            self.selected_corner = None
+            self.selected_uv_faces = set()
+        desired = set()
+        if (obj is not None and scene.selection_mode == "face"
+                and scene.component_object_id == obj.id):
+            desired = {
+                index for index in scene.selected_face_indices
+                if 0 <= index < len(obj.mesh.faces)
+            }
+        if desired != self.selected_uv_faces:
+            self.selected_uv_faces = desired
+            self.selected_corner = None
+
+    def _uv_selection_center(self, uv_faces, selected_faces):
+        coordinates = [uv for index in selected_faces if 0 <= index < len(uv_faces)
+                       for uv in uv_faces[index]]
+        if not coordinates:
+            return None
+        return ((min(uv[0] for uv in coordinates) + max(uv[0] for uv in coordinates)) * 0.5,
+                (min(uv[1] for uv in coordinates) + max(uv[1] for uv in coordinates)) * 0.5)
+
+    @staticmethod
+    def _transformed_uv(uv, center, scale=(1.0, 1.0), rotation_degrees=0.0, offset=(0.0, 0.0)):
+        x, y = (uv[0] - center[0]) * scale[0], (uv[1] - center[1]) * scale[1]
+        angle = math.radians(rotation_degrees)
+        cosine, sine = math.cos(angle), math.sin(angle)
+        return (cosine * x - sine * y + center[0] + offset[0],
+                sine * x + cosine * y + center[1] + offset[1])
+
+    def _face_at(self, uv_faces, point):
+        for face_index in range(len(uv_faces) - 1, -1, -1):
+            polygon = QPolygonF([self._screen_point(uv) for uv in uv_faces[face_index]])
+            if polygon.containsPoint(point, Qt.FillRule.OddEvenFill):
+                return face_index
+        return None
+
+    def _start_uv_transform(self, obj, map_name, uv_faces, point):
+        selected = sorted(index for index in self.selected_uv_faces if 0 <= index < len(uv_faces))
+        center = self._uv_selection_center(uv_faces, selected)
+        if center is None:
+            return False
+        cursor_uv = self._uv_point(point)
+        origin = self._screen_point(center)
+        move_axis = "free"
+        if self.tool == "move":
+            if math.dist((point.x(), point.y()), (origin.x() + 42, origin.y())) <= 14:
+                move_axis = "u"
+            elif math.dist((point.x(), point.y()), (origin.x(), origin.y() - 42)) <= 14:
+                move_axis = "v"
+        self._transform_drag = {
+            "object_id": obj.id, "map_name": map_name, "face_indices": selected,
+            "center": center, "start_uv": cursor_uv, "scale": (1.0, 1.0),
+            "rotation_degrees": 0.0, "offset": (0.0, 0.0),
+            "move_axis": move_axis,
+            "start_angle": math.atan2(cursor_uv[1] - center[1], cursor_uv[0] - center[0]),
+            "start_radius": max(1e-8, math.dist(cursor_uv, center)),
+        }
+        return True
 
     def _material_map_preview(self, obj):
         if not self.show_diffuse_texture:
@@ -1202,6 +1300,7 @@ class UVEditorCanvas(QWidget):
         y0, y1 = sorted((low.y(), high.y()))
         painter.fillRect(int(x0), int(y0), max(1, int(x1 - x0)), max(1, int(y1 - y0)), QColor(23, 34, 42))
         obj, map_name, uv_faces = self._active_uv()
+        self._sync_selection_context(obj, map_name)
         texture_error = None
         if obj is not None:
             image, texture_error = self._diffuse_preview(obj)
@@ -1225,10 +1324,7 @@ class UVEditorCanvas(QWidget):
             painter.setPen(QColor(166, 185, 195))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Select a mesh with an active UV map")
             return
-        selected = set(self.window.scene.selected_face_indices) if (
-            self.window.scene.selection_mode == "face"
-            and self.window.scene.component_object_id == obj.id
-        ) else set()
+        selected = self.selected_uv_faces
         total_loops = sum(len(face) for face in uv_faces)
         preview_limited = total_loops > 100_000
         face_indices = sorted(selected) if preview_limited else range(len(uv_faces))
@@ -1241,13 +1337,24 @@ class UVEditorCanvas(QWidget):
             if preview_limited and drawn_loops + len(uv_face) > 100_000:
                 break
             drawn_loops += len(uv_face)
-            points = [self._screen_point(uv) for uv in uv_face]
+            points = [self._screen_point(
+                self._transformed_uv(uv, self._transform_drag["center"],
+                                    self._transform_drag["scale"],
+                                    self._transform_drag["rotation_degrees"],
+                                    self._transform_drag["offset"])
+                if self._transform_drag and face_index in selected else uv
+            ) for uv in uv_face]
             active = face_index in selected
             painter.setPen(QPen(QColor(52, 195, 177) if active else QColor(103, 122, 132), 2 if active else 1))
             painter.drawPolygon(QPolygonF(points))
             for corner_index, uv in enumerate(uv_face):
                 key = (obj.id, map_name, face_index, corner_index)
                 display_uv = self._preview_uv if self._drag == key and self._preview_uv else uv
+                if self._transform_drag and face_index in selected:
+                    display_uv = self._transformed_uv(
+                        uv, self._transform_drag["center"], self._transform_drag["scale"],
+                        self._transform_drag["rotation_degrees"], self._transform_drag["offset"],
+                    )
                 point = self._screen_point(display_uv)
                 chosen = key == self.selected_corner
                 painter.setBrush(QColor(255, 190, 86) if chosen else
@@ -1255,11 +1362,31 @@ class UVEditorCanvas(QWidget):
                 painter.setPen(QPen(QColor(14, 21, 28), 1))
                 radius = 4.5 if chosen else 3.0
                 painter.drawEllipse(point, radius, radius)
-        if not selected:
+        if selected:
+            center = self._uv_selection_center(uv_faces, selected)
+            if center is not None:
+                origin = self._screen_point(center)
+                painter.setPen(QPen(QColor("#40d8c4"), 2))
+                painter.setBrush(QColor("#40d8c4"))
+                if self.tool == "move":
+                    painter.drawLine(origin, QPointF(origin.x() + 42, origin.y()))
+                    painter.drawLine(origin, QPointF(origin.x(), origin.y() - 42))
+                    painter.drawEllipse(QPointF(origin.x() + 42, origin.y()), 4, 4)
+                    painter.drawEllipse(QPointF(origin.x(), origin.y() - 42), 4, 4)
+                elif self.tool == "rotate":
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawEllipse(origin, 34, 34)
+                elif self.tool == "scale":
+                    painter.drawRect(QRectF(origin.x() + 30, origin.y() - 5, 10, 10))
+                    painter.drawRect(QRectF(origin.x() - 5, origin.y() - 40, 10, 10))
+                painter.setPen(QColor(188, 198, 205))
+                painter.drawText(12, 42 if texture_error else 22,
+                                 f"{len(selected)} UV polygon(s) selected · {self.tool.title()} tool")
+        else:
             painter.setPen(QColor(188, 198, 205))
             painter.drawText(12, 42 if texture_error else 22,
-                             "Select polygon(s) in the viewport, then drag a UV corner")
-        elif preview_limited:
+                             "Select UV polygons here; use the toolbar to move, rotate, or scale them")
+        if selected and preview_limited:
             painter.setPen(QColor(255, 190, 86))
             painter.drawText(12, 42 if texture_error else 22,
                              "Large map: showing selected UVs up to 100,000 corners; edits still affect the full selection")
@@ -1271,14 +1398,40 @@ class UVEditorCanvas(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         obj, map_name, uv_faces = self._active_uv()
-        selected_faces = set(self.window.scene.selected_face_indices) if (
-            self.window.scene.selection_mode == "face"
-            and self.window.scene.component_object_id == (obj.id if obj else None)
-        ) else set()
-        if obj is None or uv_faces is None or not selected_faces:
-            self.window.statusBar().showMessage("Select polygon(s) in the viewport before editing UVs", 4000)
+        self._sync_selection_context(obj, map_name)
+        if obj is None or uv_faces is None:
+            self.window.statusBar().showMessage("Select a mesh with a UV map first", 4000)
             return
         cursor = event.position()
+        if self.tool != "select":
+            hit = self._face_at(uv_faces, cursor)
+            if not self.selected_uv_faces or (hit is not None and hit not in self.selected_uv_faces):
+                self.window.statusBar().showMessage("Select UV polygons before using the transform gizmo", 4000)
+                return
+            if self._start_uv_transform(obj, map_name, uv_faces, cursor):
+                self.update()
+            return
+        additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        hit_face = self._face_at(uv_faces, cursor)
+        previous_selection = set(self.selected_uv_faces)
+        if additive:
+            if hit_face is not None:
+                if hit_face in self.selected_uv_faces:
+                    self.selected_uv_faces.remove(hit_face)
+                else:
+                    self.selected_uv_faces.add(hit_face)
+        elif hit_face is None:
+            self.selected_uv_faces.clear()
+        elif hit_face not in self.selected_uv_faces:
+            self.selected_uv_faces = {hit_face}
+        if self.selected_uv_faces != previous_selection or hit_face is not None:
+            self.window.scene.set_component_selection(
+                obj.id, "face", sorted(self.selected_uv_faces),
+            )
+            self.window.mark_dirty()
+            self.window.refresh_scene()
+        selected_faces = self.selected_uv_faces
+        self.selected_corner = None
         nearest, nearest_distance = None, 15.0
         for face_index in selected_faces:
             if not 0 <= face_index < len(uv_faces):
@@ -1290,7 +1443,7 @@ class UVEditorCanvas(QWidget):
                     nearest_distance = distance
                     nearest = (obj.id, map_name, face_index, corner_index, uv)
         if nearest is None:
-            self.window.statusBar().showMessage("Click close to a UV corner on a selected polygon", 3500)
+            self.update()
             return
         object_id, map_name, face_index, corner_index, uv = nearest
         self.selected_corner = self._drag = (object_id, map_name, face_index, corner_index)
@@ -1303,6 +1456,24 @@ class UVEditorCanvas(QWidget):
             point = event.position()
             self.pan = QPointF(initial.x() + point.x() - start.x(), initial.y() + point.y() - start.y())
             self.update()
+        elif self._transform_drag is not None:
+            point_uv = self._uv_point(event.position())
+            drag = self._transform_drag
+            if self.tool == "move":
+                start = drag["start_uv"]
+                offset = (point_uv[0] - start[0], point_uv[1] - start[1])
+                drag["offset"] = (
+                    0.0 if drag["move_axis"] == "v" else offset[0],
+                    0.0 if drag["move_axis"] == "u" else offset[1],
+                )
+            elif self.tool == "rotate":
+                angle = math.atan2(point_uv[1] - drag["center"][1], point_uv[0] - drag["center"][0])
+                drag["rotation_degrees"] = math.degrees(angle - drag["start_angle"])
+            elif self.tool == "scale":
+                radius = math.dist(point_uv, drag["center"])
+                factor = min(100.0, max(0.001, radius / drag["start_radius"]))
+                drag["scale"] = (factor, factor)
+            self.update()
         elif self._drag is not None:
             self._preview_uv = self._uv_point(event.position())
             self.update()
@@ -1311,7 +1482,24 @@ class UVEditorCanvas(QWidget):
         if event.button() == Qt.MouseButton.MiddleButton:
             self._pan_start = None
             return
-        if event.button() != Qt.MouseButton.LeftButton or self._drag is None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._transform_drag is not None:
+            drag = self._transform_drag
+            self._transform_drag = None
+            changed = (drag["scale"] != (1.0, 1.0) or abs(drag["rotation_degrees"]) > 1e-8
+                       or any(abs(value) > 1e-10 for value in drag["offset"]))
+            if changed:
+                self.window._run("transform_uv_faces", {
+                    "object_id": drag["object_id"], "map_name": drag["map_name"],
+                    "face_indices": drag["face_indices"], "scale": drag["scale"],
+                    "rotation_degrees": drag["rotation_degrees"], "offset": drag["offset"],
+                    "center": drag["center"],
+                })
+            self.update()
+            return
+        if self._drag is None:
+            self.update()
             return
         object_id, map_name, face_index, corner_index = self._drag
         uv = self._preview_uv
@@ -1326,6 +1514,15 @@ class UVEditorCanvas(QWidget):
                     "coordinate": uv,
                 })
         self.update()
+
+    def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape:
+            self._drag = self._transform_drag = None
+            self._preview_uv = None
+            self.update()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def wheelEvent(self, event):  # noqa: N802
         factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
@@ -1910,8 +2107,36 @@ class AuroraMainWindow(QMainWindow):
     def _build_uv_editor(self):
         panel = QWidget()
         layout = QVBoxLayout(panel)
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(QLabel("UV gizmo"))
+        self.uv_tool_buttons = {}
+        self.uv_tool_group = QButtonGroup(panel)
+        self.uv_tool_group.setExclusive(True)
+        for label, mode, tip in (
+            ("Select", "select", "Select UV polygons in the editor; Shift-click adds or removes polygons."),
+            ("Move", "move", "Drag the selected UVs to reposition them."),
+            ("Rotate", "rotate", "Drag around the selection center to rotate selected UVs."),
+            ("Scale", "scale", "Drag inward or outward from the selection center to scale UVs."),
+        ):
+            button = QPushButton(label)
+            button.setCheckable(True)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda checked=False, selected=mode: self.set_uv_editor_tool(selected))
+            self.uv_tool_group.addButton(button)
+            self.uv_tool_buttons[mode] = button
+            toolbar.addWidget(button)
+        self.uv_tool_buttons["select"].setChecked(True)
+        self.uv_transform_status = QLabel("Select UV polygons, then choose Move, Rotate, or Scale.")
+        toolbar.addWidget(self.uv_transform_status, 1)
+        self.uv_select_all_button = QPushButton("Select All")
+        self.uv_select_all_button.clicked.connect(lambda: self.uv_canvas.select_all_uv_faces())
+        self.uv_clear_selection_button = QPushButton("Clear")
+        self.uv_clear_selection_button.clicked.connect(lambda: self.uv_canvas.clear_uv_selection())
+        toolbar.addWidget(self.uv_select_all_button)
+        toolbar.addWidget(self.uv_clear_selection_button)
+        layout.addLayout(toolbar)
         controls = QHBoxLayout()
-        controls.addWidget(QLabel("Select mesh faces, then select or pack their seam-connected UV islands."))
+        controls.addWidget(QLabel("Select islands in this editor; Shift-click adds more."))
         self.uv_padding = self._number(0.02, 0.0, 0.25)
         self.uv_padding.setSingleStep(0.005)
         self.uv_padding.setToolTip("Empty space reserved around each island and the 0–1 tile border.")
@@ -2673,10 +2898,17 @@ class AuroraMainWindow(QMainWindow):
         material_layout.setContentsMargins(0, 0, 0, 0)
         self.material_name = QLineEdit("Material")
         self.material_name.setPlaceholderText("Material name")
+        material_layout.addWidget(QLabel("Material name"))
         material_layout.addWidget(self.material_name)
+        material_layout.addWidget(QLabel("Select a material from the active project:"))
         self.material_select = QComboBox()
-        self.material_select.currentIndexChanged.connect(self._refresh_diffuse_texture_status)
+        self.material_select.setToolTip("Choose a project material to inspect or assign to the object or selected faces.")
+        self.material_select.currentIndexChanged.connect(self._material_picker_changed)
         material_layout.addWidget(self.material_select)
+        self.material_color_swatch = QLabel("Diffuse color preview")
+        self.material_color_swatch.setMinimumHeight(28)
+        self.material_color_swatch.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        material_layout.addWidget(self.material_color_swatch)
         self.material_map_role = QComboBox()
         for label, role in (("Diffuse", "diffuse"), ("Bump", "bump"), ("Normal", "normal"),
                             ("Specular", "specular"), ("Alpha", "alpha")):
@@ -2685,10 +2917,12 @@ class AuroraMainWindow(QMainWindow):
         self.material_map_role.currentIndexChanged.connect(self._refresh_diffuse_texture_status)
         material_layout.addWidget(self.material_map_role)
         for label, handler in (
-            ("Create & Assign", self.create_assign_material),
-            ("Assign Selected", self.assign_selected_material),
+            ("Create New Material and Assign", self.create_assign_material),
+            ("Assign Material to Object", self.assign_selected_material),
             ("Assign to Selected Faces", self.assign_material_to_selected_faces),
             ("Use Object Material on Faces", self.reset_selected_face_material),
+            ("Select Objects Using Material", self.select_objects_using_material),
+            ("Select Faces Using Material", self.select_faces_using_material),
             ("Diffuse Color…", self.choose_diffuse_color),
             ("Load / Replace Selected Map…", self.load_material_map),
             ("Remove Selected Map", self.clear_material_map),
@@ -2700,9 +2934,10 @@ class AuroraMainWindow(QMainWindow):
         self.diffuse_texture_status.setWordWrap(True)
         material_layout.addWidget(self.diffuse_texture_status)
         material_layout.addWidget(self._notice_label(
-            "All five map roles are embedded in .nexus files. The GPU viewport and UV editor preview diffuse "
-            "images only; CPU viewport fallback shows material color only. UV Map Image Preview can inspect "
-            "any assigned role as a raw image. OBJ/MTL imports and exports all five roles. COLLADA import/export "
+            "Workflow: choose a material, choose a map slot, load an image, assign it to the object or selected faces, "
+            "then edit its UVs in the UV Editor. New objects start without UVs; create a projection first. "
+            "All five map roles are embedded in .nexus files. The GPU viewport and bounded CPU fallback preview diffuse "
+            "images only. UV Map Image Preview can inspect any assigned role as a raw image. OBJ/MTL imports and exports all five roles. COLLADA import/export "
             "and the OpenSim upload path currently support diffuse only; other roles are retained in the project "
             "but are not rendered or transferred by those paths."
         ))
@@ -4414,15 +4649,52 @@ class AuroraMainWindow(QMainWindow):
     def _refresh_material_controls(self, active):
         if not hasattr(self, "material_select"):
             return
+        previous_material_id = self.material_select.currentData()
         blocker = QSignalBlocker(self.material_select)
         self.material_select.clear()
         self.material_select.addItem("(No material)", None)
         for material in self.scene.materials.values():
             self.material_select.addItem(material.name, material.id)
-        index = self.material_select.findData(active.material_id) if active and active.material_id else 0
+        active_material_ids = ({active.material_id} | set(active.mesh.face_material_ids)) if active else set()
+        preferred = previous_material_id if previous_material_id in active_material_ids else (
+            active.material_id if active else None
+        )
+        index = self.material_select.findData(preferred) if preferred else 0
         self.material_select.setCurrentIndex(max(0, index))
         del blocker
+        self._refresh_material_swatch()
         self._refresh_diffuse_texture_status()
+
+    def _refresh_material_swatch(self):
+        if not hasattr(self, "material_color_swatch"):
+            return
+        material = self.scene.materials.get(self.material_select.currentData())
+        if material is not None:
+            red, green, blue, alpha = material.diffuse_color
+            self.material_color_swatch.setText(f"{material.name}  ·  diffuse color")
+            self.material_color_swatch.setStyleSheet(
+                f"background: rgba({round(red * 255)}, {round(green * 255)}, "
+                f"{round(blue * 255)}, {round(alpha * 255)}); color: #f5f8fa; border: 1px solid #52636c;"
+            )
+        else:
+            self.material_color_swatch.setText("No material selected")
+            self.material_color_swatch.setStyleSheet("background: #17232c; color: #b9c7ce;")
+
+    def _material_picker_changed(self, *_args):
+        self._refresh_material_swatch()
+        self._refresh_diffuse_texture_status()
+
+    def set_uv_editor_tool(self, mode: str):
+        self.uv_canvas.set_tool(mode)
+        if hasattr(self, "uv_tool_buttons") and mode in self.uv_tool_buttons:
+            self.uv_tool_buttons[mode].setChecked(True)
+        help_text = {
+            "select": "Click UV polygons; Shift-click adds or removes. Drag a selected corner for precise edits.",
+            "move": "Drag selected UVs; the teal and vertical handles show the U and V axes.",
+            "rotate": "Drag around the UV selection center to rotate the selected UVs.",
+            "scale": "Drag toward or away from the UV selection center to scale uniformly.",
+        }
+        self.uv_transform_status.setText(help_text[mode])
 
     def _refresh_diffuse_texture_status(self, *_args):
         if hasattr(self, "material_map_role") and hasattr(self, "uv_map_role"):
@@ -4747,10 +5019,15 @@ class AuroraMainWindow(QMainWindow):
         self.uv_canvas.update()
 
     def select_uv_islands(self):
-        selection = self._selected_faces(require_disconnected=False)
-        if selection is None:
+        obj = self.active_object()
+        face_indices = sorted(self.uv_canvas.selected_uv_faces)
+        if not face_indices:
+            selection = self._selected_faces(require_disconnected=False)
+            if selection is None:
+                return
+            obj, face_indices = selection
+        if obj is None:
             return
-        obj, face_indices = selection
         map_name = self.uv_map_select.currentData()
         if map_name is None:
             self.report_error("Create or select a UV map first.")
@@ -4759,15 +5036,22 @@ class AuroraMainWindow(QMainWindow):
             "object_id": obj.id, "map_name": map_name, "face_indices": face_indices,
         })
         if result is not None:
+            self.uv_canvas.selected_uv_faces = set(result.details["face_indices"])
+            self.uv_canvas.update()
             self.statusBar().showMessage(
                 f"Selected {result.details['selected_faces']} faces across UV island(s)", 5000
             )
 
     def pack_uv_islands(self):
-        selection = self._selected_faces(require_disconnected=False)
-        if selection is None:
+        obj = self.active_object()
+        face_indices = sorted(self.uv_canvas.selected_uv_faces)
+        if not face_indices:
+            selection = self._selected_faces(require_disconnected=False)
+            if selection is None:
+                return
+            obj, face_indices = selection
+        if obj is None:
             return
-        obj, face_indices = selection
         map_name = self.uv_map_select.currentData()
         if map_name is None:
             self.report_error("Create or select a UV map first.")
@@ -4896,6 +5180,38 @@ class AuroraMainWindow(QMainWindow):
         self._run("assign_material", {
             "object_id": obj.id,
             "material_id": self.material_select.currentData(),
+        })
+
+    def select_objects_using_material(self):
+        material_id = self.material_select.currentData()
+        if material_id not in self.scene.materials:
+            self.report_error("Choose a material first.")
+            return
+        object_ids = [obj.id for obj in self.scene.objects.values()
+                      if obj.material_id == material_id or material_id in obj.mesh.face_material_ids]
+        if not object_ids:
+            self.statusBar().showMessage("No objects use the selected material.", 4000)
+            return
+        active_id = self.scene.active_object_id if self.scene.active_object_id in object_ids else object_ids[0]
+        self._run("select_objects", {"object_ids": object_ids, "active_object_id": active_id})
+
+    def select_faces_using_material(self):
+        obj = self.active_object()
+        material_id = self.material_select.currentData()
+        if obj is None:
+            self.report_error("Select a mesh object first.")
+            return
+        if material_id not in self.scene.materials:
+            self.report_error("Choose a material first.")
+            return
+        face_materials = obj.mesh.face_material_ids or [None] * len(obj.mesh.faces)
+        face_indices = [index for index, face_material_id in enumerate(face_materials)
+                        if (face_material_id or obj.material_id) == material_id]
+        if not face_indices:
+            self.statusBar().showMessage(f"{obj.name} has no faces using this material.", 4000)
+            return
+        self._run("select_components", {
+            "object_id": obj.id, "mode": "face", "indices": face_indices,
         })
 
     def assign_material_to_selected_faces(self):

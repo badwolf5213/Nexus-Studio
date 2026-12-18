@@ -1,3 +1,7 @@
+## UV editor and material workflow - implemented in source (2026-12-17)
+
+The UV Editor supports direct UV-face picking, Shift add/remove, Select All/Clear, and Select/Move/Rotate/Scale tools with live drag preview and one-step undoable commits. Move supports free, U and V axes. Material selection now displays its diffuse swatch and includes Select Objects/Faces Using Material. The offscreen regression suite verifies these flows; visual desktop acceptance and packaged-runtime review remain pending.
+
 # Aurora Nexus Module Status
 
 ## Display toolbar, file textures and Viewer bridge - source implemented (2026-12-17)

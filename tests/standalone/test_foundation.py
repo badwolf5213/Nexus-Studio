@@ -3259,6 +3259,117 @@ class DesktopShellWiringTests(unittest.TestCase):
             window.deleteLater()
             self.app.processEvents()
 
+    def test_uv_editor_select_move_gizmo_and_undo(self):
+        from PySide6.QtCore import QPointF, Qt
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        try:
+            obj = window.scene.add_plane("UV gizmo target", 1, 1)
+            window._run("create_planar_uv_map", {
+                "object_id": obj.id, "map_name": "UVMap", "projection": "planar",
+            })
+            window.refresh_scene()
+            canvas = window.uv_canvas
+            canvas.resize(400, 400)
+            center = canvas._screen_point((0.5, 0.5))
+
+            class MouseEvent:
+                def __init__(self, button, point, modifiers=Qt.KeyboardModifier.NoModifier):
+                    self._button = button
+                    self._point = point
+                    self._modifiers = modifiers
+
+                def button(self):
+                    return self._button
+
+                def position(self):
+                    return self._point
+
+                def modifiers(self):
+                    return self._modifiers
+
+                def accept(self):
+                    pass
+
+            canvas.mousePressEvent(MouseEvent(Qt.MouseButton.LeftButton, center))
+            canvas.mouseReleaseEvent(MouseEvent(Qt.MouseButton.LeftButton, center))
+            self.assertEqual({0}, canvas.selected_uv_faces)
+            self.assertEqual([0], window.scene.selected_face_indices)
+            self.assertEqual({"select", "move", "rotate", "scale"}, set(window.uv_tool_buttons))
+
+            before = [list(face) for face in window.scene.objects[obj.id].mesh.uv_maps["UVMap"]]
+            window.set_uv_editor_tool("move")
+            destination = QPointF(center.x() + 34, center.y() - 18)
+            canvas.mousePressEvent(MouseEvent(Qt.MouseButton.LeftButton, center))
+            canvas.mouseMoveEvent(MouseEvent(Qt.MouseButton.NoButton, destination))
+            canvas.mouseReleaseEvent(MouseEvent(Qt.MouseButton.LeftButton, destination))
+            after = window.scene.objects[obj.id].mesh.uv_maps["UVMap"]
+            self.assertNotEqual(before, after)
+            self.assertAlmostEqual(34 / 344, after[0][0][0] - before[0][0][0], places=5)
+            self.assertAlmostEqual(18 / 344, after[0][0][1] - before[0][0][1], places=5)
+            window.undo()
+            self.assertEqual(before, window.scene.objects[obj.id].mesh.uv_maps["UVMap"])
+
+            window.set_uv_editor_tool("rotate")
+            rotate_start = QPointF(center.x() + 70, center.y())
+            rotate_end = QPointF(center.x(), center.y() - 70)
+            canvas.mousePressEvent(MouseEvent(Qt.MouseButton.LeftButton, rotate_start))
+            canvas.mouseMoveEvent(MouseEvent(Qt.MouseButton.NoButton, rotate_end))
+            canvas.mouseReleaseEvent(MouseEvent(Qt.MouseButton.LeftButton, rotate_end))
+            rotated = window.scene.objects[obj.id].mesh.uv_maps["UVMap"]
+            self.assertNotEqual(before, rotated)
+            window.undo()
+            self.assertEqual(before, window.scene.objects[obj.id].mesh.uv_maps["UVMap"])
+
+            window.set_uv_editor_tool("scale")
+            scale_start = QPointF(center.x() + 50, center.y())
+            scale_end = QPointF(center.x() + 75, center.y())
+            canvas.mousePressEvent(MouseEvent(Qt.MouseButton.LeftButton, scale_start))
+            canvas.mouseMoveEvent(MouseEvent(Qt.MouseButton.NoButton, scale_end))
+            canvas.mouseReleaseEvent(MouseEvent(Qt.MouseButton.LeftButton, scale_end))
+            self.assertNotEqual(before, window.scene.objects[obj.id].mesh.uv_maps["UVMap"])
+            window.undo()
+            self.assertEqual(before, window.scene.objects[obj.id].mesh.uv_maps["UVMap"])
+            window.uv_select_all_button.click()
+            self.assertEqual({0}, canvas.selected_uv_faces)
+            window.uv_clear_selection_button.click()
+            self.assertEqual(set(), canvas.selected_uv_faces)
+            self.assertEqual([], window.scene.selected_face_indices)
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_material_picker_selects_objects_and_faces_by_material(self):
+        from aurora_standalone.scene import Material
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        try:
+            target = window.scene.add_box("Material target", (1, 1, 1))
+            other = window.scene.add_box("Other object", (1, 1, 1))
+            wall = window.scene.add_material(Material(name="Wall"))
+            trim = window.scene.add_material(Material(name="Trim"))
+            target.material_id = wall.id
+            window.scene.assign_face_material(target.id, [0, 2], trim.id)
+            window._refresh_material_controls(target)
+
+            window.material_select.setCurrentIndex(window.material_select.findData(trim.id))
+            window.select_objects_using_material()
+            self.assertEqual([target.id], window.scene.selected_object_ids)
+            window.select_faces_using_material()
+            self.assertEqual("face", window.scene.selection_mode)
+            self.assertEqual([0, 2], window.scene.selected_face_indices)
+            self.assertNotIn(other.id, window.scene.selected_object_ids)
+            labels = {button.text() for button in window.findChildren(self.push_button_class)}
+            self.assertIn("Select Objects Using Material", labels)
+            self.assertIn("Select Faces Using Material", labels)
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
     def test_classic_map_ui_rejects_malformed_image_without_scene_change(self):
         from aurora_standalone.scene import Material
 

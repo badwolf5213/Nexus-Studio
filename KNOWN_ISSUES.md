@@ -1,3 +1,9 @@
+## UV editor interaction limits - 2026-12-17
+
+- UV selection/gizmo behavior is source-implemented and offscreen-tested, not yet visually reviewed in the packaged application. UV transforms operate on selected polygon corners around the selection bounds center; this is not full 3ds Max Unwrap UVW parity. Automatic seam-aware unwrap and per-island custom pivots remain unavailable.
+- The Move gizmo supports free, U and V motion. Rotate and uniform Scale use the selected UV bounds center. Direct corner editing remains available in Select mode.
+- Material-based face selection applies to the active object; object selection searches the whole scene.
+
 # Known issues
 
 ## Display toolbar, texture preview and Live Mesh runtime limits - 2026-12-17

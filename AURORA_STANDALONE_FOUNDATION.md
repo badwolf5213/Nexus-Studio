@@ -1,3 +1,9 @@
+## UV and material editing interaction - implemented in source (2026-12-17)
+
+The standalone UV Editor now selects UV polygons directly. Shift-click adds/removes polygons; Select All and Clear are available. Select, Move, Rotate and Scale are dedicated editor tools. Move has free, U-axis and V-axis dragging; Rotate and uniform Scale operate around the selection bounds center. Selected UV corners remain directly editable in Select mode. A drag previews without changing the scene and commits as one validated, undoable `transform_uv_faces` operation. Select Island(s) and Pack Selected Islands use UV-editor selection, with viewport face-selection fallback for existing workflows.
+
+The material panel presents the active project's material picker with a diffuse-color swatch and explicit object/face assignment and select-by-material commands. Selecting objects by material preserves the chosen material when it is assigned to the active object's faces. This is an Aurora-native, familiar UV editing workflow, not a claim of full 3ds Max UVW parity. Offscreen tests exercise direct UV selection, all three transforms, undo, selection buttons, and material-based object/face selection. The UI has not been packaged or visually reviewed in this increment.
+
 # Aurora Nexus Standalone Foundation
 
 ## Display toolbar, local texture preview and Viewer bridge follow-up - source implemented (2026-12-17)

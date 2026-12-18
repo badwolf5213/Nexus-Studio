@@ -1,3 +1,10 @@
+## UV editor gizmos and material selection - 2026-12-17
+
+- Added direct UV polygon picking with Shift-add/remove, Select All and Clear controls. Select, Move, Rotate and Scale operate in the UV Editor. Move supports free, U-axis and V-axis drags; rotation and uniform scaling use the selected UV bounds center. Transform previews are temporary and a completed drag commits through `transform_uv_faces` as one undoable operation.
+- UV island selection and packing now use UV-editor selection first, retaining the existing viewport face-selection path when no UV polygons have been selected.
+- The material picker displays a diffuse swatch, adds Select Objects/Faces Using Material commands, and retains the chosen material when the active object uses it on faces.
+- Focused offscreen Qt tests cover selecting and moving UV polygons, rotation, scaling, undo for each, Select All/Clear, and selecting scene objects/faces by material. Full isolated suite: 240 passed, 0 failures. `compileall` passed. No build or GUI visual review was performed.
+
 ## Top-toolbar Display, disk texture preview and Live Mesh bridge - 2026-12-17
 
 - Moved all viewport display actions into the persistent top toolbar Display dropdown: Show Grid, Show Selection Overlays, Hide Selected Objects, Isolate Selected Objects and Unhide All Objects. Grid and overlay checks follow the active viewport; the redundant Display command tab is removed.
