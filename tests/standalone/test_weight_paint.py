@@ -172,6 +172,8 @@ class WeightPaintModelTests(unittest.TestCase):
         self.assertEqual(edited, reopened.objects[target.id].skin_binding.weights)
         self.assertEqual("creator_approved_transfer",
                          reopened.objects[target.id].skin_binding.binding_origin)
+        self.assertEqual(bound.skin_binding.mesh_to_skeleton_matrix,
+                         reopened.objects[target.id].skin_binding.mesh_to_skeleton_matrix)
 
     def test_clothing_binding_rejects_ambiguous_import_and_stale_approval(self):
         target = self.scene.add_box("Target", (1.0, 1.0, 1.0))
@@ -199,15 +201,73 @@ class WeightPaintModelTests(unittest.TestCase):
                 method="nearest_vertex", policy="replace", maximum_distance=10.0,
             )
 
-    def test_new_clothing_bind_fails_closed_on_unresolved_object_transform(self):
+    def test_new_clothing_bind_preserves_parented_nonidentity_transforms(self):
+        parent = self.scene.add_box("Clothing parent", (1.0, 1.0, 1.0))
+        parent.position = (1.5, -0.25, 0.5)
+        parent.rotation_degrees = (10.0, 25.0, -5.0)
+        parent.scale = (1.5, 0.75, 2.0)
         target = self.scene.add_box("Moved target", (1.0, 1.0, 1.0))
-        target.position = (1.0, 0.0, 0.0)
-        with self.assertRaisesRegex(SceneError, "world transform to be identity"):
+        target.parent_id = parent.id
+        target.position = (0.25, 0.5, -0.1)
+        target.rotation_degrees = (0.0, 15.0, 30.0)
+        target.scale = (-0.5, 1.25, 0.8)
+        preview = preview_clothing_binding_transfer(
+            self.scene, self.mesh.id, target.id, self.rig.id,
+            method="nearest_surface", policy="replace", maximum_distance=10.0,
+        )
+        self.assertTrue(preview.creates_binding)
+        self.assertIsNone(target.skin_binding)
+        self.assertEqual(target.position, self.scene.objects[target.id].position)
+        args = {
+            "source_id": self.mesh.id, "target_id": target.id, "skeleton_id": self.rig.id,
+            "method": preview.method, "policy": preview.policy,
+            "maximum_distance": preview.maximum_distance,
+            "expected_fingerprint": preview.fingerprint,
+            "vertex_weights": preview.vertex_weights,
+            "influence_limit": preview.influence_limit,
+        }
+        self.engine.execute("approve_clothing_binding_transfer", args)
+        bound = self.scene.objects[target.id]
+        self.assertEqual("creator_approved_transfer", bound.skin_binding.binding_origin)
+        self.assertIsNotNone(bound.skin_binding.mesh_to_skeleton_matrix)
+        self.assertEqual(target.mesh.vertices, bound.skin_binding.rest_vertices)
+        self.scene.validate()
+
+    def test_transform_aware_deformation_matches_skeleton_space_reference(self):
+        from aurora_standalone.rigging import deformed_vertices
+        binding = self.mesh.skin_binding
+        self.rig.bones[1].pose_rotation_degrees = (0.0, 0.0, 30.0)
+        transform = (
+            (0.0, -2.0, 0.0, 3.0),
+            (-0.5, 0.0, 0.0, -1.0),
+            (0.0, 0.0, 1.5, 2.0),
+            (0.0, 0.0, 0.0, 1.0),
+        )
+        transformed_rest = [tuple(sum(transform[row][column] * (*point, 1.0)[column]
+                                      for column in range(4)) for row in range(3))
+                            for point in binding.rest_vertices]
+        skeleton_space_binding = SkinBinding(
+            binding.skeleton_id, transformed_rest, copy.deepcopy(binding.weights))
+        expected = deformed_vertices(self.rig, skeleton_space_binding)
+        binding.mesh_to_skeleton_matrix = transform
+        actual_local = deformed_vertices(self.rig, binding)
+        actual_skeleton = [tuple(sum(transform[row][column] * (*point, 1.0)[column]
+                                     for column in range(4)) for row in range(3))
+                           for point in actual_local]
+        for actual, reference in zip(actual_skeleton, expected):
+            for value, expected_value in zip(actual, reference):
+                self.assertAlmostEqual(value, expected_value, places=7)
+
+    def test_new_clothing_bind_rejects_singular_transform_without_mutation(self):
+        target = self.scene.add_box("Singular target", (1.0, 1.0, 1.0))
+        target.scale = (1.0, 0.0, 1.0)
+        before = target.to_dict()
+        with self.assertRaisesRegex(SceneError, "invertible"):
             preview_clothing_binding_transfer(
                 self.scene, self.mesh.id, target.id, self.rig.id,
                 method="nearest_surface", policy="replace", maximum_distance=10.0,
             )
-        self.assertIsNone(target.skin_binding)
+        self.assertEqual(before, target.to_dict())
 
     def test_heat_ramp_and_gpu_cpu_weight_visualization_use_selected_bone_weights(self):
         colors = [weight_color(value) for value in (0.0, 0.25, 0.5, 0.75, 1.0)]

@@ -8,7 +8,7 @@
 
 ## Clothing bind/fit limitations (2026-12-18)
 
-Unrigged clothing can be bound from a confirmed body only when the body and garment have identity world transforms and both use the explicitly selected same skeleton. The operation has synthetic box-garment and offscreen UI tests; no authentic clothing file is in the supplied fixture set. Clearance currently samples garment vertices only. Closed edge-manifold bodies receive provisional ray-parity inside candidates, but self-intersections and triangle crossings are not checked; open/nonmanifold bodies have no inside classification. No clearance color overlay, fitting adjustment, or shape/animation batch diagnostics exist. Current support does not establish Second Life/OpenSim garment fit. See `TEST_RESULTS.md` for the evidence and next steps.
+Unrigged garment binding now supports parent-composed invertible affine transforms, including nonuniform and mirrored scale, through an additive bind matrix. Singular/nonfinite transforms are rejected. Synthetic transform/deformation tests pass, but no authentic clothing asset or viewer/grid result is available. Clearance now detects BVH-pruned triangle crossings and coplanar contacts and has a display-only overlay; body self-intersections and shell orientation are not checked, so inside parity remains provisional. Geometry fitting adjustments, copy/paste weights, mirrored weight painting, occlusion-aware painting, transfer deformation overlay, and shape/animation batch diagnostics remain incomplete. Current support does not establish Second Life/OpenSim garment fit. See `TEST_RESULTS.md` for evidence and next steps.
 
 ## Skin-weight tools: current scope (2026-12-18)
 

@@ -10,7 +10,7 @@ import copy
 from dataclasses import dataclass
 from typing import Any
 
-from .rigging import SkinBinding, deformed_vertices
+from .rigging import SkinBinding, RiggingError, _inverse_affine_matrix, deformed_vertices
 from .scene import Scene, SceneError
 from .viewport_render import _transform_point, _world_matrices
 
@@ -229,6 +229,33 @@ class _TriangleTree:
         visit(self.root)
         return best
 
+    def overlapping_triangles(self, low, high, tolerance=0.0, cancel_event=None):
+        """Yield BVH candidates whose AABBs overlap the supplied triangle box."""
+        tolerance = max(0.0, float(tolerance))
+        low = tuple(value - tolerance for value in low)
+        high = tuple(value + tolerance for value in high)
+        visited = 0
+
+        def overlap(a_low, a_high, b_low, b_high):
+            return all(a_low[axis] <= b_high[axis] and b_low[axis] <= a_high[axis]
+                       for axis in range(3))
+
+        def visit(node):
+            nonlocal visited
+            visited += 1
+            if visited % 128 == 0:
+                _check_cancel(cancel_event or self.cancel_event)
+            if node is None or not overlap(low, high, node[0], node[1]):
+                return
+            ids, left, right = node[2:]
+            if ids is not None:
+                yield from ids
+            else:
+                yield from visit(left)
+                yield from visit(right)
+
+        yield from visit(self.root)
+
 
 def _fingerprint(scene, source, target, method, policy, maximum_distance, selected, correspondence,
                  blend_amount, influence_limit, locked_bone_ids):
@@ -302,6 +329,9 @@ def preview_weight_transfer(scene: Scene, source_id: str, target_id: str, *,
     if not any(source_binding.weights):
         raise SceneError("The source mesh has no usable skin weights")
     matrices = _world_matrices(scene)
+    # Transfer correspondence is a geometric query in the current scene world
+    # space. Binding matrices are used for skin evaluation, while moving an
+    # already-bound object must still move its transfer surface.
     source_points = [_transform_point(matrices[source.id], point)
                      for point in source_binding.rest_vertices]
     target_points = [_transform_point(matrices[target.id], point) for point in target_binding.rest_vertices]
@@ -387,7 +417,9 @@ def preview_weight_transfer(scene: Scene, source_id: str, target_id: str, *,
         proposed_rows[index] = dict(row)
     copied_binding = type(target_binding)(target_binding.skeleton_id,
                                           list(target_binding.rest_vertices), proposed_rows,
-                                          copy.deepcopy(target_binding.source_weights))
+                                          copy.deepcopy(target_binding.source_weights),
+                                          target_binding.binding_origin,
+                                          target_binding.mesh_to_skeleton_matrix)
     from .rigging import deformed_vertices
     _check_cancel(cancel_event)
     deformed = deformed_vertices(scene.skeletons[target_binding.skeleton_id], copied_binding)
@@ -425,9 +457,14 @@ def _detached_clothing_scene(scene: Scene, target_id: str, skeleton_id: str) -> 
     detached = Scene.from_dict(scene.to_dict())
     garment = detached.objects[target_id]
     rig = detached.skeletons[skeleton_id]
+    world = _world_matrices(detached)[target_id]
+    try:
+        _inverse_affine_matrix(world, "Garment world transform")
+    except RiggingError as exc:
+        raise SceneError(str(exc)) from exc
     garment.skin_binding = SkinBinding(
         skeleton_id, list(garment.mesh.vertices), [{} for _ in garment.mesh.vertices],
-        None, "creator_approved_transfer",
+        None, "creator_approved_transfer", world,
     )
     if rig.mesh_object_id is None:
         rig.mesh_object_id = target_id
@@ -445,16 +482,12 @@ def preview_clothing_binding_transfer(scene: Scene, source_id: str, target_id: s
     if source.skin_binding.skeleton_id != skeleton_id:
         raise SceneError("Selected source does not use the explicitly selected skeleton")
     matrices = _world_matrices(scene)
-    identity = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
-                (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
     for object_id, role in ((source_id, "bound source"), (target_id, "unrigged garment")):
         matrix = matrices[object_id]
-        if any(not math.isclose(matrix[row][column], identity[row][column], abs_tol=1e-8)
-               for row in range(4) for column in range(4)):
-            raise SceneError(
-                f"New clothing binding currently requires the {role} world transform to be identity; "
-                "apply or resolve transforms explicitly before previewing"
-            )
+        try:
+            _inverse_affine_matrix(matrix, f"{role.capitalize()} world transform")
+        except RiggingError as exc:
+            raise SceneError(str(exc)) from exc
     detached = _detached_clothing_scene(scene, target_id, skeleton_id)
     preview = preview_weight_transfer(detached, source_id, target_id, **options)
     return WeightTransferPreview(**{**preview.__dict__, "creates_binding": True})
@@ -486,8 +519,9 @@ def commit_clothing_binding_transfer(scene: Scene, *, source_id: str, target_id:
         if type(index) is not int or not 0 <= index < len(rows) or not isinstance(row, dict) or not row:
             raise SceneError("Clothing transfer preview contains an invalid weight row")
         rows[index] = dict(row)
+    world = _world_matrices(scene)[target_id]
     binding = SkinBinding(skeleton_id, list(target.mesh.vertices), rows, None,
-                          "creator_approved_transfer")
+                          "creator_approved_transfer", world)
     binding.validate(len(target.mesh.vertices), {bone.id for bone in rig.bones})
     old_alias, old_ids = rig.mesh_object_id, list(rig.mesh_object_ids)
     old_binding, old_vertices = target.skin_binding, target.mesh.vertices

@@ -26,6 +26,11 @@ class ClothingClearanceReport:
     minimum_distance: float
     mean_distance: float
     maximum_distance: float
+    crossing_garment_triangles: tuple[int, ...] = ()
+    coplanar_contact_garment_triangles: tuple[int, ...] = ()
+    intersecting_garment_vertices: tuple[int, ...] = ()
+    crossing_garment_faces: tuple[int, ...] = ()
+    coplanar_contact_garment_faces: tuple[int, ...] = ()
 
     def summary(self) -> dict:
         return {
@@ -40,8 +45,69 @@ class ClothingClearanceReport:
             "maximum_surface_distance": self.maximum_distance,
             "ray_parity_used": self.body_closed,
             "self_intersections_checked": False,
-            "triangle_triangle_intersections_tested": False,
+            "triangle_triangle_intersections_tested": True,
+            "confirmed_surface_crossing_triangles": len(self.crossing_garment_triangles),
+            "coplanar_contact_or_overlap_triangles": len(self.coplanar_contact_garment_triangles),
+            "intersecting_garment_vertices": len(self.intersecting_garment_vertices),
+            "confirmed_surface_crossing_faces": len(self.crossing_garment_faces),
         }
+
+
+def _sub(a, b):
+    return tuple(a[axis] - b[axis] for axis in range(3))
+
+
+def _cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def _dot(a, b):
+    return sum(a[axis] * b[axis] for axis in range(3))
+
+
+def _triangles_relation(first, second, tolerance):
+    """Conservative triangle SAT classification: crossing, coplanar, contact, none."""
+    edges_a = [_sub(first[(i + 1) % 3], first[i]) for i in range(3)]
+    edges_b = [_sub(second[(i + 1) % 3], second[i]) for i in range(3)]
+    normal_a, normal_b = _cross(edges_a[0], _sub(first[2], first[0])), \
+        _cross(edges_b[0], _sub(second[2], second[0]))
+    length_a = math.sqrt(_dot(normal_a, normal_a))
+    length_b = math.sqrt(_dot(normal_b, normal_b))
+    if length_a <= tolerance * tolerance or length_b <= tolerance * tolerance:
+        return "none"
+    axes = [normal_a, normal_b]
+    axes.extend(_cross(edge_a, edge_b) for edge_a in edges_a for edge_b in edges_b)
+    axes.extend(_cross(normal_a, edge) for edge in edges_a)
+    axes.extend(_cross(normal_b, edge) for edge in edges_b)
+    scale = max(1.0, *(abs(value) for point in (*first, *second) for value in point))
+    epsilon = max(tolerance, scale * 1e-10)
+    for axis in axes:
+        magnitude = math.sqrt(_dot(axis, axis))
+        if magnitude <= 1e-18:
+            continue
+        a_projection = [_dot(point, axis) for point in first]
+        b_projection = [_dot(point, axis) for point in second]
+        margin = epsilon * magnitude
+        if max(a_projection) < min(b_projection) - margin or \
+                max(b_projection) < min(a_projection) - margin:
+            return "none"
+    plane_distance = max(abs(_dot(normal_a, _sub(point, first[0]))) / length_a
+                         for point in second)
+    parallel = _dot(normal_a, normal_b) ** 2 >= (1.0 - 1e-8) * length_a ** 2 * length_b ** 2
+    if parallel and plane_distance <= epsilon:
+        return "coplanar"
+    sides_a = [_dot(normal_a, _sub(point, first[0])) / length_a for point in second]
+    sides_b = [_dot(normal_b, _sub(point, second[0])) / length_b for point in first]
+    straddles_a = min(sides_a) < -epsilon and max(sides_a) > epsilon
+    straddles_b = min(sides_b) < -epsilon and max(sides_b) > epsilon
+    return "crossing" if straddles_a and straddles_b else "contact"
+
+
+def _triangle_bounds(points):
+    return (tuple(min(point[axis] for point in points) for axis in range(3)),
+            tuple(max(point[axis] for point in points) for axis in range(3)))
 
 
 def _watertight(mesh) -> bool:
@@ -175,6 +241,52 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
             insufficient.append(index)
         else:
             clear.append(index)
+    body_triangles = _TriangleTree(body_points, body.mesh.faces, cancel_event=cancel_event)
+    garment_triangles = _TriangleTree(garment_points, garment.mesh.faces, cancel_event=cancel_event)
+    crossing_triangles: set[int] = set()
+    coplanar_triangles: set[int] = set()
+    contact_triangles: set[int] = set()
+    crossing_vertices: set[int] = set()
+    crossing_faces: set[int] = set()
+    coplanar_faces: set[int] = set()
+    candidate_pairs = 0
+    pair_limit = 5_000_000
+    epsilon = max(1e-9, min(float(threshold) * 1e-4, 1e-6))
+    triangle_to_face = []
+    for face_index, face in enumerate(garment.mesh.faces):
+        triangle_to_face.extend([face_index] * max(0, len(face) - 2))
+    for garment_triangle_id, indices in enumerate(garment_triangles.triangles):
+        if garment_triangle_id % 64 == 0:
+            _check_cancel(cancel_event)
+            if progress is not None:
+                progress(garment_triangle_id, max(1, len(garment_triangles.triangles)),
+                         "Checking triangle surface crossings")
+        tri = tuple(garment_points[index] for index in indices)
+        low, high = _triangle_bounds(tri)
+        for body_triangle_id in body_triangles.overlapping_triangles(low, high, epsilon, cancel_event):
+            candidate_pairs += 1
+            if candidate_pairs > pair_limit:
+                raise SceneError(
+                    f"Triangle diagnostics exceeded the bounded {pair_limit:,} candidate-pair limit; "
+                    "reduce mesh density or inspect the garments separately"
+                )
+            if candidate_pairs % 2048 == 0:
+                _check_cancel(cancel_event)
+            body_indices = body_triangles.triangles[body_triangle_id]
+            body_tri = tuple(body_points[index] for index in body_indices)
+            relation = _triangles_relation(tri, body_tri, epsilon)
+            if relation == "crossing":
+                crossing_triangles.add(garment_triangle_id)
+                crossing_faces.add(triangle_to_face[garment_triangle_id])
+                crossing_vertices.update(indices)
+            elif relation == "coplanar":
+                coplanar_triangles.add(garment_triangle_id)
+                coplanar_faces.add(triangle_to_face[garment_triangle_id])
+                crossing_vertices.update(indices)
+            elif relation == "contact":
+                contact_triangles.add(garment_triangle_id)
+    # Keep contact separate from a confirmed crossing/coplanar overlap. Existing
+    # unsigned distances remain useful for open and self-intersecting bodies.
     _check_cancel(cancel_event)
     if progress is not None:
         progress(total, total, "Clearance report complete")
@@ -182,4 +294,6 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
         body_id, garment_id, float(threshold), body_closed, total,
         tuple(penetrating), tuple(insufficient), tuple(clear), tuple(distances), tuple(signed),
         min(distances), sum(distances) / total, max(distances),
+        tuple(sorted(crossing_triangles)), tuple(sorted(coplanar_triangles)),
+        tuple(sorted(crossing_vertices)), tuple(sorted(crossing_faces)), tuple(sorted(coplanar_faces)),
     )

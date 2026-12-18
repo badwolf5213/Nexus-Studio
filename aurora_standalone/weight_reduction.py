@@ -51,7 +51,9 @@ def _pose_cases(rig, rows):
 
 def _pose_copy(rig, binding, rows, pose, cancel_event=None):
     posed_rig = copy.deepcopy(rig)
-    posed_binding = SkinBinding(binding.skeleton_id, list(binding.rest_vertices), copy.deepcopy(rows))
+    posed_binding = SkinBinding(binding.skeleton_id, list(binding.rest_vertices), copy.deepcopy(rows),
+                                copy.deepcopy(binding.source_weights), binding.binding_origin,
+                                binding.mesh_to_skeleton_matrix)
     for bone in posed_rig.bones:
         bone.pose_translation = (0.0, 0.0, 0.0)
         bone.pose_rotation_degrees = (0.0, 0.0, 0.0)

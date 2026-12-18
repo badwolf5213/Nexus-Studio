@@ -8,7 +8,7 @@ import threading
 import unittest
 
 from aurora_standalone.clothing_fit import analyze_clothing_clearance
-from aurora_standalone.scene import Scene, SceneError
+from aurora_standalone.scene import MeshData, Scene, SceneError
 
 
 class ClothingFitDiagnosticTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
         self.assertTrue(report.body_closed)
         self.assertEqual(8, summary["inside_by_parity_candidates"])
         self.assertTrue(all(value is not None and value < 0 for value in report.signed_clearances))
-        self.assertFalse(summary["triangle_triangle_intersections_tested"])
+        self.assertTrue(summary["triangle_triangle_intersections_tested"])
         self.assertEqual(before, self.scene.to_dict())
 
     def test_open_body_does_not_claim_inside_outside(self):
@@ -35,6 +35,25 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
         self.assertFalse(report.body_closed)
         self.assertEqual(0, report.summary()["inside_by_parity_candidates"])
         self.assertTrue(all(value is None for value in report.signed_clearances))
+
+    def test_triangle_crossings_detected_when_garment_vertices_are_outside(self):
+        self.garment.mesh = MeshData(
+            [(-1.5, -1.5, 0.0), (1.5, -1.5, 0.0), (1.5, 1.5, 0.0), (-1.5, 1.5, 0.0)],
+            [(0, 1, 2), (0, 2, 3)],
+        )
+        report = analyze_clothing_clearance(self.scene, self.body.id, self.garment.id, threshold=0.01)
+        self.assertEqual((), report.inside_candidate_vertices)
+        self.assertTrue(report.crossing_garment_triangles)
+        self.assertEqual({0, 1, 2, 3}, set(report.intersecting_garment_vertices))
+        self.assertGreater(report.summary()["confirmed_surface_crossing_triangles"], 0)
+
+    def test_coplanar_overlap_is_reported_separately_from_crossing(self):
+        self.garment.mesh = MeshData(
+            [(-1.0, -1.0, 1.0), (1.0, -1.0, 1.0), (1.0, 1.0, 1.0), (-1.0, 1.0, 1.0)],
+            [(0, 1, 2), (0, 2, 3)],
+        )
+        report = analyze_clothing_clearance(self.scene, self.body.id, self.garment.id, threshold=0.01)
+        self.assertTrue(report.coplanar_contact_garment_triangles)
 
     def test_clearance_threshold_and_world_transforms(self):
         self.garment.position = (1.3, 0.0, 0.0)

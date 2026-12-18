@@ -153,6 +153,7 @@ def build_mesh_geometry(
     assets: Mapping[str, bytes] | None = None,
     weight_visualization: tuple[str, str] | None = None,
     weight_values: Mapping[int, float] | None = None,
+    fit_visualization: tuple[str, Mapping[int, str]] | None = None,
 ) -> GpuMeshGeometry:
     """Prepare world-space geometry streams independently from viewport grids.
 
@@ -199,6 +200,7 @@ def build_mesh_geometry(
         active_weight_view = (weight_visualization is not None
                               and weight_visualization[0] == obj.id
                               and obj.skin_binding is not None)
+        active_fit_view = fit_visualization is not None and fit_visualization[0] == obj.id
         weight_bone_id = weight_visualization[1] if active_weight_view else None
         if viewport.shading != "wireframe":
             for face_index, face in enumerate(mesh.faces):
@@ -212,7 +214,7 @@ def build_mesh_geometry(
                 texture_available = (
                     bool(asset_id and assets and asset_id in assets)
                     and face_index < len(uv_faces)
-                    and not active_weight_view
+                    and not active_weight_view and not active_fit_view
                     and not (viewport.overlays_visible
                              and scene.component_object_id == obj.id
                              and face_index in scene.selected_face_indices)
@@ -226,6 +228,16 @@ def build_mesh_geometry(
                     weight_values[index] if weight_values is not None and index in weight_values
                     else obj.skin_binding.weights[index].get(weight_bone_id, 0.0)
                 ) for index in face} if active_weight_view else None)
+                if active_fit_view:
+                    states = fit_visualization[1]
+                    ramp = {"crossing": (0.95, 0.12, 0.10, 1.0),
+                            "inside_candidate": (1.0, 0.38, 0.08, 1.0),
+                            "insufficient": (1.0, 0.38, 0.08, 1.0),
+                            "near": (1.0, 0.82, 0.12, 1.0),
+                            "clear": (0.18, 0.72, 0.30, 1.0),
+                            "unknown": (0.48, 0.52, 0.56, 1.0)}
+                    tint_by_vertex = {index: ramp.get(states.get(index, "unknown"), ramp["unknown"])
+                                      for index in face}
                 if len(face) == 3:
                     first, second, third = (world[index] for index in face)
                     normal = _triangle_normal(first, second, third)

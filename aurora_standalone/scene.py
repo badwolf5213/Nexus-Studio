@@ -1883,11 +1883,17 @@ class Scene:
             raise SceneError("Mesh is already bound to a skeleton")
         if object_id in rig.bound_object_ids():
             raise SceneError("Mesh is already listed in this skeleton's bindings")
+        # New manual binds capture the complete local/parent transform as the
+        # mesh-local to skeleton-space basis. Imported bindings retain their
+        # independently sourced bind data.
+        from .viewport_render import _world_matrices
+        world = _world_matrices(self)[object_id]
+        binding = SkinBinding(skeleton_id, list(obj.mesh.vertices),
+                              [{} for _ in obj.mesh.vertices], None, "manual", world)
         if rig.mesh_object_id is None:
             rig.mesh_object_id = object_id  # schema-1 compatibility alias
         rig.mesh_object_ids.append(object_id)
-        obj.skin_binding = SkinBinding(skeleton_id, list(obj.mesh.vertices),
-                                       [{} for _ in obj.mesh.vertices], None, "manual")
+        obj.skin_binding = binding
 
     def unresolved_skin_candidate(self, object_id: str, skeleton_id: str, group_map_index: int,
                                   bone_ids: list[str | None]) -> tuple[SkinBinding, dict[str, int]]:

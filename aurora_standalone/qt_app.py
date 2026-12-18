@@ -876,6 +876,7 @@ class ViewportCanvas(QOpenGLWidget):
             painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
         self._draw_interaction_overlay(painter)
         self._draw_weight_legend(painter)
+        self._draw_fit_legend(painter)
         painter.end()
 
     def _draw_weight_legend(self, painter):
@@ -892,6 +893,20 @@ class ViewportCanvas(QOpenGLWidget):
         painter.drawText(left, top - 4, "Selected bone weight")
         painter.drawText(left, top + 24, "0.0")
         painter.drawText(left + width - 22, top + 24, "1.0")
+
+    def _draw_fit_legend(self, painter):
+        if not self.window._active_fit_visualization():
+            return
+        labels = (("Crossing", "#e02d26"), ("Low clearance", "#f2701c"),
+                  ("Provisional", "#f2cc30"), ("Clear", "#2eb84d"), ("Unknown", "#7a858f"))
+        left, top = 180, max(34, self.height() - 28)
+        painter.fillRect(left - 6, top - 4, 460, 25, QColor(13, 20, 28, 220))
+        x = left
+        for label, color in labels:
+            painter.fillRect(x, top + 2, 10, 10, QColor(color))
+            painter.setPen(QColor("#d8e9ed"))
+            painter.drawText(x + 14, top + 12, label)
+            x += 88
 
     def _draw_interaction_overlay(self, painter):
         if self._selection_rect is not None:
@@ -951,9 +966,11 @@ class ViewportCanvas(QOpenGLWidget):
             weight_values = (self.window._weight_stroke.get("preview_values")
                              if self.window._weight_stroke and weight_view
                              and self.window._weight_stroke["object_id"] == weight_view[0] else None)
+            fit_view = self.window._active_fit_visualization()
             frame = project_scene(
                 self.window.scene, self.state, max(1, self.width()), max(1, self.height()),
                 weight_visualization=weight_view, weight_values=weight_values,
+                fit_visualization=fit_view,
             )
             self._frame = frame
             painter.fillRect(self.rect(), _color(frame.background))
@@ -988,6 +1005,7 @@ class ViewportCanvas(QOpenGLWidget):
                 painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
             self._draw_interaction_overlay(painter)
             self._draw_weight_legend(painter)
+            self._draw_fit_legend(painter)
         except (ValueError, ArithmeticError, KeyError) as exc:
             painter.fillRect(self.rect(), QColor("#1b2028"))
             painter.setPen(QColor("#ffb98a"))
@@ -1753,6 +1771,8 @@ class AuroraMainWindow(QMainWindow):
         self._weight_stroke = None
         self._weight_preview_generation = 0
         self._weight_visualization_enabled = False
+        self._fit_visualization_enabled = False
+        self._fit_report_generation = None
         self._weight_transfer_preview = None
         self._weight_transfer_worker = None
         self._weight_transfer_progress_dialog = None
@@ -2012,11 +2032,12 @@ class AuroraMainWindow(QMainWindow):
         # lighting is a shader uniform, so do not duplicate their CPU/GPU cache.
         geometry_style = "wireframe" if viewport.shading == "wireframe" else "surface"
         weight_view = self._active_weight_visualization()
+        fit_view = self._active_fit_visualization()
         weight_values = (self._weight_stroke.get("preview_values")
                          if self._weight_stroke and weight_view
                          and self._weight_stroke["object_id"] == weight_view[0] else None)
         key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature,
-               weight_view, self._weight_preview_generation)
+               weight_view, fit_view, self._weight_preview_generation)
         geometry = self._gpu_geometry_cache.pop(key, None)
         if geometry is None:
             for old_key in tuple(self._gpu_geometry_cache):
@@ -2028,6 +2049,7 @@ class AuroraMainWindow(QMainWindow):
             geometry = build_mesh_geometry(
                 self.scene, viewport, validate_scene=False, assets=self._project_assets,
                 weight_visualization=weight_view, weight_values=weight_values,
+                fit_visualization=fit_view,
             )
         self._gpu_geometry_cache[key] = geometry
         while len(self._gpu_geometry_cache) > 4:
@@ -2048,6 +2070,25 @@ class AuroraMainWindow(QMainWindow):
             if latest is None or latest["decision"] != "approved":
                 return None
         return obj.id, bone_id
+
+    def _active_fit_visualization(self):
+        if (not self._fit_visualization_enabled
+                or self._fit_report_generation != self._scene_generation
+                or self._clothing_fit_report_data is None):
+            return None
+        report = self._clothing_fit_report_data
+        states = {index: ("clear" if distance >= report.threshold else "insufficient")
+                  for index, distance in enumerate(report.distances)}
+        for index in report.inside_candidate_vertices:
+            states[index] = "near"  # ray-parity labels remain provisional
+        for index in report.intersecting_garment_vertices:
+            states[index] = "crossing"
+        return report.garment_id, states
+
+    def _set_fit_visualization(self, enabled):
+        self._fit_visualization_enabled = bool(enabled)
+        for canvas in self._canvases.values():
+            canvas.update()
 
     def _set_weight_visualization(self, enabled: bool):
         self._weight_visualization_enabled = bool(enabled)
@@ -4178,10 +4219,20 @@ class AuroraMainWindow(QMainWindow):
         self.clothing_fit_select_button = QPushButton("Select Reported Vertices")
         self.clothing_fit_select_button.setEnabled(False)
         self.clothing_fit_select_button.clicked.connect(self.select_clothing_fit_vertices)
+        self.clothing_fit_select_faces_button = QPushButton("Select Crossing Faces")
+        self.clothing_fit_select_faces_button.setEnabled(False)
+        self.clothing_fit_select_faces_button.clicked.connect(self.select_clothing_fit_faces)
         fit_actions.addWidget(self.clothing_fit_analyze_button)
         fit_actions.addWidget(self.clothing_fit_cancel_button)
         fit_actions.addWidget(self.clothing_fit_select_button)
         fit_form.addRow(fit_actions)
+        self.clothing_fit_overlay_toggle = QCheckBox("Show clearance overlay on garment")
+        self.clothing_fit_overlay_toggle.toggled.connect(self._set_fit_visualization)
+        fit_form.addRow(self.clothing_fit_overlay_toggle)
+        fit_form.addRow(QLabel(
+            "Overlay: red crossing, orange low clearance, yellow provisional inside, green clear, gray unknown. "
+            "Ray-parity results remain provisional; self-intersections are not checked."
+        ))
         self.clothing_fit_report = QLabel(
             "Samples garment vertices against the current body surface and current evaluated pose. "
             "This is a discrete unsigned-distance check; triangle intersections and animation between frames are not tested."
@@ -4192,6 +4243,7 @@ class AuroraMainWindow(QMainWindow):
         self._clothing_fit_worker = None
         self._clothing_fit_progress_dialog = None
         self._clothing_fit_report_data = None
+        self._fit_report_generation = None
 
         pose_group = QGroupBox("Bone Pose Preview")
         pose_form = QFormLayout(pose_group)
@@ -4659,6 +4711,7 @@ class AuroraMainWindow(QMainWindow):
             self.clothing_fit_report.setText("Fit report discarded because the project changed during analysis.")
             return
         self._clothing_fit_report_data = report
+        self._fit_report_generation = self._scene_generation
         summary = report.summary()
         if report.body_closed:
             status = (f"{summary['inside_by_parity_candidates']:,} ray-parity inside candidates on a closed-edge body; "
@@ -4672,12 +4725,20 @@ class AuroraMainWindow(QMainWindow):
             f"{report.sampled_vertices:,} garment vertices sampled. {status} "
             f"Unsigned surface distance min/mean/max: {report.minimum_distance:.6g} / "
             f"{report.mean_distance:.6g} / {report.maximum_distance:.6g} m. "
-            "Inside candidates use ray parity; body self-intersections are not checked. "
-            "Triangle-triangle crossings, continuous garment clearance, and animation between frames are not tested."
+            f"Triangle-triangle crossings: {len(report.crossing_garment_faces):,} confirmed faces; "
+            f"{len(report.coplanar_contact_garment_faces):,} coplanar contact/overlap faces. "
+            "Inside candidates use provisional ray parity: body self-intersections are not checked. "
+            "Only the current evaluated pose is sampled."
         )
         self.clothing_fit_select_button.setEnabled(bool(
             report.inside_candidate_vertices or report.insufficient_clearance_vertices
+            or report.intersecting_garment_vertices
         ))
+        self.clothing_fit_select_faces_button.setEnabled(bool(
+            report.crossing_garment_faces or report.coplanar_contact_garment_faces
+        ))
+        for canvas in self._canvases.values():
+            canvas.update()
 
     def cancel_clothing_fit(self):
         worker = self._clothing_fit_worker
@@ -4697,11 +4758,23 @@ class AuroraMainWindow(QMainWindow):
         report = self._clothing_fit_report_data
         if report is None:
             return
-        indices = sorted(set(report.inside_candidate_vertices) | set(report.insufficient_clearance_vertices))
+        indices = sorted(set(report.inside_candidate_vertices) | set(report.insufficient_clearance_vertices)
+                         | set(report.intersecting_garment_vertices))
         if not indices:
             return
         garment_id = report.garment_id
         self.scene.set_component_selection(garment_id, "vertex", indices)
+        self.refresh_scene()
+
+    def select_clothing_fit_faces(self):
+        report = self._clothing_fit_report_data
+        if report is None:
+            return
+        indices = sorted(set(report.crossing_garment_faces)
+                         | set(report.coplanar_contact_garment_faces))
+        if not indices:
+            return
+        self.scene.set_component_selection(report.garment_id, "face", indices)
         self.refresh_scene()
 
     def _refresh_rig_transform_provenance(self, *_args):

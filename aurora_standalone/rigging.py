@@ -362,12 +362,29 @@ class SkinBinding:
     # baseline to restore.
     source_weights: list[dict[str, float]] | None = None
     binding_origin: str = "unknown"
+    # Transform from mesh-local bind coordinates into the skeleton coordinate
+    # system.  Identity is the historic Nexus convention and remains the
+    # default for older projects/importers.
+    mesh_to_skeleton_matrix: tuple[tuple[float, ...], ...] | None = None
 
     def validate(self, vertex_count: int, bone_ids: set[str]) -> None:
         _id(self.skeleton_id, "Skin skeleton ID")
         if self.binding_origin not in {"unknown", "manual", "source_confirmed",
                                         "user_approved_import", "creator_approved_transfer"}:
             raise RiggingError("Skin binding origin is invalid")
+        if self.mesh_to_skeleton_matrix is not None:
+            matrix = self.mesh_to_skeleton_matrix
+            if (not isinstance(matrix, (tuple, list)) or len(matrix) != 4
+                    or any(not isinstance(row, (tuple, list)) or len(row) != 4 for row in matrix)):
+                raise RiggingError("Mesh-to-skeleton bind transform must be a 4 by 4 matrix")
+            matrix = tuple(tuple(float(value) for value in row) for row in matrix)
+            if any(not math.isfinite(value) for row in matrix for value in row):
+                raise RiggingError("Mesh-to-skeleton bind transform must be finite")
+            if any(abs(matrix[3][index] - expected) > 1e-9
+                   for index, expected in enumerate((0.0, 0.0, 0.0, 1.0))):
+                raise RiggingError("Mesh-to-skeleton bind transform must be affine")
+            _inverse_affine_matrix(matrix, "Mesh-to-skeleton bind transform")
+            self.mesh_to_skeleton_matrix = matrix
         if (not isinstance(self.rest_vertices, list) or len(self.rest_vertices) != vertex_count
                 or not isinstance(self.weights, list) or len(self.weights) != vertex_count):
             raise RiggingError("Skin binding data must match the mesh vertex count")
@@ -412,6 +429,8 @@ class SkinBinding:
             result["source_weights"] = [dict(sorted(row.items())) for row in self.source_weights]
         if self.binding_origin != "unknown":
             result["binding_origin"] = self.binding_origin
+        if self.mesh_to_skeleton_matrix is not None:
+            result["mesh_to_skeleton_matrix"] = [list(row) for row in self.mesh_to_skeleton_matrix]
         return result
 
     @classmethod
@@ -422,11 +441,55 @@ class SkinBinding:
         if not isinstance(rest, list):
             raise RiggingError("Skin binding must contain rest vertices")
         source = data.get("source_weights")
+        matrix = data.get("mesh_to_skeleton_matrix")
         return cls(data.get("skeleton_id", ""), [_vec3(item, "Bind vertex") for item in rest],
                    [dict(row) if isinstance(row, Mapping) else row for row in data["weights"]],
                    ([dict(row) if isinstance(row, Mapping) else row for row in source]
                     if isinstance(source, list) else None),
-                   data.get("binding_origin", "unknown"))
+                   data.get("binding_origin", "unknown"),
+                   tuple(tuple(value for value in row) for row in matrix) if matrix is not None else None)
+
+
+def _inverse_affine_matrix(matrix, label: str):
+    """Invert a finite affine transform with a scale-aware singularity check."""
+    try:
+        linear = [[float(matrix[row][column]) for column in range(3)] +
+                  [1.0 if row == column else 0.0 for column in range(3)] for row in range(3)]
+        scale = max((abs(value) for row in matrix[:3] for value in row[:3]), default=0.0)
+        if not math.isfinite(scale) or scale == 0.0:
+            raise ValueError
+        for column in range(3):
+            pivot = max(range(column, 3), key=lambda row: abs(linear[row][column]))
+            if abs(linear[pivot][column]) <= max(1e-14, scale * 1e-12):
+                raise ValueError
+            linear[column], linear[pivot] = linear[pivot], linear[column]
+            divisor = linear[column][column]
+            linear[column] = [value / divisor for value in linear[column]]
+            for row in range(3):
+                if row != column:
+                    factor = linear[row][column]
+                    linear[row] = [linear[row][index] - factor * linear[column][index]
+                                   for index in range(6)]
+        inverse_linear = [row[3:] for row in linear]
+        offset = tuple(-sum(inverse_linear[row][column] * matrix[column][3] for column in range(3))
+                       for row in range(3))
+        result = tuple(tuple(inverse_linear[row][column] for column in range(3)) + (offset[row],)
+                       for row in range(3)) + ((0.0, 0.0, 0.0, 1.0),)
+        if any(not math.isfinite(value) for row in result for value in row):
+            raise ValueError
+        return result
+    except (IndexError, TypeError, ValueError, OverflowError) as exc:
+        raise RiggingError(f"{label} must be finite and invertible") from exc
+
+
+def _matrix_point(matrix, point):
+    return tuple(sum(matrix[row][column] * (*point, 1.0)[column] for column in range(4))
+                 for row in range(3))
+
+
+def _matrix_multiply(a, b):
+    return tuple(tuple(sum(a[row][k] * b[k][column] for k in range(4))
+                       for column in range(4)) for row in range(4))
 
 
 @dataclass
@@ -667,12 +730,17 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
         skin_matrices[bone.id] = multiply(
             posed_global[bone.id], bone.inverse_bind_matrix or inverse_affine(rest_global[bone.id])
         )
+    mesh_to_skeleton = binding.mesh_to_skeleton_matrix or (
+        (1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
+        (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+    skeleton_to_mesh = _inverse_affine_matrix(mesh_to_skeleton, "Mesh-to-skeleton bind transform")
     result: list[Vec3] = []
     from .task_control import check_cancelled
     for vertex_index, (rest, weights) in enumerate(zip(binding.rest_vertices, binding.weights)):
         if vertex_index % 1024 == 0:
             check_cancelled(cancel_event)
         point = [0.0, 0.0, 0.0]
+        skeleton_rest = _matrix_point(mesh_to_skeleton, rest)
         total = sum(weight for bone_id, weight in weights.items() if by_id[bone_id].use_deform)
         if total <= 0.0:
             result.append(rest)
@@ -682,9 +750,8 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
                 continue
             weight /= total
             matrix = skin_matrices[bone_id]
-            transformed = tuple(sum(matrix[row][column] * (*rest, 1.0)[column] for column in range(4))
-                                for row in range(3))
+            transformed = _matrix_point(matrix, skeleton_rest)
             for axis in range(3):
                 point[axis] += transformed[axis] * weight
-        result.append(tuple(point))
+        result.append(_matrix_point(skeleton_to_mesh, tuple(point)))
     return result

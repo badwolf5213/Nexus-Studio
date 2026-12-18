@@ -492,7 +492,8 @@ def _grid(camera: _Camera, viewport: ViewportState, width: int, height: int):
 
 def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int, *,
                   weight_visualization: tuple[str, str] | None = None,
-                  weight_values: dict[int, float] | None = None) -> ViewportFrame:
+                  weight_values: dict[int, float] | None = None,
+                  fit_visualization: tuple[str, dict[int, str]] | None = None) -> ViewportFrame:
     """Project a validated scene into painter-friendly faces and grid lines."""
     if type(width) is not int or type(height) is not int or width < 1 or height < 1:
         raise ViewportRenderError("Viewport dimensions must be positive integers")
@@ -542,7 +543,17 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
             face_material = scene.materials.get(face_material_id) if face_material_id else None
             face_color = face_material.diffuse_color if face_material else base_color
             binding = obj.skin_binding
-            if (weight_visualization is not None and weight_visualization[0] == obj.id
+            if fit_visualization is not None and fit_visualization[0] == obj.id:
+                states = fit_visualization[1]
+                palette = {"unknown": (122, 133, 143), "clear": (46, 184, 77),
+                           "near": (242, 204, 48), "insufficient": (242, 112, 28),
+                           "inside_candidate": (242, 112, 28), "crossing": (224, 45, 38)}
+                priority = {"unknown": 0, "clear": 1, "near": 2,
+                            "insufficient": 3, "inside_candidate": 4, "crossing": 5}
+                state = max((states.get(index, "unknown") for index in face),
+                            key=lambda item: priority.get(item, 0))
+                color = palette.get(state, palette["unknown"])
+            elif (weight_visualization is not None and weight_visualization[0] == obj.id
                     and binding is not None):
                 amount = sum((weight_values[index] if weight_values is not None and index in weight_values
                               else binding.weights[index].get(weight_visualization[1], 0.0))
