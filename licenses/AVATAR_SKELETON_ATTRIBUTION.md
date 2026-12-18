@@ -18,4 +18,3 @@ authoring is:
 Aurora Nexus retains this attribution for the derived profile data. This file
 does not include the original XML, avatar mesh artwork, collision-volume data,
 or fitted-mesh rig. It does not imply endorsement by Linden Research, Inc.
-
