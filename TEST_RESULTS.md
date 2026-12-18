@@ -7,7 +7,7 @@
 - When the selected workspace provider is connected, the introductory connection status and sign-in explanation hide while the provider selector retains the connected state.
 - Four focused offscreen Alice and Preferences UI regressions passed, covering the hidden connected-state introduction, disconnected-state explanation, Preferences placement, preference gating, per-request cancel, and explicit confirmation dispatch.
 - The full isolated PySide6 suite passed: 229 tests, 0 failures. `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed.
-- No provider request, credential action, package build, installer, workflow or release was run for this source validation. Visual behavior in the packaged application remains to be checked by Nikki.
+- A fresh Windows one-folder test build was generated at `Test Builds/Aurora-Nexus-Standalone-Test-Build-20261217-AlicePreferences`, with source revision `7fb1b36169273ca5c1b4a51fa28ebc344a141732`. The executable was not launched; Nikki's GUI review remains pending. No provider request, credential action, installer, workflow or release was run.
 
 
 ## Standalone ChatGPT workspace sign-in migration and Alice provider - 2026-12-17
