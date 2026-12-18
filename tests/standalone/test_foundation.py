@@ -2858,7 +2858,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIn("Knife Cut Selected Polygon", button_labels)
             self.assertIn("Insert Quad Loop Cut", button_labels)
             self.assertEqual(
-                ["Create", "Modify", "UV / Materials", "Hierarchy", "Motion", "Display", "Utilities"],
+                ["Create", "Modify", "UV / Materials", "Hierarchy", "Motion", "Utilities"],
                 [window.command_dock.widget().tabText(index)
                  for index in range(window.command_dock.widget().count())],
             )
@@ -2909,12 +2909,28 @@ class DesktopShellWiringTests(unittest.TestCase):
 
     def test_shading_is_in_top_toolbar_and_live_mesh_target_settings_persist(self):
         window = self._new_window()
+        window._confirm_discard = lambda: True
         try:
             self.assertIs(window.shading.parent(), window.quick_access_toolbar)
-            display_index = next(index for index in range(window.command_tabs.count())
-                                 if window.command_tabs.tabText(index) == "Display")
-            self.assertNotIn(window.shading,
-                             window.command_tabs.widget(display_index).findChildren(self.combo_class))
+            self.assertIs(window.display_menu_button.parent(), window.quick_access_toolbar)
+            self.assertEqual(
+                ["Show Grid", "Show Selection Overlays", "", "Hide Selected Objects",
+                 "Isolate Selected Objects", "Unhide All Objects"],
+                [action.text() for action in window.display_menu.actions()],
+            )
+            self.assertTrue(window.grid_display_action.isCheckable())
+            self.assertTrue(window.overlay_display_action.isCheckable())
+            self.assertNotIn("Display", [window.command_tabs.tabText(index)
+                                          for index in range(window.command_tabs.count())])
+            state = window._active_view()
+            original_grid = state.grid_visible
+            window.grid_display_action.setChecked(not original_grid)
+            self.assertEqual(not original_grid, state.grid_visible)
+            window.grid_display_action.setChecked(original_grid)
+            original_overlays = state.overlays_visible
+            window.overlay_display_action.setChecked(not original_overlays)
+            self.assertEqual(not original_overlays, state.overlays_visible)
+            window.overlay_display_action.setChecked(original_overlays)
             self.assertEqual("Current Aurora Viewer grid", window.live_mesh_grid_label.text())
             window.live_mesh_grid_label.setText("Northern Lights Grid")
             window.live_mesh_viewer_port.setValue(17656)
@@ -2923,6 +2939,105 @@ class DesktopShellWiringTests(unittest.TestCase):
                              window.settings.value("standalone/live_mesh_target_label"))
             self.assertEqual(17656, window.settings.value("standalone/live_mesh_viewer_port"))
             self.assertIn("select and log in", window.live_mesh_grid_label.toolTip().casefold())
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_cpu_texture_triangle_maps_image_to_uv_corners(self):
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from aurora_standalone.qt_app import _paint_textured_triangle, _texture_transform_for_triangle
+
+        points = [(4.0, 4.0), (36.0, 4.0), (4.0, 36.0)]
+        uvs = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]
+        transform = _texture_transform_for_triangle(points, uvs, 2, 2)
+        self.assertIsNotNone(transform)
+        for uv, point in zip(uvs, points):
+            mapped = transform.map(QPointF(uv[0] * 2, (1.0 - uv[1]) * 2))
+            self.assertAlmostEqual(point[0], mapped.x(), places=5)
+            self.assertAlmostEqual(point[1], mapped.y(), places=5)
+
+        texture = QImage(2, 2, QImage.Format.Format_RGBA8888)
+        texture.fill(QColor("#ff0000"))
+        target = QImage(40, 40, QImage.Format.Format_RGBA8888)
+        target.fill(QColor("#ffffff"))
+        painter = QPainter(target)
+        try:
+            self.assertTrue(_paint_textured_triangle(painter, texture, points, uvs))
+        finally:
+            painter.end()
+        self.assertEqual("#ff0000", target.pixelColor(10, 10).name())
+        self.assertEqual("#ffffff", target.pixelColor(34, 34).name())
+
+    def test_cpu_fallback_shows_embedded_diffuse_texture_on_uv_mapped_mesh(self):
+        from PySide6.QtCore import QBuffer, QIODevice
+        from PySide6.QtGui import QColor, QImage, QPainter
+        from aurora_standalone.scene import Material
+        from aurora_standalone.viewport_render import project_scene
+
+        window = self._new_window()
+        try:
+            obj = window.scene.add_plane("Textured floor", 20, 20)
+            window.scene.create_planar_uv_map(obj.id, "UVMap", projection="planar")
+            image = QImage(4, 4, QImage.Format.Format_RGBA8888)
+            image.fill(QColor("#e02030"))
+            buffer = QBuffer()
+            buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+            image.save(buffer, "PNG")
+            payload = bytes(buffer.data())
+            buffer.close()
+            material = window.scene.add_material(Material(
+                name="Imported diffuse", texture_maps={"diffuse": "asset:test-texture"},
+            ))
+            obj.material_id = material.id
+            window._project_assets["asset:test-texture"] = payload
+            state = window.layout.viewports[0]
+            state.distance = 15
+            canvas = window._canvases[state.viewport_id]
+            target = QImage(200, 200, QImage.Format.Format_RGBA8888)
+            target.fill(QColor("#ffffff"))
+            painter = QPainter(target)
+            try:
+                note = canvas._paint_cpu_texture_faces(painter, project_scene(window.scene, state, 200, 200))
+            finally:
+                painter.end()
+            self.assertIsNone(note)
+            self.assertEqual("#e02030", target.pixelColor(100, 100).name())
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_load_diffuse_map_from_disk_embeds_and_prepares_viewport_texture(self):
+        from PySide6.QtGui import QColor, QImage
+
+        window = self._new_window()
+        try:
+            window._confirm_discard = lambda: True
+            obj = window.scene.add_plane("Imported texture floor", 4, 4)
+            window.scene.create_planar_uv_map(obj.id, "UVMap", projection="box")
+            material = window.scene.add_material(Material(name="Imported wood"))
+            obj.material_id = material.id
+            window.scene.active_object_id = obj.id
+            window.scene.selected_object_ids = [obj.id]
+            window.refresh_scene()
+
+            with tempfile.TemporaryDirectory() as directory:
+                texture_path = Path(directory) / "wood.png"
+                texture_image = QImage(8, 8, QImage.Format.Format_RGBA8888)
+                texture_image.fill(QColor("#8b4b24"))
+                self.assertTrue(texture_image.save(str(texture_path), "PNG"))
+                with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                           return_value=(str(texture_path), "")):
+                    window.load_material_map()
+
+            asset_id = window.scene.materials[material.id].texture_maps["diffuse"]
+            self.assertIn(asset_id, window._project_assets)
+            self.assertEqual(b"\x89PNG\r\n\x1a\n", window._project_assets[asset_id][:8])
+            self.assertIsNotNone(window._cpu_texture_image(asset_id)[0])
+            geometry = window._gpu_geometry_for(window.layout.viewports[0])[1]
+            self.assertIn(asset_id, geometry.textured_triangles)
         finally:
             window.close()
             window.deleteLater()

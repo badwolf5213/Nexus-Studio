@@ -1,5 +1,9 @@
 # Aurora Nexus Module Status
 
+## Display toolbar, file textures and Viewer bridge - source implemented (2026-12-17)
+
+The top toolbar Display menu owns grid, selection-overlay and object-visibility actions; the redundant Display command tab is removed. Disk-loaded diffuse images embed in the project and preview on UV-mapped faces in GPU and bounded CPU rendering. The integrated Live Mesh sender talks to Aurora Viewer’s built-in receiver over authenticated localhost. Local receiver tests pass; the 238-test isolated suite and source checks pass. Actual Viewer preview remains unverified because no receiver was listening on port 17655 and UI automation was unavailable.
+
 ## Standalone UV creation, shading toolbar and Live Mesh target settings - source implemented (2026-12-17)
 
 Newly created geometry starts without UV maps; users can create named Planar, Box, Cylindrical or Spherical maps in UV / Materials. Imported UV layers are retained. Viewport shading is in the top Quick Access toolbar. Live Mesh saves a grid/session label and Viewer port. The protocol remains authenticated localhost to Aurora Viewer; the target grid is selected by the Viewer login, and Nexus does not route directly to a grid. Full isolated suite: 235 passed, 0 skipped. A one-folder executable was generated, but packaged GUI review is pending.
@@ -18,7 +22,7 @@ Removed the redundant vertical modeling toolbar from the default standalone wind
 
 ## Standalone classic material maps - 2026-12-17
 
-**Implemented in source; offscreen tested; visual review pending.** The existing five-role material model now exposes assign/replace/remove controls for diffuse, bump, normal, specular, and alpha images. Mutations use the validated undo engine; embedded image assets stay available for undo and `.nexus` save/reopen. The UI reports which roles are assigned/missing and explains renderer/export support. The UV Editor previews any selected map as raw image data behind UVs. GPU viewport shading uses diffuse only with active UVs; CPU fallback uses material color only. OBJ/MTL imports and exports all five roles. Standalone COLLADA import/export currently carries diffuse only; OpenSim/Northern Lights Viewer handling of additional roles is not verified. Coverage and current limitations are recorded in `AURORA_STANDALONE_FOUNDATION.md`, `KNOWN_ISSUES.md`, and `TEST_RESULTS.md`.
+**Implemented in source; offscreen tested; visual review pending.** The existing five-role material model now exposes assign/replace/remove controls for diffuse, bump, normal, specular, and alpha images. Mutations use the validated undo engine; embedded image assets stay available for undo and `.nexus` save/reopen. The UI reports which roles are assigned/missing and explains renderer/export support. The UV Editor previews any selected map as raw image data behind UVs. GPU viewport shading uses diffuse only with active UVs; CPU fallback supports bounded software diffuse preview on UV-mapped faces. OBJ/MTL imports and exports all five roles. Standalone COLLADA import/export currently carries diffuse only; OpenSim/Northern Lights Viewer handling of additional roles is not verified. Coverage and current limitations are recorded in `AURORA_STANDALONE_FOUNDATION.md`, `KNOWN_ISSUES.md`, and `TEST_RESULTS.md`.
 
 ## Standalone application foundation - 2026-12-17
 

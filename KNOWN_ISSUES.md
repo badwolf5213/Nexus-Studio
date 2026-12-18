@@ -1,5 +1,11 @@
 # Known issues
 
+## Display toolbar, texture preview and Live Mesh runtime limits - 2026-12-17
+
+- CPU diffuse preview is software-rendered, limited to UV-mapped faces, 16-megapixel images and 50,000 triangles per frame. OpenGL remains the intended high-poly renderer. Bump, normal, specular and alpha shading are not implemented.
+- Freshly created geometry has no UV map by design. Create/select a UV map and assign a diffuse image before the texture can appear on the model.
+- Live Mesh source tests use a local protocol receiver. The Viewer process was running, but port 17655 had no listener; the Viewer panel could not be started because Windows UI automation was unavailable. Actual Viewer receipt and visible preview remain unverified; no grid operation was attempted.
+
 ## Standalone UV and Live Mesh target boundaries - 2026-12-17
 
 - Freshly created objects intentionally have no UV channel. Users must create a map from the UV tab's Planar, Box, Cylindrical or Spherical projection dropdown before UV-dependent texturing/export workflows. Seam-aware automatic unwrap is not yet implemented; some projections overlap faces or cross the 0–1 tile.
@@ -23,13 +29,13 @@
 
 - Font-based 3D text and meter/centimeter/inch input are source-implemented and passed focused offscreen validation. Text is stored as mesh geometry: font and wording edits require recreation, and the chosen local font is not packed into `.nexus`. Only the selected font's ordinary outline contours have been exercised; broader font/ligature/degenerate-outline coverage is pending.
 - Scene coordinates remain meters. New `.nexus` files save the display-unit choice; older files without this optional field open in meters and update the local preference when opened.
-- The standalone GPU viewport's assigned diffuse-image rendering and Live Mesh per-face diffuse image payloads are implemented in source but have not been visually or Viewer-runtime validated. The CPU viewport fallback shows material colors only. All five classic map roles are authorable and persist in `.nexus`, and UV raw-image inspection works, but non-diffuse shading is not implemented. Alice, Motion/rigging, and animation are not yet connected to this standalone shell.
+- The standalone GPU viewport's assigned diffuse-image rendering and Live Mesh per-face diffuse image payloads are implemented in source but have not been visually or Viewer-runtime validated. The CPU fallback previews diffuse images only on UV-mapped faces and is capped at 50,000 triangles per frame. All five classic map roles are authorable and persist in `.nexus`, and UV raw-image inspection works, but non-diffuse shading is not implemented. Alice, Motion/rigging, and animation are not yet connected to this standalone shell.
 - These focused checks do not complete interactive GUI acceptance. A fresh one-folder development executable is ready for owner review, but it is not an Alpha/release package; Alice and other legacy modules remain outside the standalone shell. See `AURORA_STANDALONE_FOUNDATION.md` and `NEXT_STEPS.md`.
 
 ## Standalone mesh modeling limits — current (2026-12-16)
 
 - All-edge bevel supports 1–16 segments on closed, consistently wound meshes with convex polygon faces and convex edge relationships. It is destructive and uses a bounded quadratic profile approximation. Selective edge bevel supports non-touching edges on closed convex manifold meshes; coplanar adjacent faces, concave/non-manifold input, and automatic self-intersection repair remain unsupported; keep the operation undoable and test complex source meshes on a copy.
-- Booleans require already-valid closed oriented manifold inputs. They do not weld or repair open/non-manifold meshes, return triangle geometry, and preserve only the target's object-level material; per-face assignments and mixed target/cutter material transfer are not carried into the boolean result. The OpenGL viewport now samples per-face diffuse images using active UVs, with a 16-megapixel image cap and 128 MiB cache; this needs visual desktop verification. The CPU fallback displays diffuse colors only.
+- Booleans require already-valid closed oriented manifold inputs. They do not weld or repair open/non-manifold meshes, return triangle geometry, and preserve only the target's object-level material; per-face assignments and mixed target/cutter material transfer are not carried into the boolean result. The OpenGL viewport now samples per-face diffuse images using active UVs, with a 16-megapixel image cap and 128 MiB cache; this needs visual desktop verification. The CPU fallback supports bounded diffuse image preview; it does not shade other classic map roles.
 - The latest 173-test source suite passes in the isolated Python 3.11/PySide6 environment. Offscreen Qt coverage now exercises transform gizmo preview, operation commits, and undo. Gizmo transforms apply to selected objects at their individual origins; shared group-pivot rotation and scaling are not implemented. The current test executable has not been launched for visual review.
 - Undo snapshots are now losslessly compressed but still serialize the complete scene on every edit. High-poly per-operation latency and practical 80-step memory use need measurements on representative user scenes; the small local benchmark is not sufficient to qualify them.
 

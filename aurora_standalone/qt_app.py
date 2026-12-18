@@ -23,8 +23,8 @@ try:
         QStandardPaths, QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot, qVersion,
     )
     from PySide6.QtGui import (
-        QAction, QColor, QDesktopServices, QIcon, QImage, QImageReader, QMatrix4x4, QPainter, QPen,
-        QPixmap, QPolygonF, QSurfaceFormat, QVector4D,
+        QAction, QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QMatrix4x4, QPainter,
+        QPainterPath, QPen, QPixmap, QPolygonF, QSurfaceFormat, QTransform, QVector4D,
     )
     from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -61,7 +61,7 @@ from .viewport_render import (
     hidden_object_ids, projected_components_in_rect, projected_object_rects, scene_bounds, viewport_drag_delta,
     translate_object_world,
 )
-from .gpu_viewport import build_grid_buffer, build_mesh_geometry, view_projection
+from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
 
 _STYLE = """
@@ -139,6 +139,7 @@ _MAX_DIFFUSE_TEXTURE_PIXELS = 67_108_864
 _MAX_UV_PREVIEW_IMAGE_PIXELS = 16_777_216
 _MAX_GPU_TEXTURE_CACHE_BYTES = 128 * 1024 * 1024
 _MAX_GPU_TEXTURE_CACHE_IMAGES = 16
+_MAX_CPU_TEXTURE_TRIANGLES_PER_FRAME = 50_000
 _MAX_RECENT_PROJECTS = 10
 
 
@@ -459,6 +460,49 @@ def _color(rgb: tuple[int, int, int]) -> QColor:
     return QColor(*rgb)
 
 
+def _texture_transform_for_triangle(points, uvs, image_width: int, image_height: int):
+    """Map source image pixels onto a projected triangle for the CPU preview."""
+    if len(points) != 3 or len(uvs) != 3 or image_width < 1 or image_height < 1:
+        return None
+    source = [(float(uv[0]) * image_width, (1.0 - float(uv[1])) * image_height) for uv in uvs]
+    (x0, y0), (x1, y1), (x2, y2) = points
+    (u0, v0), (u1, v1), (u2, v2) = source
+    du1, dv1 = u1 - u0, v1 - v0
+    du2, dv2 = u2 - u0, v2 - v0
+    determinant = du1 * dv2 - du2 * dv1
+    if abs(determinant) <= 1e-12:
+        return None
+    inverse = 1.0 / determinant
+    m11 = ((x1 - x0) * dv2 - (x2 - x0) * dv1) * inverse
+    m21 = (du1 * (x2 - x0) - du2 * (x1 - x0)) * inverse
+    m12 = ((y1 - y0) * dv2 - (y2 - y0) * dv1) * inverse
+    m22 = (du1 * (y2 - y0) - du2 * (y1 - y0)) * inverse
+    dx = x0 - m11 * u0 - m21 * v0
+    dy = y0 - m12 * u0 - m22 * v0
+    values = (m11, m12, m21, m22, dx, dy)
+    if not all(math.isfinite(value) for value in values):
+        return None
+    return QTransform(*values)
+
+
+def _paint_textured_triangle(painter: QPainter, image: QImage, points, uvs) -> bool:
+    transform = _texture_transform_for_triangle(points, uvs, image.width(), image.height())
+    if transform is None:
+        return False
+    path = QPainterPath()
+    path.moveTo(QPointF(*points[0]))
+    path.lineTo(QPointF(*points[1]))
+    path.lineTo(QPointF(*points[2]))
+    path.closeSubpath()
+    brush = QBrush(image)
+    brush.setTransform(transform)
+    painter.save()
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.fillPath(path, brush)
+    painter.restore()
+    return True
+
+
 class ViewportCanvas(QOpenGLWidget):
     """GPU-rasterized viewport with the CPU painter retained as a safe fallback."""
 
@@ -477,6 +521,7 @@ class ViewportCanvas(QOpenGLWidget):
         self._right_press_point = None
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._frame = None
+        self._cpu_texture_note = None
         self._program = None
         self._gl = None
         self._gpu_ready = False
@@ -766,6 +811,7 @@ class ViewportCanvas(QOpenGLWidget):
                     painter.setPen(Qt.PenStyle.NoPen)
                     painter.setBrush(_color(face.color))
                     painter.drawPolygon(QPolygonF([QPointF(*point) for point in face.points]))
+                self._cpu_texture_note = self._paint_cpu_texture_faces(painter, frame)
             for line in frame.edges:
                 painter.setPen(QPen(_color(line.color), line.width))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -780,6 +826,8 @@ class ViewportCanvas(QOpenGLWidget):
             if self._gpu_error:
                 painter.setPen(QColor("#e6b96f"))
                 painter.drawText(10, 44, "OpenGL unavailable; CPU fallback (hover for details)")
+                if self._cpu_texture_note:
+                    painter.drawText(10, 62, self._cpu_texture_note)
             if self.window.layout.active_viewport_id == self.state.viewport_id:
                 painter.setPen(QPen(QColor("#39c9b7"), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -792,6 +840,61 @@ class ViewportCanvas(QOpenGLWidget):
                              f"Viewport error: {exc}")
         finally:
             painter.end()
+
+    def _paint_cpu_texture_faces(self, painter: QPainter, frame) -> str | None:
+        """Software-preview diffuse images when OpenGL cannot initialize.
+
+        CPU fallback is intentionally capped so an unavailable graphics driver
+        cannot freeze the UI on dense imported models. The GPU path remains the
+        preferred renderer for uncapped, perspective-correct high-poly shading.
+        """
+        if self.state.shading == "wireframe":
+            return None
+        scene = self.window.scene
+        triangles_drawn = 0
+        saw_missing_uv = False
+        saw_bad_image = None
+        for projected_face in frame.faces:
+            obj = scene.objects.get(projected_face.object_id)
+            if obj is None:
+                continue
+            mesh = (obj.mesh.evaluated(obj.modifiers)
+                    if obj.modifiers and not (scene.component_object_id == obj.id
+                                              and scene.selection_mode in {"vertex", "edge", "face"})
+                    else obj.mesh)
+            face_index = projected_face.face_index
+            if face_index >= len(mesh.faces):
+                continue
+            face_material_id = (mesh.face_material_ids[face_index]
+                                 if mesh.face_material_ids else None) or obj.material_id
+            material = scene.materials.get(face_material_id) if face_material_id else None
+            asset_id = material.texture_maps.get("diffuse") if material else None
+            if not asset_id:
+                continue
+            uv_name = mesh.active_uv_map or next(iter(mesh.uv_maps), None)
+            uv_faces = mesh.uv_maps.get(uv_name, []) if uv_name else []
+            if face_index >= len(uv_faces) or len(uv_faces[face_index]) != len(mesh.faces[face_index]):
+                saw_missing_uv = True
+                continue
+            image, error = self.window._cpu_texture_image(asset_id)
+            if image is None:
+                saw_bad_image = error
+                continue
+            face = mesh.faces[face_index]
+            local_points = [mesh.vertices[index] for index in face]
+            uv_face = uv_faces[face_index]
+            for triangle in _triangulate(local_points):
+                if triangles_drawn >= _MAX_CPU_TEXTURE_TRIANGLES_PER_FRAME:
+                    return f"CPU texture preview capped at {_MAX_CPU_TEXTURE_TRIANGLES_PER_FRAME:,} triangles"
+                screen_points = [projected_face.points[index] for index in triangle]
+                triangle_uvs = [uv_face[index] for index in triangle]
+                if _paint_textured_triangle(painter, image, screen_points, triangle_uvs):
+                    triangles_drawn += 1
+        if saw_missing_uv:
+            return "Create/select a UV map to place assigned diffuse textures"
+        if saw_bad_image:
+            return f"Texture preview unavailable: {saw_bad_image}"
+        return None
 
     def mousePressEvent(self, event):  # noqa: N802
         self.setFocus(Qt.FocusReason.MouseFocusReason)
@@ -1296,6 +1399,10 @@ class AuroraMainWindow(QMainWindow):
         self._gpu_texture_cache_sizes = {}
         self._gpu_texture_cache_bytes = 0
         self._gpu_texture_errors = {}
+        self._cpu_texture_cache = {}
+        self._cpu_texture_cache_sizes = {}
+        self._cpu_texture_cache_bytes = 0
+        self._cpu_texture_errors = {}
         self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
         self._build_viewport_center()
         self._build_scene_explorer()
@@ -1631,6 +1738,44 @@ class AuroraMainWindow(QMainWindow):
         self._gpu_texture_cache_bytes += required
         return texture, None
 
+    def _cpu_texture_image(self, asset_id: str):
+        """Return a bounded QImage for software fallback diffuse preview."""
+        for stale_id in tuple(self._cpu_texture_cache):
+            if stale_id not in self._project_assets:
+                self._cpu_texture_cache.pop(stale_id)
+                self._cpu_texture_cache_bytes -= self._cpu_texture_cache_sizes.pop(stale_id, 0)
+        for stale_id in tuple(self._cpu_texture_errors):
+            if stale_id not in self._project_assets:
+                self._cpu_texture_errors.pop(stale_id, None)
+        image = self._cpu_texture_cache.get(asset_id)
+        if image is not None:
+            return image, None
+        if asset_id in self._cpu_texture_errors:
+            return None, self._cpu_texture_errors[asset_id]
+        payload = self._project_assets.get(asset_id)
+        if not isinstance(payload, bytes) or not payload:
+            error = "Diffuse image is missing from the project asset store"
+        elif len(self._cpu_texture_cache) >= _MAX_GPU_TEXTURE_CACHE_IMAGES:
+            error = f"CPU preview is limited to {_MAX_GPU_TEXTURE_CACHE_IMAGES} diffuse images"
+        else:
+            image = QImage.fromData(QByteArray(payload))
+            if image.isNull() or image.width() < 1 or image.height() < 1:
+                error = "Diffuse image could not be decoded by the desktop image plugin"
+            elif image.width() * image.height() > _MAX_UV_PREVIEW_IMAGE_PIXELS:
+                error = "CPU viewport texture preview is limited to 16 megapixels per image"
+            else:
+                image = image.convertToFormat(QImage.Format.Format_RGBA8888)
+                required = image.sizeInBytes()
+                if self._cpu_texture_cache_bytes + required > _MAX_GPU_TEXTURE_CACHE_BYTES:
+                    error = "CPU viewport texture cache reached its 128 MiB limit"
+                else:
+                    self._cpu_texture_cache[asset_id] = image
+                    self._cpu_texture_cache_sizes[asset_id] = required
+                    self._cpu_texture_cache_bytes += required
+                    return image, None
+        self._cpu_texture_errors[asset_id] = error
+        return None, error
+
     def _release_gpu_shared_buffers(self):
         for canvas in self._canvases.values():
             context = canvas.context()
@@ -1742,7 +1887,6 @@ class AuroraMainWindow(QMainWindow):
         tabs.addTab(self._command_scroll(self._notice_page(
             "Animation, rigging, constraints and keyframes have not yet migrated to the standalone core."
         )), "Motion")
-        tabs.addTab(self._command_scroll(self._display_page()), "Display")
         tabs.addTab(self._command_scroll(self._utilities_page()), "Utilities")
         self.command_tabs = tabs
         self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
@@ -2681,26 +2825,6 @@ class AuroraMainWindow(QMainWindow):
         layout.addStretch(1)
         return page
 
-    def _display_page(self):
-        page, layout = self._page_layout("Active Viewport Display")
-        self.grid_toggle = QPushButton("Toggle Grid")
-        self.grid_toggle.clicked.connect(self.toggle_grid)
-        layout.addWidget(self.grid_toggle)
-        self.overlay_toggle = QPushButton("Toggle Selection Overlays")
-        self.overlay_toggle.clicked.connect(self.toggle_overlays)
-        layout.addWidget(self.overlay_toggle)
-        hide_selected = QPushButton("Hide Selected Objects")
-        hide_selected.clicked.connect(lambda: self.set_selected_hidden(True))
-        layout.addWidget(hide_selected)
-        isolate_selected = QPushButton("Isolate Selected Objects")
-        isolate_selected.clicked.connect(self.isolate_selected_objects)
-        layout.addWidget(isolate_selected)
-        unhide_all = QPushButton("Unhide All Objects")
-        unhide_all.clicked.connect(lambda: self._run("unhide_all", {}))
-        layout.addWidget(unhide_all)
-        layout.addStretch(1)
-        return page
-
     def _utilities_page(self):
         page, layout = self._page_layout("Project and Interchange")
         for label, callback in (("Import Model…", self.import_model),
@@ -3290,6 +3414,23 @@ class AuroraMainWindow(QMainWindow):
         self.shading.currentIndexChanged.connect(self.change_shading)
         self.shading.setMaximumWidth(150)
         toolbar.addWidget(self.shading)
+        self.display_menu_button = QToolButton()
+        self.display_menu_button.setText("Display ▾")
+        self.display_menu_button.setToolTip("Viewport shading, grid, overlays and object visibility")
+        self.display_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.display_menu = QMenu(self.display_menu_button)
+        self.grid_display_action = self.display_menu.addAction("Show Grid")
+        self.grid_display_action.setCheckable(True)
+        self.grid_display_action.toggled.connect(self._set_grid_visible)
+        self.overlay_display_action = self.display_menu.addAction("Show Selection Overlays")
+        self.overlay_display_action.setCheckable(True)
+        self.overlay_display_action.toggled.connect(self._set_overlays_visible)
+        self.display_menu.addSeparator()
+        self.display_menu.addAction("Hide Selected Objects", lambda: self.set_selected_hidden(True))
+        self.display_menu.addAction("Isolate Selected Objects", self.isolate_selected_objects)
+        self.display_menu.addAction("Unhide All Objects", lambda: self._run("unhide_all", {}))
+        self.display_menu_button.setMenu(self.display_menu)
+        toolbar.addWidget(self.display_menu_button)
         self.quick_access_toolbar = toolbar
 
 
@@ -4304,7 +4445,12 @@ class AuroraMainWindow(QMainWindow):
             asset_id = material.texture_maps.get(role) if material else None
             if asset_id and asset_id not in self._project_assets:
                 lines.append(f"ERROR: selected {role} image is missing from the project assets.")
-            lines.append("Use: GPU viewport previews diffuse only; CPU fallback shows material color only.")
+            active = self.active_object()
+            if role == "diffuse" and asset_id and active and not active.mesh.uv_maps:
+                lines.append("No UV map exists on the active object; choose a projection above and create a map to place this image.")
+            lines.append(
+                "Viewport preview: diffuse images only; GPU is preferred, and CPU fallback uses a bounded software preview."
+            )
             lines.append("UV editor inspects the selected map as a raw image; this is not map shading.")
             lines.append("OBJ/MTL imports and exports all five roles. COLLADA import/export currently supports diffuse only.")
             self.diffuse_texture_status.setText("\n".join(lines))
@@ -5554,11 +5700,30 @@ class AuroraMainWindow(QMainWindow):
         blocker = QSignalBlocker(self.shading)
         self.shading.setCurrentIndex(self.shading.findData(state.shading))
         del blocker
-        if hasattr(self, "grid_toggle"):
-            self.grid_toggle.setText("Hide Grid" if state.grid_visible else "Show Grid")
-        if hasattr(self, "overlay_toggle"):
-            self.overlay_toggle.setText("Hide Selection Overlays" if state.overlays_visible
-                                        else "Show Selection Overlays")
+        if hasattr(self, "grid_display_action"):
+            blocker = QSignalBlocker(self.grid_display_action)
+            self.grid_display_action.setChecked(state.grid_visible)
+            del blocker
+        if hasattr(self, "overlay_display_action"):
+            blocker = QSignalBlocker(self.overlay_display_action)
+            self.overlay_display_action.setChecked(state.overlays_visible)
+            del blocker
+
+    def _set_grid_visible(self, visible: bool):
+        state = self._active_view()
+        if state.grid_visible == bool(visible):
+            return
+        state.grid_visible = bool(visible)
+        self.mark_dirty()
+        self.refresh_viewports()
+
+    def _set_overlays_visible(self, visible: bool):
+        state = self._active_view()
+        if state.overlays_visible == bool(visible):
+            return
+        state.overlays_visible = bool(visible)
+        self.mark_dirty()
+        self.refresh_viewports()
 
     def toggle_grid(self):
         state = self._active_view()

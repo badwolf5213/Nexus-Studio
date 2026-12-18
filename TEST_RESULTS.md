@@ -1,3 +1,10 @@
+## Top-toolbar Display, disk texture preview and Live Mesh bridge - 2026-12-17
+
+- Moved all viewport display actions into the persistent top toolbar Display dropdown: Show Grid, Show Selection Overlays, Hide Selected Objects, Isolate Selected Objects and Unhide All Objects. Grid and overlay checks follow the active viewport; the redundant Display command tab is removed.
+- Diffuse images selected from disk remain embedded in the project asset store and are now visibly sampled in the CPU fallback on UV-mapped faces. Regression coverage renders a controlled texture into an offscreen image and verifies UV corner mapping; another test assigns a temporary local PNG and verifies both embedded bytes and viewport texture preparation. Software preview is intentionally limited to 16-megapixel images and 50,000 textured triangles per frame. OpenGL remains preferred for high-poly work. Bump, normal, specular and alpha are not shaded by either path.
+- Live Mesh uses the Aurora Viewer?s built-in authenticated localhost receiver; Nexus does not require a Blender add-on. Existing protocol tests cover the client against a synthetic receiver. The actual Viewer process was open, but its configured port 17655 had no listener, and the Windows UI bridge was unavailable; actual Viewer receipt and visible preview remain unverified. No grid connection or upload was attempted.
+- The isolated PySide6 suite passed: 238 tests, 0 failures. `compileall` and `git diff --check` passed. This records source/offscreen validation only; the new executable had not yet been built or visually checked at this point.
+
 # Test results
 
 ## UV-free creation, UV projection selector, toolbar shading and Live Mesh target controls - 2026-12-17
