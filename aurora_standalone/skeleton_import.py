@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ from .blend_io import (MAX_BLEND_BLOCKS, MAX_BLEND_FILE_BYTES, MAX_BLEND_OBJECTS
                        _validate_blocks, import_blend)
 from .maya_ascii_io import MAX_MA_BYTES, MayaAsciiImportError, _world_matrices
 from ._vendor.maya_ascii import ma_parser
+from .animation import AnimationClip, AnimationCurve, AnimationKeyframe
 from .rigging import Bone, RiggingError, Skeleton, SkinBinding
 from .scene import Scene
 
@@ -164,7 +166,9 @@ def _make_skeleton(name: str, entries, source: str) -> Skeleton:
             tail = (head[0], head[1], head[2] + 0.01)
         bones.append(Bone(ids[entry["key"]], entry["name"],
                           ids.get(entry["parent"]), head, tail,
-                          rest_matrix=matrix))
+                          rest_matrix=matrix, inverse_bind_matrix=_inv_affine(matrix),
+                          use_deform=entry.get("use_deform", True),
+                          is_control=not entry.get("use_deform", True)))
     skeleton = Skeleton(str(uuid.uuid4()), name, bones=bones,
                         profile_id=f"imported_{source}_hierarchy")
     try:
@@ -304,6 +308,143 @@ def _blend_matrix(block, field: bytes, label: str):
                  for row in range(4))
 
 
+def _blend_cstring(reader, pointer: int, *, maximum: int = 4096) -> str:
+    """Read a bounded NUL-terminated string from an SDNA pointer."""
+    block = _data_block(reader, pointer, "animation RNA path")
+    if block is None or not block.size:
+        raise SkeletonImportError("Blender animation contains an empty RNA path")
+    offset = pointer - block.addr_old
+    available = min(maximum + 1, block.size - offset)
+    if offset < 0 or available <= 0:
+        raise SkeletonImportError("Blender animation RNA path points outside its data block")
+    reader.handle.seek(block.file_offset + offset)
+    data = reader.handle.read(available)
+    terminator = data.find(b"\0")
+    if terminator < 0 or terminator > maximum:
+        raise SkeletonImportError("Blender animation RNA path is unterminated or oversized")
+    try:
+        return data[:terminator].decode("utf-8", "strict")
+    except UnicodeDecodeError as exc:
+        raise SkeletonImportError("Blender animation RNA path is not valid UTF-8") from exc
+
+
+def _blend_action_clips(reader, skeleton: Skeleton) -> tuple[list[AnimationClip], list[str]]:
+    """Translate Blender bone transform F-curves into Aurora animation clips."""
+    bone_ids = {bone.name.casefold(): bone.id for bone in skeleton.bones}
+    actions = [block for block in reader.find_blocks_from_code(b"AC")
+               if block.dna_type_name == "bAction"]
+    if len(actions) > 4096:
+        raise SkeletonImportError("Blender file contains too many Actions")
+    path_pattern = re.compile(r'^pose\.bones\[("(?:\\.|[^"])*")\]\.(location|rotation_euler|rotation_quaternion)$')
+    clips: list[AnimationClip] = []
+    warnings: list[str] = []
+    for action in actions:
+        name = action.get((b"id", b"name"), default="Action")
+        name = name[2:] if isinstance(name, str) and name.startswith("AC") else str(name)
+        try:
+            pointer = _pointer(action, (b"curves", b"first"))
+        except BlendImportError:
+            warnings.append(
+                f"Action {name!r} uses a Blender Action layout without legacy F-curves; its source data is retained but is not operational."
+            )
+            continue
+        visited: set[int] = set()
+        curves: list[AnimationCurve] = []
+        ignored = 0
+        while pointer:
+            if pointer in visited or len(visited) >= 200_000:
+                raise SkeletonImportError(f"Action {name!r} has cyclic or oversized F-curve links")
+            visited.add(pointer)
+            fcurve = _data_block(reader, pointer, "animation F-curve")
+            if fcurve is None or fcurve.dna_type_name != "FCurve":
+                raise SkeletonImportError(f"Action {name!r} contains an invalid F-curve")
+            next_pointer = _pointer(fcurve, (b"next",))
+            path = _blend_cstring(reader, _pointer(fcurve, (b"rna_path",)))
+            match = path_pattern.fullmatch(path)
+            if not match:
+                ignored += 1
+                pointer = next_pointer
+                continue
+            try:
+                bone_name = json.loads(match.group(1))
+            except (json.JSONDecodeError, TypeError) as exc:
+                raise SkeletonImportError("Action contains an invalid quoted pose-bone name") from exc
+            bone_id = bone_ids.get(bone_name.casefold()) if isinstance(bone_name, str) else None
+            component = fcurve.get(b"array_index", default=-1)
+            anim_path = {"location": "translation", "rotation_euler": "rotation_euler",
+                         "rotation_quaternion": "rotation_quaternion"}[match.group(2)]
+            max_component = 4 if anim_path == "rotation_quaternion" else 3
+            if bone_id is None or type(component) is not int or not 0 <= component < max_component:
+                ignored += 1
+                pointer = next_pointer
+                continue
+            count = fcurve.get(b"totvert", default=0)
+            if type(count) is not int or not 1 <= count <= 1_000_000:
+                raise SkeletonImportError(f"Action curve for {bone_name!r} has invalid key count")
+            bezier_ptr = _pointer(fcurve, (b"bezt",))
+            sampled_ptr = _pointer(fcurve, (b"fpt",))
+            key_block = _data_block(reader, bezier_ptr or sampled_ptr, "animation keyframes")
+            if key_block is None or key_block.count < count:
+                raise SkeletonImportError(f"Action curve for {bone_name!r} has truncated keyframes")
+            keys = []
+            for index in range(count):
+                try:
+                    vector = key_block.get(b"vec", base_index=index)
+                    if bezier_ptr:
+                        if not isinstance(vector, (tuple, list)) or len(vector) != 9:
+                            raise ValueError("invalid Bezier coordinates")
+                        frame, value = float(vector[3]), float(vector[4])
+                        code = key_block.get(b"ipo", base_index=index)
+                        interpolation = {0: "constant", 1: "linear", 2: "bezier"}.get(code)
+                        if interpolation is None:
+                            raise ValueError(f"unsupported interpolation type {code}")
+                        left = (float(vector[0]), float(vector[1])) if interpolation == "bezier" else None
+                        right = (float(vector[6]), float(vector[7])) if interpolation == "bezier" else None
+                    else:
+                        if not isinstance(vector, (tuple, list)) or len(vector) != 2:
+                            raise ValueError("invalid sampled coordinates")
+                        frame, value = float(vector[0]), float(vector[1])
+                        interpolation, left, right = "linear", None, None
+                    if anim_path == "rotation_euler":
+                        value = math.degrees(value)
+                        if left is not None:
+                            left = (left[0], math.degrees(left[1]))
+                            right = (right[0], math.degrees(right[1]))
+                    keys.append(AnimationKeyframe(frame, value, interpolation, left, right))
+                except (KeyError, ValueError, TypeError, AssertionError, IndexError, OverflowError) as exc:
+                    raise SkeletonImportError(f"Action key for {bone_name!r} is unsupported or malformed: {exc}") from exc
+            keys.sort(key=lambda key: key.frame)
+            curve = AnimationCurve(skeleton.id, bone_id, anim_path, component, keys)
+            try:
+                curve.validate()
+            except ValueError as exc:
+                raise SkeletonImportError(f"Action curve for {bone_name!r} is invalid: {exc}") from exc
+            curves.append(curve)
+            pointer = next_pointer
+        if curves:
+            frame_rate = 24.0
+            scene_blocks = [block for block in reader.find_blocks_from_code(b"SC")
+                            if block.dna_type_name == "Scene"]
+            if scene_blocks:
+                try:
+                    numerator = scene_blocks[0].get((b"r", b"frs_sec"))
+                    denominator = scene_blocks[0].get((b"r", b"frs_sec_base"))
+                    if isinstance(numerator, int) and isinstance(denominator, (int, float)) and denominator > 0:
+                        frame_rate = numerator / denominator
+                except (KeyError, ValueError, TypeError, AssertionError, IndexError):
+                    pass
+            clip = AnimationClip(str(uuid.uuid4()), name[:512], frame_rate, curves, "blender",
+                                 {"action_name": name[:512]})
+            try:
+                clip.validate()
+            except ValueError as exc:
+                raise SkeletonImportError(f"Action {name!r} cannot be represented: {exc}") from exc
+            clips.append(clip)
+        if ignored:
+            warnings.append(f"Action {name!r}: {ignored} non-bone, unmatched-bone, or unsupported channels are not operational; source data is retained.")
+    return clips, warnings
+
+
 def _blend_point(matrix, value, label):
     if not isinstance(value, (tuple, list)) or len(value) != 3 or any(
             isinstance(part, bool) or not isinstance(part, (int, float)) or not math.isfinite(part)
@@ -368,13 +509,17 @@ def _import_blend(source: Path) -> SkeletonImportResult:
                     local_matrix = _blend_matrix(bone, b"arm_mat", "bone rest matrix")
                     head = _blend_point(object_matrix, bone.get(b"arm_head"), "rest head")
                     tail = _blend_point(object_matrix, bone.get(b"arm_tail"), "rest tail")
+                    flags = bone.get(b"flag", default=0)
+                    if type(flags) is not int or flags < 0:
+                        raise ValueError("invalid bone flags")
                 except (KeyError, ValueError, AssertionError, IndexError) as exc:
                     raise SkeletonImportError("Blender armature contains incomplete bone data") from exc
                 if not isinstance(name, str) or not name.strip() or len(name) > 128:
                     raise SkeletonImportError("Blender armature contains an invalid bone name")
                 rest_matrix = _mul(object_matrix, local_matrix)
                 entries.append({"key": pointer, "name": name, "parent": parent_pointer or None,
-                                "matrix": rest_matrix, "head": head, "tail": tail})
+                                "matrix": rest_matrix, "head": head, "tail": tail,
+                                "use_deform": not bool(flags & (1 << 12))})
                 visit_list(_pointer(bone, (b"childbase", b"first")), depth + 1)
                 pointer = _pointer(bone, (b"next",))
 
@@ -490,12 +635,11 @@ def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_block
 def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvatarImportResult:
     """Import one armature and its supported skinned meshes from a .blend.
 
-    Meshes, the armature rest hierarchy, and up to four vertex influences are
-    imported as one staged scene result. Supported material colors, face
-    assignments, UVs, and directly connected image maps are retained by the
-    static mesh importer. Animation, constraints, shape keys, non-armature
-    modifiers, arbitrary shader graphs, and full Blender scene state remain
-    outside this bounded interchange slice.
+    Meshes, the armature rest hierarchy, resolvable vertex influences, and
+    supported pose-bone Action curves are staged together. Ambiguous group
+    ownership keeps meshes unbound and is reported; unsupported animation,
+    constraints, shape keys, modifiers, shader graphs, and full Blender scene
+    state remain outside this bounded interchange slice.
     """
     source = Path(path).expanduser()
     handle = None
@@ -524,6 +668,7 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         if len(armature_objects) != 1:
             raise SkeletonImportError("A rigged .blend import requires exactly one armature object")
         skeleton_result = _import_blend(source)
+        staged_clips, animation_warnings = _blend_action_clips(reader, skeleton_result.skeleton)
         mesh_objects = [obj for obj in objects if obj.dna_type_name == "Object" and obj.get(b"type") == 1
                         and _pointer(obj, (b"data",)) in meshes]
         if not mesh_objects:
@@ -531,11 +676,42 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         block_order = {block.addr_old: index for index, block in enumerate(reader.blocks)}
         bone_by_name = {bone.name.casefold(): bone.id for bone in skeleton_result.skeleton.bones}
         staged = []
+        unweighted_objects = []
+        ambiguous_weight_objects = []
         normalized_rows = 0
         unweighted_vertices = 0
         for obj in mesh_objects:
             mesh_block = meshes[_pointer(obj, (b"data",))]
-            group_names = _blend_group_names(reader, obj, mesh_block, block_order, meshes)
+            vertices_count = mesh_block.get(b"totvert", default=0)
+            try:
+                group_names = _blend_group_names(reader, obj, mesh_block, block_order, meshes)
+            except SkeletonImportError as group_error:
+                if "links are absent and cannot be matched safely" not in str(group_error):
+                    raise
+                # Keep the mesh, armature, and animation usable as a clearly
+                # partial import. Never guess group-index ownership; preserve
+                # the source file and leave the mesh unbound for recovery.
+                dvert_pointer = _pointer(mesh_block, (b"dvert",))
+                dverts = _data_block(reader, dvert_pointer, "mesh deform weights")
+                if dverts is None and vertices_count:
+                    group_names = []
+                    unweighted_objects.append(obj.addr_old)
+                elif dverts is not None and dverts.count == vertices_count:
+                    empty_rows = True
+                    for vertex_index in range(vertices_count):
+                        try:
+                            if dverts.get(b"totweight", base_index=vertex_index) != 0:
+                                empty_rows = False
+                                break
+                        except (KeyError, ValueError, AssertionError, IndexError) as exc:
+                            raise SkeletonImportError("Blender mesh has malformed vertex-group weights") from exc
+                    group_names = []
+                    if empty_rows:
+                        unweighted_objects.append(obj.addr_old)
+                    else:
+                        ambiguous_weight_objects.append(obj.addr_old)
+                else:
+                    raise group_error
             group_bones = []
             for group_name in group_names:
                 bone_id = bone_by_name.get(group_name.casefold())
@@ -544,9 +720,14 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                         f"Vertex group {group_name!r} does not match a bone in the imported armature"
                     )
                 group_bones.append(bone_id)
-            vertices_count = mesh_block.get(b"totvert", default=0)
             dvert_pointer = _pointer(mesh_block, (b"dvert",))
             dverts = _data_block(reader, dvert_pointer, "mesh deform weights")
+            if obj.addr_old in unweighted_objects or obj.addr_old in ambiguous_weight_objects:
+                weights = [{} for _ in range(vertices_count)]
+                if obj.addr_old in unweighted_objects:
+                    unweighted_vertices += vertices_count
+                staged.append((obj, mesh_block, weights, _blend_matrix(obj, b"obmat", "mesh object transform")))
+                continue
             if dverts is None or dverts.count != vertices_count:
                 raise SkeletonImportError("Rigged Blender mesh is missing per-vertex weight records")
             weights = []
@@ -602,6 +783,7 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
     original_ids = set(scene.objects)
     original_material_ids = set(scene.materials)
     original_skeleton_ids = set(scene.skeletons)
+    original_animation_ids = set(scene.animation_clips)
     original_state = (scene.active_object_id, list(scene.selected_object_ids), scene.selection_mode,
                       scene.component_object_id, list(scene.selected_vertex_indices),
                       list(scene.selected_edges), list(scene.selected_face_indices))
@@ -611,9 +793,9 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         mesh_result = import_blend(source, scene)
         if len(mesh_result.object_ids) != len(staged):
             raise SkeletonImportError("Blender mesh staging order does not match the rig data")
-        for object_id, (_source_object, _mesh_block, weights, transform) in zip(mesh_result.object_ids, staged):
+        for object_id, (source_object, _mesh_block, weights, transform) in zip(mesh_result.object_ids, staged):
             target = scene.objects[object_id]
-            if any(weights):
+            if source_object.addr_old not in unweighted_objects and source_object.addr_old not in ambiguous_weight_objects and any(weights):
                 for index, vertex in enumerate(target.mesh.vertices):
                     target.mesh.vertices[index] = _blend_point(transform, vertex, "mesh vertex")
                 target.position = (0.0, 0.0, 0.0)
@@ -625,6 +807,8 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         skeleton.mesh_object_id = bound_ids[0] if bound_ids else None
         skeleton.mesh_object_ids = list(bound_ids)
         scene.skeletons[skeleton.id] = skeleton
+        for clip in staged_clips:
+            scene.animation_clips[clip.id] = clip
         scene.validate()
     except (BlendImportError, RiggingError, ValueError, TypeError) as exc:
         for object_id in set(scene.objects) - original_ids:
@@ -633,26 +817,38 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
             scene.materials.pop(material_id, None)
         for skeleton_id in set(scene.skeletons) - original_skeleton_ids:
             scene.skeletons.pop(skeleton_id, None)
+        for clip_id in set(scene.animation_clips) - original_animation_ids:
+            scene.animation_clips.pop(clip_id, None)
         (scene.active_object_id, scene.selected_object_ids, scene.selection_mode,
          scene.component_object_id, scene.selected_vertex_indices,
          scene.selected_edges, scene.selected_face_indices) = original_state
         raise SkeletonImportError(f"Rigged Blender scene failed validation and was not imported: {exc}") from exc
 
     warnings = [warning.replace(
-        "armatures, animation, linked libraries, and collection state are not imported",
-        "animation, linked libraries, and collection state are not imported",
+        "curves, animation, linked libraries",
+        "curves and unsupported animation channels, linked libraries",
     ) for warning in mesh_result.warnings]
     warnings.extend((
-        "Avastar armature rest hierarchy and mesh vertex-group weights were imported. Non-unit weight sums were normalized to match Blender skin evaluation.",
-        "Avastar animation, constraints, shape keys, complex shader-node processing, image color-space/placement settings, and non-armature modifier evaluation are not imported; direct supported image maps, material colors, and face assignments are retained.",
+        "Avastar armature rest hierarchy and mesh vertex-group weights were imported where group ownership could be resolved. Nexus derives inverse-bind transforms from the imported rest matrices; non-unit weights are normalized.",
+        "Shape keys, constraints, complex shader-node processing, image color-space/placement settings, and non-armature modifier evaluation are not imported; direct supported image maps, material colors, and face assignments are retained.",
         "Mesh object transforms were baked into rigged vertices to align them with the armature rest space.",
         "Blender collections, workspace state, and non-mesh scene objects are not represented; relationships to unimported parent objects are omitted.",
     ))
+    warnings.extend(animation_warnings)
+    if staged_clips:
+        warnings.append(
+            f"Imported {len(staged_clips)} Blender Action clip(s), with {sum(len(clip.curves) for clip in staged_clips)} supported bone transform curves. "
+            "Object animation, NLA blending, constraints, drivers, and unsupported channels are not evaluated."
+        )
     if normalized_rows:
         warnings.append(f"Normalized {normalized_rows:,} vertex weight rows whose stored sums were not 1.0.")
     if unweighted_vertices:
-        warnings.append(f"{unweighted_vertices:,} imported rigged-mesh vertices have no bone weights; review before export.")
-    return BlendAvatarImportResult(mesh_result.object_ids, skeleton.id if bound_ids else None,
+        warnings.append(f"{unweighted_vertices:,} imported vertices have no bone weights. Meshes with ambiguous group ownership were kept as unbound geometry; add weights before rigged export.")
+    if ambiguous_weight_objects:
+        warnings.append(
+            f"{len(ambiguous_weight_objects)} mesh(es) have stored weights but ambiguous Blender vertex-group ownership. They were imported as unbound static geometry, not as rigged meshes; the original file is required to recover those weights."
+        )
+    return BlendAvatarImportResult(mesh_result.object_ids, skeleton.id,
                                    tuple(warnings), mesh_result.assets, mesh_result.media_types)
 
 

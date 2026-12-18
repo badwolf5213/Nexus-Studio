@@ -97,6 +97,7 @@ def _commit_import(target: Scene, staged: Scene, result: UniversalImportResult) 
     target_object_ids = set(target.objects)
     target_material_ids = set(target.materials)
     target_skeleton_ids = set(target.skeletons)
+    target_clip_ids = set(target.animation_clips)
     if set(result.object_ids) & (target_object_ids | target_material_ids | target_skeleton_ids):
         raise UniversalImportError("Imported object identifiers conflict with existing scene data; no scene changes were made")
     if target_material_ids & set(staged.materials) and any(
@@ -109,13 +110,20 @@ def _commit_import(target: Scene, staged: Scene, result: UniversalImportResult) 
         for key in target_skeleton_ids & set(staged.skeletons)
     ):
         raise UniversalImportError("Importer modified existing skeletons in its staged scene; no scene changes were made")
+    if target_clip_ids & set(staged.animation_clips) and any(
+        staged.animation_clips[key].to_dict() != target.animation_clips[key].to_dict()
+        for key in target_clip_ids & set(staged.animation_clips)
+    ):
+        raise UniversalImportError("Importer modified existing animation clips in its staged scene; no scene changes were made")
     original_materials = set(target.materials)
     original_skeletons = set(target.skeletons)
     new_materials = {key: value for key, value in staged.materials.items() if key not in original_materials}
     new_skeletons = {key: value for key, value in staged.skeletons.items() if key not in original_skeletons}
+    new_clips = {key: value for key, value in staged.animation_clips.items() if key not in target_clip_ids}
     target.materials.update(new_materials)
     target.objects.update({key: staged.objects[key] for key in result.object_ids})
     target.skeletons.update(new_skeletons)
+    target.animation_clips.update(new_clips)
     return result
 
 

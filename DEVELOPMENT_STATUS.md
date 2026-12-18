@@ -1,5 +1,9 @@
 # Repository migration
 
+## Native rigging and animation increment - 2026-12-18
+
+Implemented an Aurora-owned animation clip/keyframe model, `.nexus` serialization, pose keying and undoable frame evaluation; added supported legacy Blender bone Action curve translation and deform/control flags. On Nikki's Ruth2 asset, the skin path deformed 18 bound meshes across sampled frames; a temporary `.nexus` round trip retained weights, assets and clip data. A repository `.blend` contributed a one-frame Action clip but its mesh-weight ownership was ambiguous, so geometry remains unbound with a warning. Full standalone suite: 273 passed, 36 skipped. Source compilation passed; the GUI was not visually reviewed. See `TEST_RESULTS.md` for the evidence and limitations. This is not full Avastar/Blender or animation parity: shape keys, constraints/NLA, playback, animated DAE export, Bento/fitted-mesh export and FBX/MAX/STEP import remain incomplete.
+
 
 ## Standalone foundation completion increment - 2026-12-17
 

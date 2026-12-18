@@ -3073,10 +3073,93 @@ class AuroraMainWindow(QMainWindow):
         return page
 
     def _motion_page(self):
-        return self._notice_page(
-            "Animation clips, keyframes, constraints, and motion editing are not implemented yet. "
-            "Avatar skeleton and skin tools are in the Avatar tab."
-        )
+        page, layout = self._page_layout("Animation and Motion")
+        layout.addWidget(self._notice_label(
+            "Create a clip, pose a bound skeleton in the Avatar tab, and key the selected bone at the chosen frame. "
+            "Supported legacy Blender pose-bone Action curves can also be imported. This first workflow evaluates bone translation and Euler/quaternion rotation, but does not provide playback controls or export animation to COLLADA."
+        ))
+        clip_group = QGroupBox("Animation Clip")
+        clip_form = QFormLayout(clip_group)
+        self.animation_clip_name = QLineEdit("New Animation")
+        self.animation_clip_fps = self._number(24.0, 0.001, 1000.0)
+        clip_form.addRow("Name", self.animation_clip_name)
+        clip_form.addRow("Frame rate", self.animation_clip_fps)
+        create_clip = QPushButton("Create Clip")
+        create_clip.clicked.connect(self.create_animation_clip)
+        clip_form.addRow(create_clip)
+        self.animation_clip_combo = QComboBox()
+        self.animation_clip_combo.currentIndexChanged.connect(self._sync_animation_frame)
+        clip_form.addRow("Active clip", self.animation_clip_combo)
+        self.animation_frame_control = self._number(1.0, -1_000_000.0, 1_000_000.0)
+        clip_form.addRow("Frame", self.animation_frame_control)
+        key_pose = QPushButton("Key Selected Bone Pose")
+        key_pose.setToolTip("Store the selected bone's current translation and Euler rotation as six editable animation curves.")
+        key_pose.clicked.connect(self.key_selected_bone_pose)
+        clip_form.addRow(key_pose)
+        set_frame = QPushButton("Evaluate Frame")
+        set_frame.clicked.connect(self.evaluate_animation_frame)
+        clip_form.addRow(set_frame)
+        self.animation_status = QLabel("No animation clips in this project.")
+        self.animation_status.setWordWrap(True)
+        clip_form.addRow(self.animation_status)
+        layout.addWidget(clip_group)
+        layout.addWidget(QLabel("Constraints, shape-key animation, interpolation editing, playback controls, and animation export are not yet implemented."))
+        layout.addStretch(1)
+        return page
+
+    def _refresh_animation_controls(self):
+        if not hasattr(self, "animation_clip_combo"):
+            return
+        previous = self.scene.active_animation_clip_id or self.animation_clip_combo.currentData()
+        blocker = QSignalBlocker(self.animation_clip_combo)
+        self.animation_clip_combo.clear()
+        for clip in sorted(self.scene.animation_clips.values(), key=lambda item: item.name.casefold()):
+            self.animation_clip_combo.addItem(clip.name, clip.id)
+        index = self.animation_clip_combo.findData(previous)
+        if index < 0 and self.animation_clip_combo.count():
+            index = 0
+        self.animation_clip_combo.setCurrentIndex(index)
+        del blocker
+        self._sync_animation_frame()
+
+    def _sync_animation_frame(self, *_args):
+        if not hasattr(self, "animation_frame_control"):
+            return
+        clip = self.scene.animation_clips.get(self.animation_clip_combo.currentData())
+        frame = self.scene.animation_frame if clip and self.scene.active_animation_clip_id == clip.id else (clip.frame_start if clip else 1.0)
+        blocker = QSignalBlocker(self.animation_frame_control)
+        self.animation_frame_control.setValue(frame)
+        del blocker
+        if hasattr(self, "animation_status"):
+            self.animation_status.setText(
+                f"{clip.name}: {len(clip.curves)} curves, frames {clip.frame_start:g}–{clip.frame_end:g}."
+                if clip else "No animation clips in this project."
+            )
+
+    def create_animation_clip(self):
+        result = self._run("create_animation_clip", {
+            "name": self.animation_clip_name.text().strip() or "New Animation",
+            "frame_rate": self.animation_clip_fps.value(),
+        })
+        if result:
+            self.animation_clip_combo.setCurrentIndex(self.animation_clip_combo.findData(result.details["clip_id"]))
+
+    def key_selected_bone_pose(self):
+        clip_id = self.animation_clip_combo.currentData()
+        skeleton_id = self.rig_skeleton_combo.currentData() if hasattr(self, "rig_skeleton_combo") else None
+        bone_id = self.rig_bone_combo.currentData() if hasattr(self, "rig_bone_combo") else None
+        if not clip_id or not skeleton_id or not bone_id:
+            self.report_error("Create a clip and select a skeleton and bone in the Avatar tab first.")
+            return
+        self._run("key_bone_pose", {"clip_id": clip_id, "skeleton_id": skeleton_id,
+                                     "bone_id": bone_id, "frame": self.animation_frame_control.value()})
+
+    def evaluate_animation_frame(self):
+        clip_id = self.animation_clip_combo.currentData()
+        if not clip_id:
+            self.report_error("Create or select an animation clip first.")
+            return
+        self._run("set_animation_frame", {"clip_id": clip_id, "frame": self.animation_frame_control.value()})
 
     def _avatar_page(self):
         page, layout = self._page_layout("Avatar Rigging")
@@ -3105,7 +3188,7 @@ class AuroraMainWindow(QMainWindow):
         self.rig_skeleton_combo = QComboBox()
         create_form.addRow("Active skeleton", self.rig_skeleton_combo)
         self.rig_hierarchy_tree = QTreeWidget()
-        self.rig_hierarchy_tree.setHeaderLabels(["Joint", "Parent", "Rest head (m)"])
+        self.rig_hierarchy_tree.setHeaderLabels(["Joint", "Parent", "Rest head (m)", "Role"])
         self.rig_hierarchy_tree.setMinimumHeight(150)
         self.rig_hierarchy_tree.itemSelectionChanged.connect(self._select_rig_bone_from_tree)
         create_form.addRow("Skeleton hierarchy", self.rig_hierarchy_tree)
@@ -3188,6 +3271,7 @@ class AuroraMainWindow(QMainWindow):
         self.rig_skeleton_combo.currentIndexChanged.connect(self._refresh_rig_bones)
         self.rig_bone_combo.currentIndexChanged.connect(self._select_rig_bone_in_tree)
         self._refresh_rig_controls()
+        self._refresh_animation_controls()
         return page
 
     def _refresh_rig_controls(self):
@@ -3247,6 +3331,7 @@ class AuroraMainWindow(QMainWindow):
                 parent_name = next((item.name for item in rig.bones if item.id == bone.parent_id), "")
                 item = QTreeWidgetItem([
                     bone.name, parent_name, ", ".join(f"{value:.3f}" for value in bone.head),
+                    "Control" if bone.is_control else ("Deform" if bone.use_deform else "Non-deform"),
                 ])
                 item.setData(0, Qt.ItemDataRole.UserRole, bone.id)
                 if parent_item is None:
@@ -4982,6 +5067,7 @@ class AuroraMainWindow(QMainWindow):
         self._refresh_material_controls(active)
         self._refresh_selection_set_controls()
         self._refresh_rig_controls()
+        self._refresh_animation_controls()
         for canvas in self._canvases.values():
             canvas.update()
         if hasattr(self, "uv_canvas"):

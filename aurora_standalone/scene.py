@@ -12,6 +12,7 @@ from typing import Any, Mapping
 import uuid
 
 from .rigging import Bone, RiggingError, Skeleton, SkinBinding, deformed_vertices
+from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
 
 
@@ -1800,6 +1801,9 @@ class Scene:
     objects: dict[str, SceneObject] = field(default_factory=dict)
     materials: dict[str, Material] = field(default_factory=dict)
     skeletons: dict[str, Skeleton] = field(default_factory=dict)
+    animation_clips: dict[str, AnimationClip] = field(default_factory=dict)
+    active_animation_clip_id: str | None = None
+    animation_frame: float = 1.0
     protected_components: dict[str, str] = field(default_factory=dict)
     active_object_id: str | None = None
     selected_object_ids: list[str] = field(default_factory=list)
@@ -2000,6 +2004,135 @@ class Scene:
             raise SceneError(str(exc)) from exc
         return sum(sum(bool(weights.get(bone_id)) for weights in obj.skin_binding.weights)
                    for obj in objects)
+
+    def evaluate_animation_frame(self, clip_id: str, frame: float) -> int:
+        """Evaluate one clip frame deterministically and deform every bound mesh."""
+        try:
+            clip = self.animation_clips[clip_id]
+        except (KeyError, TypeError) as exc:
+            raise SceneError("Animation clip does not exist") from exc
+        try:
+            clip.validate()
+            frame = _number(frame, "Animation frame")
+            affected = {curve.skeleton_id for curve in clip.curves}
+            for skeleton_id in affected:
+                self._skeleton(skeleton_id)
+            samples: dict[tuple[str, str, str], dict[int, float]] = {}
+            for curve in clip.curves:
+                rig = self._skeleton(curve.skeleton_id)
+                if not any(bone.id == curve.bone_id for bone in rig.bones):
+                    raise SceneError("Animation curve references a missing bone")
+                samples.setdefault((curve.skeleton_id, curve.bone_id, curve.path), {})[
+                    curve.component] = curve.sample(frame)
+            old = [(bone, bone.pose_translation, bone.pose_rotation_degrees)
+                   for skeleton_id in affected for bone in self._skeleton(skeleton_id).bones]
+            old_vertices = {object_id: self.objects[object_id].mesh.vertices
+                            for skeleton_id in affected
+                            for object_id in self._skeleton(skeleton_id).bound_object_ids()}
+            old_clip, old_frame = self.active_animation_clip_id, self.animation_frame
+            try:
+                for bone, _translation, _rotation in old:
+                    bone.pose_translation = (0.0, 0.0, 0.0)
+                    bone.pose_rotation_degrees = (0.0, 0.0, 0.0)
+                for (skeleton_id, bone_id, path), components in samples.items():
+                    bone = next(item for item in self._skeleton(skeleton_id).bones if item.id == bone_id)
+                    if path == "translation":
+                        values = list(bone.pose_translation)
+                        for component, value in components.items():
+                            values[component] = value
+                        bone.pose_translation = tuple(values)
+                    elif path == "rotation_euler":
+                        values = list(bone.pose_rotation_degrees)
+                        for component, value in components.items():
+                            values[component] = value
+                        bone.pose_rotation_degrees = tuple(values)
+                    else:
+                        values = [1.0, 0.0, 0.0, 0.0]
+                        for component, value in components.items():
+                            values[component] = value
+                        norm = math.sqrt(sum(value * value for value in values))
+                        if norm <= 1e-12:
+                            raise SceneError("Quaternion animation sampled a zero rotation")
+                        w, x, y, z = (value / norm for value in values)
+                        roll = math.atan2(2 * (w * x + y * z), 1 - 2 * (x * x + y * y))
+                        sin_pitch = 2 * (w * y - z * x)
+                        pitch = math.copysign(math.pi / 2, sin_pitch) if abs(sin_pitch) >= 1 else math.asin(sin_pitch)
+                        yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+                        bone.pose_rotation_degrees = tuple(math.degrees(value) for value in (roll, pitch, yaw))
+                for skeleton_id in affected:
+                    rig = self._skeleton(skeleton_id)
+                    for object_id in rig.bound_object_ids():
+                        obj = self._object(object_id)
+                        if obj.skin_binding is None or obj.skin_binding.skeleton_id != skeleton_id:
+                            raise SceneError("Animation target has an invalid skin binding")
+                        obj.mesh.vertices = deformed_vertices(rig, obj.skin_binding)
+                        obj.mesh.validate()
+                self.active_animation_clip_id, self.animation_frame = clip_id, frame
+                self.validate()
+            except Exception:
+                for bone, translation, rotation in old:
+                    bone.pose_translation, bone.pose_rotation_degrees = translation, rotation
+                for object_id, vertices in old_vertices.items():
+                    self.objects[object_id].mesh.vertices = vertices
+                self.active_animation_clip_id, self.animation_frame = old_clip, old_frame
+                raise
+            return sum(len(self.objects[object_id].mesh.vertices) for skeleton_id in affected
+                       for object_id in self._skeleton(skeleton_id).bound_object_ids())
+        except (AnimationError, RiggingError) as exc:
+            raise SceneError(str(exc)) from exc
+
+    def create_animation_clip(self, name: str, frame_rate: float = 24.0,
+                              clip_id: str | None = None) -> AnimationClip:
+        if not isinstance(name, str) or not name.strip() or len(name) > 512:
+            raise SceneError("Animation clip name must contain 1-512 characters")
+        try:
+            resolved = str(uuid.UUID(clip_id)) if clip_id else str(uuid.uuid4())
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise SceneError("Animation clip ID must be a UUID") from exc
+        if resolved in self.animation_clips:
+            raise SceneError("Animation clip ID already exists")
+        if isinstance(frame_rate, bool) or not isinstance(frame_rate, (int, float)) or not math.isfinite(frame_rate) or not 0.001 <= frame_rate <= 1000:
+            raise SceneError("Animation frame rate must be between 0.001 and 1000")
+        clip = AnimationClip(resolved, name.strip(), float(frame_rate), [])
+        # An empty clip is a valid authoring state; validation starts once
+        # its first key is inserted.
+        self.animation_clips[clip.id] = clip
+        return clip
+
+    def key_bone_pose(self, clip_id: str, skeleton_id: str, bone_id: str,
+                      frame: float) -> int:
+        clip = self.animation_clips.get(clip_id)
+        rig = self._skeleton(skeleton_id)
+        bone = next((item for item in rig.bones if item.id == bone_id), None)
+        if clip is None or bone is None:
+            raise SceneError("Choose an existing animation clip, skeleton, and bone")
+        frame = _number(frame, "Animation frame")
+        import copy
+        candidate = copy.deepcopy(clip)
+        values = {"translation": bone.pose_translation,
+                  "rotation_euler": bone.pose_rotation_degrees}
+        for path, vector in values.items():
+            for component, value in enumerate(vector):
+                curve = next((item for item in candidate.curves if item.skeleton_id == rig.id
+                              and item.bone_id == bone.id and item.path == path
+                              and item.component == component), None)
+                if curve is None:
+                    curve = AnimationCurve(rig.id, bone.id, path, component, [])
+                    candidate.curves.append(curve)
+                existing = next((key for key in curve.keyframes if key.frame == frame), None)
+                if existing is None:
+                    curve.keyframes.append(AnimationKeyframe(frame, value))
+                    curve.keyframes.sort(key=lambda key: key.frame)
+                else:
+                    existing.value = value
+        try:
+            candidate.validate()
+        except AnimationError as exc:
+            raise SceneError(str(exc)) from exc
+        self.animation_clips[clip_id] = candidate
+        self.active_animation_clip_id = candidate.id
+        self.animation_frame = frame
+        return sum(len(curve.keyframes) for curve in candidate.curves)
 
     def _skeleton(self, skeleton_id: str) -> Skeleton:
         try:
@@ -3573,9 +3706,25 @@ class Scene:
         if self.units != "meters":
             raise SceneError("This scene schema currently stores dimensions in meters")
         if not all(isinstance(value, dict) for value in (
-            self.objects, self.materials, self.skeletons, self.protected_components, self.selection_sets
+            self.objects, self.materials, self.skeletons, self.animation_clips,
+            self.protected_components, self.selection_sets
         )):
             raise SceneError("Scene objects, materials, protection, and selection sets must be maps")
+        if self.active_animation_clip_id is not None and self.active_animation_clip_id not in self.animation_clips:
+            raise SceneError("Active animation clip does not exist")
+        if isinstance(self.animation_frame, bool) or not isinstance(self.animation_frame, (int, float)) or not math.isfinite(self.animation_frame):
+            raise SceneError("Animation frame must be finite")
+        for clip_id, clip in self.animation_clips.items():
+            if clip_id != clip.id:
+                raise SceneError("Animation clip map key does not match its stable ID")
+            try:
+                clip.validate()
+                for curve in clip.curves:
+                    rig = self.skeletons.get(curve.skeleton_id)
+                    if rig is None or all(bone.id != curve.bone_id for bone in rig.bones):
+                        raise SceneError("Animation curve references a missing skeleton or bone")
+            except AnimationError as exc:
+                raise SceneError(str(exc)) from exc
         if self.active_object_id is not None and self.active_object_id not in self.objects:
             raise SceneError("Active object does not exist")
         if (
@@ -3652,8 +3801,13 @@ class Scene:
                     raise SceneError(str(exc)) from exc
                 if object_id not in rig.bound_object_ids():
                     raise SceneError("Skeleton and mesh binding targets disagree")
-                if len(rig.bones) and obj.mesh.vertices != deformed_vertices(rig, obj.skin_binding):
-                    raise SceneError("Bound mesh geometry does not match its saved pose")
+                if len(rig.bones):
+                    expected = deformed_vertices(rig, obj.skin_binding)
+                    if (len(expected) != len(obj.mesh.vertices) or any(
+                        not math.isclose(actual[axis], wanted[axis], rel_tol=1e-9, abs_tol=1e-9)
+                        for actual, wanted in zip(obj.mesh.vertices, expected) for axis in range(3)
+                    )):
+                        raise SceneError("Bound mesh geometry does not match its saved pose")
         for material_id, material in self.materials.items():
             if material_id != material.id:
                 raise SceneError("Material map key does not match its stable ID")
@@ -3739,6 +3893,9 @@ class Scene:
             "objects": [self.objects[key].to_dict() for key in sorted(self.objects)],
             "materials": [self.materials[key].to_dict() for key in sorted(self.materials)],
             "skeletons": [self.skeletons[key].to_dict() for key in sorted(self.skeletons)],
+            "animation_clips": [self.animation_clips[key].to_dict() for key in sorted(self.animation_clips)],
+            "active_animation_clip_id": self.active_animation_clip_id,
+            "animation_frame": self.animation_frame,
         }
 
     @classmethod
@@ -3746,8 +3903,9 @@ class Scene:
         if not isinstance(data, Mapping) or data.get("schema_version") != 1:
             raise SceneError("Unsupported Aurora scene schema")
         if (not isinstance(data.get("objects", []), list) or not isinstance(data.get("materials", []), list)
-                or not isinstance(data.get("skeletons", []), list)):
-            raise SceneError("Scene objects, materials, and skeletons must be lists")
+                or not isinstance(data.get("skeletons", []), list)
+                or not isinstance(data.get("animation_clips", []), list)):
+            raise SceneError("Scene objects, materials, skeletons, and animation clips must be lists")
         protected = data.get("protected_components", {})
         if not isinstance(protected, dict):
             raise SceneError("Protected components must be a map")
@@ -3771,6 +3929,8 @@ class Scene:
             selected_face_indices=selection.get("face_indices", []),
             selection_sets=selection_sets,
             protected_components=dict(protected),
+            active_animation_clip_id=data.get("active_animation_clip_id"),
+            animation_frame=data.get("animation_frame", 1.0),
         )
         for item in data.get("materials", []):
             material = Material.from_dict(item)
@@ -3790,5 +3950,13 @@ class Scene:
             if rig.id in scene.skeletons:
                 raise SceneError(f"Duplicate skeleton ID: {rig.id}")
             scene.skeletons[rig.id] = rig
+        for item in data.get("animation_clips", []):
+            try:
+                clip = AnimationClip.from_dict(item)
+            except AnimationError as exc:
+                raise SceneError(str(exc)) from exc
+            if clip.id in scene.animation_clips:
+                raise SceneError(f"Duplicate animation clip ID: {clip.id}")
+            scene.animation_clips[clip.id] = clip
         scene.validate()
         return scene

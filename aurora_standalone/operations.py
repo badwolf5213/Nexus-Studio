@@ -276,6 +276,9 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     target.objects = source.objects
     target.materials = source.materials
     target.skeletons = source.skeletons
+    target.animation_clips = source.animation_clips
+    target.active_animation_clip_id = source.active_animation_clip_id
+    target.animation_frame = source.animation_frame
     target.protected_components = source.protected_components
     target.active_object_id = source.active_object_id
     target.selected_object_ids = source.selected_object_ids
@@ -444,6 +447,8 @@ class OperationEngine:
             raise OperationError("Import result contains a material ID already present in the project")
         if set(imported_scene.skeletons) & set(self.scene.skeletons):
             raise OperationError("Import result contains a skeleton ID already present in the project")
+        if set(imported_scene.animation_clips) & set(self.scene.animation_clips):
+            raise OperationError("Import result contains an animation clip ID already present in the project")
 
         before = self.scene.to_dict()
         protected_before = _protected_fingerprint(self.scene)
@@ -451,6 +456,7 @@ class OperationEngine:
             self.scene.materials.update(imported_scene.materials)
             self.scene.objects.update(imported_scene.objects)
             self.scene.skeletons.update(imported_scene.skeletons)
+            self.scene.animation_clips.update(imported_scene.animation_clips)
             self.scene.selected_object_ids = list(ids)
             self.scene.active_object_id = ids[0]
             self.scene.selection_mode = "object"
@@ -1100,6 +1106,22 @@ class OperationEngine:
             return (), {"skeleton_id": args["skeleton_id"], "bone_id": args["bone_id"],
                         "affected_vertices": count}
 
+        def set_animation_frame(scene: Scene, args: Mapping[str, Any]):
+            count = scene.evaluate_animation_frame(args["clip_id"], args["frame"])
+            return (), {"clip_id": args["clip_id"], "frame": args["frame"],
+                        "deformed_vertices": count}
+
+        def create_animation_clip(scene: Scene, args: Mapping[str, Any]):
+            clip = scene.create_animation_clip(args["name"], args.get("frame_rate", 24.0),
+                                               args.get("clip_id"))
+            return (), {"clip_id": clip.id, "name": clip.name}
+
+        def key_bone_pose(scene: Scene, args: Mapping[str, Any]):
+            count = scene.key_bone_pose(args["clip_id"], args["skeleton_id"],
+                                        args["bone_id"], args["frame"])
+            return (), {"clip_id": args["clip_id"], "bone_id": args["bone_id"],
+                        "frame": args["frame"], "key_count": count}
+
         def make_cloth(scene: Scene, args: Mapping[str, Any]):
             settings = scene.make_cloth(
                 args["object_id"], pinned_vertices=args.get("pinned_vertices"),
@@ -1452,6 +1474,10 @@ class OperationEngine:
              set(), pose_bone_translation, ("skeleton_id", "object_ids")),
             ("pose_bone_transform", {"skeleton_id", "bone_id", "translation", "rotation_degrees", "object_ids"},
              set(), pose_bone_transform, ("skeleton_id", "object_ids")),
+            ("set_animation_frame", {"clip_id", "frame"}, set(), set_animation_frame, ("clip_id",)),
+            ("create_animation_clip", {"name"}, {"frame_rate", "clip_id"}, create_animation_clip, ()),
+            ("key_bone_pose", {"clip_id", "skeleton_id", "bone_id", "frame"}, set(), key_bone_pose,
+             ("skeleton_id",)),
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
             ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
             ("make_cloth", {"object_id"}, {"pinned_vertices", "stiffness", "damping", "gravity", "floor_height"}, make_cloth, ("object_id",)),

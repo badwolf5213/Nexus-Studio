@@ -54,6 +54,11 @@ class Bone:
     # Optional full rest transform for imported rigs. Older .nexus projects
     # omit this and retain the original translation-only rest behavior.
     rest_matrix: Mat4 | None = None
+    # Preserve the source inverse bind transform when supplied. It can differ
+    # from an inverse synthesized from the displayed rest pose in some rigs.
+    inverse_bind_matrix: Mat4 | None = None
+    use_deform: bool = True
+    is_control: bool = False
 
     def validate(self) -> None:
         _id(self.id, "Bone ID")
@@ -80,6 +85,21 @@ class Bone:
             if abs(_determinant3(matrix)) <= 1e-12:
                 raise RiggingError("Bone rest transform must be invertible")
             self.rest_matrix = matrix
+        if self.inverse_bind_matrix is not None:
+            if (not isinstance(self.inverse_bind_matrix, (tuple, list)) or len(self.inverse_bind_matrix) != 4
+                    or any(not isinstance(row, (tuple, list)) or len(row) != 4 for row in self.inverse_bind_matrix)):
+                raise RiggingError("Bone inverse bind transform must be a 4x4 matrix")
+            matrix = tuple(tuple(float(value) for value in row) for row in self.inverse_bind_matrix)
+            if any(not math.isfinite(value) for row in matrix for value in row):
+                raise RiggingError("Bone inverse bind transform must contain finite numbers")
+            if any(abs(matrix[3][index] - expected) > 1e-8
+                   for index, expected in enumerate((0.0, 0.0, 0.0, 1.0))):
+                raise RiggingError("Bone inverse bind transform must be affine")
+            if abs(_determinant3(matrix)) <= 1e-12:
+                raise RiggingError("Bone inverse bind transform must be invertible")
+            self.inverse_bind_matrix = matrix
+        if type(self.use_deform) is not bool or type(self.is_control) is not bool:
+            raise RiggingError("Bone deform and control flags must be booleans")
         if math.dist(self.head, self.tail) <= 1e-8:
             raise RiggingError("Bone head and tail must be different")
 
@@ -91,6 +111,10 @@ class Bone:
                 "pose_rotation_degrees": list(self.pose_rotation_degrees)}
         if self.rest_matrix is not None:
             result["rest_matrix"] = [list(row) for row in self.rest_matrix]
+        if self.inverse_bind_matrix is not None:
+            result["inverse_bind_matrix"] = [list(row) for row in self.inverse_bind_matrix]
+        result["use_deform"] = self.use_deform
+        result["is_control"] = self.is_control
         return result
 
     @classmethod
@@ -101,7 +125,9 @@ class Bone:
                    _vec3(data.get("head"), "Bone head"), _vec3(data.get("tail"), "Bone tail"),
                    _vec3(data.get("pose_translation", (0, 0, 0)), "Bone pose translation"),
                    _vec3(data.get("pose_rotation_degrees", (0, 0, 0)), "Bone pose rotation"),
-                   tuple(tuple(row) for row in data["rest_matrix"]) if "rest_matrix" in data else None)
+                   tuple(tuple(row) for row in data["rest_matrix"]) if "rest_matrix" in data else None,
+                   tuple(tuple(row) for row in data["inverse_bind_matrix"]) if "inverse_bind_matrix" in data else None,
+                   data.get("use_deform", True), data.get("is_control", False))
         bone.validate()
         return bone
 
@@ -284,17 +310,24 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding) -> list[Vec3]:
 
     skin_matrices = {}
     for bone in skeleton.bones:
-        skin_matrices[bone.id] = multiply(posed_global[bone.id], inverse_affine(rest_global[bone.id]))
+        skin_matrices[bone.id] = multiply(
+            posed_global[bone.id], bone.inverse_bind_matrix or inverse_affine(rest_global[bone.id])
+        )
     result: list[Vec3] = []
     for rest, weights in zip(binding.rest_vertices, binding.weights):
         point = [0.0, 0.0, 0.0]
-        total = 0.0
+        total = sum(weight for bone_id, weight in weights.items() if by_id[bone_id].use_deform)
+        if total <= 0.0:
+            result.append(rest)
+            continue
         for bone_id, weight in weights.items():
+            if not by_id[bone_id].use_deform:
+                continue
+            weight /= total
             matrix = skin_matrices[bone_id]
             transformed = tuple(sum(matrix[row][column] * (*rest, 1.0)[column] for column in range(4))
                                 for row in range(3))
             for axis in range(3):
                 point[axis] += transformed[axis] * weight
-            total += weight
-        result.append(tuple(point) if total else rest)
+        result.append(tuple(point))
     return result

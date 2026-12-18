@@ -176,7 +176,10 @@ class InterchangeCancellationTests(unittest.TestCase):
                 self.assertIn(directive, mtl_text)
             restored = Scene()
             result = import_obj(target, restored)
-            self.assertEqual(6, len(result.object_ids))
+            self.assertEqual(1, len(result.object_ids))
+            imported_mesh = restored.objects[result.object_ids[0]].mesh
+            self.assertEqual(6, len(imported_mesh.face_material_ids))
+            self.assertEqual(2, len(set(imported_mesh.face_material_ids)))
             self.assertEqual(set(assets.values()), set(result.assets.values()))
             imported_materials = list(restored.materials.values())
             self.assertEqual({"diffuse", "bump", "normal", "specular", "alpha"},
