@@ -1,0 +1,215 @@
+// ============================================================
+// AURORA SLIDER DOOR WITH ACCESS CONTROL
+// Aurora Systems
+// ============================================================
+
+//How far in meters to travel in each direction.  Two or all three can be used for angled movement
+//NOTE: when linked, this is relative to the root prim
+//Positive = move north, negative = move south
+float       NorthSouth = -1.8;
+//Positive = move east, negative = move west
+float       EastWest = 0.0;
+//Positive = move up, negative = move down
+float       UpDown = 0.0;
+
+//The amount in seconds to stay open, set to 0 to not autoclose
+float       Timer = 15.0;
+
+//Sound to play on open, either a UUID or a name in the door contents
+//if a name, it must be exact. Leave at "" for no sound
+string      OpenSound = "cb340647-9680-dd5e-49c0-86edfa01b3ac";
+
+//Volume to play open sound, 0.0 is same as no sound, 1.0 is max
+float       OpenVol = 1.0;
+
+//Sound to play on close, either a UUID or a name in the door contents
+//if a name, it must be exact. Leave at "" for no sound
+string      CloseSound = "e7ff1054-003d-d134-66be-207573f2b535";
+
+//Volume to play close sound, 0.0 is same as no sound, 1.0 is max
+float       CloseVol = 1.0;
+
+//misc variables
+vector      Pos;
+vector      Offset;
+integer     Open;
+integer     x;
+
+// ============================================================
+// ACCESS CONTROL
+// ============================================================
+
+string      AccessCard = "Access";
+string      AccessMode = "PUBLIC";
+list        AuthorizedAvatars;
+integer     AccessLine;
+key         AccessQuery;
+integer     AccessLoaded;
+
+integer IsAuthorized(key avatar)
+{
+    if (avatar == llGetOwner())
+    {
+        return TRUE;
+    }
+
+    if (AccessMode == "PUBLIC")
+    {
+        return TRUE;
+    }
+
+    if (llListFindList(AuthorizedAvatars, [avatar]) != -1)
+    {
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+LoadAccess()
+{
+    AccessMode = "PUBLIC";
+    AuthorizedAvatars = [];
+    AccessLine = 0;
+    AccessLoaded = FALSE;
+
+    if (llGetInventoryType(AccessCard) == INVENTORY_NOTECARD)
+    {
+        AccessQuery = llGetNotecardLine(AccessCard, AccessLine);
+    }
+    else
+    {
+        AccessLoaded = TRUE;
+        llOwnerSay("Access notecard not found. Slider defaulting to PUBLIC mode.");
+    }
+}
+
+default
+{
+    state_entry()
+    {
+        Offset = <EastWest, NorthSouth, UpDown>;
+        LoadAccess();
+    }
+
+    dataserver(key requested, string data)
+    {
+        if (requested == AccessQuery)
+        {
+            if (data == EOF)
+            {
+                AccessLoaded = TRUE;
+                llOwnerSay("Slider access loaded: " + AccessMode);
+                return;
+            }
+
+            string line = llStringTrim(data, STRING_TRIM);
+
+            if (line != "")
+            {
+                if (llGetSubString(line, 0, 1) != "//")
+                {
+                    string upper = llToUpper(line);
+
+                    if (upper == "PUBLIC")
+                    {
+                        AccessMode = "PUBLIC";
+                    }
+                    else if (upper == "PRIVATE")
+                    {
+                        AccessMode = "PRIVATE";
+                    }
+                    else if ((key)line != NULL_KEY)
+                    {
+                        AuthorizedAvatars += [(key)line];
+                    }
+                }
+            }
+
+            AccessLine++;
+            AccessQuery = llGetNotecardLine(AccessCard, AccessLine);
+        }
+    }
+
+    changed(integer change)
+    {
+        if (change & CHANGED_INVENTORY)
+        {
+            LoadAccess();
+        }
+    }
+
+    touch_start(integer num)
+    {
+        for (x = 0; x < num; x++)
+        {
+            key avatar = llDetectedKey(x);
+
+            if (!AccessLoaded)
+            {
+                if (avatar == llGetOwner())
+                {
+                    llOwnerSay("Access list is still loading. Please try again.");
+                }
+                return;
+            }
+
+            if (!IsAuthorized(avatar))
+            {
+                llRegionSayTo(avatar, 0, "This door is set to private access.");
+                return;
+            }
+
+            Open = !Open;
+
+            if (Open)
+            {
+                Pos = llGetLocalPos();
+
+                if (OpenSound != "")
+                {
+                    llTriggerSound(OpenSound, OpenVol);
+                }
+
+                llSetPos(Pos + Offset);
+                llSetTimerEvent(Timer);
+            }
+            else
+            {
+                if (CloseSound != "")
+                {
+                    llTriggerSound(CloseSound, CloseVol);
+                }
+
+                llSetPos(Pos);
+                llSetTimerEvent(0);
+            }
+        }
+    }
+
+    on_rez(integer param)
+    {
+        llResetScript();
+    }
+
+    moving_end()
+    {
+        if (Open)
+        {
+            Open = 0;
+            llSetTimerEvent(0.0);
+        }
+    }
+
+    timer()
+    {
+        if (CloseSound != "")
+        {
+            llTriggerSound(CloseSound, CloseVol);
+        }
+
+        llSetPos(Pos);
+        llSetTimerEvent(0);
+        Open = 0;
+    }
+}
