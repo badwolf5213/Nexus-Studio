@@ -6,7 +6,7 @@
 - Removed the vertical modeling toolbar and moved Frame Selected and Frame All to the existing horizontal top toolbar.
 - An offscreen shell-wiring regression verifies the top toolbar contains the retained tools and that it is the only registered toolbar.
 - Two focused offscreen shell/session tests passed. The full isolated PySide6 suite passed: 229 tests, 0 failures. `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed.
-- Packaged GUI layout review remains pending.
+- A fresh Windows one-folder test build was generated under `Test Builds/Aurora-Nexus-Standalone-Test-Build-20261217-SingleToolbar`, from source revision `555d24df7ff55a15a93d76c0510583bfd5f19231`. Its executable was not launched, so visual GUI review remains pending. The oldest prior build was moved outside the repository to preserve the three-build limit.
 
 
 ## Alice billing consent and connected-panel space - 2026-12-17
