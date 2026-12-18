@@ -4283,6 +4283,27 @@ class DesktopShellWiringTests(unittest.TestCase):
             second.deleteLater()
             self.app.processEvents()
 
+    def test_command_tabs_fit_narrow_panel_without_horizontal_scrolling(self):
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        try:
+            window.resize(1050, 760)
+            window.show()
+            window.resizeDocks([window.command_dock], [290], self.qt.Orientation.Horizontal)
+            self.app.processEvents()
+            for index in range(window.command_tabs.count()):
+                window.command_tabs.setCurrentIndex(index)
+                self.app.processEvents()
+                scroll = window.command_tabs.currentWidget()
+                self.assertEqual(0, scroll.horizontalScrollBar().maximum(),
+                                 f"tab {window.command_tabs.tabText(index)} should reflow at narrow width")
+                self.assertLessEqual(scroll.widget().width(), scroll.viewport().width() + 1,
+                                     f"tab {window.command_tabs.tabText(index)} content should fit its viewport")
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
 
 class ObjInterchangeTests(unittest.TestCase):
     def test_obj_import_supports_groups_negative_indices_and_per_corner_uvs(self):

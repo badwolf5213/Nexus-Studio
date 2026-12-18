@@ -7,7 +7,6 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 
-from .blend_io import import_blend
 from .collada_io import import_collada
 from .gltf_io import import_gltf
 from .maya_ascii_io import import_maya_ascii
@@ -15,6 +14,7 @@ from .obj_io import import_obj
 from .scene import Scene
 from .stl_io import import_stl
 from .three_ds_io import import_3ds
+from .skeleton_import import import_blend_avatar
 from .task_control import ProgressCallback, check_cancelled
 
 
@@ -50,7 +50,7 @@ def import_asset(
     try:
         check_cancelled(cancel_event)
         if extension == ".blend":
-            result = import_blend(source, scene)
+            result = import_blend_avatar(source, scene)
             return UniversalImportResult("blend", result.object_ids, result.warnings)
         if extension == ".dae":
             result = import_collada(

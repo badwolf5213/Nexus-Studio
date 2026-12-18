@@ -31,8 +31,8 @@ try:
     from PySide6.QtWidgets import (
         QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
-        QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
-        QPlainTextEdit, QSplashScreen, QTabWidget, QTextBrowser, QToolBar,
+        QLabel, QLayout, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
+        QPlainTextEdit, QSplashScreen, QTabWidget, QTextBrowser, QToolBar, QSizePolicy,
         QToolButton,
         QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
@@ -51,6 +51,7 @@ from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
 from .scene_project import load_scene_project, save_scene_project
+from .skeleton_import import SkeletonImportError, import_skeleton_file
 from .live_mesh import LiveMeshClient, LiveMeshError, build_snapshot, capture_snapshot_source
 from .stl_io import export_stl
 from .text_geometry import create_text_mesh
@@ -2094,12 +2095,23 @@ class AuroraMainWindow(QMainWindow):
 
     @staticmethod
     def _command_scroll(content: QWidget) -> QScrollArea:
+        content.setMinimumWidth(0)
+        content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        if content.layout() is not None:
+            content.layout().setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        for child in content.findChildren(QWidget):
+            child.setMinimumWidth(0)
+            if isinstance(child, QLabel):
+                child.setWordWrap(True)
+                child.setMinimumWidth(0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setMinimumWidth(0)
         scroll.setSizeAdjustPolicy(QScrollArea.SizeAdjustPolicy.AdjustIgnored)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # Command tabs must adapt to the user's dock width; horizontal panning
+        # made controls look truncated rather than reflowing inside the panel.
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(content)
         return scroll
 
@@ -3081,6 +3093,13 @@ class AuroraMainWindow(QMainWindow):
         avatar_button.setToolTip("Create the standard mPelvis-based classic SL/OpenSim joint hierarchy for rigged COLLADA export.")
         avatar_button.clicked.connect(self.create_avatar_skeleton)
         create_form.addRow(avatar_button)
+        import_skeleton_button = QPushButton("Import Skeleton…")
+        import_skeleton_button.setToolTip(
+            "Import a joint hierarchy from Blender (.blend), Maya ASCII (.ma), or COLLADA (.dae). "
+            "This imports bone rest data, not mesh weights or animation. OBJ has no skeleton; .max and .fbx are not yet supported."
+        )
+        import_skeleton_button.clicked.connect(self.import_avatar_skeleton)
+        create_form.addRow(import_skeleton_button)
         self.rig_skeleton_combo = QComboBox()
         create_form.addRow("Active skeleton", self.rig_skeleton_combo)
         self.rig_hierarchy_tree = QTreeWidget()
@@ -3298,6 +3317,38 @@ class AuroraMainWindow(QMainWindow):
         if result:
             self.rig_skeleton_combo.setCurrentIndex(self.rig_skeleton_combo.findData(result.details["skeleton_id"]))
 
+    def import_avatar_skeleton(self):
+        if not self._ensure_editable():
+            return None
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Skeleton",
+            str(self.settings.value("standalone/last_project_directory", str(Path.home())) or Path.home()),
+            "Skeleton files (*.blend *.dae *.ma);;Blender armature (*.blend);;COLLADA skeleton (*.dae);;Maya ASCII skeleton (*.ma)",
+        )
+        if not path:
+            return None
+        self.settings.setValue("standalone/last_project_directory", str(Path(path).parent))
+        try:
+            staged = import_skeleton_file(path)
+            result = self.engine.merge_imported_skeleton(staged.skeleton, staged.source_format)
+            self.mark_dirty()
+            self._refresh_rig_controls()
+            self.rig_skeleton_combo.setCurrentIndex(
+                self.rig_skeleton_combo.findData(result.details["skeleton_id"])
+            )
+            self.statusBar().showMessage(
+                f"Imported {result.details['bone_count']} bones from {Path(path).name}", 5000
+            )
+            warning = "\n\n".join(staged.warnings)
+            self.rig_status.setText(
+                f"Imported {staged.skeleton.name}: {result.details['bone_count']} joints. {warning}"
+            )
+            self.refresh_scene()
+            return result
+        except (SkeletonImportError, ValueError, KeyError, OSError) as exc:
+            self.report_error(str(exc))
+            return None
+
     def add_rig_bone(self):
         skeleton_id = self.rig_skeleton_combo.currentData()
         if not skeleton_id:
@@ -3354,7 +3405,7 @@ class AuroraMainWindow(QMainWindow):
     def pose_active_bone(self):
         skeleton_id, bone_id = self.rig_skeleton_combo.currentData(), self.rig_bone_combo.currentData()
         rig = self.scene.skeletons.get(skeleton_id)
-        if not rig or not bone_id or not rig.mesh_object_id:
+        if not rig or not bone_id or not rig.bound_object_ids():
             self.report_error("Bind a mesh to the selected skeleton before posing a bone.")
             return
         factor = self._unit_to_meters(self.display_unit)
@@ -3363,7 +3414,7 @@ class AuroraMainWindow(QMainWindow):
         self._run("pose_bone_transform", {
             "skeleton_id": skeleton_id, "bone_id": bone_id, "translation": translation,
             "rotation_degrees": rotation_degrees,
-            "object_ids": [rig.mesh_object_id],
+            "object_ids": rig.bound_object_ids(),
         })
 
     @staticmethod
@@ -6934,7 +6985,7 @@ def main(argv: list[str] | None = None) -> int:
         if not logo.isNull():
             splash_pixmap = QPixmap(1400, 560)
             splash_pixmap.fill(QColor("#090c16"))
-            fitted_logo = logo.scaled(1280, 500, Qt.AspectRatioMode.KeepAspectRatio,
+            fitted_logo = logo.scaled(960, 375, Qt.AspectRatioMode.KeepAspectRatio,
                                       Qt.TransformationMode.SmoothTransformation)
             painter = QPainter(splash_pixmap)
             painter.drawPixmap((splash_pixmap.width() - fitted_logo.width()) // 2,

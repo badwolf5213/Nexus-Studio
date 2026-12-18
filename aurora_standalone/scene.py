@@ -1865,9 +1865,11 @@ class Scene:
         obj, rig = self._object(object_id), self._skeleton(skeleton_id)
         if obj.skin_binding is not None:
             raise SceneError("Mesh is already bound to a skeleton")
-        if rig.mesh_object_id is not None and rig.mesh_object_id != object_id:
-            raise SceneError("This first-pass skeleton can be bound to one mesh object")
-        rig.mesh_object_id = object_id
+        if object_id in rig.bound_object_ids():
+            raise SceneError("Mesh is already listed in this skeleton's bindings")
+        if rig.mesh_object_id is None:
+            rig.mesh_object_id = object_id  # schema-1 compatibility alias
+        rig.mesh_object_ids.append(object_id)
         obj.skin_binding = SkinBinding(skeleton_id, list(obj.mesh.vertices),
                                        [{} for _ in obj.mesh.vertices])
 
@@ -1877,14 +1879,16 @@ class Scene:
             raise SceneError("Mesh is not bound to a skeleton")
         skeleton_id = obj.skin_binding.skeleton_id
         rig = self._skeleton(skeleton_id)
-        if rig.mesh_object_id != object_id:
+        if object_id not in rig.bound_object_ids():
             raise SceneError("Skeleton and mesh binding targets disagree")
-        # Keep the current deformed geometry as ordinary mesh data. A future
-        # bind starts from this geometry with a neutral pose.
-        for bone in rig.bones:
-            bone.pose_translation = (0.0, 0.0, 0.0)
-            bone.pose_rotation_degrees = (0.0, 0.0, 0.0)
-        rig.mesh_object_id = None
+        rig.mesh_object_ids = [item for item in rig.bound_object_ids() if item != object_id]
+        rig.mesh_object_id = rig.mesh_object_ids[0] if rig.mesh_object_ids else None
+        # Keep the current deformed geometry as ordinary mesh data. Reset the
+        # shared pose only when the final mesh has been unbound.
+        if not rig.mesh_object_ids:
+            for bone in rig.bones:
+                bone.pose_translation = (0.0, 0.0, 0.0)
+                bone.pose_rotation_degrees = (0.0, 0.0, 0.0)
         obj.skin_binding = None
         return skeleton_id
 
@@ -1971,27 +1975,31 @@ class Scene:
         bone = next((item for item in rig.bones if item.id == bone_id), None)
         if bone is None:
             raise SceneError("Pose target bone does not exist")
-        if rig.mesh_object_id is None:
+        object_ids = rig.bound_object_ids()
+        if not object_ids:
             raise SceneError("Bind a mesh to this skeleton before posing it")
-        obj = self._object(rig.mesh_object_id)
-        if obj.skin_binding is None or obj.skin_binding.skeleton_id != rig.id:
+        objects = [self._object(object_id) for object_id in object_ids]
+        if any(obj.skin_binding is None or obj.skin_binding.skeleton_id != rig.id for obj in objects):
             raise SceneError("Skeleton mesh binding is missing or inconsistent")
         old_translation = bone.pose_translation
         old_rotation = bone.pose_rotation_degrees
-        old_vertices = obj.mesh.vertices
+        old_vertices = [obj.mesh.vertices for obj in objects]
         try:
             bone.pose_translation = tuple(_vector(translation, 3, "Bone pose translation"))
             bone.pose_rotation_degrees = tuple(_vector(rotation_degrees, 3, "Bone pose rotation"))
             if any(abs(component) > 360_000.0 for component in bone.pose_rotation_degrees):
                 raise SceneError("Bone pose rotation exceeds the supported 360,000-degree range")
-            obj.mesh.vertices = deformed_vertices(rig, obj.skin_binding)
-            obj.mesh.validate()
+            for obj in objects:
+                obj.mesh.vertices = deformed_vertices(rig, obj.skin_binding)
+                obj.mesh.validate()
         except (RiggingError, SceneError) as exc:
             bone.pose_translation = old_translation
             bone.pose_rotation_degrees = old_rotation
-            obj.mesh.vertices = old_vertices
+            for obj, vertices in zip(objects, old_vertices):
+                obj.mesh.vertices = vertices
             raise SceneError(str(exc)) from exc
-        return sum(bool(weights.get(bone_id)) for weights in obj.skin_binding.weights)
+        return sum(sum(bool(weights.get(bone_id)) for weights in obj.skin_binding.weights)
+                   for obj in objects)
 
     def _skeleton(self, skeleton_id: str) -> Skeleton:
         try:
@@ -2788,12 +2796,18 @@ class Scene:
 
     def delete_object(self, object_id: str) -> None:
         """Delete one object, rejecting hierarchy damage or protected targets."""
-        self._object(object_id)
+        obj = self._object(object_id)
         if object_id in self.protected_components:
             raise SceneError("Protected objects cannot be deleted")
         children = [obj.name for obj in self.objects.values() if obj.parent_id == object_id]
         if children:
             raise SceneError("Cannot delete an object that still has child objects")
+        if obj.skin_binding is not None:
+            rig = self._skeleton(obj.skin_binding.skeleton_id)
+            if object_id not in rig.bound_object_ids():
+                raise SceneError("Skeleton and mesh binding targets disagree")
+            rig.mesh_object_ids = [item for item in rig.bound_object_ids() if item != object_id]
+            rig.mesh_object_id = rig.mesh_object_ids[0] if rig.mesh_object_ids else None
         del self.objects[object_id]
         self.protected_components.pop(object_id, None)
         self.selected_object_ids = [item for item in self.selected_object_ids if item != object_id]
@@ -3636,7 +3650,7 @@ class Scene:
                     raise SceneError("Mesh binding references a missing skeleton") from exc
                 except RiggingError as exc:
                     raise SceneError(str(exc)) from exc
-                if rig.mesh_object_id != object_id:
+                if object_id not in rig.bound_object_ids():
                     raise SceneError("Skeleton and mesh binding targets disagree")
                 if len(rig.bones) and obj.mesh.vertices != deformed_vertices(rig, obj.skin_binding):
                     raise SceneError("Bound mesh geometry does not match its saved pose")
@@ -3651,10 +3665,10 @@ class Scene:
                 rig.validate()
             except RiggingError as exc:
                 raise SceneError(str(exc)) from exc
-            if rig.mesh_object_id is not None:
-                if rig.mesh_object_id not in self.objects:
+            for object_id in rig.bound_object_ids():
+                if object_id not in self.objects:
                     raise SceneError("Skeleton references a missing mesh object")
-                binding = self.objects[rig.mesh_object_id].skin_binding
+                binding = self.objects[object_id].skin_binding
                 if binding is None or binding.skeleton_id != skeleton_id:
                     raise SceneError("Skeleton mesh has no matching skin binding")
         for component_id, label in self.protected_components.items():

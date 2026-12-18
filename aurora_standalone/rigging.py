@@ -10,6 +10,7 @@ import uuid
 
 
 Vec3 = tuple[float, float, float]
+Mat4 = tuple[tuple[float, float, float, float], ...]
 MAX_BONES = 256
 MAX_INFLUENCES = 4
 
@@ -34,6 +35,13 @@ def _vec3(value: Any, label: str) -> Vec3:
     return tuple(float(part) for part in value)
 
 
+def _determinant3(matrix) -> float:
+    a, b, c = matrix[0][:3], matrix[1][:3], matrix[2][:3]
+    return (a[0] * (b[1] * c[2] - b[2] * c[1])
+            - a[1] * (b[0] * c[2] - b[2] * c[0])
+            + a[2] * (b[0] * c[1] - b[1] * c[0]))
+
+
 @dataclass
 class Bone:
     id: str
@@ -43,6 +51,9 @@ class Bone:
     tail: Vec3
     pose_translation: Vec3 = (0.0, 0.0, 0.0)
     pose_rotation_degrees: Vec3 = (0.0, 0.0, 0.0)
+    # Optional full rest transform for imported rigs. Older .nexus projects
+    # omit this and retain the original translation-only rest behavior.
+    rest_matrix: Mat4 | None = None
 
     def validate(self) -> None:
         _id(self.id, "Bone ID")
@@ -56,15 +67,31 @@ class Bone:
         self.pose_rotation_degrees = _vec3(self.pose_rotation_degrees, "Bone pose rotation")
         if any(abs(component) > 360_000.0 for component in self.pose_rotation_degrees):
             raise RiggingError("Bone pose rotation exceeds the supported 360,000-degree range")
+        if self.rest_matrix is not None:
+            if (not isinstance(self.rest_matrix, (tuple, list)) or len(self.rest_matrix) != 4
+                    or any(not isinstance(row, (tuple, list)) or len(row) != 4 for row in self.rest_matrix)):
+                raise RiggingError("Bone rest transform must be a 4x4 matrix")
+            matrix = tuple(tuple(float(value) for value in row) for row in self.rest_matrix)
+            if any(not math.isfinite(value) for row in matrix for value in row):
+                raise RiggingError("Bone rest transform must contain finite numbers")
+            if any(abs(matrix[3][index] - expected) > 1e-8
+                   for index, expected in enumerate((0.0, 0.0, 0.0, 1.0))):
+                raise RiggingError("Bone rest transform must be affine")
+            if abs(_determinant3(matrix)) <= 1e-12:
+                raise RiggingError("Bone rest transform must be invertible")
+            self.rest_matrix = matrix
         if math.dist(self.head, self.tail) <= 1e-8:
             raise RiggingError("Bone head and tail must be different")
 
     def to_dict(self) -> dict[str, Any]:
         self.validate()
-        return {"id": self.id, "name": self.name, "parent_id": self.parent_id,
+        result = {"id": self.id, "name": self.name, "parent_id": self.parent_id,
                 "head": list(self.head), "tail": list(self.tail),
                 "pose_translation": list(self.pose_translation),
                 "pose_rotation_degrees": list(self.pose_rotation_degrees)}
+        if self.rest_matrix is not None:
+            result["rest_matrix"] = [list(row) for row in self.rest_matrix]
+        return result
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Bone:
@@ -73,7 +100,8 @@ class Bone:
         bone = cls(data.get("id", ""), data.get("name", ""), data.get("parent_id"),
                    _vec3(data.get("head"), "Bone head"), _vec3(data.get("tail"), "Bone tail"),
                    _vec3(data.get("pose_translation", (0, 0, 0)), "Bone pose translation"),
-                   _vec3(data.get("pose_rotation_degrees", (0, 0, 0)), "Bone pose rotation"))
+                   _vec3(data.get("pose_rotation_degrees", (0, 0, 0)), "Bone pose rotation"),
+                   tuple(tuple(row) for row in data["rest_matrix"]) if "rest_matrix" in data else None)
         bone.validate()
         return bone
 
@@ -85,6 +113,10 @@ class Skeleton:
     mesh_object_id: str | None = None
     bones: list[Bone] = field(default_factory=list)
     profile_id: str | None = None
+    # A single rig may drive a body and multiple separate clothing/attachment
+    # meshes. Keep mesh_object_id as the schema-1 compatibility alias for the
+    # first bound object.
+    mesh_object_ids: list[str] = field(default_factory=list)
 
     def validate(self) -> None:
         _id(self.id, "Skeleton ID")
@@ -92,6 +124,14 @@ class Skeleton:
             raise RiggingError("Skeleton name must contain 1-256 characters")
         if self.mesh_object_id is not None:
             _id(self.mesh_object_id, "Bound mesh object ID")
+        if not isinstance(self.mesh_object_ids, list) or len(self.mesh_object_ids) > 100_000:
+            raise RiggingError("Bound mesh object IDs must be a list")
+        for object_id in self.mesh_object_ids:
+            _id(object_id, "Bound mesh object ID")
+        if len(self.mesh_object_ids) != len(set(self.mesh_object_ids)):
+            raise RiggingError("Skeleton contains duplicate mesh bindings")
+        if self.mesh_object_id is not None and self.mesh_object_ids and self.mesh_object_id not in self.mesh_object_ids:
+            raise RiggingError("Legacy mesh binding is inconsistent with mesh binding list")
         if self.profile_id is not None and (not isinstance(self.profile_id, str) or not self.profile_id.strip() or len(self.profile_id) > 128):
             raise RiggingError("Skeleton profile ID must contain 1-128 characters")
         if not isinstance(self.bones, list) or not 1 <= len(self.bones) <= MAX_BONES:
@@ -120,18 +160,29 @@ class Skeleton:
 
     def to_dict(self) -> dict[str, Any]:
         self.validate()
-        return {"id": self.id, "name": self.name, "mesh_object_id": self.mesh_object_id,
-                "profile_id": self.profile_id,
-                "bones": [bone.to_dict() for bone in self.bones]}
+        result = {"id": self.id, "name": self.name, "mesh_object_id": self.mesh_object_id,
+                  "profile_id": self.profile_id,
+                  "bones": [bone.to_dict() for bone in self.bones]}
+        if self.mesh_object_ids:
+            result["mesh_object_ids"] = list(self.mesh_object_ids)
+        return result
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Skeleton:
         if not isinstance(data, Mapping) or not isinstance(data.get("bones"), list):
             raise RiggingError("Skeleton data must contain a bone list")
         skeleton = cls(data.get("id", ""), data.get("name", ""), data.get("mesh_object_id"),
-                       [Bone.from_dict(item) for item in data["bones"]], data.get("profile_id"))
+                       [Bone.from_dict(item) for item in data["bones"]], data.get("profile_id"),
+                       list(data.get("mesh_object_ids", [])))
         skeleton.validate()
         return skeleton
+
+    def bound_object_ids(self) -> list[str]:
+        """Return all bound meshes while accepting legacy singular project data."""
+        result = list(self.mesh_object_ids)
+        if self.mesh_object_id is not None and self.mesh_object_id not in result:
+            result.insert(0, self.mesh_object_id)
+        return result
 
 
 @dataclass
@@ -193,6 +244,27 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding) -> list[Vec3]:
         return ((1.0, 0.0, 0.0, value[0]), (0.0, 1.0, 0.0, value[1]),
                 (0.0, 0.0, 1.0, value[2]), (0.0, 0.0, 0.0, 1.0))
 
+    def inverse_affine(matrix):
+        a = [list(matrix[row][:3]) + [1.0 if row == column else 0.0 for column in range(3)]
+             for row in range(3)]
+        for column in range(3):
+            pivot = max(range(column, 3), key=lambda row: abs(a[row][column]))
+            if abs(a[pivot][column]) <= 1e-12:
+                raise RiggingError("Bone rest transform must be invertible")
+            a[column], a[pivot] = a[pivot], a[column]
+            divisor = a[column][column]
+            a[column] = [value / divisor for value in a[column]]
+            for row in range(3):
+                if row == column:
+                    continue
+                factor = a[row][column]
+                a[row] = [a[row][index] - factor * a[column][index] for index in range(6)]
+        linear = [row[3:] for row in a]
+        offset = tuple(-sum(linear[row][column] * matrix[column][3] for column in range(3))
+                       for row in range(3))
+        return tuple(tuple(linear[row][column] for column in range(3)) + (offset[row],)
+                     for row in range(3)) + ((0.0, 0.0, 0.0, 1.0),)
+
     def rotation(value):
         x, y, z = (math.radians(component) for component in value)
         cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
@@ -201,21 +273,18 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding) -> list[Vec3]:
         rz = ((cz, -sz, 0.0, 0.0), (sz, cz, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
         return multiply(multiply(rz, ry), rx)
 
+    rest_global = {bone.id: (bone.rest_matrix or translation(bone.head)) for bone in skeleton.bones}
     for bone in skeleton.bones:
         parent = by_id.get(bone.parent_id) if bone.parent_id else None
-        local_head = bone.head if parent is None else tuple(bone.head[axis] - parent.head[axis] for axis in range(3))
-        local_pose = multiply(
-            translation(tuple(local_head[axis] + bone.pose_translation[axis] for axis in range(3))),
-            rotation(bone.pose_rotation_degrees),
-        )
+        rest_local = (multiply(inverse_affine(rest_global[parent.id]), rest_global[bone.id])
+                      if parent else rest_global[bone.id])
+        pose_delta = multiply(translation(bone.pose_translation), rotation(bone.pose_rotation_degrees))
+        local_pose = multiply(rest_local, pose_delta)
         posed_global[bone.id] = multiply(posed_global[parent.id], local_pose) if parent else local_pose
 
     skin_matrices = {}
     for bone in skeleton.bones:
-        # Bind matrices are translation-only in this initial rig format.
-        head = bone.head
-        inverse_bind = translation((-head[0], -head[1], -head[2]))
-        skin_matrices[bone.id] = multiply(posed_global[bone.id], inverse_bind)
+        skin_matrices[bone.id] = multiply(posed_global[bone.id], inverse_affine(rest_global[bone.id]))
     result: list[Vec3] = []
     for rest, weights in zip(binding.rest_vertices, binding.weights):
         point = [0.0, 0.0, 0.0]

@@ -132,7 +132,7 @@ def _rig_export_data(scene: Scene, obj: SceneObject):
         binding.validate(len(obj.mesh.vertices), {bone.id for bone in rig.bones})
     except (ValueError, TypeError) as exc:
         raise ColladaExportError(f"{obj.name}: invalid skeleton or skin weights: {exc}") from exc
-    if rig.mesh_object_id != obj.id:
+    if obj.id not in rig.bound_object_ids():
         raise ColladaExportError(f"{obj.name}: skeleton and mesh binding targets disagree")
     if rig.profile_id != CLASSIC_PROFILE_ID:
         raise ColladaExportError(

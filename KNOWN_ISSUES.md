@@ -10,7 +10,7 @@
 
 - Source now writes structurally validated rigged COLLADA for the classic 26-joint Second Life/OpenSim profile and has a preflight for normalized weights, supported joint hierarchy, and bound mesh consistency. No rigged DAE has been uploaded to a grid or validated in a viewer, so successful in-world deformation is not yet established.
 - Automatic weights are nearest-segment starting weights, not Avastar-equivalent heat/volume-based weights. They require inspection and correction for each model. There is no weight-paint color display, fitted-mesh/Bento collision skeleton, bind-fit preview, animation timeline/keyframes, or full Avatar/Clothing Studio.
-- One skeleton binds to one mesh. Editing bound mesh topology or vertex coordinates is rejected; unbind first. The preflight validates export structure, not garment fit or quality of deformation.
+- One skeleton can drive multiple meshes. Editing bound mesh topology or vertex coordinates is rejected; unbind first. The preflight validates export structure, not garment fit or quality of deformation.
 
 ## Display toolbar, texture preview and Live Mesh runtime limits - 2026-12-17
 
@@ -252,3 +252,8 @@ GitHub-fetched assets are marked Draft and stored in the local cache. Refreshing
 - The independent updater is source-only and not compiled or wired into an installer. No production signing public key or signed release package exists, so production package installation is deliberately disabled. Download progress/pause/resume exists in source for named update ZIP assets. Startup health rollback, app handoff, update history/preferences and end-to-end verification remain incomplete.
 - Host discovery found no Visual Studio/MSBuild, .NET SDK, Inno Setup compiler, Blender binary, Windows Sandbox/VM/WSL GUI environment. `dotnet` is present but reports no installed SDK. The native build and isolated interactive verification remain blocked on tools/environment.
 - The attached directive allows a dedicated local install with synthetic data only with Nikki's explicit approval if stronger isolation is unavailable. A stronger isolated Windows GUI environment has not been established.
+# Avatar / Avastar compatibility - 2026-12-17
+
+- Standalone `.blend` import now supports one armature, multiple mesh objects, rest matrices, matched vertex groups, and at most four influences per vertex. It was exercised against Nikki's supplied Ruth2/Partial Linden file without copying that asset into the repository. This does not implement Avastar's full Blender add-on behavior or guarantee every Avastar-generated file layout.
+- Animation/actions, constraints, shape keys, material/texture setup, non-armature evaluated modifiers, full Blender scene/workspace state, and custom/Bento rigged DAE export remain unsupported. Current rigged DAE export remains restricted to the canonical classic 26-joint profile; no in-world deformation validation was performed.
+- Some Avastar `.blend` files may contain ambiguous/malformed vertex-group associations or more than four influences. Aurora rejects those cases rather than guessing. Visual GUI review was not possible in this source-only step.

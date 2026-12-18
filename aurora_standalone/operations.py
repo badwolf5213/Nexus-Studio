@@ -16,6 +16,7 @@ import uuid
 import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
+from .rigging import Skeleton
 from .viewport_render import translate_object_world
 
 
@@ -434,18 +435,22 @@ class OperationEngine:
         imported_scene.validate()
         if any(item not in imported_scene.objects for item in ids):
             raise OperationError("Import result references an object missing from its staged scene")
-        if set(imported_scene.protected_components) - set(imported_scene.objects) - set(imported_scene.materials):
+        if (set(imported_scene.protected_components) - set(imported_scene.objects)
+                - set(imported_scene.materials) - set(imported_scene.skeletons)):
             raise OperationError("Import result contains invalid component protection data")
         if set(imported_scene.objects) & set(self.scene.objects):
             raise OperationError("Import result contains an object ID already present in the project")
         if set(imported_scene.materials) & set(self.scene.materials):
             raise OperationError("Import result contains a material ID already present in the project")
+        if set(imported_scene.skeletons) & set(self.scene.skeletons):
+            raise OperationError("Import result contains a skeleton ID already present in the project")
 
         before = self.scene.to_dict()
         protected_before = _protected_fingerprint(self.scene)
         try:
             self.scene.materials.update(imported_scene.materials)
             self.scene.objects.update(imported_scene.objects)
+            self.scene.skeletons.update(imported_scene.skeletons)
             self.scene.selected_object_ids = list(ids)
             self.scene.active_object_id = ids[0]
             self.scene.selection_mode = "object"
@@ -482,6 +487,43 @@ class OperationEngine:
         return OperationResult(
             "import_scene", self.generation, ids, geometry,
             {"format": format_name, "imported_objects": len(ids)},
+        )
+
+    def merge_imported_skeleton(self, skeleton: Skeleton, format_name: str) -> OperationResult:
+        """Commit a fully parsed skeleton as one protected, undoable scene change."""
+        self._require_owner_thread()
+        if not isinstance(skeleton, Skeleton) or not isinstance(format_name, str) or not format_name:
+            raise OperationError("Imported skeleton result is invalid")
+        skeleton.validate()
+        if skeleton.mesh_object_id is not None or skeleton.id in self.scene.skeletons:
+            raise OperationError("Imported skeleton has an invalid or duplicate scene binding")
+        before = self.scene.to_dict()
+        protected_before = _protected_fingerprint(self.scene)
+        try:
+            self.scene.skeletons[skeleton.id] = skeleton
+            self.scene.validate()
+            if _protected_fingerprint(self.scene) != protected_before:
+                raise OperationError("Skeleton import attempted to change a protected project component")
+            after = self.scene.to_dict()
+            packed_before = _pack_history_state(before)
+            packed_after = _pack_history_state(after)
+        except BaseException as exc:
+            try:
+                _replace_scene(self.scene, Scene.from_dict(before))
+            except Exception as restore_exc:
+                raise OperationError(f"Skeleton import failed ({exc}); rollback also failed ({restore_exc})") from exc
+            if isinstance(exc, OperationError):
+                raise
+            if isinstance(exc, (SceneError, TypeError, ValueError, KeyError, IndexError, OverflowError)):
+                raise OperationError(f"Skeleton import transaction failed: {exc}") from exc
+            raise
+        self.generation += 1
+        self._undo.append((f"import {format_name} skeleton", packed_before, packed_after))
+        del self._undo[:-self.history_limit]
+        self._redo.clear()
+        return OperationResult(
+            "import_skeleton", self.generation, (), {"bones": len(skeleton.bones)},
+            {"format": format_name, "skeleton_id": skeleton.id, "bone_count": len(skeleton.bones)},
         )
 
     def execute_batch(
@@ -1042,8 +1084,8 @@ class OperationEngine:
 
         def pose_bone_translation(scene: Scene, args: Mapping[str, Any]):
             rig = scene._skeleton(args["skeleton_id"])
-            if args["object_ids"] != [rig.mesh_object_id]:
-                raise OperationError("Pose operation must name the skeleton's exact bound mesh")
+            if args["object_ids"] != rig.bound_object_ids():
+                raise OperationError("Pose operation must name all and only the skeleton's bound meshes")
             count = scene.pose_bone_translation(args["skeleton_id"], args["bone_id"],
                                                 args["translation"])
             return (), {"skeleton_id": args["skeleton_id"], "bone_id": args["bone_id"],
@@ -1051,8 +1093,8 @@ class OperationEngine:
 
         def pose_bone_transform(scene: Scene, args: Mapping[str, Any]):
             rig = scene._skeleton(args["skeleton_id"])
-            if args["object_ids"] != [rig.mesh_object_id]:
-                raise OperationError("Pose operation must name the skeleton's exact bound mesh")
+            if args["object_ids"] != rig.bound_object_ids():
+                raise OperationError("Pose operation must name all and only the skeleton's bound meshes")
             count = scene.pose_bone_transform(args["skeleton_id"], args["bone_id"],
                                               args["translation"], args["rotation_degrees"])
             return (), {"skeleton_id": args["skeleton_id"], "bone_id": args["bone_id"],
