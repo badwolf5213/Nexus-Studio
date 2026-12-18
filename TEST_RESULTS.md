@@ -1,3 +1,10 @@
+## Universal Import fidelity corrections - 2026-12-18
+
+- Focused source tests: 50 run, 47 passed, 3 skipped because the optional Zstandard decoder is not installed. Coverage includes `.blend` packed-image map extraction, Blender mesh/rig fixture import, Maya multi-UV/material/texture import and dispatcher asset return, OBJ per-face material/image preservation, 3DS mesh-matrix/material/image preservation, glTF material/image data, DAE texture/material paths, STL geometry, and Universal Import result types.
+- The user-supplied Ruth2/Partial Linden `.blend` was imported through Universal Import without launching Blender: 18 objects, one 128-bone skeleton, 16 materials, four packed diffuse image assets, and nine materials with diffuse maps. One external eyelashes image was missing beside the selected `.blend`; the importer reported it and did not substitute another image. A temporary `.nexus` save/reopen retained all 18 objects, the skeleton, 16 materials and four assets.
+- `python -m compileall -q aurora_standalone tests/standalone/test_foundation.py` and `git diff --check` passed. This is source-level validation; no executable, packaged runtime, or GUI was built or launched. The import matrix lists data still unrepresented; this does not establish full Blender/Avastar or standalone format parity.
+- Full `tests.standalone.test_foundation` suite: 233 tests, 49 skipped, 6 errors and 1 failure because `manifold3d` is not installed in this Python environment. The errors and assertion failure are in Boolean-operation tests that require that missing dependency; the focused importer suite above passes.
+
 ## Standalone skeleton, skin binding and translation pose foundation - 2026-12-17
 
 - Added Aurora-owned skeleton/bone hierarchy and optional per-object skin binding data to scene schema 1. Existing projects without rig data remain readable. Supports one mesh per skeleton, up to 256 bones, up to four normalized influences per vertex, bind/rest geometry, selected-vertex weight assignment, translation-only posing with inherited parent translations, and safe unbind that preserves posed geometry.

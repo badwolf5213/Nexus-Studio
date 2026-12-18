@@ -3,16 +3,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import base64
+import hashlib
 import json
 import math
+import mimetypes
 import os
 from pathlib import Path
+import re
 import struct
 from urllib.parse import unquote, urlsplit
 
-from .scene import MeshData, Scene, SceneError
+from .scene import Material, MeshData, Scene, SceneError
 
 
 MAX_GLTF_FILE_BYTES = 512 * 1024 * 1024
@@ -22,6 +25,8 @@ MAX_GLTF_ELEMENTS = 2_000_000
 MAX_GLTF_VERTICES = 2_000_000
 MAX_GLTF_FACES = 2_000_000
 MAX_GLTF_DEPTH = 256
+MAX_GLTF_IMAGE_BYTES = 128 * 1024 * 1024
+MAX_GLTF_TOTAL_IMAGE_BYTES = 256 * 1024 * 1024
 
 
 class GltfImportError(ValueError):
@@ -32,6 +37,8 @@ class GltfImportError(ValueError):
 class GltfImportResult:
     object_ids: tuple[str, ...]
     warnings: tuple[str, ...]
+    assets: dict[str, bytes] = field(default_factory=dict)
+    media_types: dict[str, str] = field(default_factory=dict)
 
 
 _COMPONENTS = {
@@ -223,6 +230,65 @@ def _load_buffers(source: Path, document, glb_binary):
     return loaded
 
 
+def _load_image_payload(source: Path, image: dict, buffers: list[bytes], buffer_views) -> tuple[bytes, str]:
+    """Load one referenced glTF image with project-root and size bounds."""
+    uri = image.get("uri")
+    if isinstance(uri, str) and uri.startswith("data:"):
+        header, separator, body = uri.partition(",")
+        if not separator or ";base64" not in header:
+            raise GltfImportError("Only base64 image data URIs are supported")
+        try:
+            payload = base64.b64decode(body, validate=True)
+        except (ValueError, base64.binascii.Error) as exc:
+            raise GltfImportError("glTF image data URI is malformed") from exc
+        media_type = header[5:].split(";", 1)[0].casefold()
+    elif isinstance(uri, str):
+        parsed = urlsplit(uri)
+        if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
+            raise GltfImportError("External glTF image URI must be a local relative path")
+        relative = Path(unquote(parsed.path))
+        if relative.is_absolute() or any(part == ".." for part in relative.parts):
+            raise GltfImportError("External glTF image URI escapes its project directory")
+        target = (source.parent / relative).resolve()
+        try:
+            target.relative_to(source.parent.resolve())
+        except ValueError as exc:
+            raise GltfImportError("External glTF image URI resolves outside its project directory") from exc
+        image_size = target.stat().st_size
+        if image_size <= 0 or image_size > MAX_GLTF_IMAGE_BYTES:
+            raise GltfImportError("External glTF image exceeds the 128 MiB limit")
+        with target.open("rb") as stream:
+            payload = stream.read(MAX_GLTF_IMAGE_BYTES + 1)
+        if len(payload) != image_size:
+            raise GltfImportError("External glTF image changed while it was being read")
+        media_type = image.get("mimeType") or mimetypes.guess_type(target.name)[0] or ""
+    elif "bufferView" in image:
+        view_index = image["bufferView"]
+        if type(view_index) is not int or not isinstance(buffer_views, list) or not 0 <= view_index < len(buffer_views):
+            raise GltfImportError("glTF image references an invalid buffer view")
+        view = buffer_views[view_index]
+        buffer_index = view.get("buffer")
+        offset, length = view.get("byteOffset", 0), view.get("byteLength")
+        if (type(buffer_index) is not int or not 0 <= buffer_index < len(buffers)
+                or type(offset) is not int or offset < 0 or type(length) is not int or length < 0
+                or offset + length > len(buffers[buffer_index])):
+            raise GltfImportError("glTF image buffer view exceeds its buffer")
+        payload = buffers[buffer_index][offset:offset + length]
+        media_type = image.get("mimeType", "")
+    else:
+        raise GltfImportError("glTF image has neither a URI nor a bufferView")
+    if not payload or len(payload) > MAX_GLTF_IMAGE_BYTES:
+        raise GltfImportError("glTF image is empty or exceeds the 128 MiB limit")
+    signatures = {
+        "image/png": payload.startswith(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg": payload.startswith(b"\xff\xd8\xff"),
+        "image/bmp": payload.startswith(b"BM"),
+    }
+    if media_type not in signatures or not signatures[media_type]:
+        raise GltfImportError(f"glTF image format is unsupported or its bytes do not match {media_type!r}")
+    return payload, media_type
+
+
 class _AccessorReader:
     def __init__(self, document, buffers):
         self.document = document
@@ -299,14 +365,14 @@ class _AccessorReader:
         return result
 
 
-def _mesh_from_gltf(mesh_spec, reader):
+def _mesh_from_gltf(mesh_spec, reader, materials):
     primitives = mesh_spec.get("primitives") if isinstance(mesh_spec, dict) else None
     if not isinstance(primitives, list) or not primitives:
         raise GltfImportError("glTF mesh has no primitives")
     vertices = []
     faces = []
-    uv_faces = []
-    has_uv = False
+    uv_face_maps: dict[str, list[list[tuple[float, float]]]] = {}
+    face_material_ids = []
     warnings = []
     for primitive in primitives:
         if not isinstance(primitive, dict):
@@ -315,6 +381,9 @@ def _mesh_from_gltf(mesh_spec, reader):
         if mode not in (4, 5, 6):
             warnings.append(f"glTF primitive mode {mode!r} is not a triangle mesh and was skipped")
             continue
+        material_index = primitive.get("material")
+        if material_index is not None and (type(material_index) is not int or not 0 <= material_index < len(materials)):
+            raise GltfImportError("glTF primitive references an invalid material")
         attributes = primitive.get("attributes")
         if not isinstance(attributes, dict) or "POSITION" not in attributes:
             raise GltfImportError("glTF triangle primitive has no POSITION attribute")
@@ -323,13 +392,20 @@ def _mesh_from_gltf(mesh_spec, reader):
             raise GltfImportError("glTF mesh exceeds the 2,000,000-vertex limit")
         base = len(vertices)
         vertices.extend(points)
-        if "TEXCOORD_0" in attributes:
-            uvs = reader.read(attributes["TEXCOORD_0"], "VEC2", semantic="TEXCOORD_0")
-            if len(uvs) != len(points):
-                raise GltfImportError("glTF TEXCOORD_0 count differs from POSITION count")
-            has_uv = True
-        else:
-            uvs = [(0.0, 0.0)] * len(points)
+        uv_sets = {}
+        for semantic, accessor_index in attributes.items():
+            match = re.fullmatch(r"TEXCOORD_(\d+)", semantic)
+            if not match:
+                continue
+            set_index = int(match.group(1))
+            if set_index > 15:
+                raise GltfImportError("glTF UV set index exceeds the supported 0-15 range")
+            values = reader.read(accessor_index, "VEC2", semantic=semantic)
+            if len(values) != len(points):
+                raise GltfImportError(f"glTF {semantic} count differs from POSITION count")
+            uv_name = "UVMap" if set_index == 0 else f"UVMap.{set_index:03d}"
+            uv_sets[uv_name] = values
+            uv_face_maps.setdefault(uv_name, [[(0.0, 0.0)] * len(face) for face in faces])
         index_accessor = primitive.get("indices")
         if index_accessor is None:
             indices = list(range(len(points)))
@@ -356,13 +432,19 @@ def _mesh_from_gltf(mesh_spec, reader):
             raise GltfImportError("glTF mesh exceeds the 2,000,000-face limit")
         for triangle in triangles:
             faces.append(tuple(base + index for index in triangle))
-            uv_faces.append([uvs[index] for index in triangle])
+            for uv_name in uv_face_maps:
+                uv_values = uv_sets.get(uv_name)
+                uv_face_maps[uv_name].append([uv_values[index] for index in triangle]
+                                              if uv_values is not None else [(0.0, 0.0)] * len(triangle))
+            face_material_ids.append(materials[material_index].id if material_index is not None else None)
     if not faces:
         raise GltfImportError("glTF mesh has no supported triangle primitives")
     mesh = MeshData(vertices, faces)
-    if has_uv:
-        mesh.uv_maps["UVMap"] = uv_faces
-        mesh.active_uv_map = "UVMap"
+    if uv_face_maps:
+        mesh.uv_maps = uv_face_maps
+        mesh.active_uv_map = "UVMap" if "UVMap" in uv_face_maps else next(iter(uv_face_maps))
+    if any(face_material_ids):
+        mesh.face_material_ids = face_material_ids
     mesh.validate()
     return mesh, warnings
 
@@ -391,6 +473,85 @@ def import_gltf(path: str | os.PathLike[str], scene: Scene) -> GltfImportResult:
             raise GltfImportError(f"glTF {label} list is invalid or excessive")
     nodes = document.get("nodes", [])
     meshes = document.get("meshes", [])
+    material_specs = document.get("materials", [])
+    if not isinstance(material_specs, list) or len(material_specs) > MAX_GLTF_ELEMENTS:
+        raise GltfImportError("glTF materials list is invalid or excessive")
+    texture_specs = document.get("textures", [])
+    image_specs = document.get("images", [])
+    buffer_views = document.get("bufferViews", [])
+    if (not isinstance(texture_specs, list) or not isinstance(image_specs, list)
+            or not isinstance(buffer_views, list) or len(texture_specs) > MAX_GLTF_ELEMENTS
+            or len(image_specs) > MAX_GLTF_ELEMENTS):
+        raise GltfImportError("glTF texture, image, or buffer-view list is invalid")
+    image_cache: dict[int, tuple[str, str]] = {}
+    image_assets: dict[str, bytes] = {}
+    image_types: dict[str, str] = {}
+    image_total = 0
+
+    def texture_asset(texture_info, label):
+        nonlocal image_total
+        if not isinstance(texture_info, dict):
+            raise GltfImportError(f"glTF {label} texture reference is invalid")
+        texture_index = texture_info.get("index")
+        if type(texture_index) is not int or not 0 <= texture_index < len(texture_specs):
+            raise GltfImportError(f"glTF {label} references a missing texture")
+        texture_spec = texture_specs[texture_index]
+        if not isinstance(texture_spec, dict):
+            raise GltfImportError("glTF texture entry is invalid")
+        image_index = texture_spec.get("source")
+        if type(image_index) is not int or not 0 <= image_index < len(image_specs):
+            raise GltfImportError(f"glTF {label} texture references a missing image")
+        if image_index not in image_cache:
+            image_spec = image_specs[image_index]
+            if not isinstance(image_spec, dict):
+                raise GltfImportError("glTF image entry is invalid")
+            try:
+                payload, media_type = _load_image_payload(source, image_spec, buffers, buffer_views)
+            except OSError as exc:
+                raise GltfImportError(f"Could not read referenced glTF image: {exc}") from exc
+            image_total += len(payload)
+            if image_total > MAX_GLTF_TOTAL_IMAGE_BYTES:
+                raise GltfImportError("glTF referenced images exceed the 256 MiB combined limit")
+            asset_id = f"sha256:{hashlib.sha256(payload).hexdigest()}"
+            image_cache[image_index] = (asset_id, media_type)
+            image_assets[asset_id] = payload
+            image_types[asset_id] = media_type
+        tex_coord = texture_info.get("texCoord", 0)
+        if type(tex_coord) is not int or not 0 <= tex_coord <= 15:
+            raise GltfImportError(f"glTF {label} texture coordinate set is invalid")
+        if tex_coord:
+            warnings.add(f"glTF {label} texture selects TEXCOORD_{tex_coord}; Aurora retains all UV sets but cannot bind map-specific UV selection yet")
+        return image_cache[image_index][0]
+
+    imported_materials = []
+    warnings = set()
+    for index, spec in enumerate(material_specs):
+        if not isinstance(spec, dict):
+            raise GltfImportError("glTF material entry is invalid")
+        pbr = spec.get("pbrMetallicRoughness", {})
+        if not isinstance(pbr, dict):
+            raise GltfImportError("glTF PBR material data is invalid")
+        factor = pbr.get("baseColorFactor", [1.0, 1.0, 1.0, 1.0])
+        if (not isinstance(factor, list) or len(factor) != 4
+                or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                       or not math.isfinite(value) or not 0.0 <= value <= 1.0 for value in factor)):
+            raise GltfImportError("glTF baseColorFactor must contain four finite values from 0 to 1")
+        name = spec.get("name") or f"glTF Material {index + 1}"
+        if not isinstance(name, str) or not name or len(name.encode("utf-8")) > 512:
+            raise GltfImportError("glTF material name is invalid")
+        maps = {}
+        if "baseColorTexture" in pbr:
+            maps["diffuse"] = texture_asset(pbr["baseColorTexture"], "base-color")
+        if "normalTexture" in spec:
+            maps["normal"] = texture_asset(spec["normalTexture"], "normal")
+        imported_materials.append(Material(name=name, diffuse_color=tuple(float(value) for value in factor),
+                                            texture_maps=maps))
+        if "metallicRoughnessTexture" in pbr or "metallicFactor" in pbr or "roughnessFactor" in pbr:
+            warnings.add("glTF metallic/roughness properties are not represented by Aurora's classic material model")
+        if spec.get("occlusionTexture") or spec.get("emissiveTexture"):
+            warnings.add("glTF occlusion and emissive texture maps are not represented by the classic material model")
+        if spec.get("alphaMode", "OPAQUE") != "OPAQUE":
+            warnings.add("glTF MASK/BLEND alpha mode is not represented; base-color alpha is retained as a value only")
     reader = _AccessorReader(document, buffers)
     scene_specs = document.get("scenes", [])
     if scene_specs:
@@ -403,7 +564,6 @@ def import_gltf(path: str | os.PathLike[str], scene: Scene) -> GltfImportResult:
         roots = [index for index in range(len(nodes)) if index not in children]
 
     prepared = []
-    warnings = set()
     instance_count = 0
     total_vertices = 0
     total_faces = 0
@@ -424,12 +584,13 @@ def import_gltf(path: str | os.PathLike[str], scene: Scene) -> GltfImportResult:
         if mesh_index is not None:
             if type(mesh_index) is not int or not 0 <= mesh_index < len(meshes):
                 raise GltfImportError("glTF node references an invalid mesh")
-            mesh, mesh_warnings = _mesh_from_gltf(meshes[mesh_index], reader)
+            mesh, mesh_warnings = _mesh_from_gltf(meshes[mesh_index], reader, imported_materials)
             total_vertices += len(mesh.vertices)
             total_faces += len(mesh.faces)
             if total_vertices > MAX_GLTF_VERTICES or total_faces > MAX_GLTF_FACES:
                 raise GltfImportError("glTF scene exceeds standalone vertex or face limits")
-            transformed = MeshData([_transform_point(world, point) for point in mesh.vertices], mesh.faces, mesh.uv_maps, mesh.active_uv_map)
+            transformed = MeshData([_transform_point(world, point) for point in mesh.vertices], mesh.faces,
+                                   mesh.uv_maps, mesh.active_uv_map, list(mesh.face_material_ids))
             transformed.validate()
             name = node.get("name") or meshes[mesh_index].get("name") or f"Mesh {mesh_index + 1}"
             if not isinstance(name, str) or not name or len(name.encode("utf-8")) > 512:
@@ -451,12 +612,19 @@ def import_gltf(path: str | os.PathLike[str], scene: Scene) -> GltfImportResult:
         raise GltfImportError("Selected glTF scene contains no supported triangle meshes")
 
     candidate = Scene.from_dict(scene.to_dict())
+    used_material_ids = {material_id for _, mesh in prepared for material_id in mesh.face_material_ids
+                         if material_id is not None}
+    for material in imported_materials:
+        if material.id in used_material_ids:
+            candidate.add_material(material)
     created = tuple(candidate.add_mesh(name, mesh).id for name, mesh in prepared)
     candidate.validate()
     for object_id in created:
         scene.objects[object_id] = candidate.objects[object_id]
+    for material_id in used_material_ids:
+        scene.materials[material_id] = candidate.materials[material_id]
     warnings.update((
         "Node transforms are baked into vertices and hierarchy is flattened.",
-        "Materials, textures, skins, animation, cameras, lights, morph targets, and sparse accessors are not imported.",
+        "Base-color factors, classic diffuse/normal image assets, primitive face assignments, and supported UV sets are imported. Metallic/roughness, occlusion/emissive, alpha modes, skins, animation, cameras, lights, morph targets, and sparse accessors are not represented.",
     ))
-    return GltfImportResult(created, tuple(sorted(warnings)))
+    return GltfImportResult(created, tuple(sorted(warnings)), image_assets, image_types)

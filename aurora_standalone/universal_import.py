@@ -51,7 +51,8 @@ def import_asset(
         check_cancelled(cancel_event)
         if extension == ".blend":
             result = import_blend_avatar(source, scene)
-            return UniversalImportResult("blend", result.object_ids, result.warnings)
+            return UniversalImportResult("blend", result.object_ids, result.warnings,
+                                         result.assets, result.media_types)
         if extension == ".dae":
             result = import_collada(
                 source, scene, max_asset_bytes=max_asset_bytes, asset_root=asset_root,
@@ -61,10 +62,12 @@ def import_asset(
                                          result.assets, result.media_types)
         if extension == ".ma":
             result = import_maya_ascii(source, scene)
-            return UniversalImportResult("ma", result.object_ids, result.warnings)
+            return UniversalImportResult("ma", result.object_ids, result.warnings,
+                                         result.assets, result.media_types)
         if extension in {".gltf", ".glb"}:
             result = import_gltf(source, scene)
-            return UniversalImportResult(extension[1:], result.object_ids, result.warnings)
+            return UniversalImportResult(extension[1:], result.object_ids, result.warnings,
+                                         result.assets, result.media_types)
         if extension == ".obj":
             result = import_obj(source, scene, max_asset_bytes=max_asset_bytes,
                                 cancel_event=cancel_event, progress=progress)
@@ -72,10 +75,14 @@ def import_asset(
                                          result.assets, result.media_types)
         if extension == ".stl":
             object_id = import_stl(source, scene, cancel_event=cancel_event, progress=progress)
-            return UniversalImportResult("stl", (object_id,), ())
+            return UniversalImportResult(
+                "stl", (object_id,),
+                ("STL triangle geometry and facet orientation are imported. STL color/material extensions, UVs, scene hierarchy, transforms, and authored vertex normals are not represented.",),
+            )
         if extension == ".3ds":
-            object_ids = import_3ds(source, scene)
-            return UniversalImportResult("3ds", object_ids, ())
+            result = import_3ds(source, scene)
+            return UniversalImportResult("3ds", result.object_ids, result.warnings,
+                                         result.assets, result.media_types)
     except (OSError, ValueError) as exc:
         raise UniversalImportError(f"Could not import {source.name}: {exc}") from exc
     raise UniversalImportError(

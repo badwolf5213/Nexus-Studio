@@ -73,13 +73,13 @@ def _read_records(lines: Iterable[str], *, cancel_event=None, progress: Progress
     vertices: list[tuple[float, float, float]] = []
     texcoords: list[tuple[float, float]] = []
     normal_count = 0
-    objects: list[tuple[str, str | None, list[tuple[tuple[int, int | None], ...]]]] = []
+    objects: list[tuple[str, str | None, list[tuple[tuple[tuple[int, int | None], ...], str | None]]]] = []
     material_libraries: list[str] = []
     warnings: list[str] = []
     warning_set: set[str] = set()
     current_name = "Object"
     current_material: str | None = None
-    current_faces: list[tuple[tuple[int, int | None], ...]] = []
+    current_faces: list[tuple[tuple[tuple[int, int | None], ...], str | None]] = []
     records = 0
     elements = 0
 
@@ -93,7 +93,7 @@ def _read_records(lines: Iterable[str], *, cancel_event=None, progress: Progress
 
     def flush_faces() -> None:
         if current_faces:
-            objects.append((current_name, current_material, current_faces.copy()))
+            objects.append((current_name, None, current_faces.copy()))
             current_faces.clear()
 
     for line_number, raw_line in enumerate(lines, 1):
@@ -144,7 +144,7 @@ def _read_records(lines: Iterable[str], *, cancel_event=None, progress: Progress
                         _resolve_index(parts[2], normal_count, "normal", line_number)
                         warn("OBJ normal data is not preserved; surfaces will use recalculated normals")
                     corners.append((vertex_index, texture_index))
-                current_faces.append(tuple(corners))
+                current_faces.append((tuple(corners), current_material))
                 elements += len(corners)
             elif kind in {"o", "g"}:
                 name = " ".join(values).strip() or "Object"
@@ -163,7 +163,6 @@ def _read_records(lines: Iterable[str], *, cancel_event=None, progress: Progress
                     if len(names) > remaining_libraries:
                         warn("OBJ material library limit reached; additional libraries were skipped")
             elif kind == "usemtl":
-                flush_faces()
                 current_material = " ".join(values).strip() or None
             elif kind == "vn":
                 # Normals are recalculated by the renderer; smoothing metadata is not modeled yet.
@@ -174,7 +173,7 @@ def _read_records(lines: Iterable[str], *, cancel_event=None, progress: Progress
                 normal_count += 1
                 elements += 1
             elif kind == "s":
-                continue
+                warn("OBJ smoothing-group records are not represented; normals are recalculated from mesh geometry")
             elif kind in {"l", "p"}:
                 warn("OBJ line and point primitives are skipped; only polygon meshes are imported")
             else:
@@ -335,7 +334,7 @@ def _read_material_libraries(source: Path, library_names: list[str], max_asset_b
                 except (OSError, ValueError, RuntimeError) as exc:
                     warn(f"MTL line {line_number}: texture map was skipped: {exc}")
             elif kind in {"Ka", "Ks", "Ke", "Ns", "Ni", "illum", "Tf", "Pr", "Pm"}:
-                continue
+                warn(f"MTL {kind} material property is not represented by Aurora's classic material model")
             else:
                 warn(f"Unsupported MTL record {kind[:64]!r} was skipped")
 
@@ -377,15 +376,17 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
     except (OSError, UnicodeError) as exc:
         raise ObjFormatError(f"Could not read OBJ file: {exc}") from exc
 
-    prepared: list[tuple[str, MeshData]] = []
-    for object_index, (object_name, material_name, source_faces) in enumerate(records):
+    prepared: list[tuple[str, list[str | None], MeshData]] = []
+    for object_index, (object_name, _unused_material, source_faces) in enumerate(records):
         check_cancelled(cancel_event)
         local_vertices: list[tuple[float, float, float]] = []
         global_to_local: dict[int, int] = {}
         local_faces: list[tuple[int, ...]] = []
         local_uv_faces: list[list[tuple[float, float]]] = []
-        has_any_uv = any(texture_index is not None for face in source_faces for _, texture_index in face)
-        for face_index, face in enumerate(source_faces):
+        face_material_names = []
+        has_any_uv = any(texture_index is not None for face, _material in source_faces
+                         for _, texture_index in face)
+        for face_index, (face, material_name) in enumerate(source_faces):
             if face_index % 1024 == 0:
                 check_cancelled(cancel_event)
                 report_progress(progress, object_index, max(1, len(records)), "Building OBJ meshes")
@@ -399,6 +400,7 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
                 local_uv_face.append((0.0, 0.0) if texture_index is None else texcoords[texture_index])
             local_faces.append(tuple(local_face))
             local_uv_faces.append(local_uv_face)
+            face_material_names.append(material_name)
         mesh = MeshData(local_vertices, local_faces)
         if has_any_uv:
             mesh.uv_maps["UVMap"] = local_uv_faces
@@ -407,8 +409,7 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
             mesh.validate()
         except SceneError as exc:
             raise ObjFormatError(f"OBJ object {object_name!r} is invalid: {exc}") from exc
-        import_name = f"{object_name} [{material_name}]" if material_name else object_name
-        prepared.append((import_name, material_name, mesh))
+        prepared.append((object_name, face_material_names, mesh))
 
     if type(max_asset_bytes) is not int or max_asset_bytes < 0:
         raise ObjFormatError("Maximum imported asset size must be a nonnegative integer")
@@ -419,7 +420,7 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
     warnings.extend(material_warnings)
 
     existing_names = {obj.name for obj in scene.objects.values()}
-    for object_name, _, mesh in prepared:
+    for object_name, _material_names, mesh in prepared:
         check_cancelled(cancel_event)
         if not object_name.strip() or len(object_name) > 512 or any(ord(char) < 32 for char in object_name):
             raise ObjFormatError("OBJ object name must contain 1-512 characters")
@@ -429,19 +430,27 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
             mesh.validate()
         except SceneError as exc:
             raise ObjFormatError(f"OBJ object {object_name!r} is invalid: {exc}") from exc
+    candidate = Scene.from_dict(scene.to_dict())
     for material in materials.values():
-        scene.add_material(material)
+        candidate.add_material(material)
     created = []
-    for name, material_name, mesh in prepared:
+    for name, material_names, mesh in prepared:
         check_cancelled(cancel_event)
-        obj = scene.add_mesh(name, mesh)
-        if material_name:
-            material = materials.get(material_name)
-            if material is None:
-                warnings.append(f"OBJ material {material_name!r} was not found; object uses the default material")
-            else:
-                obj.material_id = material.id
+        assignments: list[str | None] = []
+        for material_name in material_names:
+            material = materials.get(material_name) if material_name else None
+            if material_name and material is None:
+                warnings.append(f"OBJ material {material_name!r} was not found; its faces use the default material")
+            assignments.append(material.id if material else None)
+        if any(assignments):
+            mesh.face_material_ids = assignments
+        obj = candidate.add_mesh(name, mesh)
         created.append(obj.id)
+    candidate.validate()
+    for material in materials.values():
+        scene.materials[material.id] = candidate.materials[material.id]
+    for object_id in created:
+        scene.objects[object_id] = candidate.objects[object_id]
     return ObjImportResult(tuple(created), tuple(dict.fromkeys(warnings)), assets, media_types)
 
 

@@ -405,6 +405,8 @@ class BlendAvatarImportResult:
     object_ids: tuple[str, ...]
     skeleton_id: str | None
     warnings: tuple[str, ...]
+    assets: dict[str, bytes] | None = None
+    media_types: dict[str, str] | None = None
 
 
 def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_blocks):
@@ -489,9 +491,11 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
     """Import one armature and its supported skinned meshes from a .blend.
 
     Meshes, the armature rest hierarchy, and up to four vertex influences are
-    imported as one staged scene result. Animation, constraints, shape keys,
-    modifiers other than the armature binding, materials, and textures remain
-    outside this bounded first Avastar interchange slice.
+    imported as one staged scene result. Supported material colors, face
+    assignments, UVs, and directly connected image maps are retained by the
+    static mesh importer. Animation, constraints, shape keys, non-armature
+    modifiers, arbitrary shader graphs, and full Blender scene state remain
+    outside this bounded interchange slice.
     """
     source = Path(path).expanduser()
     handle = None
@@ -515,6 +519,7 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
             return BlendAvatarImportResult(
                 mesh_result.object_ids, None,
                 mesh_result.warnings + ("No armature was present; this .blend was imported as static mesh geometry.",),
+                mesh_result.assets, mesh_result.media_types,
             )
         if len(armature_objects) != 1:
             raise SkeletonImportError("A rigged .blend import requires exactly one armature object")
@@ -639,16 +644,16 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
     ) for warning in mesh_result.warnings]
     warnings.extend((
         "Avastar armature rest hierarchy and mesh vertex-group weights were imported. Non-unit weight sums were normalized to match Blender skin evaluation.",
-        "Avastar animation, constraints, shape keys, texture/shader node setup, and non-armature modifier evaluation are not imported; Blender material names, diffuse colors, and per-face assignments are retained.",
+        "Avastar animation, constraints, shape keys, complex shader-node processing, image color-space/placement settings, and non-armature modifier evaluation are not imported; direct supported image maps, material colors, and face assignments are retained.",
         "Mesh object transforms were baked into rigged vertices to align them with the armature rest space.",
-        "Blender scene hierarchy and all non-rig mesh resources are not preserved by the standalone interchange path.",
+        "Blender collections, workspace state, and non-mesh scene objects are not represented; relationships to unimported parent objects are omitted.",
     ))
     if normalized_rows:
         warnings.append(f"Normalized {normalized_rows:,} vertex weight rows whose stored sums were not 1.0.")
     if unweighted_vertices:
         warnings.append(f"{unweighted_vertices:,} imported rigged-mesh vertices have no bone weights; review before export.")
     return BlendAvatarImportResult(mesh_result.object_ids, skeleton.id if bound_ids else None,
-                                   tuple(warnings))
+                                   tuple(warnings), mesh_result.assets, mesh_result.media_types)
 
 
 def import_skeleton_file(path: str | os.PathLike[str]) -> SkeletonImportResult:

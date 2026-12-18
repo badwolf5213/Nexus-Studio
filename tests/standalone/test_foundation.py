@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import gzip
 import base64
+import io
 import importlib.util
 import json
 import math
@@ -21,7 +22,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
-from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
+from aurora_standalone.blend_io import BlendImportError, _read_blend_node_maps, _rotation_degrees, import_blend
 from aurora_standalone.auto_recovery import AutoRecoveryStore
 from aurora_standalone.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
 from aurora_standalone.avatar_rig import CLASSIC_JOINTS
@@ -4306,6 +4307,46 @@ class DesktopShellWiringTests(unittest.TestCase):
 
 
 class ObjInterchangeTests(unittest.TestCase):
+    def test_material_changes_remain_per_face_in_one_obj_object(self):
+        image = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8x8AAAAASUVORK5CYII="
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "stone.png").write_bytes(image)
+            (root / "wood.png").write_bytes(image + b"wood")
+            (root / "house.mtl").write_text(
+                "newmtl Stone\nKd 0.5 0.5 0.5\nmap_Kd stone.png\n"
+                "newmtl Wood\nKd 0.4 0.2 0.1\nmap_Kd wood.png\n", encoding="utf-8",
+            )
+            path = root / "house.obj"
+            path.write_text("""mtllib house.mtl
+o House
+v 0 0 0
+v 1 0 0
+v 1 1 0
+v 0 1 0
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+usemtl Stone
+f 1/1 2/2 3/3
+usemtl Wood
+f 1/1 3/3 4/4
+""", encoding="utf-8")
+            scene = Scene()
+            result = import_obj(path, scene)
+        self.assertEqual(1, len(result.object_ids))
+        mesh = scene.objects[result.object_ids[0]].mesh
+        self.assertEqual(2, len(mesh.faces))
+        self.assertEqual(2, len(scene.materials))
+        stone, wood = (next(item for item in scene.materials.values() if item.name == name)
+                       for name in ("Stone", "Wood"))
+        self.assertEqual([stone.id, wood.id], mesh.face_material_ids)
+        self.assertEqual(image, result.assets[stone.texture_maps["diffuse"]])
+        self.assertEqual(image + b"wood", result.assets[wood.texture_maps["diffuse"]])
+
     def test_obj_import_supports_groups_negative_indices_and_per_corner_uvs(self):
         source_text = """\
 o Front panel
@@ -4456,7 +4497,7 @@ class ThreeDSInterchangeTests(unittest.TestCase):
         return struct.pack("<HI", chunk_id, len(payload) + 6) + payload
 
     @classmethod
-    def _fixture(cls, *, invalid_face=False):
+    def _fixture(cls, *, invalid_face=False, diffuse_image=None):
         vertices = struct.pack("<H", 4) + struct.pack(
             "<12f", 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0,
         )
@@ -4466,7 +4507,7 @@ class ThreeDSInterchangeTests(unittest.TestCase):
             for index in (0, 3)
         )
         faces = face_records + b"".join((
-            cls._chunk(0x4130, b"Wood\0" + struct.pack("<3H", 1, 0, 1)),
+            cls._chunk(0x4130, b"Wood\0" + struct.pack("<3H", 2, 0, 1)),
             cls._chunk(0x4150, struct.pack("<2I", 1, 1)),
         ))
         uvs = struct.pack("<H", 4) + struct.pack("<8f", 0, 0, 1, 0, 1, 1, 0, 1)
@@ -4478,7 +4519,13 @@ class ThreeDSInterchangeTests(unittest.TestCase):
             cls._chunk(0x4160, matrix),
         )))
         object_chunk = cls._chunk(0x4000, b"Facade\0" + mesh)
-        editor = cls._chunk(0x3D3D, cls._chunk(0x0100, struct.pack("<f", 2.0)) + object_chunk)
+        material_children = cls._chunk(0xA000, b"Wood\0") + cls._chunk(
+            0xA020, cls._chunk(0x0011, bytes((128, 64, 32))),
+        )
+        if diffuse_image is not None:
+            material_children += cls._chunk(0xA200, cls._chunk(0xA300, diffuse_image.encode("ascii") + b"\0"))
+        material = cls._chunk(0xAFFF, material_children)
+        editor = cls._chunk(0x3D3D, cls._chunk(0x0100, struct.pack("<f", 2.0)) + material + object_chunk)
         return cls._chunk(0x4D4D, editor)
 
     def test_imports_3ds_mesh_faces_uvs_matrix_and_master_scale(self):
@@ -4490,14 +4537,16 @@ class ThreeDSInterchangeTests(unittest.TestCase):
         obj = scene.objects[result.object_ids[0]]
         self.assertEqual("Facade", obj.name)
         self.assertEqual([(0, 1, 2), (0, 2, 3)], obj.mesh.faces)
-        self.assertEqual((0.0, 0.0, 0.0), obj.mesh.vertices[0])
-        self.assertEqual((2.0, 0.0, 0.0), obj.mesh.vertices[1])
+        self.assertEqual((2.0, 4.0, 6.0), obj.mesh.vertices[0])
+        self.assertEqual((4.0, 4.0, 6.0), obj.mesh.vertices[1])
         self.assertEqual("UVMap", obj.mesh.active_uv_map)
-        self.assertEqual((
-            "3DS local pivot/matrix is not preserved separately; vertex coordinates are already stored in world space",
-            "3DS material assignments are not imported",
-            "3DS smoothing group assignments are not imported",
-        ), result.warnings)
+        self.assertEqual(1, len(scene.materials))
+        material = next(iter(scene.materials.values()))
+        self.assertEqual("Wood", material.name)
+        self.assertEqual((128 / 255, 64 / 255, 32 / 255, 1.0), material.diffuse_color)
+        self.assertEqual([material.id, material.id], obj.mesh.face_material_ids)
+        self.assertTrue(any("smoothing groups" in warning for warning in result.warnings))
+        self.assertTrue(any("pivot representation" in warning for warning in result.warnings))
 
     def test_invalid_3ds_face_index_does_not_change_scene(self):
         scene = Scene()
@@ -4510,6 +4559,23 @@ class ThreeDSInterchangeTests(unittest.TestCase):
                 import_3ds(path, scene)
         self.assertEqual(before, scene.to_dict())
         self.assertIn(existing.id, scene.objects)
+
+    def test_imports_safe_3ds_diffuse_bitmap_as_embedded_material_asset(self):
+        texture = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8x8AAAAASUVORK5CYII="
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "textures").mkdir()
+            (root / "textures" / "wood.png").write_bytes(texture)
+            path = root / "facade.3ds"
+            path.write_bytes(self._fixture(diffuse_image="textures/wood.png"))
+            scene = Scene()
+            result = import_3ds(path, scene)
+        material = next(iter(scene.materials.values()))
+        asset_id = material.texture_maps["diffuse"]
+        self.assertEqual(texture, result.assets[asset_id])
+        self.assertEqual("image/png", result.media_types[asset_id])
 
     def test_repository_3ds_cube_fixture_imports_geometry_and_uvs(self):
         fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "io_tests" / "3ds" / "cube.3ds"
@@ -4598,6 +4664,65 @@ class BlendInspectorTests(unittest.TestCase):
 
 
 class BlendImportTests(unittest.TestCase):
+    def test_reads_packed_image_connected_to_classic_blender_base_color(self):
+        payload = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8x8AAAAASUVORK5CYII="
+        )
+
+        class FakeBlock:
+            def __init__(self, address, dna_type_name, fields, *, size=0, file_offset=0):
+                self.addr_old = address
+                self.dna_type_name = dna_type_name
+                self.fields = fields
+                self.size = size
+                self.file_offset = file_offset
+
+            def get(self, path, default=...):
+                if path in self.fields:
+                    return self.fields[path]
+                if default is not ...:
+                    return default
+                raise KeyError(path)
+
+        class FakeReader:
+            def __init__(self, blocks):
+                self.blocks = blocks
+                self.handle = io.BytesIO(payload)
+
+            def find_block_from_offset(self, address):
+                return self.blocks.get(address)
+
+        tree = FakeBlock(10, "bNodeTree", {(b"nodes", b"first"): 20, (b"links", b"first"): 30})
+        image_node = FakeBlock(20, "bNode", {
+            (b"idname",): "ShaderNodeTexImage", (b"id",): 50, (b"next",): 21,
+        })
+        material_node = FakeBlock(21, "bNode", {
+            (b"idname",): "ShaderNodeBsdfPrincipled", (b"id",): 0, (b"next",): 0,
+        })
+        link = FakeBlock(30, "bNodeLink", {
+            (b"fromnode",): 20, (b"fromsock",): 60, (b"tonode",): 21,
+            (b"tosock",): 61, (b"next",): 0,
+        })
+        image = FakeBlock(50, "Image", {
+            (b"packedfile",): 70, (b"name",): "texture.png", (b"id", b"name"): "IMtexture.png",
+        })
+        packed = FakeBlock(70, "PackedFile", {(b"size",): len(payload), (b"data",): 80})
+        image_bytes = FakeBlock(80, "ImageBytes", {}, size=len(payload), file_offset=0)
+        color_socket = FakeBlock(60, "bNodeSocket", {(b"name",): "Color"})
+        base_socket = FakeBlock(61, "bNodeSocket", {(b"name",): "Base Color"})
+        reader = FakeReader({block.addr_old: block for block in (
+            tree, image_node, material_node, link, image, packed, image_bytes, color_socket, base_socket,
+        )})
+        material = FakeBlock(1, "Material", {(b"nodetree",): 10})
+        assets, media_types, warnings = {}, {}, []
+        maps = _read_blend_node_maps(reader, Path("scene.blend"), material, warnings, {}, assets, media_types, [0])
+        asset_id = next(iter(assets))
+        self.assertEqual("diffuse", next(iter(maps)))
+        self.assertEqual(asset_id, maps["diffuse"])
+        self.assertEqual(payload, assets[asset_id])
+        self.assertEqual("image/png", media_types[asset_id])
+        self.assertEqual([], warnings)
+
     def test_quaternion_and_axis_angle_object_rotations_convert_to_euler(self):
         class FakeBlock:
             def __init__(self, fields):
@@ -4784,6 +4909,17 @@ class UniversalStandaloneImportTests(unittest.TestCase):
         self.assertEqual("blend", result.format)
         self.assertEqual(1, len(result.object_ids))
         self.assertTrue(result.warnings)
+
+    def test_dispatches_3ds_structured_result_as_ids_and_warnings(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "facade.3ds"
+            path.write_bytes(ThreeDSInterchangeTests._fixture())
+            scene = Scene()
+            result = import_asset(path, scene)
+        self.assertEqual("3ds", result.format)
+        self.assertEqual(1, len(result.object_ids))
+        self.assertIsInstance(result.object_ids[0], str)
+        self.assertTrue(any("smoothing groups" in warning for warning in result.warnings))
 
     def test_unimplemented_format_fails_without_scene_mutation(self):
         scene = Scene()
@@ -5195,7 +5331,10 @@ class GltfImportTests(unittest.TestCase):
                 {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"},
                 {"bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR"},
             ],
-            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2}]}],
+            "images": [{"uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8x8AAAAASUVORK5CYII="}],
+            "textures": [{"source": 0}],
+            "materials": [{"name": "Test color", "pbrMetallicRoughness": {"baseColorFactor": [0.25, 0.5, 0.75, 0.8], "baseColorTexture": {"index": 0}}}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1}, "indices": 2, "material": 0}]}],
             "nodes": [{"name": "Placed", "mesh": 0, "translation": [1, 2, 3]}],
             "scenes": [{"nodes": [0]}], "scene": 0,
         }
@@ -5218,7 +5357,16 @@ class GltfImportTests(unittest.TestCase):
         self.assertEqual("Placed", scene.objects[result.object_ids[0]].name)
         self.assertEqual((1.0, -3.0, 2.0), mesh.vertices[0])
         self.assertEqual("UVMap", mesh.active_uv_map)
+        self.assertEqual(1, len(scene.materials))
+        material = next(iter(scene.materials.values()))
+        self.assertEqual("Test color", material.name)
+        self.assertEqual((0.25, 0.5, 0.75, 0.8), material.diffuse_color)
+        self.assertEqual([material.id], mesh.face_material_ids)
+        self.assertIn("diffuse", material.texture_maps)
+        self.assertEqual(b"\x89PNG\r\n\x1a\n", result.assets[material.texture_maps["diffuse"]][:8])
+        self.assertEqual("image/png", result.media_types[material.texture_maps["diffuse"]])
         self.assertEqual("glb", dispatched.format)
+        self.assertIn(material.texture_maps["diffuse"], dispatched.assets)
 
     def test_external_buffer_path_traversal_is_rejected_without_scene_change(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -5273,8 +5421,53 @@ setAttr ".fc[0:0]" -type "polyFaces" f 3 0 1 2;
             path = self._write_triangle(directory, with_uvs=True)
             scene = Scene()
             result = import_maya_ascii(path, scene)
+            dispatched = import_asset(path, Scene())
         mesh = scene.objects[result.object_ids[0]].mesh
         self.assertEqual("map1", mesh.active_uv_map)
+
+    def test_imports_all_uv_sets_and_diffuse_material_assignment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "triangle.ma"
+            texture_path = Path(directory) / "textures" / "wood.png"
+            texture_path.parent.mkdir()
+            texture = base64.b64decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8x8AAAAASUVORK5CYII="
+            )
+            texture_path.write_bytes(texture)
+            path.write_text('''// Maya ASCII
+currentUnit -l cm -a deg -t film;
+createNode transform -n "Triangle";
+createNode mesh -n "TriangleShape" -p "Triangle";
+setAttr ".vt[0:2]" -type "float3" 0 0 0 100 0 0 0 100 0;
+setAttr ".ed[0:2]" -type "float3" 0 1 0 1 2 0 2 0 0;
+setAttr ".uvst[0].uvsn" -type "string" "map1";
+setAttr -s 3 ".uvst[0].uvsp[0:2]" 0 0 1 0 0 1;
+setAttr ".uvst[1].uvsn" -type "string" "map2";
+setAttr -s 3 ".uvst[1].uvsp[0:2]" 0.2 0.2 0.8 0.2 0.2 0.8;
+setAttr ".fc[0:0]" -type "polyFaces" f 3 0 1 2 mu 0 3 0 1 2 mu 1 3 0 1 2;
+createNode lambert -n "Wood";
+setAttr ".c" -type "float3" 0.4 0.2 0.1;
+createNode file -n "WoodFile";
+setAttr ".ftn" -type "string" "textures/wood.png";
+connectAttr "WoodFile.oc" "Wood.c";
+createNode shadingEngine -n "WoodSG";
+connectAttr "Wood.oc" "WoodSG.ss";
+connectAttr "TriangleShape.iog" "WoodSG.dsm" -na;
+''', encoding="utf-8")
+            scene = Scene()
+            result = import_maya_ascii(path, scene)
+            dispatched = import_asset(path, Scene())
+        mesh = scene.objects[result.object_ids[0]].mesh
+        self.assertEqual({"map1", "map2"}, set(mesh.uv_maps))
+        self.assertEqual("map1", mesh.active_uv_map)
+        self.assertEqual(1, len(scene.materials))
+        material = next(iter(scene.materials.values()))
+        self.assertEqual("Wood", material.name)
+        self.assertEqual((0.4, 0.2, 0.1, 1.0), material.diffuse_color)
+        self.assertEqual([material.id], mesh.face_material_ids)
+        self.assertEqual(texture, result.assets[material.texture_maps["diffuse"]])
+        self.assertEqual("image/png", result.media_types[material.texture_maps["diffuse"]])
+        self.assertIn(material.texture_maps["diffuse"], dispatched.assets)
         self.assertEqual([[(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]], mesh.uv_maps["map1"])
 
     def test_rejects_invalid_mesh_without_changing_scene(self):

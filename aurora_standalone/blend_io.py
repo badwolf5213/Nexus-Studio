@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import gzip
+import hashlib
 import math
+import mimetypes
 import os
 from pathlib import Path
 import re
@@ -29,6 +31,8 @@ MAX_BLEND_VERTICES = 2_000_000
 MAX_BLEND_FACES = 2_000_000
 MAX_BLEND_LOOPS = 12_000_000
 MAX_NAME_BYTES = 512
+MAX_BLEND_IMAGE_BYTES = 128 * 1024 * 1024
+MAX_BLEND_TOTAL_IMAGE_BYTES = 256 * 1024 * 1024
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 GZIP_MAGIC = b"\x1f\x8b"
 
@@ -41,6 +45,8 @@ class BlendImportError(ValueError):
 class BlendImportResult:
     object_ids: tuple[str, ...]
     warnings: tuple[str, ...]
+    assets: dict[str, bytes] | None = None
+    media_types: dict[str, str] | None = None
 
 
 def _bounded_payload(path: Path, limit: int) -> tuple[BinaryIO, bool]:
@@ -510,10 +516,174 @@ def _material_pointer_array(file, address: int, count: int, label: str) -> list[
     return list(struct.unpack(byte_order + ("I" if pointer_size == 4 else "Q") * count, payload))
 
 
-def _read_blend_materials(file) -> tuple[dict[int, Material], list[str]]:
-    """Read material names and classic diffuse colors; shader graphs remain unsupported."""
+def _iter_blend_list(file, first: int, label: str, *, limit: int = 100_000):
+    pointer = first
+    visited = set()
+    while pointer:
+        if pointer in visited or len(visited) >= limit:
+            raise BlendImportError(f".blend {label} list contains a cycle or exceeds its safety limit")
+        visited.add(pointer)
+        block = _data_block(file, pointer, label)
+        if block is None:
+            raise BlendImportError(f".blend {label} list references missing data")
+        yield block
+        pointer = _pointer(block, (b"next",))
+
+
+def _blend_image_payload(file, source: Path, image) -> tuple[bytes, str]:
+    """Read one packed image or a safe image path beside the selected .blend."""
+    packed_pointer = _pointer(image, (b"packedfile",))
+    image_name = image.get((b"name",), default="")
+    if not isinstance(image_name, str):
+        image_name = ""
+    if packed_pointer:
+        packed = _data_block(file, packed_pointer, "packed image")
+        if packed is None:
+            raise BlendImportError(".blend image references missing packed data")
+        size = packed.get((b"size",), default=0)
+        data_pointer = _pointer(packed, (b"data",))
+        data = _data_block(file, data_pointer, "packed image bytes")
+        if type(size) is not int or size <= 0 or size > MAX_BLEND_IMAGE_BYTES or data is None or data.size < size:
+            raise BlendImportError(".blend packed image is empty, truncated, or exceeds the 128 MiB limit")
+        old_position = file.handle.tell()
+        try:
+            file.handle.seek(data.file_offset)
+            payload = file.handle.read(size)
+        finally:
+            file.handle.seek(old_position)
+        if len(payload) != size:
+            raise BlendImportError(".blend packed image data is truncated")
+        candidate_name = image_name
+    else:
+        normalized = image_name.replace("\\", "/")
+        if normalized.startswith("//"):
+            normalized = normalized[2:]
+        relative = Path(normalized)
+        if (not normalized or relative.is_absolute()
+                or any(part in {"", ".", ".."} for part in relative.parts)):
+            raise BlendImportError(".blend image is external and its path is not safely relative to the selected file")
+        root = source.parent.resolve()
+        image_path = (root / relative).resolve(strict=True)
+        try:
+            image_path.relative_to(root)
+        except ValueError as exc:
+            raise BlendImportError(".blend image path resolves outside the selected file folder") from exc
+        size = image_path.stat().st_size
+        if size <= 0 or size > MAX_BLEND_IMAGE_BYTES:
+            raise BlendImportError(".blend external image is empty or exceeds the 128 MiB limit")
+        with image_path.open("rb") as stream:
+            payload = stream.read(MAX_BLEND_IMAGE_BYTES + 1)
+        if len(payload) != size:
+            raise BlendImportError(".blend external image changed while it was being read")
+        candidate_name = image_path.name
+    if payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        media_type = "image/png"
+    elif payload.startswith(b"\xff\xd8\xff"):
+        media_type = "image/jpeg"
+    elif payload.startswith(b"BM"):
+        media_type = "image/bmp"
+    else:
+        media_type = mimetypes.guess_type(candidate_name)[0]
+    if media_type == "image/x-tga":
+        media_type = "image/tga"
+    if media_type not in {"image/png", "image/jpeg", "image/bmp", "image/tiff", "image/tga"}:
+        raise BlendImportError(".blend image format is unsupported or could not be identified")
+    return payload, media_type
+
+
+def _read_blend_node_maps(file, source: Path, material_block, warnings: list[str],
+                          image_cache: dict[int, tuple[str, str]], assets: dict[str, bytes],
+                          media_types: dict[str, str], total_image_bytes: list[int]) -> dict[str, str]:
+    tree_pointer = _pointer(material_block, (b"nodetree",))
+    if not tree_pointer:
+        return {}
+    tree = _data_block(file, tree_pointer, "material node tree")
+    if tree is None:
+        raise BlendImportError(".blend material references a missing shader node tree")
+    node_first = _pointer(tree, (b"nodes", b"first"))
+    nodes = {node.addr_old: node for node in _iter_blend_list(file, node_first, "shader node", limit=4096)}
+    links = list(_iter_blend_list(file, _pointer(tree, (b"links", b"first")), "shader link", limit=16384))
+    node_kind = {address: node.get((b"idname",), default="") for address, node in nodes.items()}
+
+    def sock_name(address):
+        sock = _data_block(file, address, "shader socket")
+        name = sock.get((b"name",), default="") if sock is not None else ""
+        return name if isinstance(name, str) else ""
+
+    routes: dict[int, set[str]] = {}
+    for link in links:
+        source_node = _pointer(link, (b"fromnode",))
+        target_node = _pointer(link, (b"tonode",))
+        if source_node not in nodes or target_node not in nodes:
+            raise BlendImportError(".blend shader link references a node outside its material tree")
+        source_socket = sock_name(_pointer(link, (b"fromsock",)))
+        target_socket = sock_name(_pointer(link, (b"tosock",)))
+        target_kind = node_kind[target_node]
+        if target_kind == "ShaderNodeBsdfPrincipled":
+            normalized = target_socket.casefold()
+            role = ("diffuse" if normalized == "base color" else
+                    "alpha" if normalized == "alpha" else
+                    "specular" if normalized in {"specular", "specular ior level"} else None)
+            if role:
+                routes.setdefault(source_node, set()).add(role)
+            elif normalized in {"roughness", "metallic", "emission", "emission color", "coat weight", "transmission"}:
+                warnings.append(f"Blender shader input {target_socket!r} is not represented by Aurora's classic material maps")
+        elif target_kind in {"ShaderNodeNormalMap", "ShaderNodeBump"}:
+            route_role = "normal" if target_kind == "ShaderNodeNormalMap" else "bump"
+            for downstream in links:
+                if (_pointer(downstream, (b"fromnode",)) == target_node
+                        and _pointer(downstream, (b"tonode",)) in nodes
+                        and node_kind[_pointer(downstream, (b"tonode",))] == "ShaderNodeBsdfPrincipled"
+                        and sock_name(_pointer(downstream, (b"tosock",))).casefold() == "normal"):
+                    routes.setdefault(source_node, set()).add(route_role)
+        # Image Alpha connected to an alpha input is handled above by role.
+        if (node_kind.get(source_node) == "ShaderNodeTexImage"
+                and source_socket not in {"Color", "Alpha", "Normal", ""}):
+            warnings.append(f"Blender shader output {source_socket!r} is not translated by the classic material importer")
+
+    maps = {}
+    for address, node in nodes.items():
+        if node_kind[address] != "ShaderNodeTexImage":
+            continue
+        roles = routes.get(address, set())
+        if not roles:
+            continue
+        image_pointer = _pointer(node, (b"id",))
+        image = _data_block(file, image_pointer, "shader image")
+        if image is None or image.dna_type_name != "Image":
+            warnings.append("A linked Blender image-texture node has no readable Image datablock")
+            continue
+        if image_pointer not in image_cache:
+            try:
+                payload, media_type = _blend_image_payload(file, source, image)
+            except (OSError, BlendImportError) as exc:
+                image_name = image.get((b"id", b"name"), default="linked image")
+                warnings.append(f"Blender image {image_name!r} was not imported: {exc}")
+                continue
+            if total_image_bytes[0] + len(payload) > MAX_BLEND_TOTAL_IMAGE_BYTES:
+                raise BlendImportError(".blend referenced images exceed the 256 MiB combined limit")
+            total_image_bytes[0] += len(payload)
+            asset_id = f"sha256:{hashlib.sha256(payload).hexdigest()}"
+            image_cache[image_pointer] = (asset_id, media_type)
+            assets[asset_id] = payload
+            media_types[asset_id] = media_type
+        asset_id, _media_type = image_cache[image_pointer]
+        for role in roles:
+            if role in maps and maps[role] != asset_id:
+                warnings.append(f"Blender material has multiple connected images for {role}; only the first is imported")
+                continue
+            maps[role] = asset_id
+    return maps
+
+
+def _read_blend_materials(file, source: Path) -> tuple[dict[int, Material], list[str], dict[str, bytes], dict[str, str]]:
+    """Read classic base material data and directly connected, supported image maps."""
     materials: dict[int, Material] = {}
     warnings: list[str] = []
+    assets: dict[str, bytes] = {}
+    media_types: dict[str, str] = {}
+    image_cache: dict[int, tuple[str, str]] = {}
+    total_image_bytes = [0]
     blocks = file.find_blocks_from_code(b"MA")
     if len(blocks) > 100_000:
         raise BlendImportError(".blend file contains too many material datablocks")
@@ -537,15 +707,22 @@ def _read_blend_materials(file) -> tuple[dict[int, Material], list[str]]:
                 raise BlendImportError(f"Material {name!r} has invalid diffuse color data")
             diffuse = tuple(max(0.0, min(1.0, float(value))) for value in color)
             material = Material(name=name, diffuse_color=diffuse)
+            try:
+                material.texture_maps.update(_read_blend_node_maps(
+                    file, source, block, warnings, image_cache, assets, media_types, total_image_bytes,
+                ))
+            except BlendImportError as exc:
+                # Unsupported or damaged material graphs must not prevent the
+                # readable meshes from importing; the specific lost graph data
+                # remains visible in the import report.
+                warnings.append(f"Blender material {name!r} image maps were not fully imported: {exc}")
             material.validate()
             materials[block.addr_old] = material
-            if _pointer(block, (b"nodetree",)):
-                warnings.append("Blender shader node graphs are not translated; imported material base colors are retained")
         except BlendImportError:
             raise
         except (KeyError, ValueError, TypeError, OverflowError, AssertionError) as exc:
             raise BlendImportError(f"Could not read Blender material data: {exc}") from exc
-    return materials, list(dict.fromkeys(warnings))
+    return materials, list(dict.fromkeys(warnings)), assets, media_types
 
 
 def _mesh_material_slots(file, obj, mesh, imported_materials: dict[int, Material]) -> list[Material | None]:
@@ -714,6 +891,8 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
 
     prepared: list[tuple[object, MeshData, list[Material]]] = []
     warnings: list[str] = []
+    assets: dict[str, bytes] = {}
+    media_types: dict[str, str] = {}
     try:
         if len(reader.blocks) > MAX_BLEND_BLOCKS:
             raise BlendImportError(".blend file contains too many data blocks")
@@ -721,7 +900,7 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
         object_blocks = reader.find_blocks_from_code(b"OB")
         if len(object_blocks) > MAX_BLEND_OBJECTS:
             raise BlendImportError(".blend file contains too many objects")
-        imported_materials, material_warnings = _read_blend_materials(reader)
+        imported_materials, material_warnings, assets, media_types = _read_blend_materials(reader, source)
         warnings.extend(material_warnings)
         for obj in object_blocks:
             data_pointer = _pointer(obj, (b"data",))
@@ -773,7 +952,7 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
             warnings.append("Some polygons use empty or externally linked material slots that are unavailable in the source file")
         warnings.extend((
             "Stored polygon mesh geometry, object transforms, mesh-object parent links, and all supported UV layers are imported; active UV defaults to the legacy UVMap when present, otherwise the first detected layer.",
-            "Material names, classic diffuse colors, and per-polygon material assignments are imported; texture images and shader graphs are not translated.",
+            "Material names, classic diffuse colors, per-polygon assignments, and directly connected supported image maps are imported; shader-node processing, image color-space settings, and complex node graphs are not translated.",
             "Modifiers are not evaluated; curves, armatures, animation, linked libraries, and collection state are not imported by this static mesh path.",
         ))
         if unsupported_parent:
@@ -784,7 +963,7 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
         for object_id in created:
             scene.objects[object_id] = candidate.objects[object_id]
         # Imports do not change the user's active object or existing selection.
-        return BlendImportResult(tuple(created), tuple(warnings))
+        return BlendImportResult(tuple(created), tuple(warnings), assets, media_types)
     except BlendImportError:
         raise
     except (KeyError, ValueError, TypeError, OverflowError, struct.error, AssertionError) as exc:
