@@ -1,6 +1,14 @@
 # Test results
 
 
+## Single Quick Access toolbar - 2026-12-17
+
+- Removed the vertical modeling toolbar and moved Frame Selected and Frame All to the existing horizontal top toolbar.
+- An offscreen shell-wiring regression verifies the top toolbar contains the retained tools and that it is the only registered toolbar.
+- Two focused offscreen shell/session tests passed. The full isolated PySide6 suite passed: 229 tests, 0 failures. `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed.
+- Packaged GUI layout review remains pending.
+
+
 ## Alice billing consent and connected-panel space - 2026-12-17
 
 - The standalone Alice panel no longer shows the separately billed API checkbox. The setting is available in Preferences > Alice & AI and defaults off; after enabling it, each separately billed request still presents a confirmation, and Cancel prevents dispatch.

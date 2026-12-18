@@ -1244,7 +1244,6 @@ class AuroraMainWindow(QMainWindow):
             self.display_unit = "m"
         self._scene_generation = 0
         self._move_drag = None
-        self._left_tool_actions = {}
         self._quick_tool_actions = {}
         self.alice_service = AliceService()
         alice_auth_root = Path(QStandardPaths.writableLocation(
@@ -1278,7 +1277,6 @@ class AuroraMainWindow(QMainWindow):
         self._build_command_panel()
         self._build_uv_editor()
         self._build_alice_panel()
-        self._build_toolbar()
         self._build_menus()
         self._build_quick_access_toolbar()
         self.resizeDocks([self.command_dock], [300], Qt.Orientation.Horizontal)
@@ -3179,46 +3177,6 @@ class AuroraMainWindow(QMainWindow):
         except Exception as exc:
             self._append_alice_message("Alice error", redact_error(exc))
 
-    def _build_toolbar(self):
-        toolbar = QToolBar("Modeling")
-        toolbar.setObjectName("AuroraModelingToolbar")
-        toolbar.setOrientation(Qt.Orientation.Vertical)
-        toolbar.setMovable(False)
-        self.addToolBar(Qt.ToolBarArea.LeftToolBarArea, toolbar)
-        select = QAction("Select", self)
-        select.setCheckable(True)
-        select.setChecked(True)
-        select.setToolTip("Select objects or polygons in the active viewport")
-        toolbar.addAction(select)
-        move = QAction("Move", self)
-        move.setCheckable(True)
-        move.setToolTip(
-            "Drag the selected object's center handle to move it in the view plane; "
-            "use numeric fields for axis-specific transforms."
-        )
-        toolbar.addAction(move)
-        rotate = QAction("Rotate", self)
-        rotate.setCheckable(True)
-        rotate.setToolTip("Drag a colored rotation ring around the selected object")
-        toolbar.addAction(rotate)
-        scale = QAction("Scale", self)
-        scale.setCheckable(True)
-        scale.setToolTip("Drag a colored scale handle; drag the center for uniform scale")
-        toolbar.addAction(scale)
-        self._left_tool_actions = {"select": select, "move": move, "rotate": rotate, "scale": scale}
-        for mode, action in self._left_tool_actions.items():
-            action.triggered.connect(lambda checked=False, selected=mode: self._set_transform_tool(selected))
-        frame = QAction("Frame Selected", self)
-        frame.setToolTip("Center and zoom the active view around selected objects")
-        frame.triggered.connect(self.frame_selected)
-        toolbar.addAction(frame)
-        frame_all = QAction("Frame All", self)
-        frame_all.triggered.connect(self.frame_all)
-        toolbar.addAction(frame_all)
-        toolbar.addSeparator()
-        toolbar.addAction(self._undo_action())
-        toolbar.addAction(self._redo_action())
-
     def _build_quick_access_toolbar(self):
         toolbar = QToolBar("Quick Access")
         toolbar.setObjectName("AuroraQuickAccessToolbar")
@@ -3241,6 +3199,15 @@ class AuroraMainWindow(QMainWindow):
             action.triggered.connect(lambda checked=False, selected=mode: self._set_transform_tool(selected))
             toolbar.addAction(action)
             self._quick_tool_actions[mode] = action
+        toolbar.addSeparator()
+        frame_selected = QAction("Frame Selected", self)
+        frame_selected.setToolTip("Center and zoom the active view around selected objects")
+        frame_selected.triggered.connect(self.frame_selected)
+        toolbar.addAction(frame_selected)
+        frame_all = QAction("Frame All", self)
+        frame_all.setToolTip("Center and zoom the active view around all scene objects")
+        frame_all.triggered.connect(self.frame_all)
+        toolbar.addAction(frame_all)
         toolbar.addSeparator()
         knife = QAction("Knife Cut", self)
         knife.setToolTip("Cut the selected polygon across two opposite perimeter edges")
@@ -3282,12 +3249,10 @@ class AuroraMainWindow(QMainWindow):
                 canvas.update()
 
     def _sync_transform_tool_actions(self, mode: str):
-        for action_map in (getattr(self, "_left_tool_actions", {}),
-                           getattr(self, "_quick_tool_actions", {})):
-            for action_mode, action in action_map.items():
-                blocker = QSignalBlocker(action)
-                action.setChecked(action_mode == mode)
-                del blocker
+        for action_mode, action in getattr(self, "_quick_tool_actions", {}).items():
+            blocker = QSignalBlocker(action)
+            action.setChecked(action_mode == mode)
+            del blocker
 
     def _set_transform_tool(self, mode: str):
         index = self.transform_tool.findData(mode)

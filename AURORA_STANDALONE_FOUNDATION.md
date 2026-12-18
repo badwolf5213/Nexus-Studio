@@ -1,5 +1,9 @@
 # Aurora Nexus Standalone Foundation
 
+## Single Quick Access toolbar - implemented in source
+
+The redundant vertical modeling toolbar has been removed from the standalone main window. The horizontal Quick Access toolbar below the menu bar remains the single toolbar and contains Select, Move, Rotate, Scale, Frame Selected, Frame All, Undo, Redo, snapping, Knife Cut, and Loop Cut. The framing actions formerly available only on the side bar were moved to the top bar.
+
 ## Standalone Alice provider boundary - implemented in source, fake-provider tested - 2026-12-17
 
 The standalone shell now owns an `AliceService` boundary separate from widgets, an asynchronous panel request path, safe provider status/error display, a request cancellation token, stale-scene response discard, and an explicit review step for proposed scene operations. Provider proposals are restricted to eight registered safe operation IDs, limited to eight operations, and applied only through `OperationEngine.execute_batch` after explicit approval and a scene-generation check. This preserves operation schemas, owner-thread execution, protection, rollback and one-step undo. No scene context is included in provider prompts by this first slice.
@@ -8,7 +12,7 @@ Nikki confirmed the Blender-based Aurora Nexus build completed ChatGPT workspace
 
 The standalone conversation no longer displays an API billing checkbox. The explicit opt-in for a manually selected, separately billed API provider lives under Preferences > Alice & AI, defaults off, and cannot enable automatic fallback. Even with that preference enabled, every separately billed request requires a separate confirmation; canceling sends nothing. The sign-in explanation and connection banner collapse after a workspace is connected; the provider selector retains a compact connection label.
 
-The standalone port is **implemented in source** and exercised using fakes for callbacks, identity/token exchange, plan scopes, cancellation, account selection, token refresh/sign-out and provider errors. No real credentials or provider requests were used. The isolated PySide6 suite currently passes 227 tests, including the new auth/account UI cases. Native standalone Windows sign-in and inference still require an authorized packaged/runtime check. Manual API remains a separate optional route; it is not registered here, cannot be reached through automatic fallback, and must use explicit per-request billing consent if implemented. See `AURORA_CHATGPT.md` for the legacy/standalone distinction and tested scope.
+The standalone port is **implemented in source** and exercised using fakes for callbacks, identity/token exchange, plan scopes, cancellation, account selection, token refresh/sign-out and provider errors. No real credentials or provider requests were used. The isolated PySide6 suite currently passes 229 tests, including the new auth/account UI cases. Native standalone Windows sign-in and inference still require an authorized packaged/runtime check. Manual API remains a separate optional route; it is not registered here, cannot be reached through automatic fallback, and must use explicit per-request billing consent if implemented. See `AURORA_CHATGPT.md` for the legacy/standalone distinction and tested scope.
 
 The current standalone ChatGPT adapter sends one prompt and displays a completed text response. It does not yet port conversation history, streaming deltas, project context, or ChatGPT-generated scene-operation proposals. Fake-provider tests prove the operation allowlist and approved undoable path separately; the real ChatGPT provider cannot currently generate scene edits.
 

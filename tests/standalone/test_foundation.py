@@ -2704,6 +2704,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         from PySide6.QtCore import QSettings, Qt
         from PySide6.QtWidgets import (
             QApplication, QCheckBox, QComboBox, QDialog, QPushButton, QSpinBox, QTabWidget, QTextBrowser,
+            QToolBar,
         )
 
         cls.app = QApplication.instance() or QApplication([])
@@ -2714,6 +2715,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         cls.spin_class = QSpinBox
         cls.tab_widget_class = QTabWidget
         cls.text_browser_class = QTextBrowser
+        cls.toolbar_class = QToolBar
         cls.qt = Qt
         cls.qsettings_class = QSettings
         cls.settings_dir = tempfile.TemporaryDirectory()
@@ -2747,8 +2749,12 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIn("subdivision", [window.modifier_type.itemData(index)
                                             for index in range(window.modifier_type.count())])
             quick_access = {action.text() for action in window.quick_access_toolbar.actions()}
-            self.assertTrue({"Undo", "Redo", "Rotate", "Scale", "Knife Cut", "Loop Cut"}
+            self.assertTrue({"Undo", "Redo", "Rotate", "Scale", "Frame Selected", "Frame All",
+                             "Knife Cut", "Loop Cut"}
                             <= quick_access)
+            toolbars = window.findChildren(self.toolbar_class)
+            self.assertEqual(["AuroraQuickAccessToolbar"], [toolbar.objectName() for toolbar in toolbars])
+            self.assertTrue(all(toolbar.orientation() == self.qt.Orientation.Horizontal for toolbar in toolbars))
             self.assertIsNotNone(window.snap_toggle.parent())
             button_labels = {button.text() for button in window.findChildren(self.push_button_class)}
             self.assertIn("Create Editable Line", button_labels)
@@ -3538,6 +3544,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         first.dimensions[0].setValue(3.5)
         first.text_content.setText("Remember this text")
         first.explorer_dock.hide()
+        self.app.processEvents()
         expected_dock_width = first.command_dock.width()
         first.close()
         first.deleteLater()
