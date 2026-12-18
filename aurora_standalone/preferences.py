@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 
-PREFERENCES_SCHEMA = 2
+PREFERENCES_SCHEMA = 3
 
 DEFAULTS: dict[str, Any] = {
     "standalone/default_display_unit": "m",
@@ -15,6 +15,8 @@ DEFAULTS: dict[str, Any] = {
     "standalone/auto_recovery_retention": 5,
     "standalone/recent_project_limit": 10,
     "standalone/alice_allow_separate_api_billing": False,
+    "standalone/live_mesh_viewer_port": 17655,
+    "standalone/live_mesh_target_label": "Current Aurora Viewer grid",
 }
 
 
@@ -68,6 +70,15 @@ class Preferences:
         else:
             enabled = bool(enabled)
         self.backend.setValue("standalone/auto_recovery_enabled", enabled)
+        try:
+            port = int(self.backend.value("standalone/live_mesh_viewer_port", 17655))
+        except (TypeError, ValueError):
+            port = 17655
+        self.backend.setValue("standalone/live_mesh_viewer_port", min(65535, max(1, port)))
+        label = self.backend.value("standalone/live_mesh_target_label", "Current Aurora Viewer grid")
+        if not isinstance(label, str) or not label.strip():
+            label = "Current Aurora Viewer grid"
+        self.backend.setValue("standalone/live_mesh_target_label", label.strip()[:256])
         api_billing = self.backend.value("standalone/alice_allow_separate_api_billing", False)
         if isinstance(api_billing, str):
             api_billing = api_billing.strip().casefold() not in {"false", "0", "no", "off", ""}

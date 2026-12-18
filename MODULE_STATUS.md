@@ -1,5 +1,9 @@
 # Aurora Nexus Module Status
 
+## Standalone UV creation, shading toolbar and Live Mesh target settings - source implemented (2026-12-17)
+
+Newly created geometry starts without UV maps; users can create named Planar, Box, Cylindrical or Spherical maps in UV / Materials. Imported UV layers are retained. Viewport shading is in the top Quick Access toolbar. Live Mesh saves a grid/session label and Viewer port. The protocol remains authenticated localhost to Aurora Viewer; the target grid is selected by the Viewer login, and Nexus does not route directly to a grid. Full isolated suite: 235 passed, 37 skipped; packaged build pending.
+
 ## Viewport and workspace usability corrections - source implemented (2026-12-17)
 
 Vertex, edge and face component modes support click-drag marquee selection with Shift-add. Alice is tabbed below the Command Panel by default, and menu hover states are visibly highlighted. Built-in mesh, line, cloth and generated text creation produce default UV coordinates. OpenGL fallback details are surfaced in the canvas tooltip/status and local log. Source/offscreen suite: 233 passed. Seam-aware unwrap and visible packaged-GUI acceptance remain incomplete.

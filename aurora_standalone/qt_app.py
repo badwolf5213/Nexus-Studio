@@ -2484,6 +2484,12 @@ class AuroraMainWindow(QMainWindow):
         self.uv_info.setWordWrap(True)
         uv_layout.addWidget(self.uv_info)
         uv_form = QFormLayout()
+        self.uv_projection = QComboBox()
+        for label, value in (("Planar", "planar"), ("Box", "box"),
+                             ("Cylindrical", "cylindrical"), ("Spherical", "spherical")):
+            self.uv_projection.addItem(label, value)
+        self.uv_projection.setToolTip("Choose how to generate UV coordinates for the active mesh")
+        uv_form.addRow("Projection type", self.uv_projection)
         uv_name_row = QHBoxLayout()
         self.uv_map_name = QLineEdit("UVMap_Aurora")
         self.uv_axis = QComboBox()
@@ -2491,7 +2497,7 @@ class AuroraMainWindow(QMainWindow):
             self.uv_axis.addItem(axis, axis)
         uv_name_row.addWidget(self.uv_map_name, 1)
         uv_name_row.addWidget(self.uv_axis)
-        uv_form.addRow("Planar map / axis", uv_name_row)
+        uv_form.addRow("Map name / axis", uv_name_row)
         self.uv_map_select = QComboBox()
         self.uv_map_select.currentIndexChanged.connect(self.set_active_uv_map_from_ui)
         uv_form.addRow("Active map", self.uv_map_select)
@@ -2503,7 +2509,7 @@ class AuroraMainWindow(QMainWindow):
         uv_form.addRow("Offset U / V", self._number_pair(self.uv_offset))
         uv_layout.addLayout(uv_form)
         uv_buttons = QHBoxLayout()
-        create_uv = QPushButton("Create Planar UV")
+        create_uv = QPushButton("Create UV Map")
         create_uv.clicked.connect(self.create_planar_uv)
         apply_uv = QPushButton("Apply UV Transform")
         apply_uv.clicked.connect(self.apply_uv_transform)
@@ -2677,12 +2683,6 @@ class AuroraMainWindow(QMainWindow):
 
     def _display_page(self):
         page, layout = self._page_layout("Active Viewport Display")
-        self.shading = QComboBox()
-        for label, value in (("Solid", "solid"), ("Wireframe", "wireframe"), ("Material Color", "material")):
-            self.shading.addItem(label, value)
-        self.shading.currentIndexChanged.connect(self.change_shading)
-        layout.addWidget(QLabel("Shading"))
-        layout.addWidget(self.shading)
         self.grid_toggle = QPushButton("Toggle Grid")
         self.grid_toggle.clicked.connect(self.toggle_grid)
         layout.addWidget(self.grid_toggle)
@@ -2714,9 +2714,29 @@ class AuroraMainWindow(QMainWindow):
         live_mesh_group = QGroupBox("Aurora Viewer Live Mesh Preview")
         live_mesh_layout = QVBoxLayout(live_mesh_group)
         live_mesh_layout.addWidget(self._notice_label(
-            "Local preview only. Select mesh objects, then start the loopback connection. "
-            "This sender transfers static geometry, UVs, and diffuse color; rigs, texture images, and multiple materials are not implemented yet."
+            "Choose the target grid in Aurora Viewer and log in there first. Nexus sends only to the Viewer's authenticated local preview; "
+            "it does not log in to or contact a grid. The label below helps identify that Viewer session. "
+            "Static geometry, UVs, diffuse colors, multiple materials, and supported images are sent; rig transfer is not implemented."
         ))
+        live_mesh_target_row = QFormLayout()
+        self.live_mesh_grid_label = QLineEdit(str(self.settings.value(
+            "standalone/live_mesh_target_label", "Current Aurora Viewer grid"
+        )))
+        self.live_mesh_grid_label.setPlaceholderText("Grid / Viewer session label")
+        self.live_mesh_grid_label.setToolTip(
+            "Session label only. Select and log in to the actual grid inside Aurora Viewer before connecting."
+        )
+        self.live_mesh_grid_label.editingFinished.connect(self._save_live_mesh_preferences)
+        live_mesh_target_row.addRow("Grid / Viewer label", self.live_mesh_grid_label)
+        self.live_mesh_viewer_port = QSpinBox()
+        self.live_mesh_viewer_port.setRange(1, 65535)
+        self.live_mesh_viewer_port.setValue(int(self.settings.value(
+            "standalone/live_mesh_viewer_port", 17655
+        )))
+        self.live_mesh_viewer_port.setToolTip("Port configured in the Aurora Viewer Live Mesh panel")
+        self.live_mesh_viewer_port.valueChanged.connect(self._save_live_mesh_preferences)
+        live_mesh_target_row.addRow("Viewer local port", self.live_mesh_viewer_port)
+        live_mesh_layout.addLayout(live_mesh_target_row)
         self.live_mesh_status = QLabel("Stopped")
         self.live_mesh_status.setWordWrap(True)
         live_mesh_layout.addWidget(self.live_mesh_status)
@@ -2748,10 +2768,8 @@ class AuroraMainWindow(QMainWindow):
         if self._live_mesh_client is not None:
             self.report_error("A Live Mesh session is already running.")
             return
-        port, accepted = QInputDialog.getInt(self, "Start Live Mesh Preview", "Aurora Viewer port:",
-                                             17655, 1, 65535)
-        if not accepted:
-            return
+        port = self.live_mesh_viewer_port.value()
+        self._save_live_mesh_preferences()
         try:
             # Validate and copy only the selected scene data before opening the
             # loopback connection; triangulation and encoding run in a worker.
@@ -2764,6 +2782,16 @@ class AuroraMainWindow(QMainWindow):
             self._refresh_live_mesh_status()
         except Exception as exc:
             self.report_error(str(exc))
+
+    def _save_live_mesh_preferences(self, *_args):
+        if not hasattr(self, "live_mesh_viewer_port"):
+            return
+        self.settings.setValue("standalone/live_mesh_viewer_port", self.live_mesh_viewer_port.value())
+        self.settings.setValue(
+            "standalone/live_mesh_target_label",
+            self.live_mesh_grid_label.text().strip() or "Current Aurora Viewer grid",
+        )
+        self.settings.sync()
 
     def send_live_mesh_update(self):
         if self._live_mesh_client is None:
@@ -3252,7 +3280,18 @@ class AuroraMainWindow(QMainWindow):
         self.snap_spacing.setMaximumWidth(88)
         self.snap_spacing.setToolTip("World-space move increment in meters")
         toolbar.addWidget(self.snap_spacing)
+        toolbar.addSeparator()
+        toolbar.addWidget(QLabel("Shading"))
+        self.shading = QComboBox()
+        for label, value in (("Solid", "solid"), ("Wireframe", "wireframe"),
+                             ("Material Color", "material")):
+            self.shading.addItem(label, value)
+        self.shading.setToolTip("Viewport shading for the active modeling view")
+        self.shading.currentIndexChanged.connect(self.change_shading)
+        self.shading.setMaximumWidth(150)
+        toolbar.addWidget(self.shading)
         self.quick_access_toolbar = toolbar
+
 
     def _focus_transform_control(self, key: str):
         self.command_tabs.setCurrentIndex(1)
@@ -4218,7 +4257,9 @@ class AuroraMainWindow(QMainWindow):
             if active is None:
                 self.uv_info.setText("UV Map: select a mesh object to inspect its mapping.")
             elif not active.mesh.uv_maps:
-                self.uv_info.setText("UV Map: none. Create a planar map before assigning image textures.")
+                self.uv_info.setText(
+                    "UV Map: none. Choose a projection in UV / Materials, then create a map before assigning image textures."
+                )
             else:
                 map_name = active.mesh.active_uv_map or next(iter(active.mesh.uv_maps))
                 faces = active.mesh.uv_maps.get(map_name, [])
@@ -4516,6 +4557,7 @@ class AuroraMainWindow(QMainWindow):
         if name:
             self._run("create_planar_uv_map", {
                 "object_id": obj.id, "map_name": name, "axis": self.uv_axis.currentData(),
+                "projection": self.uv_projection.currentData() or "planar",
             })
 
     def set_active_uv_map_from_ui(self, _index: int = -1):
@@ -4952,8 +4994,6 @@ class AuroraMainWindow(QMainWindow):
                 "name": name,
                 "vertices": mesh.vertices,
                 "faces": mesh.faces,
-                "uv_maps": mesh.uv_maps,
-                "active_uv_map": mesh.active_uv_map,
             })
             if was_empty and result and result.created_object_ids:
                 self.frame_all()

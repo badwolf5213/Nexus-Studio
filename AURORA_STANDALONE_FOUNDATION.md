@@ -1,5 +1,12 @@
 # Aurora Nexus Standalone Foundation
 
+## User test-build corrections: UV defaults, shading toolbar, and Live Mesh target - source implemented (2026-12-17)
+
+- Newly created box, plane, cylinder, cone, torus, sphere, capsule, cloth sheet, editable line, and 3D text meshes have no UV maps by default. Existing imported UVs remain intact. The UV / Materials tab now offers Planar, Box, Cylindrical, and Spherical projection and creates a user-named map as an undoable operation. Seam-aware unwrap remains separate and incomplete.
+- Viewport shading selection moved from Display to the persistent top Quick Access toolbar and continues to apply to the active viewport.
+- Live Mesh now exposes a persistent grid/session label and local Viewer port in Utilities instead of a port prompt. This Viewer protocol is authenticated localhost-only. The actual grid login is selected in Aurora Viewer; the Nexus label is for identification and does not switch the Viewer account or grid. Nexus does not connect to a grid or perform uploads.
+- Focused tests cover UV-free object creation, user-requested projection modes, toolbar placement, persisted Live Mesh settings, and the pre-existing import/project behavior. Full isolated PySide6 suite: 235 passed, 37 skipped. `compileall` and `git diff --check` passed. The test build is being prepared separately; no packaged-app visual acceptance is claimed yet.
+
 ## Viewport selection, default workspace, UVs and GPU diagnostics - implemented in source (2026-12-17)
 
 - Click-drag marquee selection now works in Vertex, Edge and Face modes as well as Object mode. Shift-drag adds hit components to the current component selection; component hits are projected from the active mesh into the active viewport.

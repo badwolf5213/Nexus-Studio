@@ -1,5 +1,10 @@
 # Known issues
 
+## Standalone UV and Live Mesh target boundaries - 2026-12-17
+
+- Freshly created objects intentionally have no UV channel. Users must create a map from the UV tab's Planar, Box, Cylindrical or Spherical projection dropdown before UV-dependent texturing/export workflows. Seam-aware automatic unwrap is not yet implemented; some projections overlap faces or cross the 0–1 tile.
+- Live Mesh's current Viewer bridge is authenticated and bound to localhost. Nexus stores a user-facing grid/session label and port, but cannot change the Viewer login or select a grid through this protocol; choose the target grid in Aurora Viewer first. Nexus still performs local preview transfer only, never direct region upload.
+
 ## Standalone viewport selection and UV limitations - 2026-12-17
 
 - Component marquee selection, default UV generation for built-in mesh/line/cloth primitives and generated 3D text, and Alice's default tabbed dock layout are implemented in source and covered by offscreen tests. Seam-aware automatic unwrap is still not implemented. Some primitive UVs (notably box faces) overlap by design and need editing or a future unwrap workflow for unique texture regions.

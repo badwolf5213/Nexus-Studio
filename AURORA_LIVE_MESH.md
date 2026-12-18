@@ -13,7 +13,8 @@ Aurora Nexus must never contact a live region as part of mesh preview.
 are unverified.** `aurora_standalone/live_mesh.py` implements an Aurora-owned
 static-mesh exporter and authenticated loopback sender. The Utilities tab has
 Start Preview, Send Update, and Stop controls. The user selects the desired
-objects and starts a connection to the Viewer (default port 17655). Updates are
+objects, records a grid/session label, and starts a connection to the Viewer at
+the configured local port (default port 17655). Updates are
 explicit by default; the user can opt into debounced automatic snapshots. The
 sender retries a local connection and reports the receiver response in the
 panel.
@@ -23,7 +24,9 @@ The sender uses the Viewer receiver protocol observed in the read-only local
 token stored under the Viewer user's local data folder, newline-delimited
 protocol-1 capability response, and little-endian length-prefixed JSON mesh
 snapshots. It connects only to `127.0.0.1`; it does not open a network listener
-or send data to a grid. It checks the static-mesh and packed-geometry features
+or send data to a grid. The label is informational. The actual grid is selected
+by logging into that grid in Aurora Viewer before starting the preview; this
+protocol cannot switch the Viewer account or grid. It checks the static-mesh and packed-geometry features
 before sending, and bounds the transfer to 32 objects, 600,000 triangle
 corners, and the Viewer 64 MiB frame limit. Geometry uses packed finite float
 records and includes world-baked object and ancestor rotation/scale, UV

@@ -124,7 +124,7 @@ class NexusProjectTests(unittest.TestCase):
 
 
 class SceneModelTests(unittest.TestCase):
-    def test_create_tab_mesh_primitives_have_default_uv_maps(self):
+    def test_create_tab_mesh_primitives_start_without_uv_maps(self):
         scene = Scene()
         created = [
             scene.add_box("Box", (2, 2, 2)),
@@ -140,11 +140,8 @@ class SceneModelTests(unittest.TestCase):
         for obj in created:
             with self.subTest(object=obj.name):
                 obj.mesh.validate()
-                self.assertEqual("UVMap", obj.mesh.active_uv_map)
-                self.assertIn("UVMap", obj.mesh.uv_maps)
-                self.assertEqual(len(obj.mesh.faces), len(obj.mesh.uv_maps["UVMap"]))
-                for face, uv_face in zip(obj.mesh.faces, obj.mesh.uv_maps["UVMap"]):
-                    self.assertEqual(len(face), len(uv_face))
+                self.assertEqual({}, obj.mesh.uv_maps)
+                self.assertIsNone(obj.mesh.active_uv_map)
 
     def test_create_edit_hierarchy_and_serialize_scene(self):
         scene = Scene()
@@ -185,6 +182,7 @@ class SceneModelTests(unittest.TestCase):
     def test_non_destructive_modifiers_persist_evaluate_and_undo(self):
         scene = Scene()
         obj = scene.add_box("Mirrored box", (2, 2, 2))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         before = scene.to_dict()
         engine = OperationEngine(scene)
         modifier = {
@@ -209,6 +207,7 @@ class SceneModelTests(unittest.TestCase):
     def test_catmull_clark_modifier_refines_geometry_uvs_and_face_materials(self):
         scene = Scene()
         obj = scene.add_box("Subdivided box", (2.0, 2.0, 2.0))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         material = scene.add_material(Material(name="Stone"))
         obj.mesh.face_material_ids = [material.id] * len(obj.mesh.faces)
         original = scene.to_dict()
@@ -271,6 +270,7 @@ class SceneModelTests(unittest.TestCase):
     def test_quad_loop_cut_inserts_closed_uv_mapped_geometry_and_undoes(self):
         scene = Scene()
         obj = scene.add_box("Loop cut box", (2, 2, 2))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         engine = OperationEngine(scene)
         before = scene.to_dict()
         seed = [list(sorted(obj.mesh.edges)[0])]
@@ -293,6 +293,7 @@ class SceneModelTests(unittest.TestCase):
     def test_knife_cut_splits_polygon_and_interpolates_uv_corners(self):
         scene = Scene()
         obj = scene.add_plane("Knife target", 2, 2)
+        scene.create_planar_uv_map(obj.id, "UVMap")
         engine = OperationEngine(scene)
         before = scene.to_dict()
         result = engine.execute("knife_cut_face", {
@@ -308,7 +309,7 @@ class SceneModelTests(unittest.TestCase):
         self.assertTrue(engine.undo())
         self.assertEqual(before, scene.to_dict())
 
-    def test_editable_line_is_closed_uv_mapped_mesh(self):
+    def test_editable_line_is_closed_mesh_without_uvs_until_requested(self):
         scene = Scene()
         engine = OperationEngine(scene)
         result = engine.execute("create_line", {
@@ -318,7 +319,7 @@ class SceneModelTests(unittest.TestCase):
         obj = scene.objects[result.created_object_ids[0]]
         self.assertEqual(24, len(obj.mesh.vertices))
         self.assertEqual(18, len(obj.mesh.faces))
-        self.assertEqual(len(obj.mesh.faces), len(obj.mesh.uv_maps["UVMap"]))
+        self.assertEqual({}, obj.mesh.uv_maps)
         self.assertTrue(all(count == 2 for count in _mesh_edge_use_counts(obj.mesh).values()))
 
     def test_face_material_assignments_survive_common_mesh_edits(self):
@@ -378,6 +379,9 @@ class SceneModelTests(unittest.TestCase):
     def test_uv_maps_are_per_face_corner_data_and_backward_compatible(self):
         scene = Scene()
         obj = scene.add_box("UV box", (2, 4, 6))
+        self.assertIsNone(obj.mesh.active_uv_map)
+        self.assertEqual({}, obj.mesh.uv_maps)
+        scene.create_planar_uv_map(obj.id, "UVMap")
         self.assertEqual("UVMap", obj.mesh.active_uv_map)
         self.assertEqual(6, len(obj.mesh.uv_maps["UVMap"]))
         self.assertEqual(4, len(obj.mesh.uv_maps["UVMap"][0]))
@@ -781,7 +785,7 @@ class PreferencesServiceTests(unittest.TestCase):
         backend = self.MemorySettings({"standalone/display_unit": "cm"})
         preferences = Preferences(backend)
         self.assertEqual("cm", preferences.value("standalone/default_display_unit"))
-        self.assertEqual(2, preferences.value("standalone/preferences_schema"))
+        self.assertEqual(3, preferences.value("standalone/preferences_schema"))
         for key, value in PREFERENCE_DEFAULTS.items():
             expected = "cm" if key == "standalone/default_display_unit" else value
             self.assertEqual(expected, preferences.value(key))
@@ -1175,25 +1179,22 @@ class TextOutlineTests(unittest.TestCase):
         importlib.util.find_spec("PySide6") and Path(r"C:\Windows\Fonts\arial.ttf").is_file(),
         "Arial and the standalone text dependencies are not available",
     )
-    def test_generated_3d_text_has_active_uvs_preserved_by_create_operation(self):
+    def test_generated_3d_text_starts_without_uvs(self):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PySide6.QtWidgets import QApplication
         app = QApplication.instance() or QApplication([])
         mesh = create_text_mesh(r"C:\Windows\Fonts\arial.ttf", "A8", 2.0, 0.1, "UV Text")
         mesh.validate()
-        self.assertEqual("UVMap", mesh.active_uv_map)
-        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
-        for face, uv_face in zip(mesh.faces, mesh.uv_maps["UVMap"]):
-            self.assertEqual(len(face), len(uv_face))
+        self.assertEqual({}, mesh.uv_maps)
+        self.assertIsNone(mesh.active_uv_map)
         scene = Scene()
         engine = OperationEngine(scene)
         result = engine.execute("create_custom_mesh", {
             "name": "UV Text", "vertices": mesh.vertices, "faces": mesh.faces,
-            "uv_maps": mesh.uv_maps, "active_uv_map": mesh.active_uv_map,
         })
         text_obj = scene.objects[result.created_object_ids[0]]
-        self.assertEqual(mesh.uv_maps, text_obj.mesh.uv_maps)
-        self.assertEqual("UVMap", text_obj.mesh.active_uv_map)
+        self.assertEqual({}, text_obj.mesh.uv_maps)
+        self.assertIsNone(text_obj.mesh.active_uv_map)
 
 
 class OperationAndRecoveryTests(unittest.TestCase):
@@ -1496,6 +1497,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_merge_selected_vertices_preserves_uvs_and_is_reversible(self):
         scene = Scene()
         obj = scene.add_box("Merge fixture", (2, 2, 2))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         scene.set_component_selection(obj.id, "vertex", [0, 1])
         engine = OperationEngine(scene)
         before = scene.to_dict()
@@ -1582,6 +1584,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_extrude_boundary_loop_creates_uv_mapped_walls_and_selects_top_edges(self):
         scene = Scene()
         obj = scene.add_plane("Boundary extrusion", 2, 1)
+        scene.create_planar_uv_map(obj.id, "UVMap")
         base_edges = [(0, 1), (1, 2), (2, 3), (3, 0)]
         scene.set_component_selection(obj.id, "edge", base_edges)
         engine = OperationEngine(scene)
@@ -1626,6 +1629,11 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_edge_subdivision_interpolates_each_uv_map_and_is_reversible(self):
         scene = Scene()
         obj = scene.add_box("Subdivision fixture", (2, 2, 2))
+        scene.create_planar_uv_map(obj.id, "UVMap")
+        obj.mesh.uv_maps["UVMap"] = [
+            [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+            for _ in obj.mesh.faces
+        ]
         obj.mesh.uv_maps["Detail"] = [
             [(2.0, 2.0), (4.0, 2.0), (4.0, 6.0), (2.0, 6.0)]
             for _ in obj.mesh.faces
@@ -1736,6 +1744,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_shell_operation_thickens_open_surfaces_and_preserves_uvs_with_undo(self):
         scene = Scene()
         plane = scene.add_plane("Open panel", 2.0, 1.0)
+        scene.create_planar_uv_map(plane.id, "UVMap")
         scene.set_component_selection(plane.id, "face", [0])
         scene.save_selection_set("Panel face")
         engine = OperationEngine(scene)
@@ -1792,6 +1801,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_single_segment_bevel_builds_manifold_edges_and_uvs_with_undo(self):
         scene = Scene()
         obj = scene.add_box("Beveled cube", (2, 2, 2))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         engine = OperationEngine(scene)
         before = scene.to_dict()
         result = engine.execute("bevel_mesh", {"object_id": obj.id, "width": 0.1})
@@ -1820,6 +1830,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_selected_edge_bevel_preserves_closed_topology_uvs_materials_and_undo(self):
         scene = Scene()
         obj = scene.add_box("Selective bevel", (2.0, 2.0, 2.0))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         material = scene.add_material(Material(name="Paint"))
         obj.mesh.face_material_ids = [material.id] * len(obj.mesh.faces)
         edge = sorted(obj.mesh.edges)[0]
@@ -1904,6 +1915,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
                 scene = Scene()
                 engine = OperationEngine(scene)
                 object_id = engine.execute(operation, parameters).created_object_ids[0]
+                scene.create_planar_uv_map(object_id, "UVMap")
                 obj = scene.objects[object_id]
                 edge = sorted(obj.mesh.edges)[0]
                 result = engine.execute("bevel_selected_edges", {
@@ -1921,6 +1933,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_multi_segment_bevel_builds_curved_manifold_profile_with_uvs_and_undo(self):
         scene = Scene()
         obj = scene.add_box("Rounded cube", (2, 2, 2))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         engine = OperationEngine(scene)
         before = scene.to_dict()
         result = engine.execute("bevel_mesh", {
@@ -1973,6 +1986,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
                 engine = OperationEngine(scene)
                 created = engine.execute(operation, parameters)
                 object_id = created.created_object_ids[0]
+                scene.create_planar_uv_map(object_id, "UVMap")
                 result = engine.execute("bevel_mesh", {
                     "object_id": object_id, "width": 0.01, "segments": 3,
                 })
@@ -2101,7 +2115,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
             engine.execute("delete_object", {"object_id": child.id})
         self.assertIn(child.id, scene.objects)
 
-    def test_native_primitives_have_valid_uvs_and_outward_closed_winding(self):
+    def test_native_primitives_start_without_uvs_and_keep_outward_closed_winding(self):
         scene = Scene()
         engine = OperationEngine(scene)
         plane = engine.execute("create_plane", {"name": "Floor", "width": 8, "depth": 10})
@@ -2137,7 +2151,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
         for result in (cylinder, cone, torus, capsule, sphere_capsule, sphere):
             mesh = scene.objects[result.created_object_ids[0]].mesh
             mesh.validate()
-            self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+            self.assertEqual({}, mesh.uv_maps)
             volume = 0.0
             for face in mesh.faces:
                 origin = mesh.vertices[face[0]]
@@ -2172,6 +2186,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_extrude_face_creates_cap_and_side_geometry(self):
         scene = Scene()
         obj = scene.add_box("Tower block", (2, 2, 1))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         engine = OperationEngine(scene)
         result = engine.execute("extrude_face", {
             "object_id": obj.id, "face_index": 1, "distance": 2.0,
@@ -2190,6 +2205,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_inset_face_builds_ring_and_center_and_preserves_uvs(self):
         scene = Scene()
         obj = scene.add_box("Trim panel", (2, 2, 1))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         engine = OperationEngine(scene)
         result = engine.execute("inset_face", {
             "object_id": obj.id, "face_index": 1, "amount": 0.25,
@@ -2236,9 +2252,29 @@ class OperationAndRecoveryTests(unittest.TestCase):
             self.assertEqual(len(face), len(coordinates))
             self.assertTrue(all(0.0 <= component <= 1.0 for uv in coordinates for component in uv))
 
+    def test_uv_projection_selector_modes_generate_distinct_named_maps(self):
+        for projection in ("planar", "box", "cylindrical", "spherical"):
+            with self.subTest(projection=projection):
+                scene = Scene()
+                obj = scene.add_box("Mapped box", (2.0, 3.0, 4.0))
+                engine = OperationEngine(scene)
+                result = engine.execute("create_planar_uv_map", {
+                    "object_id": obj.id, "map_name": f"{projection.title()} Map",
+                    "projection": projection, "axis": "Z",
+                })
+                uv_map = obj.mesh.uv_maps[f"{projection.title()} Map"]
+                self.assertEqual(f"{projection.title()} Map", obj.mesh.active_uv_map)
+                self.assertEqual(24, result.details["uv_loops"])
+                self.assertEqual(len(obj.mesh.faces), len(uv_map))
+                self.assertTrue(all(len(face) == len(uvs)
+                                    for face, uvs in zip(obj.mesh.faces, uv_map)))
+                self.assertTrue(all(math.isfinite(value) for uvs in uv_map
+                                    for uv in uvs for value in uv))
+
     def test_selected_face_uv_transform_leaves_other_polygons_unchanged_and_undoes(self):
         scene = Scene()
         obj = scene.add_box("UV face transform", (2, 2, 2))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         scene.set_component_selection(obj.id, "face", [1])
         engine = OperationEngine(scene)
         before = scene.to_dict()
@@ -2259,6 +2295,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
     def test_set_uv_corner_is_validated_and_reversible(self):
         scene = Scene()
         obj = scene.add_plane("UV corner edit", 2, 1)
+        scene.create_planar_uv_map(obj.id, "UVMap")
         engine = OperationEngine(scene)
         before = scene.to_dict()
         engine.execute("set_uv_corner", {
@@ -2284,6 +2321,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
         material_id = created.details["material_id"]
         scene.add_box("Trim", (2, 0.2, 0.2))
         object_id = scene.active_object_id
+        scene.create_planar_uv_map(object_id, "UVMap")
         engine.execute("assign_material", {"object_id": object_id, "material_id": material_id})
         for role, asset_id in (
             ("diffuse", "copper-diffuse"), ("bump", "copper-bump"),
@@ -2534,7 +2572,12 @@ class BooleanMeshTests(unittest.TestCase):
         cutter = scene.add_box("Cutter", (2, 2, 2))
         target.position = (10, 0, 0)
         cutter.position = (11, 0, 0)
-        return scene, target, cutter, OperationEngine(scene)
+        engine = OperationEngine(scene)
+        for obj in (target, cutter):
+            engine.execute("create_planar_uv_map", {
+                "object_id": obj.id, "map_name": "UVMap", "projection": "box",
+            })
+        return scene, target, cutter, engine
 
     def test_boolean_operations_preserve_uv_manifold_topology_and_target_transform(self):
         for mode, expected_volume in (("union", 12.0), ("difference", 4.0), ("intersection", 4.0)):
@@ -2699,6 +2742,9 @@ class UvDiffusePreviewTests(unittest.TestCase):
 
         scene = Scene()
         obj = scene.add_plane("UV preview plane", 1, 1)
+        OperationEngine(scene).execute("create_planar_uv_map", {
+            "object_id": obj.id, "map_name": "UVMap", "projection": "planar",
+        })
         material = scene.add_material(Material(name="Diffuse"))
         material.texture_maps["diffuse"] = "asset:red"
         obj.material_id = material.id
@@ -2856,6 +2902,27 @@ class DesktopShellWiringTests(unittest.TestCase):
             saved = next(iter(reopened.scene.objects.values()))
             self.assertEqual("UVMap", saved.mesh.active_uv_map)
             self.assertEqual(len(saved.mesh.faces), len(saved.mesh.uv_maps["UVMap"]))
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_shading_is_in_top_toolbar_and_live_mesh_target_settings_persist(self):
+        window = self._new_window()
+        try:
+            self.assertIs(window.shading.parent(), window.quick_access_toolbar)
+            display_index = next(index for index in range(window.command_tabs.count())
+                                 if window.command_tabs.tabText(index) == "Display")
+            self.assertNotIn(window.shading,
+                             window.command_tabs.widget(display_index).findChildren(self.combo_class))
+            self.assertEqual("Current Aurora Viewer grid", window.live_mesh_grid_label.text())
+            window.live_mesh_grid_label.setText("Northern Lights Grid")
+            window.live_mesh_viewer_port.setValue(17656)
+            window._save_live_mesh_preferences()
+            self.assertEqual("Northern Lights Grid",
+                             window.settings.value("standalone/live_mesh_target_label"))
+            self.assertEqual(17656, window.settings.value("standalone/live_mesh_viewer_port"))
+            self.assertIn("select and log in", window.live_mesh_grid_label.toolTip().casefold())
         finally:
             window.close()
             window.deleteLater()
@@ -3722,6 +3789,7 @@ f 1/1/1 2/2/1 5/5/1
     def test_obj_export_applies_object_transform_and_round_trips_uvs(self):
         scene = Scene()
         obj = scene.add_box("Copper trim", (2, 1, 0.2))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         obj.position = (4.0, -2.0, 3.0)
         obj.rotation_degrees = (0.0, 0.0, 90.0)
         obj.scale = (2.0, 1.0, 1.0)
@@ -4386,6 +4454,7 @@ class ColladaImportTests(unittest.TestCase):
         scene = Scene()
         material = scene.add_material(Material(name="Missing", texture_maps={"diffuse": "absent"}))
         obj = scene.add_box("Textured object", (1.0, 1.0, 1.0))
+        scene.create_planar_uv_map(obj.id, "UVMap")
         obj.material_id = material.id
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "missing_texture.dae"

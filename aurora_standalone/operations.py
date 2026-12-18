@@ -964,7 +964,8 @@ class OperationEngine:
 
         def create_uv_map(scene: Scene, args: Mapping[str, Any]):
             scene.create_planar_uv_map(
-                args["object_id"], args["map_name"], args.get("axis", "Z")
+                args["object_id"], args["map_name"], args.get("axis", "Z"),
+                args.get("projection", "planar"),
             )
             mesh = scene._object(args["object_id"]).mesh
             return (), {
@@ -1323,7 +1324,7 @@ class OperationEngine:
                                  "second_edge_index", "second_factor"}, set(), knife_cut_face, ("object_id",)),
             ("loop_cut", {"object_id", "seed_edges"}, {"factor"}, loop_cut, ("object_id",)),
             ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
-            ("create_planar_uv_map", {"object_id", "map_name"}, {"axis"}, create_uv_map, ("object_id",)),
+            ("create_planar_uv_map", {"object_id", "map_name"}, {"axis", "projection"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color", "material_id"}, create_material, ()),
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
             ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),

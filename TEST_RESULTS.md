@@ -1,5 +1,11 @@
 # Test results
 
+## UV-free creation, UV projection selector, toolbar shading and Live Mesh target controls - 2026-12-17
+
+- Verified fresh box, sphere, cylinder, cone, plane, torus, capsule, cloth, editable line and 3D text meshes contain no UV channel. Imported UV layers remain unchanged. Added operation coverage for Planar, Box, Cylindrical and Spherical map creation and named-channel activation.
+- Offscreen UI coverage verifies shading is hosted by the top Quick Access toolbar, absent from Display, and that the Live Mesh grid/session label and Viewer port persist in preferences. The Viewer target grid remains controlled by its active login; Nexus does not send any grid identity or direct grid traffic.
+- Full isolated suite: 235 passed, 37 skipped. `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed. No test build was produced during these checks; packaged GUI review is pending.
+
 ## Viewport selection, default layout, UV creation and GPU diagnostics - 2026-12-17
 
 - Added offscreen coverage for marquee selection of all vertices, edges and faces, Alice default tabification, menu hover styling, and actionable OpenGL fallback diagnostics.

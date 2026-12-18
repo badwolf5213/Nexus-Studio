@@ -2259,8 +2259,7 @@ class Scene:
             (0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
             (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
         ]
-        square_uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-        mesh = MeshData(vertices, faces, {"UVMap": [list(square_uvs) for _ in faces]}, "UVMap")
+        mesh = MeshData(vertices, faces)
         return self._add_object(name, mesh)
 
     def add_plane(self, name: str, width: float, depth: float) -> SceneObject:
@@ -2272,8 +2271,6 @@ class Scene:
         mesh = MeshData(
             [(-x, -y, 0.0), (x, -y, 0.0), (x, y, 0.0), (-x, y, 0.0)],
             [(0, 1, 2, 3)],
-            {"UVMap": [[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]]},
-            "UVMap",
         )
         return self._add_object(name, mesh)
 
@@ -2295,16 +2292,12 @@ class Scene:
                 x = -width / 2.0 + width * column / segments
                 vertices.append((x, y, height))
         faces = []
-        uvs = []
         side = segments + 1
         for row in range(segments):
             for column in range(segments):
                 first = row * side + column
                 faces.append((first, first + 1, first + side + 1, first + side))
-                u0, u1 = column / segments, (column + 1) / segments
-                v0, v1 = row / segments, (row + 1) / segments
-                uvs.append([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
-        mesh = MeshData(vertices, faces, {"UVMap": uvs}, "UVMap")
+        mesh = MeshData(vertices, faces)
         obj = self._add_object(name, mesh)
         pins = [segments * side + column for column in range(side)]
         self.make_cloth(obj.id, pinned_vertices=pins, floor_height=0.0)
@@ -2336,30 +2329,15 @@ class Scene:
         if apex_index is not None:
             vertices.append((0.0, 0.0, top_z))
         faces: list[tuple[int, ...]] = [tuple(reversed(bottom_indices))]
-        cap_uvs: list[list[Vec2]] = [[
-            (0.5 + 0.5 * math.cos(2.0 * math.pi * index / segments),
-             0.5 + 0.5 * math.sin(2.0 * math.pi * index / segments))
-            for index in reversed(bottom_indices)
-        ]]
         if top_indices:
             faces.append(tuple(top_indices))
-            cap_uvs.append([
-                (0.5 + 0.5 * math.cos(2.0 * math.pi * index / segments),
-                 0.5 + 0.5 * math.sin(2.0 * math.pi * index / segments))
-                for index in range(segments)
-            ])
-        side_uvs: list[list[Vec2]] = []
         for index in range(segments):
             following = (index + 1) % segments
-            u0, u1 = index / segments, (index + 1) / segments
             if top_indices:
                 faces.append((bottom_indices[index], bottom_indices[following], top_indices[following], top_indices[index]))
-                side_uvs.append([(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)])
             else:
                 faces.append((bottom_indices[index], bottom_indices[following], apex_index))
-                side_uvs.append([(u0, 0.0), (u1, 0.0), ((u0 + u1) / 2.0, 1.0)])
-        uv_faces = cap_uvs + side_uvs
-        return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
+        return self._add_object(name, MeshData(vertices, faces))
 
     def add_torus(
         self,
@@ -2370,7 +2348,7 @@ class Scene:
         major_segments: int = 48,
         minor_segments: int = 12,
     ) -> SceneObject:
-        """Create a closed, UV-mapped torus with bounded mesh allocation."""
+        """Create a closed torus with bounded mesh allocation."""
         major_radius = _number(major_radius, "Torus major radius")
         minor_radius = _number(minor_radius, "Torus minor radius")
         if major_radius <= 0.0 or minor_radius <= 0.0 or minor_radius >= major_radius:
@@ -2392,21 +2370,17 @@ class Scene:
                 vertices.append((ring * cosine_u, ring * sine_u, minor_radius * math.sin(v)))
 
         faces: list[tuple[int, ...]] = []
-        uv_faces: list[list[Vec2]] = []
         for major_index in range(major_segments):
             next_major = (major_index + 1) % major_segments
-            u0, u1 = major_index / major_segments, (major_index + 1) / major_segments
             for minor_index in range(minor_segments):
                 next_minor = (minor_index + 1) % minor_segments
-                v0, v1 = minor_index / minor_segments, (minor_index + 1) / minor_segments
                 faces.append((
                     major_index * minor_segments + minor_index,
                     next_major * minor_segments + minor_index,
                     next_major * minor_segments + next_minor,
                     major_index * minor_segments + next_minor,
                 ))
-                uv_faces.append([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
-        return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
+        return self._add_object(name, MeshData(vertices, faces))
 
     def add_capsule(
         self,
@@ -2453,30 +2427,21 @@ class Scene:
         vertices.append((0.0, 0.0, height / 2.0))
 
         faces: list[tuple[int, ...]] = []
-        uv_faces: list[list[Vec2]] = []
         first_ring = 1
         for index in range(segments):
             following = (index + 1) % segments
-            u0, u1 = index / segments, (index + 1) / segments
             faces.append((0, first_ring + following, first_ring + index))
-            uv_faces.append([((u0 + u1) / 2.0, 0.0), (u1, profile[0][0] / height + 0.5), (u0, profile[0][0] / height + 0.5)])
         for ring_index in range(len(profile) - 1):
             lower_start = 1 + ring_index * segments
             upper_start = lower_start + segments
-            lower_v, upper_v = profile[ring_index][0] / height + 0.5, profile[ring_index + 1][0] / height + 0.5
             for index in range(segments):
                 following = (index + 1) % segments
-                u0, u1 = index / segments, (index + 1) / segments
                 faces.append((lower_start + index, lower_start + following, upper_start + following, upper_start + index))
-                uv_faces.append([(u0, lower_v), (u1, lower_v), (u1, upper_v), (u0, upper_v)])
         last_start = 1 + (len(profile) - 1) * segments
-        final_v = profile[-1][0] / height + 0.5
         for index in range(segments):
             following = (index + 1) % segments
-            u0, u1 = index / segments, (index + 1) / segments
             faces.append((last_start + index, last_start + following, top_pole))
-            uv_faces.append([(u0, final_v), (u1, final_v), ((u0 + u1) / 2.0, 1.0)])
-        return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
+        return self._add_object(name, MeshData(vertices, faces))
 
     def add_sphere(
         self, name: str, radius: float, *, segments: int = 32, rings: int = 16
@@ -2509,28 +2474,20 @@ class Scene:
         vertices.append((0.0, 0.0, radius))
 
         faces: list[tuple[int, ...]] = []
-        uv_faces: list[list[Vec2]] = []
         first_row = ring_indices[0]
         for segment in range(segments):
             following = (segment + 1) % segments
-            u0, u1 = segment / segments, (segment + 1) / segments
             faces.append((0, first_row[following], first_row[segment]))
-            uv_faces.append([(0.5 * (u0 + u1), 0.0), (u1, 1.0 / rings), (u0, 1.0 / rings)])
         for ring in range(len(ring_indices) - 1):
             lower, upper = ring_indices[ring], ring_indices[ring + 1]
-            v0, v1 = (ring + 1) / rings, (ring + 2) / rings
             for segment in range(segments):
                 following = (segment + 1) % segments
-                u0, u1 = segment / segments, (segment + 1) / segments
                 faces.append((lower[segment], lower[following], upper[following], upper[segment]))
-                uv_faces.append([(u0, v0), (u1, v0), (u1, v1), (u0, v1)])
         last_row = ring_indices[-1]
         for segment in range(segments):
             following = (segment + 1) % segments
-            u0, u1 = segment / segments, (segment + 1) / segments
             faces.append((last_row[segment], last_row[following], top_index))
-            uv_faces.append([(u0, (rings - 1) / rings), (u1, (rings - 1) / rings), (0.5 * (u0 + u1), 1.0)])
-        return self._add_object(name, MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap"))
+        return self._add_object(name, MeshData(vertices, faces))
 
     def _add_object(self, name: str, mesh: MeshData) -> SceneObject:
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 512:
@@ -2595,26 +2552,15 @@ class Scene:
                 vertices.append(tuple(point[axis] + radius * (normal[axis] * math.cos(angle)
                                    + binormal[axis] * math.sin(angle)) for axis in range(3)))
         faces: list[tuple[int, ...]] = []
-        uv_faces: list[list[Vec2]] = []
-        lengths = [0.0]
         for index in range(len(path) - 1):
-            lengths.append(lengths[-1] + math.dist(path[index], path[index + 1]))
             for side in range(sides):
                 following = (side + 1) % sides
                 faces.append((index * sides + side, index * sides + following,
                               (index + 1) * sides + following, (index + 1) * sides + side))
-                uv_faces.append([(side / sides, lengths[index]), (following / sides, lengths[index]),
-                                 (following / sides, lengths[index + 1]), (side / sides, lengths[index + 1])])
         faces.append(tuple(reversed(tuple(range(sides)))))
-        uv_faces.append([(0.5 + 0.5 * math.cos(2 * math.pi * side / sides),
-                          0.5 + 0.5 * math.sin(2 * math.pi * side / sides))
-                         for side in reversed(range(sides))])
         last_ring = (len(path) - 1) * sides
         faces.append(tuple(last_ring + side for side in range(sides)))
-        uv_faces.append([(0.5 + 0.5 * math.cos(2 * math.pi * side / sides),
-                          0.5 + 0.5 * math.sin(2 * math.pi * side / sides))
-                         for side in range(sides)])
-        mesh = MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap")
+        mesh = MeshData(vertices, faces)
         mesh.validate()
         return self.add_mesh(name, mesh)
 
@@ -3081,35 +3027,78 @@ class Scene:
         self.set_component_selection(object_id, "edge", edges)
         return edges
 
-    def create_planar_uv_map(self, object_id: str, map_name: str, axis: str = "Z") -> None:
+    def create_planar_uv_map(
+        self, object_id: str, map_name: str, axis: str = "Z", projection: str = "planar",
+    ) -> None:
         obj = self._object(object_id)
         if not isinstance(map_name, str) or not map_name.strip() or len(map_name.strip()) > 256:
             raise SceneError("UV map name must contain 1-256 characters")
         axis = axis.upper() if isinstance(axis, str) else ""
         if axis not in {"X", "Y", "Z"}:
             raise SceneError("Planar UV projection axis must be X, Y, or Z")
+        projection = projection.casefold() if isinstance(projection, str) else ""
+        if projection not in {"planar", "box", "cylindrical", "spherical"}:
+            raise SceneError("UV projection must be Planar, Box, Cylindrical, or Spherical")
         name = map_name.strip()
         if name in obj.mesh.uv_maps:
             raise SceneError(f"UV map already exists: {name}")
-        coordinate_axes = {"X": (1, 2), "Y": (0, 2), "Z": (0, 1)}[axis]
         indices = [index for face in obj.mesh.faces for index in face]
         if not indices:
             raise SceneError("Cannot project UVs for a mesh with no faces")
-        minima = [min(obj.mesh.vertices[index][coord] for index in indices) for coord in coordinate_axes]
-        maxima = [max(obj.mesh.vertices[index][coord] for index in indices) for coord in coordinate_axes]
+        vertices = obj.mesh.vertices
+        minima = [min(vertices[index][coord] for index in indices) for coord in range(3)]
+        maxima = [max(vertices[index][coord] for index in indices) for coord in range(3)]
         ranges = [high - low for low, high in zip(minima, maxima)]
-        if any(value <= 0.0 or not math.isfinite(value) for value in ranges):
+        coordinate_axes = {"X": (1, 2), "Y": (0, 2), "Z": (0, 1)}[axis]
+
+        def normalized(point, axes):
+            return tuple((point[coord] - minima[coord]) / ranges[coord]
+                         if ranges[coord] > 1e-12 else 0.5 for coord in axes)
+
+        def face_projection(face):
+            if projection == "planar":
+                return [normalized(vertices[index], coordinate_axes) for index in face]
+            if projection == "box":
+                if len(face) < 3:
+                    normal = (0.0, 0.0, 1.0)
+                else:
+                    first, second, third = (vertices[face[i]] for i in range(3))
+                    a = tuple(second[i] - first[i] for i in range(3))
+                    b = tuple(third[i] - first[i] for i in range(3))
+                    normal = (a[1] * b[2] - a[2] * b[1],
+                              a[2] * b[0] - a[0] * b[2],
+                              a[0] * b[1] - a[1] * b[0])
+                dominant = max(range(3), key=lambda coord: abs(normal[coord]))
+                axes = {0: (1, 2), 1: (0, 2), 2: (0, 1)}[dominant]
+                return [normalized(vertices[index], axes) for index in face]
+            center = tuple((minima[i] + maxima[i]) * 0.5 for i in range(3))
+            radius = max((math.dist(vertices[index], center) for index in indices), default=0.0)
+            if radius <= 1e-12:
+                raise SceneError("Radial UV projection requires non-zero mesh radius")
+            uvs = []
+            for index in face:
+                x, y, z = (vertices[index][i] - center[i] for i in range(3))
+                u = (math.atan2(y, x) / (2.0 * math.pi)) + 0.5
+                if projection == "cylindrical":
+                    v = (vertices[index][2] - minima[2]) / ranges[2] if ranges[2] > 1e-12 else 0.5
+                else:
+                    v = 0.5 + math.asin(max(-1.0, min(1.0, z / radius))) / math.pi
+                uvs.append([u, v])
+            if max(uv[0] for uv in uvs) - min(uv[0] for uv in uvs) > 0.5:
+                for uv in uvs:
+                    if uv[0] < 0.5:
+                        uv[0] += 1.0
+            return uvs
+
+        uv_faces = [face_projection(face) for face in obj.mesh.faces]
+        if projection == "planar" and any(ranges[coord] <= 1e-12 for coord in coordinate_axes):
             raise SceneError("Planar UV projection requires non-zero mesh extent on both projected axes")
-        obj.mesh.uv_maps[name] = [
-            [
-                (
-                    (obj.mesh.vertices[index][coordinate_axes[0]] - minima[0]) / ranges[0],
-                    (obj.mesh.vertices[index][coordinate_axes[1]] - minima[1]) / ranges[1],
-                )
-                for index in face
-            ]
-            for face in obj.mesh.faces
-        ]
+        candidate_maps = {key: [list(face) for face in value] for key, value in obj.mesh.uv_maps.items()}
+        candidate_maps[name] = uv_faces
+        candidate = MeshData(list(vertices), list(obj.mesh.faces), candidate_maps, name,
+                             list(obj.mesh.face_material_ids))
+        candidate.validate()
+        obj.mesh = candidate
         obj.mesh.active_uv_map = name
 
     def set_parent(self, object_id: str, parent_id: str | None) -> None:
