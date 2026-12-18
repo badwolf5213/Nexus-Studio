@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 import uuid
+from collections import defaultdict
 from pathlib import Path
 
 try:
@@ -32,7 +33,7 @@ try:
     from PySide6.QtWidgets import (
         QApplication, QButtonGroup, QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QDockWidget, QFileDialog,
         QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
-        QLabel, QLayout, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
+        QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
         QPlainTextEdit, QSplashScreen, QTabWidget, QTextBrowser, QToolBar, QSizePolicy,
         QToolButton,
         QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QSlider,
@@ -67,13 +68,15 @@ from .text_geometry import create_text_mesh
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
-    object_bounds, object_world_axes, object_world_origin, pick_scene, project_scene, project_world_point,
+    _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_origin,
+    pick_scene, project_scene, project_world_point,
     hidden_object_ids, projected_components_in_rect, projected_object_rects, scene_bounds, viewport_drag_delta,
     translate_object_world,
 )
 from .weight_reduction import (
     WeightReductionError, analyze_weight_reduction, apply_weight_reduction_to_export_snapshot,
 )
+from .skin_transfer import preview_weight_transfer as build_weight_transfer_preview
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
 
@@ -452,6 +455,40 @@ class _WeightPreviewWorker(QRunnable):
             self.signals.completed.emit(self, None, str(exc) or type(exc).__name__, cancelled)
 
 
+class _WeightTransferSignals(QObject):
+    completed = Signal(object, object, object, bool)
+    progress = Signal(object, int, int, str)
+
+
+class _WeightTransferWorker(QRunnable):
+    """Build a detached weight-transfer preview from an immutable project snapshot."""
+
+    def __init__(self, scene_data, parameters, receiver, progress_receiver):
+        super().__init__()
+        self.scene_data = scene_data
+        self.parameters = parameters
+        self.cancel_event = threading.Event()
+        self.signals = _WeightTransferSignals()
+        self.signals.completed.connect(receiver)
+        self.signals.progress.connect(progress_receiver)
+
+    @Slot()
+    def run(self):
+        try:
+            scene = Scene.from_dict(self.scene_data)
+            preview = build_weight_transfer_preview(
+                scene, **self.parameters, cancel_event=self.cancel_event,
+                progress=lambda done, total, phase: self.signals.progress.emit(
+                    self, done, total, phase
+                ),
+            )
+            self.signals.completed.emit(self, preview, None, False)
+        except Exception as exc:
+            self.signals.completed.emit(
+                self, None, str(exc) or type(exc).__name__, self.cancel_event.is_set()
+            )
+
+
 def _decode_live_mesh_images(scene: Scene, selected_ids: list[str], assets: dict[str, bytes], cancel_event):
     """Decode embedded diffuse images off the UI thread within Viewer limits."""
     material_ids = set()
@@ -795,7 +832,23 @@ class ViewportCanvas(QOpenGLWidget):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
         self._draw_interaction_overlay(painter)
+        self._draw_weight_legend(painter)
         painter.end()
+
+    def _draw_weight_legend(self, painter):
+        if not self.window._weight_visualization_enabled or not self.window._active_weight_visualization():
+            return
+        left, top, width, height = 10, max(34, self.height() - 42), 160, 10
+        colors = (QColor("#0d2eff"), QColor("#00e6ff"), QColor("#00d91f"),
+                  QColor("#ffe600"), QColor("#f20805"))
+        painter.fillRect(left - 3, top - 18, width + 6, 35, QColor(13, 20, 28, 220))
+        for index, color in enumerate(colors):
+            painter.fillRect(left + index * (width // len(colors)), top,
+                             width // len(colors) + 1, height, color)
+        painter.setPen(QColor("#d8e9ed"))
+        painter.drawText(left, top - 4, "Selected bone weight")
+        painter.drawText(left, top + 24, "0.0")
+        painter.drawText(left + width - 22, top + 24, "1.0")
 
     def _draw_interaction_overlay(self, painter):
         if self._selection_rect is not None:
@@ -851,7 +904,14 @@ class ViewportCanvas(QOpenGLWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         try:
-            frame = project_scene(self.window.scene, self.state, max(1, self.width()), max(1, self.height()))
+            weight_view = self.window._active_weight_visualization()
+            weight_values = (self.window._weight_stroke.get("preview_values")
+                             if self.window._weight_stroke and weight_view
+                             and self.window._weight_stroke["object_id"] == weight_view[0] else None)
+            frame = project_scene(
+                self.window.scene, self.state, max(1, self.width()), max(1, self.height()),
+                weight_visualization=weight_view, weight_values=weight_values,
+            )
             self._frame = frame
             painter.fillRect(self.rect(), _color(frame.background))
             for line in frame.grid:
@@ -884,6 +944,7 @@ class ViewportCanvas(QOpenGLWidget):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
             self._draw_interaction_overlay(painter)
+            self._draw_weight_legend(painter)
         except (ValueError, ArithmeticError, KeyError) as exc:
             painter.fillRect(self.rect(), QColor("#1b2028"))
             painter.setPen(QColor("#ffb98a"))
@@ -962,10 +1023,14 @@ class ViewportCanvas(QOpenGLWidget):
         self._drag_button = event.button()
         self._last = event.position()
         if event.button() == Qt.MouseButton.LeftButton:
-            self._press_point = event.position()
-            self._press_additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-            if self.window._begin_transform_drag(self, event.position()):
+            if self.window._weight_paint_enabled:
+                self.window._begin_weight_stroke(self, event.position())
                 self._press_point = None
+            else:
+                self._press_point = event.position()
+                self._press_additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                if self.window._begin_transform_drag(self, event.position()):
+                    self._press_point = None
         elif event.button() == Qt.MouseButton.RightButton:
             self._right_press_point = event.position()
         if self.isVisible():
@@ -973,6 +1038,11 @@ class ViewportCanvas(QOpenGLWidget):
         event.accept()
 
     def mouseMoveEvent(self, event):  # noqa: N802
+        if (self._drag_button == Qt.MouseButton.LeftButton and self.window._weight_stroke is not None
+                and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
+            self.window._sample_weight_stroke(self, event.position())
+            event.accept()
+            return
         if self._drag_button == Qt.MouseButton.LeftButton and self.window._move_drag is not None:
             self.window._preview_transform_drag(self, event.position())
             self.update()
@@ -1007,7 +1077,10 @@ class ViewportCanvas(QOpenGLWidget):
         show_context_menu = False
         try:
             if button == Qt.MouseButton.LeftButton:
-                if self._press_point is not None:
+                if (self.window._weight_stroke is not None
+                        and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
+                    self.window._finish_weight_stroke(self)
+                elif self._press_point is not None:
                     if self._selection_rect is not None:
                         if self.window.selection_mode.currentData() == "object":
                             self.window.select_objects_in_rect(self, self._selection_rect, self._press_additive)
@@ -1037,6 +1110,15 @@ class ViewportCanvas(QOpenGLWidget):
             self.window.show_viewport_context_menu(self, event.position().toPoint())
 
     def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and self.window._weight_stroke is not None:
+            self.window._finish_weight_stroke(self, cancel=True)
+            self._press_point = None
+            self._selection_rect = None
+            self._drag_button = Qt.MouseButton.NoButton
+            if QWidget.mouseGrabber() is self:
+                self.releaseMouse()
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape and (self._press_point is not None or self._selection_rect is not None):
             self._press_point = None
             self._selection_rect = None
@@ -1058,6 +1140,9 @@ class ViewportCanvas(QOpenGLWidget):
         event.ignore()
 
     def focusOutEvent(self, event):  # noqa: N802
+        if (self.window._weight_stroke is not None
+                and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
+            self.window._finish_weight_stroke(self, cancel=True)
         active_drag = self.window._move_drag is not None and (
             self.window._move_drag.get("viewport_id") == self.state.viewport_id
         )
@@ -1621,6 +1706,14 @@ class AuroraMainWindow(QMainWindow):
             self.display_unit = "m"
         self._scene_generation = 0
         self._move_drag = None
+        self._weight_paint_enabled = False
+        self._weight_stroke = None
+        self._weight_preview_generation = 0
+        self._weight_visualization_enabled = False
+        self._weight_transfer_preview = None
+        self._weight_transfer_worker = None
+        self._weight_transfer_progress_dialog = None
+        self._weight_locked_bone_ids = set()
         self._quick_tool_actions = {}
         self.alice_service = AliceService()
         alice_auth_root = Path(QStandardPaths.writableLocation(
@@ -1875,7 +1968,12 @@ class AuroraMainWindow(QMainWindow):
         # Solid and material shading use the same position/normal/color streams;
         # lighting is a shader uniform, so do not duplicate their CPU/GPU cache.
         geometry_style = "wireframe" if viewport.shading == "wireframe" else "surface"
-        key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature)
+        weight_view = self._active_weight_visualization()
+        weight_values = (self._weight_stroke.get("preview_values")
+                         if self._weight_stroke and weight_view
+                         and self._weight_stroke["object_id"] == weight_view[0] else None)
+        key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature,
+               weight_view, self._weight_preview_generation)
         geometry = self._gpu_geometry_cache.pop(key, None)
         if geometry is None:
             for old_key in tuple(self._gpu_geometry_cache):
@@ -1885,12 +1983,227 @@ class AuroraMainWindow(QMainWindow):
             # Avoid walking every vertex/face/UV again on the interactive
             # render path, especially when several viewport styles are active.
             geometry = build_mesh_geometry(
-                self.scene, viewport, validate_scene=False, assets=self._project_assets
+                self.scene, viewport, validate_scene=False, assets=self._project_assets,
+                weight_visualization=weight_view, weight_values=weight_values,
             )
         self._gpu_geometry_cache[key] = geometry
         while len(self._gpu_geometry_cache) > 4:
             self._gpu_geometry_cache.pop(next(iter(self._gpu_geometry_cache)))
         return key, geometry
+
+    def _active_weight_visualization(self):
+        if not self._weight_visualization_enabled or not hasattr(self, "rig_bone_combo"):
+            return None
+        object_id = self.scene.active_object_id
+        obj = self.scene.objects.get(object_id) if object_id else None
+        bone_id = self.rig_bone_combo.currentData()
+        if obj is None or obj.skin_binding is None or not bone_id:
+            return None
+        if obj.unresolved_skin is not None:
+            latest = next((item for item in reversed(obj.unresolved_skin.review_decisions)
+                           if item["decision"] in {"approved", "returned_to_unresolved"}), None)
+            if latest is None or latest["decision"] != "approved":
+                return None
+        return obj.id, bone_id
+
+    def _set_weight_visualization(self, enabled: bool):
+        self._weight_visualization_enabled = bool(enabled)
+        self._weight_preview_generation += 1
+        for canvas in self._canvases.values():
+            canvas.update()
+
+    def _set_weight_paint_enabled(self, enabled: bool):
+        if enabled:
+            object_id = self.scene.active_object_id
+            obj = self.scene.objects.get(object_id) if object_id else None
+            if obj is None or obj.skin_binding is None:
+                self.weight_paint_toggle.blockSignals(True)
+                self.weight_paint_toggle.setChecked(False)
+                self.weight_paint_toggle.blockSignals(False)
+                self.report_error("Viewport weight painting requires an active mesh with an established skin binding.")
+                return
+            if obj.unresolved_skin is not None:
+                latest = next((item for item in reversed(obj.unresolved_skin.review_decisions)
+                               if item["decision"] in {"approved", "returned_to_unresolved"}), None)
+                if latest is None or latest["decision"] != "approved":
+                    self.weight_paint_toggle.blockSignals(True)
+                    self.weight_paint_toggle.setChecked(False)
+                    self.weight_paint_toggle.blockSignals(False)
+                    self.report_error("Resolve and explicitly approve this mesh binding before painting weights.")
+                    return
+        self._weight_paint_enabled = bool(enabled)
+        if enabled and not self.weight_visualization_toggle.isChecked():
+            self.weight_visualization_toggle.setChecked(True)
+        if not enabled:
+            self._finish_weight_stroke(cancel=True)
+        self.statusBar().showMessage(
+            "Weight Paint enabled: drag on a bound mesh; Escape cancels the current stroke."
+            if enabled else "Weight Paint disabled.", 5000
+        )
+        for canvas in self._canvases.values():
+            canvas.setCursor(Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor)
+
+    def _begin_weight_stroke(self, canvas: ViewportCanvas, position: QPointF) -> bool:
+        object_id = self.scene.active_object_id
+        obj = self.scene.objects.get(object_id) if object_id else None
+        visualization = self._active_weight_visualization()
+        if (obj is None or obj.skin_binding is None or visualization is None
+                or visualization[0] != obj.id or self._weight_stroke is not None):
+            self.statusBar().showMessage("Select a bound mesh and a bone to paint its weights.", 4000)
+            return False
+        if visualization[1] in self._weight_locked_bone_ids:
+            self.statusBar().showMessage("The selected bone influence is locked; unlock it before painting.", 4000)
+            return False
+        binding = obj.skin_binding
+        selected = (set(self.scene.selected_vertex_indices)
+                    if self.weight_selected_only.isChecked()
+                    and self.scene.selection_mode == "vertex"
+                    and self.scene.component_object_id == obj.id else None)
+        if self.weight_selected_only.isChecked() and not selected:
+            self.statusBar().showMessage("Select one or more vertices, or turn off Selected vertices only.", 4000)
+            return False
+        try:
+            matrices = _world_matrices(self.scene)
+            world = [_transform_point(matrices[obj.id], point) for point in obj.mesh.vertices]
+            bins: dict[tuple[int, int], list[tuple[int, float, float, float]]] = defaultdict(list)
+            cell_size = 12
+            for index, point in enumerate(world):
+                if selected is not None and index not in selected:
+                    continue
+                projected = project_world_point(canvas.state, max(1, canvas.width()),
+                                                max(1, canvas.height()), point)
+                if projected is None:
+                    continue
+                (x, y), depth = projected
+                if -2 <= x <= canvas.width() + 2 and -2 <= y <= canvas.height() + 2:
+                    bins[(math.floor(x / cell_size), math.floor(y / cell_size))].append(
+                        (index, x, y, depth)
+                    )
+            if not bins:
+                self.statusBar().showMessage("No eligible mesh vertices are visible in this viewport.", 4000)
+                return False
+            self._weight_stroke = {
+                "scene": self.scene, "object_id": obj.id, "skeleton_id": binding.skeleton_id,
+                "bone_id": visualization[1], "mode": self.weight_brush_mode.currentData(),
+                "target": self.rig_weight.value(), "strength": self.weight_brush_strength.value(),
+                "radius": float(self.weight_brush_radius.value()), "cell_size": cell_size,
+                "falloff_mode": self.weight_brush_falloff.currentData(),
+                "spacing": float(self.weight_brush_spacing.value()) / 100.0,
+                "last_position": (position.x(), position.y()),
+                "bins": bins, "coverage": {}, "preview_values": {},
+                "engine_generation": self.engine.generation, "canvas_id": canvas.state.viewport_id,
+                "adjacency": None,
+            }
+            if self._weight_stroke["mode"] == "smooth":
+                adjacency = defaultdict(set)
+                for first, second in obj.mesh.edges:
+                    adjacency[first].add(second)
+                    adjacency[second].add(first)
+                self._weight_stroke["adjacency"] = adjacency
+            self._sample_weight_stroke(canvas, position)
+            return True
+        except (ValueError, KeyError, ArithmeticError) as exc:
+            self._weight_stroke = None
+            self.report_error(f"Could not start weight-paint stroke: {exc}")
+            return False
+
+    def _sample_weight_stroke(self, canvas: ViewportCanvas, position: QPointF):
+        stroke = self._weight_stroke
+        if stroke is None or stroke["canvas_id"] != canvas.state.viewport_id:
+            return
+        radius = stroke["radius"]
+        cell_size = stroke["cell_size"]
+        last_x, last_y = stroke.get("last_position", (position.x(), position.y()))
+        distance = math.hypot(position.x() - last_x, position.y() - last_y)
+        spacing = max(1.0, radius * stroke.get("spacing", 0.2))
+        count = max(1, math.ceil(distance / spacing))
+        stamps = [(last_x + (position.x() - last_x) * step / count,
+                   last_y + (position.y() - last_y) * step / count)
+                  for step in range(1, count + 1)]
+        stroke["last_position"] = (position.x(), position.y())
+        obj = self.scene.objects.get(stroke["object_id"])
+        if obj is None or obj.skin_binding is None:
+            self._finish_weight_stroke(cancel=True)
+            return
+        binding = obj.skin_binding
+        changed = False
+        for stamp_x, stamp_y in stamps:
+            min_x = math.floor((stamp_x - radius) / cell_size)
+            max_x = math.floor((stamp_x + radius) / cell_size)
+            min_y = math.floor((stamp_y - radius) / cell_size)
+            max_y = math.floor((stamp_y + radius) / cell_size)
+            for cell_y in range(min_y, max_y + 1):
+                for cell_x in range(min_x, max_x + 1):
+                    for index, x, y, _depth in stroke["bins"].get((cell_x, cell_y), ()):
+                        distance = math.hypot(x - stamp_x, y - stamp_y)
+                        if distance > radius:
+                            continue
+                        raw_falloff = max(0.0, 1.0 - distance / radius)
+                        if stroke["falloff_mode"] == "hard":
+                            falloff = 1.0
+                        elif stroke["falloff_mode"] == "linear":
+                            falloff = raw_falloff
+                        else:
+                            falloff = raw_falloff * raw_falloff * (3.0 - 2.0 * raw_falloff)
+                        influence = stroke["strength"] * falloff
+                        old_coverage = stroke["coverage"].get(index, 0.0)
+                        coverage = 1.0 - (1.0 - old_coverage) * (1.0 - influence)
+                        if coverage <= old_coverage + 1e-8:
+                            continue
+                        stroke["coverage"][index] = coverage
+                        current = binding.weights[index].get(stroke["bone_id"], 0.0)
+                        mode, target = stroke["mode"], stroke["target"]
+                        if mode == "add":
+                            value = current + (1.0 - current) * target * coverage
+                        elif mode == "subtract":
+                            value = current * (1.0 - target * coverage)
+                        elif mode == "erase":
+                            value = current * (1.0 - coverage)
+                        elif mode == "smooth":
+                            neighbors = stroke["adjacency"].get(index, ())
+                            average = (sum(binding.weights[item].get(stroke["bone_id"], 0.0)
+                                           for item in neighbors) / len(neighbors) if neighbors else current)
+                            value = current + (average - current) * coverage
+                        else:
+                            value = current + (target - current) * coverage
+                        stroke["preview_values"][index] = max(0.0, min(1.0, value))
+                        changed = True
+        if changed:
+            self._weight_preview_generation += 1
+            for item in self._canvases.values():
+                item.update()
+
+    def _finish_weight_stroke(self, canvas: ViewportCanvas | None = None, cancel: bool = False):
+        stroke = self._weight_stroke
+        if stroke is None or (canvas is not None and stroke["canvas_id"] != canvas.state.viewport_id):
+            return
+        self._weight_stroke = None
+        self._weight_preview_generation += 1
+        for item in self._canvases.values():
+            item.update()
+        if cancel or not stroke["coverage"]:
+            self.statusBar().showMessage("Weight-paint stroke cancelled; no weights changed.", 3500)
+            return
+        if self.scene is not stroke["scene"] or self.engine.generation != stroke["engine_generation"]:
+            self.statusBar().showMessage("Scene changed during the stroke; preview discarded without editing weights.", 6000)
+            return
+        indices = sorted(stroke["coverage"])
+        try:
+            result = self.engine.execute("edit_skin_weights", {
+                "object_id": stroke["object_id"], "skeleton_id": stroke["skeleton_id"],
+                "bone_id": stroke["bone_id"], "vertex_indices": indices,
+                "mode": stroke["mode"], "value": stroke["target"], "strength": 1.0,
+                "locked_bone_ids": sorted(self._weight_locked_bone_ids),
+                "falloffs": [stroke["coverage"][index] for index in indices],
+            }, expected_generation=stroke["engine_generation"])
+            self.mark_dirty()
+            self.refresh_scene()
+            self.statusBar().showMessage(
+                f"Weight stroke complete: {result.details.get('edited_vertices', len(indices)):,} vertices; Undo restores the prior weights.",
+                5000,
+            )
+        except (ValueError, KeyError, IndexError) as exc:
+            self.report_error(f"Weight stroke failed; no weight changes were kept: {exc}")
 
     def _gpu_buffers_for(self, key, geometry, upload):
         """Return scene VBOs shared by the window's OpenGL viewport contexts.
@@ -3691,6 +4004,15 @@ class AuroraMainWindow(QMainWindow):
         assign_weight_button.clicked.connect(self.assign_rig_weight)
         weight_row.addWidget(assign_weight_button)
         weight_layout.addLayout(weight_row)
+        self.weight_editor_summary = QLabel("Select mesh vertices in Vertex mode to inspect their influences.")
+        self.weight_editor_summary.setWordWrap(True)
+        weight_layout.addWidget(self.weight_editor_summary)
+        self.weight_editor_table = QTableWidget(0, 4)
+        self.weight_editor_table.setHorizontalHeaderLabels(["Vertex", "Bone", "Weight", "Lock"])
+        self.weight_editor_table.horizontalHeader().setStretchLastSection(False)
+        self.weight_editor_table.setMaximumHeight(210)
+        self.weight_editor_table.itemChanged.connect(self._weight_editor_item_changed)
+        weight_layout.addWidget(self.weight_editor_table)
         auto_weight_button = QPushButton("Auto Weight Bound Mesh")
         auto_weight_button.setToolTip(
             "Assign normalized weights to every vertex using nearest bone segments. Limited to 100,000 vertices; review weights before export."
@@ -3698,6 +4020,100 @@ class AuroraMainWindow(QMainWindow):
         auto_weight_button.clicked.connect(self.auto_weight_active_mesh)
         weight_layout.addWidget(auto_weight_button)
         layout.addWidget(weight_group)
+
+        paint_group = QGroupBox("Weight Painting")
+        paint_form = QFormLayout(paint_group)
+        self.weight_brush_mode = QComboBox()
+        for label, mode in (("Add", "add"), ("Subtract", "subtract"),
+                            ("Replace", "replace"), ("Smooth", "smooth"), ("Erase", "erase")):
+            self.weight_brush_mode.addItem(label, mode)
+        paint_form.addRow("Brush", self.weight_brush_mode)
+        self.weight_brush_radius = QSpinBox()
+        self.weight_brush_radius.setRange(4, 256)
+        self.weight_brush_radius.setValue(28)
+        self.weight_brush_radius.setSuffix(" px")
+        paint_form.addRow("Radius", self.weight_brush_radius)
+        self.weight_brush_strength = self._number(0.25, 0.01, 1.0)
+        self.weight_brush_strength.setSingleStep(0.05)
+        paint_form.addRow("Strength", self.weight_brush_strength)
+        self.weight_brush_falloff = QComboBox()
+        self.weight_brush_falloff.addItem("Smooth", "smooth")
+        self.weight_brush_falloff.addItem("Linear", "linear")
+        self.weight_brush_falloff.addItem("Hard", "hard")
+        paint_form.addRow("Falloff", self.weight_brush_falloff)
+        self.weight_brush_spacing = QSpinBox()
+        self.weight_brush_spacing.setRange(1, 100)
+        self.weight_brush_spacing.setValue(20)
+        self.weight_brush_spacing.setSuffix("% radius")
+        paint_form.addRow("Stroke spacing", self.weight_brush_spacing)
+        self.weight_selected_only = QCheckBox("Selected vertices only")
+        self.weight_selected_only.setToolTip("Restrict the brush to the mesh vertices currently selected in Vertex mode.")
+        paint_form.addRow(self.weight_selected_only)
+        self.weight_visualization_toggle = QCheckBox("Show selected bone weights in viewport")
+        self.weight_visualization_toggle.toggled.connect(self._set_weight_visualization)
+        paint_form.addRow(self.weight_visualization_toggle)
+        self.weight_paint_toggle = QPushButton("Enable Viewport Weight Paint")
+        self.weight_paint_toggle.setCheckable(True)
+        self.weight_paint_toggle.toggled.connect(self._set_weight_paint_enabled)
+        paint_form.addRow(self.weight_paint_toggle)
+        paint_form.addRow(QLabel(
+            "Paint strokes use the active skeleton bone and selected editable weight layer. "
+            "Each released stroke is one undoable operation; Escape cancels it. "
+            "Weights stay normalized. Occlusion-aware visible-surface filtering is not yet available."
+        ))
+        restore_weights_button = QPushButton("Restore Original Weights")
+        restore_weights_button.clicked.connect(self.restore_original_weights)
+        paint_form.addRow(restore_weights_button)
+        layout.addWidget(paint_group)
+
+        transfer_group = QGroupBox("Controlled Weight Transfer")
+        transfer_form = QFormLayout(transfer_group)
+        self.weight_transfer_source = QComboBox()
+        transfer_form.addRow("Source mesh", self.weight_transfer_source)
+        self.weight_transfer_method = QComboBox()
+        self.weight_transfer_method.addItem("Nearest surface", "nearest_surface")
+        self.weight_transfer_method.addItem("Nearest vertex", "nearest_vertex")
+        transfer_form.addRow("Method", self.weight_transfer_method)
+        self.weight_transfer_policy = QComboBox()
+        self.weight_transfer_policy.addItem("Replace target weights", "replace")
+        self.weight_transfer_policy.addItem("Blend with target", "blend")
+        self.weight_transfer_policy.addItem("Fill unweighted vertices", "fill_unweighted")
+        transfer_form.addRow("Target policy", self.weight_transfer_policy)
+        self.weight_transfer_max_distance = self._number(0.25, 0.00001, 100_000.0)
+        self.weight_transfer_max_distance.setDecimals(5)
+        self.weight_transfer_max_distance.setSuffix(" m")
+        transfer_form.addRow("Maximum distance", self.weight_transfer_max_distance)
+        self.weight_transfer_blend = self._number(0.5, 0.0, 1.0)
+        transfer_form.addRow("Blend amount", self.weight_transfer_blend)
+        self.weight_transfer_selected_only = QCheckBox("Selected target vertices only")
+        transfer_form.addRow(self.weight_transfer_selected_only)
+        self.weight_transfer_locked = QListWidget()
+        self.weight_transfer_locked.setMaximumHeight(110)
+        self.weight_transfer_locked.setToolTip("Checked bones retain their current target weights during transfer.")
+        transfer_form.addRow("Lock target influences", self.weight_transfer_locked)
+        transfer_buttons = QHBoxLayout()
+        self.weight_transfer_preview_button = QPushButton("Preview Transfer")
+        self.weight_transfer_preview_button.clicked.connect(self.preview_skin_weight_transfer)
+        self.weight_transfer_apply_button = QPushButton("Apply Preview")
+        self.weight_transfer_apply_button.setEnabled(False)
+        self.weight_transfer_apply_button.clicked.connect(self.apply_skin_weight_transfer)
+        self.weight_transfer_cancel_button = QPushButton("Cancel Preview")
+        self.weight_transfer_cancel_button.setEnabled(False)
+        self.weight_transfer_cancel_button.clicked.connect(self.cancel_skin_weight_transfer)
+        transfer_buttons.addWidget(self.weight_transfer_preview_button)
+        transfer_buttons.addWidget(self.weight_transfer_apply_button)
+        transfer_buttons.addWidget(self.weight_transfer_cancel_button)
+        transfer_form.addRow(transfer_buttons)
+        self.weight_transfer_report = QLabel(
+            "Choose a bound source and target on the same confirmed skeleton. Preview is detached until approved."
+        )
+        self.weight_transfer_report.setWordWrap(True)
+        transfer_form.addRow(self.weight_transfer_report)
+        transfer_form.addRow(QLabel(
+            "Transfer uses rest geometry in world space. Equal vertex counts do not establish correspondence. "
+            "Ruth2 unresolved candidates are never accepted as source or target bindings."
+        ))
+        layout.addWidget(transfer_group)
 
         pose_group = QGroupBox("Bone Pose Preview")
         pose_form = QFormLayout(pose_group)
@@ -4068,6 +4484,8 @@ class AuroraMainWindow(QMainWindow):
             self.rig_status.setText("Create a skeleton, add bones, select a mesh, and bind it to begin.")
         self._refresh_unresolved_skin_controls()
         self._refresh_avatar_shape_controls()
+        self._refresh_weight_transfer_controls()
+        self._refresh_weight_editor()
 
     def _refresh_rig_transform_provenance(self, *_args):
         if not hasattr(self, "rig_transform_provenance"):
@@ -4524,10 +4942,348 @@ class AuroraMainWindow(QMainWindow):
         if self.scene.selection_mode != "vertex" or self.scene.component_object_id != object_id:
             self.report_error("Switch to Vertex selection and select the mesh vertices to weight.")
             return
-        self._run("set_vertex_bone_weight", {
+        self._run("edit_skin_weights", {
             "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": bone_id,
-            "vertex_indices": list(self.scene.selected_vertex_indices), "weight": self.rig_weight.value(),
+            "vertex_indices": list(self.scene.selected_vertex_indices), "mode": "replace",
+            "value": self.rig_weight.value(), "strength": 1.0,
+            "locked_bone_ids": sorted(self._weight_locked_bone_ids),
         })
+
+    def _refresh_weight_editor(self):
+        if not hasattr(self, "weight_editor_table"):
+            return
+        table = self.weight_editor_table
+        blocker = QSignalBlocker(table)
+        table.setRowCount(0)
+        obj = self.scene.objects.get(self.scene.active_object_id)
+        if (obj is None or obj.skin_binding is None or self.scene.selection_mode != "vertex"
+                or self.scene.component_object_id != (obj.id if obj else None)
+                or not self.scene.selected_vertex_indices):
+            self.weight_editor_summary.setText(
+                "Select one or more vertices on a confirmed bound mesh to inspect and edit influences."
+            )
+            del blocker
+            return
+        selected = list(self.scene.selected_vertex_indices)
+        rig = self.scene.skeletons.get(obj.skin_binding.skeleton_id)
+        names = {bone.id: bone.name for bone in rig.bones} if rig else {}
+        limit = 500
+        displayed = selected[:limit]
+        row_count = sum(max(1, len(obj.skin_binding.weights[index])) for index in displayed)
+        table.setRowCount(row_count)
+        row_number = 0
+        totals = []
+        for vertex_index in displayed:
+            weights = obj.skin_binding.weights[vertex_index]
+            totals.append(sum(weights.values()))
+            entries = sorted(weights.items(), key=lambda item: names.get(item[0], item[0]).casefold())
+            if not entries:
+                entries = [(None, 0.0)]
+            for bone_id, weight in entries:
+                vertex_item = QTableWidgetItem(str(vertex_index))
+                vertex_item.setFlags(vertex_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                bone_item = QTableWidgetItem(names.get(bone_id, "(unweighted)"))
+                bone_item.setFlags(bone_item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                bone_item.setData(Qt.ItemDataRole.UserRole, (vertex_index, bone_id))
+                weight_item = QTableWidgetItem(f"{weight:.6f}")
+                weight_item.setData(Qt.ItemDataRole.UserRole, (vertex_index, bone_id))
+                weight_item.setFlags(weight_item.flags() | Qt.ItemFlag.ItemIsEditable)
+                lock_item = QTableWidgetItem()
+                lock_item.setFlags((lock_item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                                   & ~Qt.ItemFlag.ItemIsEditable)
+                lock_item.setCheckState(Qt.CheckState.Checked
+                                        if bone_id in self._weight_locked_bone_ids and bone_id is not None
+                                        else Qt.CheckState.Unchecked)
+                lock_item.setData(Qt.ItemDataRole.UserRole, bone_id)
+                lock_item.setToolTip("Lock this bone influence across weight edits and transfers")
+                table.setItem(row_number, 0, vertex_item)
+                table.setItem(row_number, 1, bone_item)
+                table.setItem(row_number, 2, weight_item)
+                table.setItem(row_number, 3, lock_item)
+                row_number += 1
+        prefix = f"{len(selected):,} selected vertices; showing {len(displayed):,}. "
+        if len(displayed) == 1:
+            prefix += f"Total weight: {totals[0]:.6f}. "
+        elif totals:
+            prefix += (f"Totals min/mean/max: {min(totals):.6f} / "
+                       f"{sum(totals) / len(totals):.6f} / {max(totals):.6f}. ")
+        if len(selected) > limit:
+            prefix += f"Showing the first {limit} vertices. "
+        self.weight_editor_summary.setText(prefix + "Edit a Weight cell to set that exact influence.")
+        del blocker
+
+    def _weight_editor_item_changed(self, item):
+        if item.column() == 3:
+            bone_id = item.data(Qt.ItemDataRole.UserRole)
+            if bone_id:
+                if item.checkState() == Qt.CheckState.Checked:
+                    self._weight_locked_bone_ids.add(bone_id)
+                else:
+                    self._weight_locked_bone_ids.discard(bone_id)
+            return
+        if item.column() != 2:
+            return
+        metadata = item.data(Qt.ItemDataRole.UserRole)
+        obj = self.scene.objects.get(self.scene.active_object_id)
+        if not isinstance(metadata, (tuple, list)) or len(metadata) != 2 or obj is None or obj.skin_binding is None:
+            self._refresh_weight_editor()
+            return
+        vertex_index, bone_id = metadata
+        if not bone_id:
+            self._refresh_weight_editor()
+            return
+        try:
+            value = float(item.text())
+            self.engine.execute("edit_skin_weights", {
+                "object_id": obj.id, "skeleton_id": obj.skin_binding.skeleton_id,
+                "bone_id": bone_id, "vertex_indices": [vertex_index],
+                "mode": "replace", "value": value, "strength": 1.0,
+                "locked_bone_ids": sorted(self._weight_locked_bone_ids),
+            })
+            self.mark_dirty()
+            self.refresh_scene()
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            self.report_error(f"Weight value was rejected; the vertex was left unchanged: {exc}")
+            self._refresh_weight_editor()
+
+    def restore_original_weights(self):
+        object_id = self.scene.active_object_id
+        obj = self.scene.objects.get(object_id) if object_id else None
+        if obj is None or obj.skin_binding is None:
+            self.report_error("Select a confirmed, bound mesh before restoring source weights.")
+            return
+        self._run("restore_original_skin_weights", {
+            "object_id": obj.id, "skeleton_id": obj.skin_binding.skeleton_id,
+        })
+
+    def _refresh_weight_transfer_controls(self):
+        if not hasattr(self, "weight_transfer_source"):
+            return
+        if self._weight_transfer_worker is not None:
+            self._weight_transfer_worker.cancel_event.set()
+            self._weight_transfer_worker = None
+            pending_dialog = self._weight_transfer_progress_dialog
+            self._weight_transfer_progress_dialog = None
+            if pending_dialog is not None:
+                pending_dialog.close()
+        target = self.scene.objects.get(self.scene.active_object_id)
+        previous = self.weight_transfer_source.currentData()
+        blocker = QSignalBlocker(self.weight_transfer_source)
+        self.weight_transfer_source.clear()
+        compatible = []
+        if target is not None and target.skin_binding is not None and target.unresolved_skin is None:
+            compatible = [obj for obj in self.scene.objects.values()
+                          if obj.id != target.id and obj.skin_binding is not None
+                          and obj.unresolved_skin is None
+                          and obj.skin_binding.skeleton_id == target.skin_binding.skeleton_id]
+        for obj in sorted(compatible, key=lambda item: item.name.casefold()):
+            self.weight_transfer_source.addItem(obj.name, obj.id)
+        index = self.weight_transfer_source.findData(previous)
+        if index >= 0:
+            self.weight_transfer_source.setCurrentIndex(index)
+        del blocker
+        rig = (self.scene.skeletons.get(target.skin_binding.skeleton_id)
+               if target is not None and target.skin_binding is not None else None)
+        if hasattr(self, "weight_transfer_locked"):
+            old_locked = {self.weight_transfer_locked.item(row).data(Qt.ItemDataRole.UserRole)
+                          for row in range(self.weight_transfer_locked.count())
+                          if self.weight_transfer_locked.item(row).checkState() == Qt.CheckState.Checked}
+            self.weight_transfer_locked.clear()
+            if rig is not None:
+                for bone in rig.bones:
+                    item = QListWidgetItem(bone.name)
+                    item.setData(Qt.ItemDataRole.UserRole, bone.id)
+                    item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    item.setCheckState(Qt.CheckState.Checked if bone.id in old_locked
+                                       else Qt.CheckState.Unchecked)
+                    self.weight_transfer_locked.addItem(item)
+        enabled = target is not None and target.skin_binding is not None and target.unresolved_skin is None
+        self.weight_transfer_source.setEnabled(enabled and bool(compatible))
+        self.weight_transfer_method.setEnabled(enabled and bool(compatible))
+        self.weight_transfer_policy.setEnabled(enabled and bool(compatible))
+        self.weight_transfer_max_distance.setEnabled(enabled and bool(compatible))
+        self.weight_transfer_blend.setEnabled(enabled and bool(compatible))
+        self.weight_transfer_selected_only.setEnabled(enabled and bool(compatible))
+        self.weight_transfer_locked.setEnabled(enabled and bool(compatible))
+        self.weight_transfer_preview_button.setEnabled(enabled and bool(compatible))
+        if self._weight_transfer_preview is not None:
+            self._weight_transfer_preview = None
+            self.weight_transfer_apply_button.setEnabled(False)
+            self.weight_transfer_cancel_button.setEnabled(False)
+            self.weight_transfer_report.setText("Scene or selection changed; transfer preview cleared.")
+
+    def preview_skin_weight_transfer(self):
+        target = self.scene.objects.get(self.scene.active_object_id)
+        source_id = self.weight_transfer_source.currentData()
+        source = self.scene.objects.get(source_id) if source_id else None
+        if (target is None or source is None or target.skin_binding is None
+                or source.skin_binding is None or target.unresolved_skin is not None
+                or source.unresolved_skin is not None):
+            self.report_error("Choose confirmed, bound source and target meshes on the same skeleton.")
+            return
+        selected_vertices = None
+        if self.weight_transfer_selected_only.isChecked():
+            if self.scene.selection_mode != "vertex" or self.scene.component_object_id != target.id \
+                    or not self.scene.selected_vertex_indices:
+                self.report_error("Select target vertices in Vertex mode, or turn off Selected target vertices only.")
+                return
+            selected_vertices = list(self.scene.selected_vertex_indices)
+        locked = [self.weight_transfer_locked.item(row).data(Qt.ItemDataRole.UserRole)
+                  for row in range(self.weight_transfer_locked.count())
+                  if self.weight_transfer_locked.item(row).checkState() == Qt.CheckState.Checked]
+        method, policy = self.weight_transfer_method.currentData(), self.weight_transfer_policy.currentData()
+        parameters = {
+            "source_id": source.id, "target_id": target.id, "method": method, "policy": policy,
+            "maximum_distance": self.weight_transfer_max_distance.value(),
+            "selected_vertices": selected_vertices,
+            "blend_amount": self.weight_transfer_blend.value(),
+            "influence_limit": 4, "locked_bone_ids": locked,
+        }
+        try:
+            scene_data = self.scene.to_dict()
+            worker = _WeightTransferWorker(
+                scene_data, parameters, self._weight_transfer_preview_completed,
+                self._weight_transfer_preview_progress,
+            )
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            self._weight_transfer_preview = None
+            self.weight_transfer_apply_button.setEnabled(False)
+            self.weight_transfer_report.setText(f"No preview was started: {exc}")
+            return
+        worker.scene_fingerprint = self._scene_export_fingerprint(scene_data)
+        self._weight_transfer_worker = worker
+        dialog = QProgressDialog("Preparing detached weight-transfer preview…", "Cancel", 0, 0, self)
+        dialog.setWindowTitle("Weight Transfer Preview")
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.canceled.connect(worker.cancel_event.set)
+        dialog.show()
+        self._weight_transfer_progress_dialog = dialog
+        self.weight_transfer_preview_button.setEnabled(False)
+        self.weight_transfer_apply_button.setEnabled(False)
+        self.weight_transfer_cancel_button.setEnabled(True)
+        self.weight_transfer_report.setText("Building detached preview; project weights remain unchanged…")
+        self._export_pool.start(worker)
+
+    @Slot(object, int, int, str)
+    def _weight_transfer_preview_progress(self, worker, done, total, phase):
+        if worker is not self._weight_transfer_worker:
+            return
+        dialog = self._weight_transfer_progress_dialog
+        if dialog is None:
+            return
+        if total > 0:
+            dialog.setRange(0, 1000)
+            dialog.setValue(min(1000, int(done * 1000 / total)))
+            dialog.setLabelText(f"{phase} ({min(100, int(done * 100 / total))}%)")
+        else:
+            dialog.setRange(0, 0)
+            dialog.setLabelText(phase)
+
+    @Slot(object, object, object, bool)
+    def _weight_transfer_preview_completed(self, worker, preview, error, cancelled):
+        if worker is not self._weight_transfer_worker:
+            return
+        self._weight_transfer_worker = None
+        dialog = self._weight_transfer_progress_dialog
+        self._weight_transfer_progress_dialog = None
+        if dialog is not None:
+            dialog.close()
+        self.weight_transfer_preview_button.setEnabled(self.weight_transfer_source.count() > 0)
+        if cancelled:
+            self._weight_transfer_preview = None
+            self.weight_transfer_apply_button.setEnabled(False)
+            self.weight_transfer_cancel_button.setEnabled(False)
+            self.weight_transfer_report.setText("Transfer preview cancelled; project weights were not changed.")
+            return
+        if error:
+            self._weight_transfer_preview = None
+            self.weight_transfer_apply_button.setEnabled(False)
+            self.weight_transfer_cancel_button.setEnabled(False)
+            self.weight_transfer_report.setText(f"No preview was created: {error}")
+            return
+        try:
+            current_fingerprint = self._scene_export_fingerprint(self.scene.to_dict())
+        except (ValueError, TypeError, KeyError) as exc:
+            self.weight_transfer_report.setText(f"Preview discarded because the current project could not be checked: {exc}")
+            return
+        if current_fingerprint != worker.scene_fingerprint:
+            self._weight_transfer_preview = None
+            self.weight_transfer_apply_button.setEnabled(False)
+            self.weight_transfer_cancel_button.setEnabled(False)
+            self.weight_transfer_report.setText("Project changed while previewing; discard it and preview again.")
+            return
+        self._weight_transfer_preview = (preview, worker.parameters)
+        report = preview.report()
+        source = self.scene.objects[preview.source_id]
+        target = self.scene.objects[preview.target_id]
+        self.weight_transfer_report.setText(
+            f"Detached preview: {source.name} -> {target.name}; {preview.method.replace('_', ' ')}; "
+            f"{report['affected_vertices']:,} vertices affected, {report['unmatched_vertices']:,} unmatched. "
+            f"Distance min/mean/max: {report['minimum_distance']:.5g} / "
+            f"{report['mean_distance']:.5g} / {report['maximum_distance']:.5g} m. "
+            f"{report['over_influence_vertices']:,} vertices exceed the {report['influence_limit']} influence warning threshold. "
+            f"Current-pose deformation delta max/mean/RMS: {report['deformation_max']:.5g} / "
+            f"{report['deformation_mean']:.5g} / {report['deformation_rms']:.5g} m. "
+            "Review, then choose Apply Preview to approve one undoable transfer."
+        )
+        self.weight_transfer_apply_button.setEnabled(True)
+        self.weight_transfer_cancel_button.setEnabled(True)
+
+    def apply_skin_weight_transfer(self):
+        pending = self._weight_transfer_preview
+        if pending is None:
+            self.report_error("Create a fresh weight-transfer preview before applying it.")
+            return
+        preview, parameters = pending
+        answer = QMessageBox.question(
+            self, "Apply Skin Weight Transfer",
+            f"Apply the reviewed {preview.method.replace('_', ' ')} weights to "
+            f"{self.scene.objects[preview.target_id].name}? This is one undoable scene operation.",
+            QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Apply:
+            return
+        args = {key: value for key, value in parameters.items()
+                if value is not None and key != "influence_limit"}
+        args.update({"maximum_distance": parameters["maximum_distance"],
+                     "influence_limit": parameters["influence_limit"],
+                     "expected_fingerprint": preview.fingerprint,
+                     "vertex_weights": preview.vertex_weights})
+        try:
+            result = self.engine.execute("apply_skin_weight_transfer", args)
+            self._weight_transfer_preview = None
+            self.mark_dirty()
+            self.refresh_scene()
+            details = result.details
+            self.statusBar().showMessage(
+                f"Transferred weights to {details['transferred_vertices']:,} vertices; Undo restores the prior target weights.",
+                6000,
+            )
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            self._weight_transfer_preview = None
+            self.weight_transfer_apply_button.setEnabled(False)
+            self.weight_transfer_cancel_button.setEnabled(False)
+            self.report_error(f"Transfer was rejected without changing the target: {exc}")
+
+    def cancel_skin_weight_transfer(self):
+        self._weight_transfer_preview = None
+        worker = self._weight_transfer_worker
+        if worker is not None:
+            worker.cancel_event.set()
+            self._weight_transfer_worker = None
+        dialog = self._weight_transfer_progress_dialog
+        self._weight_transfer_progress_dialog = None
+        if dialog is not None:
+            dialog.close()
+        if hasattr(self, "weight_transfer_apply_button"):
+            self.weight_transfer_preview_button.setEnabled(self.weight_transfer_source.count() > 0)
+            self.weight_transfer_apply_button.setEnabled(False)
+            self.weight_transfer_cancel_button.setEnabled(False)
+            self.weight_transfer_report.setText("Transfer preview cancelled; no weights were changed.")
 
     def auto_weight_active_mesh(self):
         object_id, skeleton_id = self.scene.active_object_id, self.rig_skeleton_combo.currentData()

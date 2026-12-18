@@ -18,6 +18,22 @@ MAX_BONES = 256
 MAX_INFLUENCES = MAX_BONES
 
 
+def weight_color(value: float) -> tuple[float, float, float, float]:
+    """Aurora's blue-cyan-green-yellow-red skin-weight heat ramp."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise RiggingError("Weight visualization requires a finite value")
+    value = min(1.0, max(0.0, float(value)))
+    stops = ((0.0, (0.05, 0.18, 1.0)), (0.25, (0.0, 0.9, 1.0)),
+             (0.5, (0.0, 0.85, 0.12)), (0.75, (1.0, 0.92, 0.0)),
+             (1.0, (0.95, 0.03, 0.02)))
+    for (start, first), (end, second) in zip(stops, stops[1:]):
+        if value <= end:
+            amount = (value - start) / (end - start)
+            return tuple(first[index] + (second[index] - first[index]) * amount
+                         for index in range(3)) + (1.0,)
+    return (*stops[-1][1], 1.0)
+
+
 class RiggingError(ValueError):
     """Invalid skeleton, binding, or skin-weight data."""
 
@@ -341,6 +357,10 @@ class SkinBinding:
     skeleton_id: str
     rest_vertices: list[Vec3]
     weights: list[dict[str, float]]
+    # Verified/imported baseline kept separate from the creator-editable layer.
+    # Older projects omit it and remain readable; manual binds have no source
+    # baseline to restore.
+    source_weights: list[dict[str, float]] | None = None
 
     def validate(self, vertex_count: int, bone_ids: set[str]) -> None:
         _id(self.skeleton_id, "Skin skeleton ID")
@@ -362,11 +382,31 @@ class SkinBinding:
                 total += weight
             if influences and not math.isclose(total, 1.0, rel_tol=1e-6, abs_tol=1e-6):
                 raise RiggingError(f"Vertex {index} bone weights must be normalized to 1")
+        if self.source_weights is not None:
+            if not isinstance(self.source_weights, list) or len(self.source_weights) != vertex_count:
+                raise RiggingError("Source skin weights must match the mesh vertex count")
+            for index, influences in enumerate(self.source_weights):
+                if not isinstance(influences, dict) or len(influences) > MAX_INFLUENCES:
+                    raise RiggingError(f"Source vertex {index} has an invalid number of bone influences")
+                total = 0.0
+                for bone_id, weight in influences.items():
+                    _id(bone_id, "Source weight bone ID")
+                    if bone_id not in bone_ids:
+                        raise RiggingError(f"Source vertex {index} has a weight for a missing bone")
+                    if (isinstance(weight, bool) or not isinstance(weight, (int, float))
+                            or not math.isfinite(weight) or weight <= 0 or weight > 1):
+                        raise RiggingError(f"Source vertex {index} has an invalid bone weight")
+                    total += weight
+                if influences and not math.isclose(total, 1.0, rel_tol=1e-6, abs_tol=1e-6):
+                    raise RiggingError(f"Source vertex {index} bone weights must be normalized to 1")
 
     def to_dict(self) -> dict[str, Any]:
-        return {"skeleton_id": self.skeleton_id,
+        result = {"skeleton_id": self.skeleton_id,
                 "rest_vertices": [list(point) for point in self.rest_vertices],
                 "weights": [dict(sorted(row.items())) for row in self.weights]}
+        if self.source_weights is not None:
+            result["source_weights"] = [dict(sorted(row.items())) for row in self.source_weights]
+        return result
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> SkinBinding:
@@ -375,8 +415,11 @@ class SkinBinding:
         rest = data.get("rest_vertices")
         if not isinstance(rest, list):
             raise RiggingError("Skin binding must contain rest vertices")
+        source = data.get("source_weights")
         return cls(data.get("skeleton_id", ""), [_vec3(item, "Bind vertex") for item in rest],
-                   [dict(row) if isinstance(row, Mapping) else row for row in data["weights"]])
+                   [dict(row) if isinstance(row, Mapping) else row for row in data["weights"]],
+                   ([dict(row) if isinstance(row, Mapping) else row for row in source]
+                    if isinstance(source, list) else None))
 
 
 @dataclass

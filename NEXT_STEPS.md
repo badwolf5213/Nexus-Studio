@@ -1,5 +1,11 @@
 ﻿# Standalone product status and remaining implementation gaps
 
+## Native skin weight tools (2026-12-18)
+
+Avatar Studio now has source-baseline preservation, native Add/Subtract/Replace/Smooth/Erase viewport painting, selected-weight heat colors, a numerical influence table with lock controls, and source-weight restoration. Controlled transfer has worker-based nearest-surface/nearest-vertex previews, distance and deformation reports, stale/cancel safeguards, replace/blend/fill-unweighted policies, locked influences, and one-step undoable approval. The standalone suite and independent `pycollada` test cover edited Aurora_Rig_03 output; no desktop visual acceptance or actual clothing fit test occurred. Ruth2's unresolved source-weight-map candidates remain unpaintable/untransferable unless explicitly resolved and approved first.
+
+Next weight-tool gaps: mirror paint with verified vertex/bone correspondence, weight copy/paste, occlusion-aware painting, a visual preview of transferred deformation, and explicit skeleton remapping. Worker preview is cancellable, but source project snapshot and owner-thread commit snapshots still happen on the UI thread. The real measurement in `TEST_RESULTS.md` is a single fixture diagnostic, not high-poly qualification. Continue only with verified matches; keep unmatched/asymmetric geometry unresolved.
+
 ## Ruth2 binding review increment (2026-12-18)
 
 Source implementation now provides evidence-classified detached map candidates, raw influence-record diagnostics, exact source-block identifiers, provisional previews, explicit approve/reject, stale-preview rejection, undo/redo and `.nexus` decision persistence. Real Ruth2 source remains unresolved: all 18 mesh-to-armature relationships are identifiable, but none of the 18 mesh-to-weight-map ownership links is present. Do not automatically bind or export a map based on name similarity or deformation. The blocker is authoritative mapping evidence from a creator/project source or independently documented Ruth2 association. See `RUTH2_BINDING_DIAGNOSTICS.md` and `TEST_RESULTS.md`.

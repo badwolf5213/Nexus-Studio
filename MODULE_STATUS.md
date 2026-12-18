@@ -1,3 +1,7 @@
+## Skin weight editing and controlled transfer - implemented in source (2026-12-18)
+
+Avatar Studio includes separate source/editable weight layers, five validated paint operations, selected-bone viewport coloring, numeric influence editing and locking, source-weight restoration, and undo/redo. The transfer section provides worker-based detached nearest-surface/nearest-vertex preview, replace/blend/fill-unweighted policies, distance and pose-deformation reports, locked influences, cancellation, stale-data rejection, explicit approval and undo. Same confirmed skeleton ID is required. Real Aurora_Rig_03 weights were edited and independently checked in a Fitted DAE using `pycollada`; a real within-rig pair was also used for a transfer preview/apply regression. This is not clothing-fit acceptance or viewer qualification. Mirror painting, copy/paste, occlusion filtering, explicit skeleton remapping, a visual transferred-mesh preview and desktop review remain incomplete. Detailed bounds and measurements are in `TEST_RESULTS.md`.
+
 ## UV editor and material workflow - implemented in source (2026-12-17)
 
 The UV Editor supports direct UV-face picking, Shift add/remove, Select All/Clear, and Select/Move/Rotate/Scale tools with live drag preview and one-step undoable commits. Move supports free, U and V axes. Material selection now displays its diffuse swatch and includes Select Objects/Faces Using Material. The offscreen regression suite verifies these flows; visual desktop acceptance and packaged-runtime review remain pending.
@@ -52,7 +56,7 @@ The standalone dispatcher returns warnings and embedded assets for `.blend`, `.m
 
 ## Avatar / rigging - historical initial implementation, superseded by profile-aware status above (2026-12-17)
 
-Historical baseline, superseded by the current profile-aware status above: the dedicated Avatar tab initially supported only the classic DAE profile; Bento/Fitted profiles and the `.anim` writer are now implemented in source. Automatic weights still require artist review, no rigged mesh has been validated in-world, and Avastar joint-offset semantics, complete avatar surface morph and driver behavior, BVH, weight paint visualization, and broader Avatar/Clothing Studio work remain incomplete. The previously generated test build predates these changes and must not be treated as current.
+Historical baseline, superseded by the current source status above: the dedicated Avatar tab initially supported only the classic DAE profile; Bento/Fitted profiles, animation exporters and native weight-paint coloring are now source-implemented. Automatic weights remain starting weights that require review; no rigged mesh has been validated in-world, and Avastar joint-offset semantics, complete avatar surface morph behavior, and broader Avatar/Clothing Studio work remain incomplete. The previously generated test build predates these changes and must not be treated as current.
 
 ## Display toolbar, file textures and Viewer bridge - source implemented (2026-12-17)
 

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import math
 from typing import Iterable
 
+from .rigging import weight_color
 from .scene import Scene, SceneObject, Vec3
 from .viewport import ViewportState
 
@@ -489,7 +490,9 @@ def _grid(camera: _Camera, viewport: ViewportState, width: int, height: int):
     return tuple(lines)
 
 
-def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int) -> ViewportFrame:
+def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int, *,
+                  weight_visualization: tuple[str, str] | None = None,
+                  weight_values: dict[int, float] | None = None) -> ViewportFrame:
     """Project a validated scene into painter-friendly faces and grid lines."""
     if type(width) is not int or type(height) is not int or width < 1 or height < 1:
         raise ViewportRenderError("Viewport dimensions must be positive integers")
@@ -538,7 +541,15 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
             ) or obj.material_id
             face_material = scene.materials.get(face_material_id) if face_material_id else None
             face_color = face_material.diffuse_color if face_material else base_color
-            color = _SELECTION if selected_face else _color(face_color, viewport.shading, normal)
+            binding = obj.skin_binding
+            if (weight_visualization is not None and weight_visualization[0] == obj.id
+                    and binding is not None):
+                amount = sum((weight_values[index] if weight_values is not None and index in weight_values
+                              else binding.weights[index].get(weight_visualization[1], 0.0))
+                             for index in face) / len(face)
+                color = tuple(round(component * 255) for component in weight_color(amount)[:3])
+            else:
+                color = _SELECTION if selected_face else _color(face_color, viewport.shading, normal)
             faces.append(ProjectedFace(
                 tuple(item[0] for item in projected if item is not None),
                 sum(item[1] for item in projected if item is not None) / len(projected),

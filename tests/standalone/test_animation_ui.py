@@ -148,6 +148,133 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual(["Root"], parsed.joint_names)
         self.assertIn("viewer behavior remains unverified", self.window.statusBar().currentMessage())
 
+    def test_viewport_weight_paint_preview_cancel_commit_and_undo(self):
+        from PySide6.QtCore import QPointF
+        from aurora_standalone.viewport_render import project_world_point
+
+        obj = self.window.scene.objects[self.mesh_id]
+        rig = self.window.scene.skeletons[self.skeleton_id]
+        child = self.window.scene.add_bone(rig.id, "Paint target", (0, 0, 1), (0, 0, 2), rig.bones[0].id)
+        for row in obj.skin_binding.weights:
+            row.clear()
+            row.update({rig.bones[0].id: 0.5, child.id: 0.5})
+        obj.skin_binding.source_weights = [dict(row) for row in obj.skin_binding.weights]
+        self.bone_id = child.id
+        self.window._refresh_rig_controls()
+        self.window.scene.active_object_id = obj.id
+        self.window.scene.selected_object_ids = [obj.id]
+        self.window.rig_skeleton_combo.setCurrentIndex(
+            self.window.rig_skeleton_combo.findData(self.skeleton_id)
+        )
+        self.window.rig_bone_combo.setCurrentIndex(
+            self.window.rig_bone_combo.findData(self.bone_id)
+        )
+        canvas = next(iter(self.window._canvases.values()))
+        canvas.resize(640, 480)
+        point = project_world_point(canvas.state, 640, 480, obj.mesh.vertices[0])
+        self.assertIsNotNone(point)
+        self.window.weight_brush_radius.setValue(30)
+        self.window.weight_brush_strength.setValue(0.5)
+        self.window.weight_brush_mode.setCurrentIndex(self.window.weight_brush_mode.findData("replace"))
+        self.window.rig_weight.setValue(1.0)
+        original = [dict(row) for row in obj.skin_binding.weights]
+        self.window.weight_paint_toggle.setChecked(True)
+        screen = QPointF(*point[0])
+        self.assertTrue(self.window._begin_weight_stroke(canvas, screen))
+        self.assertTrue(self.window._weight_stroke["preview_values"])
+        self.assertEqual(original, obj.skin_binding.weights)
+        self.window._finish_weight_stroke(canvas, cancel=True)
+        self.assertEqual(original, obj.skin_binding.weights)
+
+        self.assertTrue(self.window._begin_weight_stroke(canvas, screen))
+        self.window._finish_weight_stroke(canvas)
+        edited = self.window.scene.objects[self.mesh_id].skin_binding.weights
+        self.assertNotEqual(original, edited)
+        self.assertTrue(self.window.engine.undo())
+        self.assertEqual(original, self.window.scene.objects[self.mesh_id].skin_binding.weights)
+        self.assertTrue(self.window.engine.redo())
+        self.assertEqual(edited, self.window.scene.objects[self.mesh_id].skin_binding.weights)
+
+    def test_weight_transfer_ui_preview_cancel_and_explicit_apply(self):
+        from unittest.mock import patch
+        import time
+        from PySide6.QtWidgets import QApplication, QMessageBox
+
+        def wait_for_preview():
+            deadline = time.monotonic() + 5.0
+            while self.window._weight_transfer_worker is not None and time.monotonic() < deadline:
+                QApplication.processEvents()
+                time.sleep(0.005)
+            QApplication.processEvents()
+            self.assertIsNone(self.window._weight_transfer_worker)
+
+        def wait_for_worker_exit():
+            deadline = time.monotonic() + 5.0
+            while self.window._export_pool.activeThreadCount() and time.monotonic() < deadline:
+                QApplication.processEvents()
+                time.sleep(0.005)
+            QApplication.processEvents()
+            self.assertEqual(0, self.window._export_pool.activeThreadCount())
+
+        source = self.window.scene.objects[self.mesh_id]
+        target = self.window.scene.add_box("Clothing target", (1, 1, 1))
+        self.window.scene.bind_mesh(target.id, self.skeleton_id)
+        self.window.scene.active_object_id = target.id
+        self.window.scene.selected_object_ids = [target.id]
+        self.window.engine = OperationEngine(self.window.scene)
+        self.window._refresh_rig_controls()
+        self.window.weight_transfer_source.setCurrentIndex(
+            self.window.weight_transfer_source.findData(source.id)
+        )
+        before = [dict(row) for row in target.skin_binding.weights]
+        self.window.preview_skin_weight_transfer()
+        self.window.cancel_skin_weight_transfer()
+        wait_for_worker_exit()
+        self.assertEqual(before, self.window.scene.objects[target.id].skin_binding.weights)
+        self.window.preview_skin_weight_transfer()
+        wait_for_preview()
+        self.assertIsNotNone(self.window._weight_transfer_preview)
+        self.assertIn("vertices affected", self.window.weight_transfer_report.text())
+        self.assertEqual(before, target.skin_binding.weights)
+        self.window.cancel_skin_weight_transfer()
+        self.assertEqual(before, target.skin_binding.weights)
+
+        self.window.preview_skin_weight_transfer()
+        wait_for_preview()
+        with patch("aurora_standalone.qt_app.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.Apply):
+            self.window.apply_skin_weight_transfer()
+        self.assertNotEqual(before, self.window.scene.objects[target.id].skin_binding.weights)
+        self.assertTrue(self.window.engine.undo())
+        self.assertEqual(before, self.window.scene.objects[target.id].skin_binding.weights)
+
+    def test_weight_table_inspects_locks_and_edits_exact_influence(self):
+        from PySide6.QtCore import Qt
+
+        obj = self.window.scene.objects[self.mesh_id]
+        child = self.window.scene.add_bone(self.skeleton_id, "Weight child", (0, 0, 1),
+                                           (0, 0, 2), self.bone_id)
+        for row in obj.skin_binding.weights:
+            row.clear()
+            row.update({self.bone_id: 0.5, child.id: 0.5})
+        obj.skin_binding.source_weights = [dict(row) for row in obj.skin_binding.weights]
+        self.window.scene.selection_mode = "vertex"
+        self.window.scene.component_object_id = obj.id
+        self.window.scene.selected_vertex_indices = [0]
+        self.window._refresh_weight_editor()
+        self.assertIn("Total weight: 1.000000", self.window.weight_editor_summary.text())
+        row = self.window.weight_editor_table.rowCount()
+        self.assertGreater(row, 0)
+        target_row = next(row for row in range(self.window.weight_editor_table.rowCount())
+                          if self.window.weight_editor_table.item(row, 2).data(Qt.ItemDataRole.UserRole)[1]
+                          == child.id)
+        self.window.weight_editor_table.item(target_row, 2).setText("0.6")
+        edited = self.window.scene.objects[self.mesh_id].skin_binding.weights[0]
+        self.assertAlmostEqual(0.6, edited[child.id])
+        lock_item = self.window.weight_editor_table.item(target_row, 3)
+        lock_item.setCheckState(Qt.CheckState.Checked)
+        self.assertIn(child.id, self.window._weight_locked_bone_ids)
+
     def test_imported_skin_map_preview_approval_and_undo(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox

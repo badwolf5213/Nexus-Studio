@@ -1,0 +1,545 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Non-destructive, same-skeleton skin-weight transfer previews."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import copy
+from dataclasses import dataclass
+from typing import Any
+
+from .scene import Scene, SceneError
+from .viewport_render import _transform_point, _world_matrices
+
+
+MAX_TRANSFER_VERTICES = 500_000
+MAX_TRANSFER_TRIANGLES = 1_000_000
+MAX_TRANSFER_INFLUENCES = 2_000_000
+MAX_TRANSFER_DISTANCE = 100_000.0
+
+
+@dataclass(frozen=True)
+class WeightTransferPreview:
+    source_id: str
+    target_id: str
+    skeleton_id: str
+    method: str
+    policy: str
+    fingerprint: str
+    vertex_weights: dict[int, dict[str, float]]
+    distances: tuple[float, ...]
+    unmatched_vertices: tuple[int, ...]
+    min_distance: float | None
+    mean_distance: float | None
+    max_distance: float | None
+    affected_vertices: int
+    influence_limit: int
+    over_influence_vertices: int
+    maximum_distance: float
+    blend_amount: float
+    selected_vertices: tuple[int, ...] | None
+    exact_correspondence: tuple[int, ...] | None
+    locked_bone_ids: tuple[str, ...]
+    deformation_max: float
+    deformation_mean: float
+    deformation_rms: float
+
+    def report(self) -> dict[str, Any]:
+        return {
+            "source_id": self.source_id, "target_id": self.target_id,
+            "skeleton_id": self.skeleton_id, "method": self.method, "policy": self.policy,
+            "fingerprint": self.fingerprint, "affected_vertices": self.affected_vertices,
+            "unmatched_vertices": len(self.unmatched_vertices),
+            "minimum_distance": self.min_distance, "mean_distance": self.mean_distance,
+            "maximum_distance": self.max_distance, "influence_limit": self.influence_limit,
+            "over_influence_vertices": self.over_influence_vertices,
+            "deformation_max": self.deformation_max, "deformation_mean": self.deformation_mean,
+            "deformation_rms": self.deformation_rms,
+        }
+
+
+def _point_box_distance_squared(point, low, high):
+    return sum((low[axis] - point[axis]) ** 2 if point[axis] < low[axis]
+               else (point[axis] - high[axis]) ** 2 if point[axis] > high[axis] else 0.0
+               for axis in range(3))
+
+
+def _check_cancel(cancel_event):
+    if cancel_event is not None and cancel_event.is_set():
+        raise SceneError("Weight-transfer preview cancelled")
+
+
+class _PointTree:
+    def __init__(self, points, indices=None, cancel_event=None):
+        indices = list(range(len(points))) if indices is None else indices
+        self.points = points
+        self.cancel_event = cancel_event
+        self._visited = 0
+        self.root = self._build(indices, 0)
+
+    def _build(self, indices, depth):
+        self._visited += 1
+        if self._visited % 512 == 0:
+            _check_cancel(self.cancel_event)
+        if not indices:
+            return None
+        axis = depth % 3
+        indices.sort(key=lambda index: self.points[index][axis])
+        middle = len(indices) // 2
+        index = indices[middle]
+        return (index, axis, self._build(indices[:middle], depth + 1),
+                self._build(indices[middle + 1:], depth + 1))
+
+    def nearest(self, point):
+        best_index, best_distance = None, float("inf")
+
+        def visit(node):
+            nonlocal best_index, best_distance
+            if node is None:
+                return
+            index, axis, left, right = node
+            sample = self.points[index]
+            distance = sum((sample[item] - point[item]) ** 2 for item in range(3))
+            if distance < best_distance:
+                best_index, best_distance = index, distance
+            delta = point[axis] - sample[axis]
+            near, far = (left, right) if delta <= 0 else (right, left)
+            visit(near)
+            if delta * delta < best_distance:
+                visit(far)
+
+        visit(self.root)
+        return best_index, math.sqrt(best_distance)
+
+
+def _closest_triangle(point, a, b, c):
+    """Closest point and barycentric coordinates (Ericson, Real-Time Collision Detection)."""
+    ab = tuple(b[i] - a[i] for i in range(3))
+    ac = tuple(c[i] - a[i] for i in range(3))
+    normal = (ab[1] * ac[2] - ab[2] * ac[1],
+              ab[2] * ac[0] - ab[0] * ac[2],
+              ab[0] * ac[1] - ab[1] * ac[0])
+    if sum(value * value for value in normal) <= 1e-24:
+        choices = []
+        for first, second, first_weights, second_weights in (
+                (a, b, (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)),
+                (b, c, (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+                (c, a, (0.0, 0.0, 1.0), (1.0, 0.0, 0.0))):
+            direction = tuple(second[i] - first[i] for i in range(3))
+            length = sum(value * value for value in direction)
+            factor = (max(0.0, min(1.0, sum((point[i] - first[i]) * direction[i]
+                                            for i in range(3)) / length)) if length > 1e-24 else 0.0)
+            closest = tuple(first[i] + factor * direction[i] for i in range(3))
+            weights = tuple(first_weights[i] * (1 - factor) + second_weights[i] * factor
+                            for i in range(3))
+            distance2 = sum((closest[i] - point[i]) ** 2 for i in range(3))
+            choices.append((distance2, closest, weights))
+        _distance2, closest, weights = min(choices, key=lambda item: item[0])
+        return closest, weights
+    ap = tuple(point[i] - a[i] for i in range(3))
+    d1 = sum(ab[i] * ap[i] for i in range(3)); d2 = sum(ac[i] * ap[i] for i in range(3))
+    if d1 <= 0 and d2 <= 0:
+        return a, (1.0, 0.0, 0.0)
+    bp = tuple(point[i] - b[i] for i in range(3))
+    d3 = sum(ab[i] * bp[i] for i in range(3)); d4 = sum(ac[i] * bp[i] for i in range(3))
+    if d3 >= 0 and d4 <= d3:
+        return b, (0.0, 1.0, 0.0)
+    vc = d1 * d4 - d3 * d2
+    if vc <= 0 and d1 >= 0 and d3 <= 0:
+        v = d1 / (d1 - d3)
+        return tuple(a[i] + v * ab[i] for i in range(3)), (1 - v, v, 0.0)
+    cp = tuple(point[i] - c[i] for i in range(3))
+    d5 = sum(ab[i] * cp[i] for i in range(3)); d6 = sum(ac[i] * cp[i] for i in range(3))
+    if d6 >= 0 and d5 <= d6:
+        return c, (0.0, 0.0, 1.0)
+    vb = d5 * d2 - d1 * d6
+    if vb <= 0 and d2 >= 0 and d6 <= 0:
+        w = d2 / (d2 - d6)
+        return tuple(a[i] + w * ac[i] for i in range(3)), (1 - w, 0.0, w)
+    va = d3 * d6 - d5 * d4
+    if va <= 0 and d4 - d3 >= 0 and d5 - d6 >= 0:
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        return tuple(b[i] + w * (c[i] - b[i]) for i in range(3)), (0.0, 1 - w, w)
+    denominator = 1.0 / (va + vb + vc)
+    v, w = vb * denominator, vc * denominator
+    return tuple(a[i] + ab[i] * v + ac[i] * w for i in range(3)), (1 - v - w, v, w)
+
+
+class _TriangleTree:
+    def __init__(self, points, faces, leaf_size=8, cancel_event=None):
+        self.points = points
+        self.triangles = [triangle for face in faces if len(face) >= 3
+                          for triangle in ((face[0], face[index], face[index + 1])
+                                           for index in range(1, len(face) - 1))]
+        if len(self.triangles) > MAX_TRANSFER_TRIANGLES:
+            raise SceneError(f"Nearest-surface transfer exceeds {MAX_TRANSFER_TRIANGLES:,} staged triangles")
+        self.leaf_size = leaf_size
+        self.cancel_event = cancel_event
+        self._visited = 0
+        self.root = self._build(list(range(len(self.triangles))))
+
+    def _build(self, ids):
+        self._visited += 1
+        if self._visited % 128 == 0:
+            _check_cancel(self.cancel_event)
+        if not ids:
+            return None
+        triangles = [self.triangles[index] for index in ids]
+        all_points = [self.points[vertex] for triangle in triangles for vertex in triangle]
+        low = tuple(min(point[axis] for point in all_points) for axis in range(3))
+        high = tuple(max(point[axis] for point in all_points) for axis in range(3))
+        if len(ids) <= self.leaf_size:
+            return low, high, ids, None, None
+        axis = max(range(3), key=lambda item: high[item] - low[item])
+        ids.sort(key=lambda index: sum(self.points[vertex][axis] for vertex in self.triangles[index]) / 3)
+        middle = len(ids) // 2
+        return low, high, None, self._build(ids[:middle]), self._build(ids[middle:])
+
+    def nearest(self, point):
+        best = (None, float("inf"), None)
+        visited = 0
+
+        def visit(node):
+            nonlocal best, visited
+            visited += 1
+            if visited % 128 == 0:
+                _check_cancel(self.cancel_event)
+            if node is None or _point_box_distance_squared(point, node[0], node[1]) >= best[1] ** 2:
+                return
+            ids, left, right = node[2:]
+            if ids is not None:
+                for triangle_id in ids:
+                    indices = self.triangles[triangle_id]
+                    closest, barycentric = _closest_triangle(
+                        point, *(self.points[index] for index in indices)
+                    )
+                    distance = math.sqrt(sum((closest[i] - point[i]) ** 2 for i in range(3)))
+                    if distance < best[1]:
+                        best = (indices, distance, barycentric)
+                return
+            children = [child for child in (left, right) if child is not None]
+            children.sort(key=lambda child: _point_box_distance_squared(point, child[0], child[1]))
+            for child in children:
+                visit(child)
+
+        visit(self.root)
+        return best
+
+
+def _fingerprint(scene, source, target, method, policy, maximum_distance, selected, correspondence,
+                 blend_amount, influence_limit, locked_bone_ids):
+    matrices = _world_matrices(scene)
+    payload = {
+        "source": source.to_dict(), "target": target.to_dict(),
+        "skeleton": scene.skeletons[source.skin_binding.skeleton_id].to_dict(),
+        "source_world": matrices[source.id], "target_world": matrices[target.id],
+        "method": method, "policy": policy, "maximum_distance": maximum_distance,
+        "selected": selected, "correspondence": correspondence,
+        "blend_amount": blend_amount, "influence_limit": influence_limit,
+        "locked_bone_ids": locked_bone_ids,
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                           ensure_ascii=False, allow_nan=False).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def preview_weight_transfer(scene: Scene, source_id: str, target_id: str, *,
+                            method: str = "nearest_surface", policy: str = "replace",
+                            maximum_distance: float = 0.25, selected_vertices: list[int] | None = None,
+                            exact_correspondence: list[int] | None = None,
+                            blend_amount: float = 0.5, influence_limit: int = 4,
+                            locked_bone_ids: list[str] | None = None,
+                            cancel_event=None, progress=None) -> WeightTransferPreview:
+    """Build a detached preview. The input scene is never modified."""
+    if source_id == target_id:
+        raise SceneError("Choose different source and target meshes")
+    source, target = scene.objects.get(source_id), scene.objects.get(target_id)
+    if source is None or target is None or source.mesh is None or target.mesh is None:
+        raise SceneError("Weight transfer requires two existing mesh objects")
+    if source.unresolved_skin is not None or target.unresolved_skin is not None:
+        raise SceneError("Resolve and explicitly approve imported skin maps before transferring weights")
+    source_binding, target_binding = source.skin_binding, target.skin_binding
+    if source_binding is None or target_binding is None:
+        raise SceneError("Both meshes must have established bindings to the same skeleton before transfer")
+    if source_binding.skeleton_id != target_binding.skeleton_id:
+        raise SceneError("Weight transfer currently requires the exact same skeleton; remapping is not inferred")
+    if len(source.mesh.vertices) > MAX_TRANSFER_VERTICES or len(target.mesh.vertices) > MAX_TRANSFER_VERTICES:
+        raise SceneError(f"Weight transfer is limited to {MAX_TRANSFER_VERTICES:,} vertices per mesh")
+    if len(source.mesh.faces) > MAX_TRANSFER_TRIANGLES:
+        raise SceneError(f"Nearest-surface transfer is limited to {MAX_TRANSFER_TRIANGLES:,} source faces")
+    if method not in {"nearest_surface", "nearest_vertex", "exact_topology"}:
+        raise SceneError("Choose nearest surface, nearest vertex, or explicit exact correspondence")
+    if policy not in {"replace", "blend", "fill_unweighted"}:
+        raise SceneError("Choose replace, blend, or fill-unweighted transfer policy")
+    if isinstance(maximum_distance, bool) or not isinstance(maximum_distance, (int, float)) \
+            or not math.isfinite(maximum_distance) or not 0 < maximum_distance <= MAX_TRANSFER_DISTANCE:
+        raise SceneError("Maximum transfer distance must be finite and greater than zero")
+    if isinstance(blend_amount, bool) or not isinstance(blend_amount, (int, float)) \
+            or not math.isfinite(blend_amount) or not 0 <= blend_amount <= 1:
+        raise SceneError("Blend amount must be between 0 and 1")
+    if type(influence_limit) is not int or not 1 <= influence_limit <= 256:
+        raise SceneError("Influence limit must be from 1 to 256")
+    if (selected_vertices is not None and (not selected_vertices or len(set(selected_vertices)) != len(selected_vertices)
+            or any(type(index) is not int or not 0 <= index < len(target_binding.weights)
+                   for index in selected_vertices))):
+        raise SceneError("Selected transfer vertices are invalid")
+    correspondence = exact_correspondence
+    if method == "exact_topology":
+        if not isinstance(correspondence, list) or len(correspondence) != len(target_binding.weights):
+            raise SceneError("Exact topology transfer requires an explicit target-to-source vertex correspondence")
+        if any(type(index) is not int or not 0 <= index < len(source_binding.weights) for index in correspondence):
+            raise SceneError("Exact topology correspondence contains an invalid source vertex")
+    elif correspondence is not None:
+        raise SceneError("Explicit vertex correspondence is only valid for exact topology transfer")
+    source_bones = {bone.id for bone in scene.skeletons[source_binding.skeleton_id].bones}
+    locked = set(locked_bone_ids or [])
+    if not locked.issubset(source_bones):
+        raise SceneError("Locked transfer influences must belong to the shared skeleton")
+    if not any(source_binding.weights):
+        raise SceneError("The source mesh has no usable skin weights")
+    matrices = _world_matrices(scene)
+    source_points = [_transform_point(matrices[source.id], point)
+                     for point in source_binding.rest_vertices]
+    target_points = [_transform_point(matrices[target.id], point) for point in target_binding.rest_vertices]
+    if any(not math.isfinite(value) for point in (*source_points, *target_points) for value in point):
+        raise SceneError("Transfer mesh transforms contain nonfinite coordinates")
+    point_tree = _PointTree(source_points, cancel_event=cancel_event) if method == "nearest_vertex" else None
+    triangle_tree = None
+    if method == "nearest_surface":
+        triangle_tree = _TriangleTree(source_points, source.mesh.faces, cancel_event=cancel_event)
+    if method == "nearest_surface" and triangle_tree.root is None:
+        raise SceneError("Nearest-surface transfer requires source mesh triangles")
+    candidates = selected_vertices if selected_vertices is not None else list(range(len(target_points)))
+    result_rows: dict[int, dict[str, float]] = {}
+    distances: list[float] = []
+    unmatched: list[int] = []
+    staged_influences = 0
+    limit = float(maximum_distance)
+    total_candidates = len(candidates)
+    for candidate_number, target_index in enumerate(candidates):
+        if candidate_number % 128 == 0:
+            _check_cancel(cancel_event)
+            if progress is not None:
+                progress(candidate_number, total_candidates, "Mapping target vertices")
+        if policy == "fill_unweighted" and target_binding.weights[target_index]:
+            continue
+        if method == "exact_topology":
+            source_ids = (correspondence[target_index],)
+            barycentric = (1.0,)
+            distance = math.dist(target_points[target_index], source_points[source_ids[0]])
+        elif method == "nearest_vertex":
+            source_index, distance = point_tree.nearest(target_points[target_index])
+            source_ids, barycentric = (source_index,), (1.0,)
+        else:
+            source_ids, distance, barycentric = triangle_tree.nearest(target_points[target_index])
+        if source_ids is None or distance > limit:
+            unmatched.append(target_index)
+            continue
+        interpolated: dict[str, float] = {}
+        for source_index, factor in zip(source_ids, barycentric):
+            for bone_id, weight in source_binding.weights[source_index].items():
+                if bone_id not in source_bones or not math.isfinite(weight) or weight < 0:
+                    raise SceneError("Source has invalid or unmapped bone weights")
+                interpolated[bone_id] = interpolated.get(bone_id, 0.0) + float(weight) * factor
+        total = sum(interpolated.values())
+        if total <= 1e-12:
+            unmatched.append(target_index)
+            continue
+        transferred = {bone_id: value / total for bone_id, value in interpolated.items() if value > 1e-12}
+        existing = target_binding.weights[target_index]
+        if policy == "blend" and existing:
+            combined = {bone_id: (1.0 - blend_amount) * existing.get(bone_id, 0.0)
+                        + blend_amount * transferred.get(bone_id, 0.0)
+                        for bone_id in set(existing) | set(transferred)}
+            combined_total = sum(combined.values())
+            transferred = {bone_id: value / combined_total for bone_id, value in combined.items() if value > 1e-12}
+        if locked:
+            fixed = {bone_id: weight for bone_id, weight in existing.items() if bone_id in locked}
+            fixed_total = sum(fixed.values())
+            remaining = 1.0 - fixed_total
+            movable = {bone_id: weight for bone_id, weight in transferred.items() if bone_id not in locked}
+            movable_total = sum(movable.values())
+            if fixed_total > 1.0 + 1e-8 or (remaining > 1e-8 and movable_total <= 1e-12):
+                raise SceneError(f"Locked influences conflict at target vertex {target_index}; preview was not applied")
+            transferred = dict(fixed)
+            if remaining > 1e-12:
+                transferred.update({bone_id: weight * remaining / movable_total
+                                    for bone_id, weight in movable.items()})
+        result_rows[target_index] = transferred
+        staged_influences += len(transferred)
+        if staged_influences > MAX_TRANSFER_INFLUENCES:
+            raise SceneError(f"Transfer preview exceeds the {MAX_TRANSFER_INFLUENCES:,} influence staging limit")
+        distances.append(distance)
+    _check_cancel(cancel_event)
+    if progress is not None:
+        progress(total_candidates, total_candidates, "Preparing deformation report")
+    if not result_rows:
+        raise SceneError("No target vertices received weights; increase the distance limit or inspect the meshes")
+    fingerprint = _fingerprint(scene, source, target, method, policy, float(maximum_distance),
+                               selected_vertices, correspondence, float(blend_amount), influence_limit,
+                               sorted(locked))
+    proposed_rows = [dict(row) for row in target_binding.weights]
+    for index, row in result_rows.items():
+        proposed_rows[index] = dict(row)
+    copied_binding = type(target_binding)(target_binding.skeleton_id,
+                                          list(target_binding.rest_vertices), proposed_rows,
+                                          copy.deepcopy(target_binding.source_weights))
+    from .rigging import deformed_vertices
+    _check_cancel(cancel_event)
+    deformed = deformed_vertices(scene.skeletons[target_binding.skeleton_id], copied_binding)
+    differences = [math.dist(before, after)
+                   for before, after in zip(target.mesh.vertices, deformed)]
+    deformation_max = max(differences, default=0.0)
+    deformation_mean = sum(differences) / len(differences) if differences else 0.0
+    deformation_rms = math.sqrt(sum(value * value for value in differences) / len(differences)) if differences else 0.0
+    return WeightTransferPreview(
+        source.id, target.id, source_binding.skeleton_id, method, policy, fingerprint,
+        result_rows, tuple(distances), tuple(unmatched), min(distances) if distances else None,
+        sum(distances) / len(distances) if distances else None, max(distances) if distances else None,
+        len(result_rows), influence_limit,
+        sum(len(row) > influence_limit for row in result_rows.values()),
+        float(maximum_distance), float(blend_amount),
+        None if selected_vertices is None else tuple(selected_vertices),
+        None if correspondence is None else tuple(correspondence), tuple(sorted(locked)),
+        deformation_max, deformation_mean, deformation_rms,
+    )
+
+
+def apply_weight_transfer(scene: Scene, preview: WeightTransferPreview, *,
+                          expected_fingerprint: str) -> int:
+    """Rebuild and validate a preview, then atomically apply its rows."""
+    if not isinstance(expected_fingerprint, str) or expected_fingerprint != preview.fingerprint:
+        raise SceneError("Transfer preview is stale; review the changed source, target or skeleton again")
+    current = preview_weight_transfer(
+        scene, preview.source_id, preview.target_id, method=preview.method, policy=preview.policy,
+        maximum_distance=preview.maximum_distance,
+        selected_vertices=(None if preview.selected_vertices is None else list(preview.selected_vertices)),
+        exact_correspondence=(None if preview.exact_correspondence is None
+                              else list(preview.exact_correspondence)), blend_amount=preview.blend_amount,
+        influence_limit=preview.influence_limit,
+        locked_bone_ids=list(preview.locked_bone_ids),
+    )
+    if current.fingerprint != expected_fingerprint or current.vertex_weights != preview.vertex_weights:
+        raise SceneError("Transfer preview is stale; review the changed source, target or skeleton again")
+    return _commit_preview_rows(scene, current)
+
+
+def apply_weight_transfer_request(scene: Scene, *, source_id: str, target_id: str,
+                                 method: str, policy: str, maximum_distance: float,
+                                 expected_fingerprint: str, selected_vertices=None,
+                                 exact_correspondence=None, blend_amount=0.5,
+                                 influence_limit=4, locked_bone_ids=None) -> WeightTransferPreview:
+    """Recalculate a creator-reviewed preview once and commit it transactionally."""
+    current = preview_weight_transfer(
+        scene, source_id, target_id, method=method, policy=policy,
+        maximum_distance=maximum_distance, selected_vertices=selected_vertices,
+        exact_correspondence=exact_correspondence, blend_amount=blend_amount,
+        influence_limit=influence_limit, locked_bone_ids=locked_bone_ids,
+    )
+    if not isinstance(expected_fingerprint, str) or current.fingerprint != expected_fingerprint:
+        raise SceneError("Transfer preview is stale; review the changed source, target or skeleton again")
+    _commit_preview_rows(scene, current)
+    return current
+
+
+def commit_weight_transfer_rows(scene: Scene, *, source_id: str, target_id: str,
+                               method: str, policy: str, maximum_distance: float,
+                               expected_fingerprint: str, vertex_weights: dict,
+                               selected_vertices=None, exact_correspondence=None,
+                               blend_amount=0.5, influence_limit=4, locked_bone_ids=None) -> int:
+    """Commit worker-produced rows after a cheap source/target state fingerprint check."""
+    source, target = scene.objects.get(source_id), scene.objects.get(target_id)
+    if source is None or target is None or source.skin_binding is None or target.skin_binding is None:
+        raise SceneError("Source or target binding changed after transfer preview")
+    if (source.unresolved_skin is not None or target.unresolved_skin is not None
+            or source.skin_binding.skeleton_id != target.skin_binding.skeleton_id):
+        raise SceneError("Transfer requires unchanged, confirmed bindings to the same skeleton")
+    if method not in {"nearest_surface", "nearest_vertex", "exact_topology"} \
+            or policy not in {"replace", "blend", "fill_unweighted"}:
+        raise SceneError("Transfer operation uses an unsupported method or target policy")
+    if (isinstance(maximum_distance, bool) or not isinstance(maximum_distance, (int, float))
+            or not math.isfinite(maximum_distance) or not 0 < maximum_distance <= MAX_TRANSFER_DISTANCE):
+        raise SceneError("Maximum transfer distance must be finite and greater than zero")
+    if (isinstance(blend_amount, bool) or not isinstance(blend_amount, (int, float))
+            or not math.isfinite(blend_amount) or not 0 <= blend_amount <= 1):
+        raise SceneError("Blend amount must be finite and from 0 to 1")
+    if type(influence_limit) is not int or not 1 <= influence_limit <= 256:
+        raise SceneError("Influence limit must be from 1 to 256")
+    if locked_bone_ids is not None and (not isinstance(locked_bone_ids, list)
+                                         or any(not isinstance(item, str) for item in locked_bone_ids)):
+        raise SceneError("Locked transfer influences must be bone identifiers")
+    locked = sorted(set(locked_bone_ids or []))
+    if not set(locked).issubset({bone.id for bone in scene.skeletons[source.skin_binding.skeleton_id].bones}):
+        raise SceneError("Locked transfer influences are missing from the shared skeleton")
+    current_fingerprint = _fingerprint(
+        scene, source, target, method, policy, float(maximum_distance),
+        selected_vertices, exact_correspondence, float(blend_amount), influence_limit, locked,
+    )
+    if not isinstance(expected_fingerprint, str) or current_fingerprint != expected_fingerprint:
+        raise SceneError("Transfer preview is stale; review the changed source, target or skeleton again")
+    if not isinstance(vertex_weights, dict) or not vertex_weights:
+        raise SceneError("Transfer preview contains no approved vertex weights")
+    if (len(vertex_weights) > MAX_TRANSFER_VERTICES
+            or sum(len(row) for row in vertex_weights.values() if isinstance(row, dict))
+            > MAX_TRANSFER_INFLUENCES):
+        raise SceneError("Transfer data exceeds the bounded staging limits")
+    converted = {}
+    for raw_index, row in vertex_weights.items():
+        try:
+            index = int(raw_index)
+        except (TypeError, ValueError) as exc:
+            raise SceneError("Transfer preview contains an invalid target vertex index") from exc
+        if str(index) != str(raw_index) or not 0 <= index < len(target.skin_binding.weights) or index in converted:
+            raise SceneError("Transfer preview contains a duplicate or out-of-range target vertex")
+        if not isinstance(row, dict) or not row:
+            raise SceneError(f"Transfer preview produced an empty weight row for vertex {index}")
+        converted[index] = row
+    preview = WeightTransferPreview(
+        source_id, target_id, source.skin_binding.skeleton_id, method, policy,
+        current_fingerprint, converted, (), (), None, None, None, len(converted),
+        influence_limit, sum(len(row) > influence_limit for row in converted.values()),
+        float(maximum_distance), float(blend_amount),
+        None if selected_vertices is None else tuple(selected_vertices),
+        None if exact_correspondence is None else tuple(exact_correspondence), tuple(locked),
+        0.0, 0.0, 0.0,
+    )
+    # _commit_preview_rows validates all bones, ranges and normalized rows before mutation.
+    return _commit_preview_rows(scene, preview)
+
+
+def _commit_preview_rows(scene: Scene, preview: WeightTransferPreview) -> int:
+    target = scene.objects[preview.target_id]
+    binding = target.skin_binding
+    if binding is None:
+        raise SceneError("Target binding changed after transfer preview")
+    updated = [dict(row) for row in binding.weights]
+    for index, row in preview.vertex_weights.items():
+        if (type(index) is not int or not 0 <= index < len(updated)
+                or not isinstance(row, dict) or not row):
+            raise SceneError("Transfer preview contains an invalid vertex weight row")
+        if any(not math.isclose(row.get(bone_id, 0.0), binding.weights[index].get(bone_id, 0.0),
+                                rel_tol=1e-8, abs_tol=1e-8)
+               for bone_id in preview.locked_bone_ids):
+            raise SceneError(f"Transfer preview changed a locked influence at vertex {index}")
+        updated[index] = dict(row)
+    # Validate the complete detached result before exposing any changes.
+    binding_copy = type(binding)(binding.skeleton_id, list(binding.rest_vertices), updated,
+                                 copy_source_weights(binding.source_weights))
+    binding_copy.validate(len(target.mesh.vertices), {bone.id for bone in scene.skeletons[binding.skeleton_id].bones})
+    old_weights, old_vertices = binding.weights, target.mesh.vertices
+    binding.weights = updated
+    try:
+        from .rigging import deformed_vertices
+        target.mesh.vertices = deformed_vertices(scene.skeletons[binding.skeleton_id], binding)
+        target.mesh.validate()
+        binding.validate(len(target.mesh.vertices), {bone.id for bone in scene.skeletons[binding.skeleton_id].bones})
+    except Exception:
+        binding.weights, target.mesh.vertices = old_weights, old_vertices
+        raise
+    return len(preview.vertex_weights)
+
+
+def copy_source_weights(rows):
+    return None if rows is None else copy.deepcopy(rows)

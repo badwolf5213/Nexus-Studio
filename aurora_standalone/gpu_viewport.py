@@ -14,6 +14,7 @@ import math
 from struct import iter_unpack, pack
 from typing import Mapping
 
+from .rigging import weight_color
 from .scene import Scene, Vec3
 from .viewport_render import _face_normal, _transform_point, _world_matrices, hidden_object_ids
 from .viewport import ViewportState
@@ -150,6 +151,8 @@ def _triangle_normal(first: Vec3, second: Vec3, third: Vec3) -> Vec3:
 def build_mesh_geometry(
     scene: Scene, viewport: ViewportState, *, validate_scene: bool = True,
     assets: Mapping[str, bytes] | None = None,
+    weight_visualization: tuple[str, str] | None = None,
+    weight_values: Mapping[int, float] | None = None,
 ) -> GpuMeshGeometry:
     """Prepare world-space geometry streams independently from viewport grids.
 
@@ -193,6 +196,10 @@ def build_mesh_geometry(
         uv_name = mesh.active_uv_map or next(iter(mesh.uv_maps), None)
         uv_faces = mesh.uv_maps.get(uv_name, []) if uv_name else []
         selected = viewport.overlays_visible and obj.id in selected_ids
+        active_weight_view = (weight_visualization is not None
+                              and weight_visualization[0] == obj.id
+                              and obj.skin_binding is not None)
+        weight_bone_id = weight_visualization[1] if active_weight_view else None
         if viewport.shading != "wireframe":
             for face_index, face in enumerate(mesh.faces):
                 face_material_id = (
@@ -205,15 +212,20 @@ def build_mesh_geometry(
                 texture_available = (
                     bool(asset_id and assets and asset_id in assets)
                     and face_index < len(uv_faces)
+                    and not active_weight_view
                     and not (viewport.overlays_visible
                              and scene.component_object_id == obj.id
                              and face_index in scene.selected_face_indices)
                 )
                 texture_stream = textured_triangles.setdefault(asset_id, array("f")) if texture_available else None
                 face_uvs = uv_faces[face_index] if texture_available else ()
-                tint = (selection if viewport.overlays_visible
+                tint = (selection if not active_weight_view and viewport.overlays_visible
                         and scene.component_object_id == obj.id
                         and face_index in scene.selected_face_indices else face_base)
+                tint_by_vertex = ({index: weight_color(
+                    weight_values[index] if weight_values is not None and index in weight_values
+                    else obj.skin_binding.weights[index].get(weight_bone_id, 0.0)
+                ) for index in face} if active_weight_view else None)
                 if len(face) == 3:
                     first, second, third = (world[index] for index in face)
                     normal = _triangle_normal(first, second, third)
@@ -221,9 +233,14 @@ def build_mesh_geometry(
                     # Avoid allocating a polygon list, triangulation tuple list,
                     # and three per-vertex intermediate tuples for every face.
                     if texture_stream is None:
-                        triangles.extend((*first, *normal, *tint,
-                                          *second, *normal, *tint,
-                                          *third, *normal, *tint))
+                        if tint_by_vertex is None:
+                            triangles.extend((*first, *normal, *tint,
+                                              *second, *normal, *tint,
+                                              *third, *normal, *tint))
+                        else:
+                            triangles.extend((*first, *normal, *tint_by_vertex[face[0]],
+                                              *second, *normal, *tint_by_vertex[face[1]],
+                                              *third, *normal, *tint_by_vertex[face[2]]))
                     else:
                         for corner, vertex_index in enumerate(face):
                             texture_stream.extend((*world[vertex_index], *normal, *face_base,
@@ -234,7 +251,9 @@ def build_mesh_geometry(
                 for tri in _triangulate(polygon):
                     for index in tri:
                         if texture_stream is None:
-                            put_vertex(triangles, polygon[index], normal, tint)
+                            source_index = face[index]
+                            put_vertex(triangles, polygon[index], normal,
+                                       tint_by_vertex[source_index] if tint_by_vertex is not None else tint)
                         else:
                             texture_stream.extend((*polygon[index], *normal, *face_base,
                                                    *face_uvs[index]))

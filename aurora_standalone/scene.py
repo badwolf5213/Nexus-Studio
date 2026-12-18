@@ -1946,6 +1946,7 @@ class Scene:
                 unweighted_vertices += 1
             weights.append(row)
         binding = SkinBinding(skeleton_id, list(obj.mesh.vertices), weights)
+        binding.source_weights = copy.deepcopy(weights)
         try:
             binding.validate(len(obj.mesh.vertices), valid_bones)
         except RiggingError as exc:
@@ -2273,9 +2274,150 @@ class Scene:
                 updated[index] = row
             if len(updated[index]) > len(rig.bones):
                 raise SceneError("A vertex cannot have more bone influences than its skeleton contains")
-        for index, row in updated.items():
-            binding.weights[index] = row
+        old_weights = {index: binding.weights[index] for index in updated}
+        old_vertices = obj.mesh.vertices
+        try:
+            for index, row in updated.items():
+                binding.weights[index] = row
+            obj.mesh.vertices = deformed_vertices(rig, binding)
+            obj.mesh.validate()
+            binding.validate(len(obj.mesh.vertices), {bone.id for bone in rig.bones})
+        except Exception:
+            for index, row in old_weights.items():
+                binding.weights[index] = row
+            obj.mesh.vertices = old_vertices
+            raise
         return len(vertex_indices)
+
+    def edit_skin_weights(self, object_id: str, vertex_indices: list[int], bone_id: str,
+                          mode: str, value: float, strength: float = 1.0,
+                          locked_bone_ids: list[str] | None = None,
+                          falloffs: list[float] | None = None) -> int:
+        """Apply one validated weight-brush/numeric edit to a bound mesh.
+
+        The source baseline and unresolved imported records are never changed.
+        Smooth uses one-ring mesh-edge adjacency, not spatial proximity.
+        """
+        obj = self._object(object_id)
+        binding = obj.skin_binding
+        if binding is None:
+            raise SceneError("Weight editing requires a confirmed or user-approved skin binding")
+        rig = self._skeleton(binding.skeleton_id)
+        bone_ids = {bone.id for bone in rig.bones}
+        if bone_id not in bone_ids:
+            raise SceneError("Weight target bone does not exist in the bound skeleton")
+        if mode not in {"add", "subtract", "replace", "smooth", "erase"}:
+            raise SceneError("Choose Add, Subtract, Replace, Smooth, or Erase weight editing")
+        value = _number(value, "Weight edit value")
+        strength = _number(strength, "Weight edit strength")
+        if not 0.0 <= value <= 1.0 or not 0.0 < strength <= 1.0:
+            raise SceneError("Weight value must be 0-1 and brush strength must be greater than zero and at most 1")
+        if (not isinstance(vertex_indices, list) or not vertex_indices
+                or any(type(index) is not int or not 0 <= index < len(binding.weights)
+                       for index in vertex_indices)
+                or len(set(vertex_indices)) != len(vertex_indices)):
+            raise SceneError("Choose unique, valid mesh vertices for weight editing")
+        if falloffs is not None and (
+                not isinstance(falloffs, list) or len(falloffs) != len(vertex_indices)
+                or any(isinstance(item, bool) or not isinstance(item, (int, float))
+                       or not math.isfinite(item) or not 0.0 <= item <= 1.0 for item in falloffs)):
+            raise SceneError("Brush falloffs must be finite values from 0 to 1, one per edited vertex")
+        locked = set(locked_bone_ids or [])
+        if not locked.issubset(bone_ids):
+            raise SceneError("Locked weight influences must belong to the bound skeleton")
+        if bone_id in locked:
+            raise SceneError("The selected bone influence is locked")
+
+        original = binding.weights
+        neighbors: dict[int, set[int]] = defaultdict(set)
+        if mode == "smooth":
+            for first, second in obj.mesh.edges:
+                neighbors[first].add(second)
+                neighbors[second].add(first)
+        replacements: dict[int, dict[str, float]] = {}
+
+        def normalized_with_locks(current: dict[str, float], selected_weight: float) -> dict[str, float]:
+            fixed = {key: weight for key, weight in current.items() if key in locked}
+            fixed_total = sum(fixed.values())
+            if selected_weight + fixed_total > 1.0 + 1e-8:
+                raise SceneError("Locked influences leave too little weight for this edit; no vertices were changed")
+            available = max(0.0, 1.0 - fixed_total - selected_weight)
+            movable = {key: weight for key, weight in current.items()
+                       if key not in locked and key != bone_id and weight > 0.0}
+            other_total = sum(movable.values())
+            if movable and other_total <= 0.0 and available > 1e-8:
+                raise SceneError("Editable influences cannot be normalized; no vertices were changed")
+            row = dict(fixed)
+            if selected_weight > 1e-12:
+                row[bone_id] = selected_weight
+            if movable and available > 1e-12:
+                row.update({key: weight * available / other_total for key, weight in movable.items()})
+            elif not movable and available > 1e-8:
+                # With no other influence, assigning the edited bone to 1 is
+                # the only normalized result; a zero/erase leaves it unweighted.
+                if selected_weight > 1e-12 and not fixed:
+                    row[bone_id] = 1.0
+                elif selected_weight <= 1e-12:
+                    return {}
+                else:
+                    raise SceneError("Locked influences prevent a normalized result; no vertices were changed")
+            return row
+
+        for position, index in enumerate(vertex_indices):
+            current = dict(original[index])
+            selected_weight = current.get(bone_id, 0.0)
+            local_strength = strength * (falloffs[position] if falloffs is not None else 1.0)
+            if local_strength <= 0.0:
+                continue
+            if mode == "smooth":
+                adjacent = neighbors[index]
+                if not adjacent:
+                    continue
+                neighbor_average = sum(original[other].get(bone_id, 0.0) for other in adjacent) / len(adjacent)
+                target = selected_weight + (neighbor_average - selected_weight) * local_strength
+                target = min(1.0, max(0.0, target))
+            elif mode == "add":
+                target = selected_weight + (1.0 - selected_weight) * value * local_strength
+            elif mode in {"subtract", "erase"}:
+                target = selected_weight * (1.0 - (value if mode == "subtract" else 1.0) * local_strength)
+            else:
+                target = selected_weight + (value - selected_weight) * local_strength
+            replacements[index] = normalized_with_locks(current, target)
+
+        old_rows = {index: original[index] for index in replacements}
+        old_vertices = obj.mesh.vertices
+        try:
+            for index, row in replacements.items():
+                original[index] = row
+            obj.mesh.vertices = deformed_vertices(rig, binding)
+            obj.mesh.validate()
+            binding.validate(len(obj.mesh.vertices), bone_ids)
+        except Exception:
+            for index, row in old_rows.items():
+                original[index] = row
+            obj.mesh.vertices = old_vertices
+            raise
+        return len(replacements)
+
+    def restore_original_skin_weights(self, object_id: str) -> int:
+        """Restore a verified imported/approved source baseline, if one exists."""
+        obj = self._object(object_id)
+        binding = obj.skin_binding
+        if binding is None:
+            raise SceneError("Restore Original requires a confirmed skin binding")
+        if binding.source_weights is None:
+            raise SceneError("This mesh has no verified original weight baseline")
+        binding.validate(len(obj.mesh.vertices), {bone.id for bone in self._skeleton(binding.skeleton_id).bones})
+        old_weights, old_vertices = binding.weights, obj.mesh.vertices
+        binding.weights = copy.deepcopy(binding.source_weights)
+        try:
+            obj.mesh.vertices = deformed_vertices(self._skeleton(binding.skeleton_id), binding)
+            obj.mesh.validate()
+            binding.validate(len(obj.mesh.vertices), {bone.id for bone in self._skeleton(binding.skeleton_id).bones})
+        except Exception:
+            binding.weights, obj.mesh.vertices = old_weights, old_vertices
+            raise
+        return len(binding.weights)
 
     def auto_weight_mesh(self, object_id: str, *, max_vertices: int = 100_000) -> int:
         obj = self._object(object_id)
@@ -2304,7 +2446,15 @@ class Scene:
             inverse = [(bone_id, 1.0 / max(distance, 1e-8)) for distance, bone_id in distances]
             total = sum(value for _bone_id, value in inverse)
             candidate.append({bone_id: value / total for bone_id, value in inverse})
+        old_weights, old_vertices = binding.weights, obj.mesh.vertices
         binding.weights = candidate
+        try:
+            obj.mesh.vertices = deformed_vertices(rig, binding)
+            obj.mesh.validate()
+            binding.validate(len(obj.mesh.vertices), {bone.id for bone in rig.bones})
+        except Exception:
+            binding.weights, obj.mesh.vertices = old_weights, old_vertices
+            raise
         return len(candidate)
 
     def pose_bone_translation(self, skeleton_id: str, bone_id: str, translation: Vec3) -> int:

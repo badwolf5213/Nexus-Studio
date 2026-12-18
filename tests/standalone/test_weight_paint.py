@@ -1,0 +1,383 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Undoable editable skin-weight layer and brush-operation regressions."""
+
+from __future__ import annotations
+
+import copy
+import importlib.util
+import math
+import struct
+import tempfile
+import threading
+import unittest
+import uuid
+from pathlib import Path
+
+from aurora_standalone.operations import OperationEngine, OperationError
+from aurora_standalone.rigging import SkinBinding
+from aurora_standalone.scene import Scene, SceneError
+from aurora_standalone.scene_project import load_scene_project, save_scene_project
+from aurora_standalone.gpu_viewport import build_mesh_geometry
+from aurora_standalone.rigging import weight_color
+from aurora_standalone.viewport import ViewportState
+from aurora_standalone.viewport_render import project_scene
+from aurora_standalone.universal_import import import_asset
+from aurora_standalone.skin_transfer import preview_weight_transfer
+
+
+class WeightPaintModelTests(unittest.TestCase):
+    def setUp(self):
+        self.scene = Scene()
+        self.mesh = self.scene.add_box("Weighted mesh", (1.0, 1.0, 1.0))
+        self.rig = self.scene.create_skeleton("Test skeleton")
+        child = self.scene.add_bone(self.rig.id, "Child", (0.0, 0.0, 1.0), (0.0, 0.0, 2.0),
+                                    self.rig.bones[0].id)
+        self.bone_a, self.bone_b = self.rig.bones[0].id, child.id
+        self.scene.bind_mesh(self.mesh.id, self.rig.id)
+        binding = self.mesh.skin_binding
+        binding.weights = [{self.bone_a: 0.5, self.bone_b: 0.5}
+                           for _ in self.mesh.mesh.vertices]
+        binding.source_weights = copy.deepcopy(binding.weights)
+        self.scene.validate()
+        self.engine = OperationEngine(self.scene)
+
+    def edit(self, mode, value, *, vertices=None, strength=1.0, locked=None):
+        return self.engine.execute("edit_skin_weights", {
+            "object_id": self.mesh.id, "skeleton_id": self.rig.id,
+            "bone_id": self.bone_b, "vertex_indices": vertices or [0],
+            "mode": mode, "value": value, "strength": strength,
+            **({"locked_bone_ids": locked} if locked is not None else {}),
+        })
+
+    def test_numeric_replace_add_subtract_erase_and_source_restore(self):
+        baseline = copy.deepcopy(self.mesh.skin_binding.source_weights)
+        self.edit("replace", 0.8)
+        self.assertAlmostEqual(0.8, self.mesh.skin_binding.weights[0][self.bone_b])
+        self.assertAlmostEqual(0.2, self.mesh.skin_binding.weights[0][self.bone_a])
+        self.assertEqual(baseline, self.mesh.skin_binding.source_weights)
+        self.edit("add", 0.5)
+        self.assertAlmostEqual(0.9, self.mesh.skin_binding.weights[0][self.bone_b])
+        self.edit("subtract", 0.5)
+        self.assertAlmostEqual(0.45, self.mesh.skin_binding.weights[0][self.bone_b])
+        self.edit("erase", 1.0)
+        self.assertNotIn(self.bone_b, self.mesh.skin_binding.weights[0])
+        self.engine.execute("restore_original_skin_weights", {
+            "object_id": self.mesh.id, "skeleton_id": self.rig.id,
+        })
+        self.assertEqual(baseline, self.mesh.skin_binding.weights)
+
+    def test_smooth_uses_one_ring_mesh_adjacency(self):
+        binding = self.mesh.skin_binding
+        binding.weights[0] = {self.bone_a: 0.5, self.bone_b: 0.5}
+        binding.weights[1] = {self.bone_a: 1.0}
+        binding.weights[2] = {self.bone_a: 1.0}
+        self.scene.validate()
+        adjacent = {second if first == 0 else first
+                    for first, second in self.mesh.mesh.edges if first == 0 or second == 0}
+        self.assertTrue(adjacent)
+        average = sum(binding.weights[index].get(self.bone_b, 0.0) for index in adjacent) / len(adjacent)
+        self.edit("smooth", 0.0, strength=0.5)
+        expected = (0.5 + average) * 0.5
+        self.assertAlmostEqual(expected, self.mesh.skin_binding.weights[0][self.bone_b])
+        self.assertAlmostEqual(1.0, sum(self.mesh.skin_binding.weights[0].values()))
+
+    def test_locked_influences_reject_infeasible_edit_transactionally(self):
+        before = self.scene.to_dict()
+        generation = self.engine.generation
+        with self.assertRaisesRegex(OperationError, "Locked influences"):
+            self.edit("replace", 0.8, locked=[self.bone_a])
+        self.assertEqual(before, self.scene.to_dict())
+        self.assertEqual(generation, self.engine.generation)
+
+    def test_undo_redo_and_project_round_trip_keep_source_and_editable_layers(self):
+        original = copy.deepcopy(self.mesh.skin_binding.source_weights)
+        self.edit("replace", 0.75)
+        edited = copy.deepcopy(self.mesh.skin_binding.weights)
+        self.assertTrue(self.engine.undo())
+        self.assertEqual(original, self.scene.objects[self.mesh.id].skin_binding.weights)
+        self.assertEqual(original, self.scene.objects[self.mesh.id].skin_binding.source_weights)
+        self.assertTrue(self.engine.redo())
+        self.assertEqual(edited, self.scene.objects[self.mesh.id].skin_binding.weights)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "painted.nexus"
+            save_scene_project(path, name="Weight edit", scene=self.scene)
+            reopened = load_scene_project(path).scene.objects[self.mesh.id].skin_binding
+        self.assertEqual(edited, reopened.weights)
+        self.assertEqual(original, reopened.source_weights)
+
+    def test_legacy_binding_without_source_baseline_remains_supported(self):
+        data = self.mesh.skin_binding.to_dict()
+        data.pop("source_weights")
+        legacy = SkinBinding.from_dict(data)
+        self.assertIsNone(legacy.source_weights)
+        self.scene.objects[self.mesh.id].skin_binding = legacy
+        with self.assertRaisesRegex(SceneError, "no verified original"):
+            self.scene.restore_original_skin_weights(self.mesh.id)
+
+    def test_unresolved_import_cannot_be_painted_and_invalid_values_are_rejected(self):
+        self.mesh.skin_binding = None
+        with self.assertRaisesRegex(SceneError, "requires a confirmed"):
+            self.scene.edit_skin_weights(self.mesh.id, [0], self.bone_b, "replace", 0.5)
+        self.mesh.skin_binding = SkinBinding(self.rig.id, list(self.mesh.mesh.vertices),
+                                             [{self.bone_a: 0.5, self.bone_b: 0.5}
+                                              for _ in self.mesh.mesh.vertices])
+        with self.assertRaisesRegex(SceneError, "finite"):
+            self.scene.edit_skin_weights(self.mesh.id, [0], self.bone_b, "replace", math.nan)
+
+    def test_heat_ramp_and_gpu_cpu_weight_visualization_use_selected_bone_weights(self):
+        colors = [weight_color(value) for value in (0.0, 0.25, 0.5, 0.75, 1.0)]
+        self.assertEqual((0.05, 0.18, 1.0, 1.0), colors[0])
+        self.assertGreater(colors[-1][0], colors[-1][2])
+        binding = self.mesh.skin_binding
+        binding.weights[0] = {self.bone_a: 1.0}
+        binding.weights[1] = {self.bone_b: 1.0}
+        binding.source_weights = copy.deepcopy(binding.weights)
+        geometry = build_mesh_geometry(
+            self.scene, ViewportState(str(uuid.uuid4()), "perspective", "perspective"),
+            validate_scene=False, weight_visualization=(self.mesh.id, self.bone_b),
+        )
+        colors = [struct.unpack_from("<4f", geometry.triangles, offset + 6 * 4)
+                  for offset in range(0, len(geometry.triangles), 10 * 4)]
+        self.assertTrue(any(max(abs(a - b) for a, b in zip(weight_color(0.0), color)) < 1e-6
+                            for color in colors))
+        self.assertTrue(any(max(abs(a - b) for a, b in zip(weight_color(1.0), color)) < 1e-6
+                            for color in colors))
+        cpu_frame = project_scene(self.scene, ViewportState(str(uuid.uuid4()), "perspective", "perspective"), 640, 480,
+                                  weight_visualization=(self.mesh.id, self.bone_b))
+        self.assertTrue(cpu_frame.faces)
+        self.assertNotEqual(cpu_frame.faces[0].color, cpu_frame.faces[-1].color)
+
+
+class RealRigWeightPaintTests(unittest.TestCase):
+    def test_aurora_rig_03_edit_preserves_source_baseline_and_is_undoable(self):
+        source = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
+        if not source.exists():
+            self.skipTest("supplied Aurora_Rig_03 fixture is unavailable")
+        scene = Scene()
+        imported = import_asset(source, scene)
+        self.assertEqual("blend", imported.format)
+        rig = next(iter(scene.skeletons.values()))
+        object_id = rig.bound_object_ids()[0]
+        obj = scene.objects[object_id]
+        binding = obj.skin_binding
+        self.assertIsNotNone(binding.source_weights)
+        source_weights = copy.deepcopy(binding.source_weights)
+        vertex_index = next(index for index, row in enumerate(binding.weights) if row)
+        bone_id = max(binding.weights[vertex_index], key=binding.weights[vertex_index].get)
+        old_value = binding.weights[vertex_index][bone_id]
+        target = max(0.0, min(1.0, old_value * 0.5))
+        if math.isclose(target, old_value):
+            target = old_value * 0.75
+        engine = OperationEngine(scene)
+        engine.execute("edit_skin_weights", {
+            "object_id": object_id, "skeleton_id": rig.id, "bone_id": bone_id,
+            "vertex_indices": [vertex_index], "mode": "replace", "value": target,
+            "strength": 1.0,
+        })
+        self.assertEqual(source_weights, binding.source_weights)
+        self.assertAlmostEqual(target, binding.weights[vertex_index][bone_id])
+        self.assertTrue(engine.undo())
+        self.assertEqual(source_weights, scene.objects[object_id].skin_binding.weights)
+        self.assertTrue(engine.redo())
+        self.assertAlmostEqual(target, scene.objects[object_id].skin_binding.weights[vertex_index][bone_id])
+
+    @unittest.skipUnless(importlib.util.find_spec("collada"), "pycollada independent parser is unavailable")
+    def test_painted_real_rig_weights_remain_in_independently_parsed_dae(self):
+        import collada
+        from aurora_standalone.collada_export import export_collada
+
+        source = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
+        if not source.exists():
+            self.skipTest("supplied Aurora_Rig_03 fixture is unavailable")
+        scene = Scene()
+        import_asset(source, scene)
+        rig = next(iter(scene.skeletons.values()))
+        obj = next(scene.objects[object_id] for object_id in rig.bound_object_ids()
+                   if max(map(len, scene.objects[object_id].skin_binding.weights)) <= 4
+                   and any(len(row) >= 2 for row in scene.objects[object_id].skin_binding.weights))
+        binding = obj.skin_binding
+        vertex_index = next(index for index, row in enumerate(binding.weights) if len(row) >= 2)
+        original_source = copy.deepcopy(binding.source_weights)
+        bone_id = next(iter(binding.weights[vertex_index]))
+        before = binding.weights[vertex_index][bone_id]
+        scene.edit_skin_weights(obj.id, [vertex_index], bone_id, "replace", min(0.9, before + 0.05))
+        edited = copy.deepcopy(binding.weights)
+        self.assertEqual(original_source, binding.source_weights)
+        with tempfile.TemporaryDirectory() as folder:
+            path = export_collada(Path(folder) / "painted.dae", scene, (obj.id,),
+                                  target_profile="sl_fitted")
+            document = collada.Collada(str(path))
+        self.assertEqual([], list(document.errors))
+        self.assertEqual(1, len(document.controllers))
+        skin = document.controllers[0]
+        joints = list(skin.weight_joints)
+        values = skin.weights.data
+        output_row = {}
+        for joint_index, weight_index in zip(skin.joint_index[vertex_index],
+                                             skin.weight_index[vertex_index]):
+            output_row[joints[int(joint_index)]] = float(values[int(weight_index)].item())
+        expected_row = {next(bone.name for bone in rig.bones if bone.id == bone_id): weight
+                        for bone_id, weight in edited[vertex_index].items()}
+        self.assertEqual(set(expected_row), set(output_row))
+        for name, weight in expected_row.items():
+            self.assertAlmostEqual(weight, output_row[name], places=6)
+        self.assertEqual(edited, scene.objects[obj.id].skin_binding.weights)
+
+    def test_aurora_rig_03_mesh_to_mesh_transfer_is_detached_and_validated(self):
+        from aurora_standalone.skin_transfer import apply_weight_transfer
+
+        source = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
+        if not source.exists():
+            self.skipTest("supplied Aurora_Rig_03 fixture is unavailable")
+        scene = Scene()
+        import_asset(source, scene)
+        rig = next(iter(scene.skeletons.values()))
+        meshes = sorted((scene.objects[item] for item in rig.bound_object_ids()),
+                        key=lambda obj: len(obj.mesh.faces), reverse=True)
+        source_obj, target_obj = meshes[:2]
+        source_weights = copy.deepcopy(source_obj.skin_binding.weights)
+        target_before = copy.deepcopy(target_obj.skin_binding.weights)
+        preview = preview_weight_transfer(
+            scene, source_obj.id, target_obj.id, method="nearest_surface",
+            maximum_distance=1.0, policy="replace",
+        )
+        self.assertEqual(541, preview.affected_vertices)
+        self.assertEqual(0, len(preview.unmatched_vertices))
+        self.assertAlmostEqual(0.0020189348, preview.max_distance, places=7)
+        self.assertEqual(target_before, target_obj.skin_binding.weights)
+        apply_weight_transfer(scene, preview, expected_fingerprint=preview.fingerprint)
+        scene.validate()
+        self.assertEqual(source_weights, scene.objects[source_obj.id].skin_binding.weights)
+        self.assertTrue(all(math.isclose(sum(row.values()), 1.0, abs_tol=1e-6)
+                            for row in scene.objects[target_obj.id].skin_binding.weights))
+
+
+class WeightTransferTests(unittest.TestCase):
+    def setUp(self):
+        self.scene = Scene()
+        self.source = self.scene.add_box("Weighted source", (2.0, 2.0, 0.2))
+        self.target = self.scene.add_box("Unweighted clothing", (1.0, 1.0, 0.1))
+        self.target.position = (0.0, 0.0, 0.15)
+        self.rig = self.scene.create_skeleton("Shared rig")
+        child = self.scene.add_bone(self.rig.id, "Chest", (0.0, 0.0, 0.0),
+                                    (0.0, 0.0, 1.0), self.rig.bones[0].id)
+        self.scene.bind_mesh(self.source.id, self.rig.id)
+        self.scene.bind_mesh(self.target.id, self.rig.id)
+        self.source.skin_binding.weights = [
+            {self.rig.bones[0].id: 0.25, child.id: 0.75}
+            for _ in self.source.mesh.vertices
+        ]
+        self.source.skin_binding.source_weights = copy.deepcopy(self.source.skin_binding.weights)
+        self.scene.validate()
+
+    def test_nearest_surface_preview_apply_undo_and_source_preservation(self):
+        from aurora_standalone.skin_transfer import apply_weight_transfer
+
+        baseline = copy.deepcopy(self.source.skin_binding.weights)
+        target_before = copy.deepcopy(self.target.skin_binding.weights)
+        preview = preview_weight_transfer(
+            self.scene, self.source.id, self.target.id, method="nearest_surface",
+            maximum_distance=1.0, policy="replace",
+        )
+        self.assertEqual(len(self.target.mesh.vertices), preview.affected_vertices)
+        self.assertGreater(preview.max_distance, 0.0)
+        self.assertEqual(target_before, self.target.skin_binding.weights)
+        apply_weight_transfer(self.scene, preview, expected_fingerprint=preview.fingerprint)
+        self.scene.validate()
+        self.assertTrue(all(math.isclose(sum(row.values()), 1.0) for row in self.target.skin_binding.weights))
+        self.assertEqual(baseline, self.source.skin_binding.weights)
+        engine = OperationEngine(self.scene)
+        # Repeating the accepted transfer through the operation engine creates one undo step.
+        target_edited = copy.deepcopy(self.target.skin_binding.weights)
+        # The direct API has no undo record; transactional application is tested below.
+        self.assertFalse(engine.undo())
+        self.assertEqual(target_edited, self.target.skin_binding.weights)
+        self.assertNotEqual(target_before, target_edited)
+        self.assertEqual(baseline, self.source.skin_binding.weights)
+        # Reset target and exercise the registered transactional operation.
+        self.target.skin_binding.weights = target_before
+        engine = OperationEngine(self.scene)
+        fresh = preview_weight_transfer(self.scene, self.source.id, self.target.id,
+                                        maximum_distance=1.0, policy="replace")
+        engine.execute("apply_skin_weight_transfer", {
+            "source_id": self.source.id, "target_id": self.target.id,
+            "method": fresh.method, "policy": fresh.policy,
+            "maximum_distance": fresh.maximum_distance,
+            "expected_fingerprint": fresh.fingerprint,
+            "vertex_weights": fresh.vertex_weights,
+        })
+        self.assertNotEqual(target_before, self.target.skin_binding.weights)
+        self.assertTrue(engine.undo())
+        self.assertEqual(target_before, self.scene.objects[self.target.id].skin_binding.weights)
+        self.assertEqual(baseline, self.source.skin_binding.weights)
+        self.assertTrue(engine.redo())
+        transferred = copy.deepcopy(self.scene.objects[self.target.id].skin_binding.weights)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "transferred.nexus"
+            save_scene_project(path, name="Transferred weights", scene=self.scene)
+            reopened = load_scene_project(path).scene
+        self.assertEqual(transferred, reopened.objects[self.target.id].skin_binding.weights)
+        self.assertEqual(baseline, reopened.objects[self.source.id].skin_binding.weights)
+
+    def test_explicit_correspondence_and_equal_counts_are_not_assumed(self):
+        with self.assertRaisesRegex(SceneError, "explicit target-to-source"):
+            preview_weight_transfer(self.scene, self.source.id, self.target.id,
+                                    method="exact_topology", maximum_distance=1.0)
+        mapping = list(range(len(self.target.mesh.vertices)))
+        preview = preview_weight_transfer(
+            self.scene, self.source.id, self.target.id, method="exact_topology",
+            exact_correspondence=mapping, maximum_distance=10.0,
+        )
+        self.assertEqual(len(mapping), preview.affected_vertices)
+
+    def test_world_transform_distance_limit_and_stale_preview_rejection(self):
+        from aurora_standalone.skin_transfer import apply_weight_transfer
+
+        target_before = copy.deepcopy(self.target.skin_binding.weights)
+        with self.assertRaisesRegex(SceneError, "No target vertices"):
+            preview_weight_transfer(self.scene, self.source.id, self.target.id,
+                                    method="nearest_vertex", maximum_distance=0.001)
+        preview = preview_weight_transfer(self.scene, self.source.id, self.target.id,
+                                          method="nearest_vertex", maximum_distance=1.0)
+        previous_distance = preview.mean_distance
+        # The scene changes after the review, so the accepted fingerprint must fail closed.
+        self.target.position = (0.5, 0.0, 0.15)
+        moved_preview = preview_weight_transfer(self.scene, self.source.id, self.target.id,
+                                                method="nearest_vertex", maximum_distance=1.0)
+        self.assertNotAlmostEqual(previous_distance, moved_preview.mean_distance)
+        with self.assertRaisesRegex(SceneError, "stale"):
+            apply_weight_transfer(self.scene, preview, expected_fingerprint=preview.fingerprint)
+        self.assertEqual(target_before, self.target.skin_binding.weights)
+
+    def test_locked_target_weights_survive_transfer_and_preview_cancellation_is_safe(self):
+        from aurora_standalone.skin_transfer import apply_weight_transfer
+
+        locked_bone = self.rig.bones[0].id
+        self.target.skin_binding.weights[0] = {locked_bone: 1.0}
+        self.scene.validate()
+        preview = preview_weight_transfer(
+            self.scene, self.source.id, self.target.id, method="nearest_surface",
+            maximum_distance=1.0, locked_bone_ids=[locked_bone],
+        )
+        self.assertEqual(1.0, preview.vertex_weights[0][locked_bone])
+        before = copy.deepcopy(self.target.skin_binding.weights)
+        cancelled = threading.Event()
+        cancelled.set()
+        with self.assertRaisesRegex(SceneError, "cancelled"):
+            preview_weight_transfer(self.scene, self.source.id, self.target.id,
+                                    maximum_distance=1.0, cancel_event=cancelled)
+        self.assertEqual(before, self.target.skin_binding.weights)
+        apply_weight_transfer(self.scene, preview, expected_fingerprint=preview.fingerprint)
+        self.assertEqual(1.0, self.target.skin_binding.weights[0][locked_bone])
+
+    def test_shape_pose_weight_edit_recomputes_deformation_from_original_vertex_indices(self):
+        child = self.rig.bones[1]
+        self.scene.pose_bone_transform(self.rig.id, child.id, (0.0, 0.0, 0.0), (0.0, 0.0, 25.0))
+        posed_before = list(self.source.mesh.vertices)
+        self.scene.edit_skin_weights(self.source.id, [0], child.id, "replace", 0.9)
+        self.assertNotEqual(posed_before, self.source.mesh.vertices)
+        self.scene.validate()
+
+
+if __name__ == "__main__":
+    unittest.main()

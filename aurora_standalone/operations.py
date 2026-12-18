@@ -1144,6 +1144,46 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "bone_id": args["bone_id"],
                         "weighted_vertices": count}
 
+        def edit_skin_weights(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Weight editing requires a confirmed binding to the selected skeleton")
+            count = scene.edit_skin_weights(
+                args["object_id"], args["vertex_indices"], args["bone_id"], args["mode"],
+                args["value"], args["strength"], args.get("locked_bone_ids", []),
+                args.get("falloffs"),
+            )
+            return (), {"object_id": args["object_id"], "bone_id": args["bone_id"],
+                        "mode": args["mode"], "edited_vertices": count}
+
+        def restore_original_skin_weights(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Restore Original requires a confirmed binding to the selected skeleton")
+            count = scene.restore_original_skin_weights(args["object_id"])
+            return (), {"object_id": args["object_id"], "restored_vertices": count}
+
+        def apply_skin_weight_transfer(scene: Scene, args: Mapping[str, Any]):
+            from .skin_transfer import commit_weight_transfer_rows
+
+            count = commit_weight_transfer_rows(
+                scene, source_id=args["source_id"], target_id=args["target_id"],
+                method=args["method"], policy=args["policy"],
+                maximum_distance=args["maximum_distance"],
+                expected_fingerprint=args["expected_fingerprint"],
+                vertex_weights=args["vertex_weights"],
+                selected_vertices=args.get("selected_vertices"),
+                exact_correspondence=args.get("exact_correspondence"),
+                blend_amount=args.get("blend_amount", 0.5),
+                influence_limit=args.get("influence_limit", 4),
+                locked_bone_ids=args.get("locked_bone_ids", []),
+            )
+            return (), {"source_id": args["source_id"], "target_id": args["target_id"],
+                        "method": args["method"], "policy": args["policy"],
+                        "transferred_vertices": count,
+                        "over_influence_vertices": sum(len(row) > args.get("influence_limit", 4)
+                                                        for row in args["vertex_weights"].values())}
+
         def auto_weight_mesh(scene: Scene, args: Mapping[str, Any]):
             binding = scene._object(args["object_id"]).skin_binding
             if binding is None or binding.skeleton_id != args["skeleton_id"]:
@@ -1555,6 +1595,16 @@ class OperationEngine:
              ("object_id", "skeleton_id")),
             ("set_vertex_bone_weight", {"object_id", "skeleton_id", "bone_id", "vertex_indices", "weight"},
              set(), set_vertex_weight, ("object_id", "skeleton_id")),
+            ("edit_skin_weights", {"object_id", "skeleton_id", "bone_id", "vertex_indices", "mode",
+                                    "value", "strength"}, {"locked_bone_ids", "falloffs"}, edit_skin_weights,
+             ("object_id", "skeleton_id")),
+            ("restore_original_skin_weights", {"object_id", "skeleton_id"}, set(),
+             restore_original_skin_weights, ("object_id", "skeleton_id")),
+            ("apply_skin_weight_transfer",
+             {"source_id", "target_id", "method", "policy", "maximum_distance",
+              "expected_fingerprint", "vertex_weights"},
+             {"selected_vertices", "exact_correspondence", "blend_amount", "influence_limit", "locked_bone_ids"},
+             apply_skin_weight_transfer, ("target_id",)),
             ("auto_weight_mesh", {"object_id", "skeleton_id"}, set(), auto_weight_mesh,
              ("object_id", "skeleton_id")),
             ("pose_bone_translation", {"skeleton_id", "bone_id", "translation", "object_ids"},
