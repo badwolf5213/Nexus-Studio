@@ -16,5 +16,8 @@ authoring is:
 - Public rigging reference: <https://wiki.secondlife.com/wiki/Mesh/Troubleshooting>
 
 Aurora Nexus retains this attribution for the derived profile data. This file
-does not include the original XML, avatar mesh artwork, collision-volume data,
-or fitted-mesh rig. It does not imply endorsement by Linden Research, Inc.
+does not include the original XML, avatar mesh artwork, collision-volume
+transforms, or a fitted-mesh rig. The rigged DAE exporter uses the published
+standard joint/collision-volume labels to validate selected target profiles;
+it does not ship the viewer XML or replace user skeleton data. It does not
+imply endorsement by Linden Research, Inc.

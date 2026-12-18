@@ -2718,7 +2718,8 @@ class StandaloneRiggingTests(unittest.TestCase):
         self.assertEqual("#geometry-0", skin.get("source"))
         names = skin.find("c:source/c:Name_array", ns)
         joint_names = names.text.split()
-        self.assertEqual(26, len(joint_names))
+        self.assertEqual(report["mesh_joint_count"], len(joint_names))
+        self.assertLessEqual(len(joint_names), 110)
         weights_source = next(source for source in skin.findall("c:source", ns)
                               if source.find("c:float_array", ns) is not None
                               and source.get("id", "").startswith("weights-"))
@@ -2738,15 +2739,16 @@ class StandaloneRiggingTests(unittest.TestCase):
             source for source in skin.findall("c:source", ns)
             if source.get("id", "").startswith("bind-matrices-")
         ).find("c:float_array", ns).text.split()]
-        self.assertEqual(26 * 16, len(inverse_binds))
+        self.assertEqual(len(joint_names) * 16, len(inverse_binds))
         controller_instance = root.find(".//c:instance_controller", ns)
         self.assertIsNotNone(controller_instance)
         self.assertEqual("#joint-0-0", controller_instance.find("c:skeleton", ns).text)
-        self.assertEqual(26, len(root.findall(".//c:node[@type='JOINT']", ns)))
+        self.assertGreaterEqual(len(root.findall(".//c:node[@type='JOINT']", ns)), len(joint_names))
         self.assertEqual(26, len(CLASSIC_JOINTS))
-        for index, (name, _parent, head, _tail) in enumerate(CLASSIC_JOINTS):
-            self.assertEqual(name, joint_names[index])
+        classic_heads = {name: head for name, _parent, head, _tail in CLASSIC_JOINTS}
+        for index, name in enumerate(joint_names):
             matrix = inverse_binds[index * 16:(index + 1) * 16]
+            head = classic_heads[name]
             for actual, expected in zip((matrix[3], matrix[7], matrix[11]), head):
                 self.assertAlmostEqual(-expected, actual, places=6)
             self.assertEqual([1.0, 1.0, 1.0, 1.0], [matrix[i] for i in (0, 5, 10, 15)])
@@ -2762,6 +2764,176 @@ class StandaloneRiggingTests(unittest.TestCase):
         scene.skeletons[rig.id].profile_id = "custom"
         with self.assertRaisesRegex(ColladaExportError, "Classic Avatar profile"):
             rigged_collada_preflight(scene, scene.objects[mesh.id])
+
+    def test_bento_export_uses_per_mesh_joint_palette_not_total_skeleton_size(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        scene = Scene()
+        mesh = scene.add_box("Bento hand mesh", (0.2, 0.2, 0.2))
+        rig = scene.create_classic_avatar_skeleton("Imported Bento")
+        rig.profile_id = "imported_avastar_bento"
+        pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        tail = Bone(str(uuid.uuid4()), "mTail1", pelvis.id, (0.0, 0.0, 1.0), (0.0, 0.0, 1.1))
+        rig.bones.append(tail)
+        for index in range(112):
+            rig.bones.append(Bone(
+                str(uuid.uuid4()), f"UnusedControl{index}", pelvis.id,
+                (0.0, 0.0, 1.0), (0.0, 0.0, 1.01), use_deform=False, is_control=True,
+            ))
+        scene.bind_mesh(mesh.id, rig.id)
+        scene.objects[mesh.id].skin_binding = SkinBinding(
+            rig.id, list(mesh.mesh.vertices), [{tail.id: 1.0} for _ in mesh.mesh.vertices]
+        )
+        rig.validate()
+        scene.validate()
+
+        report = rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_bento")
+        self.assertEqual(139, report["joint_count"])
+        self.assertEqual(1, report["mesh_joint_count"])
+        self.assertEqual(["mTail1"], report["joint_names"])
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_collada(Path(directory) / "bento.dae", scene, (mesh.id,), target_profile="sl_bento")
+            root = ET.parse(path).getroot()
+        ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        self.assertEqual("mTail1", root.find(".//c:skin/c:source/c:Name_array", ns).text)
+        self.assertEqual(2, len(root.findall(".//c:node[@type='JOINT']", ns)))
+
+    def test_bento_profile_checks_exported_ancestor_names(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        scene = Scene()
+        mesh = scene.add_box("Bento accessory", (0.1, 0.1, 0.1))
+        rig = scene.create_classic_avatar_skeleton("Imported custom-parent rig")
+        rig.profile_id = "imported_bento"
+        pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        unsupported_parent = Bone(str(uuid.uuid4()), "UnrecognizedRootHelper", pelvis.id,
+                                  (0.0, 0.0, 1.0), (0.0, 0.0, 1.1),
+                                  use_deform=False, is_control=True)
+        child = Bone(str(uuid.uuid4()), "mTail1", unsupported_parent.id,
+                     (0.0, 0.0, 1.0), (0.0, 0.0, 1.1))
+        rig.bones.extend((unsupported_parent, child))
+        scene.bind_mesh(mesh.id, rig.id)
+        scene.objects[mesh.id].skin_binding = SkinBinding(
+            rig.id, list(mesh.mesh.vertices), [{child.id: 1.0} for _ in mesh.mesh.vertices]
+        )
+        scene.validate()
+        with self.assertRaisesRegex(ColladaExportError, "UnrecognizedRootHelper"):
+            rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_bento")
+
+    def test_fitted_mesh_profile_accepts_collision_volume_joint_and_reports_it(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        scene = Scene()
+        mesh = scene.add_box("Fitted shirt", (0.2, 0.2, 0.2))
+        rig = scene.create_classic_avatar_skeleton("Fitted rig")
+        rig.profile_id = "imported_fitted_mesh"
+        pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        belly = Bone(str(uuid.uuid4()), "BELLY", pelvis.id, (0.0, 0.0, 1.1), (0.0, 0.0, 1.2))
+        rig.bones.append(belly)
+        scene.bind_mesh(mesh.id, rig.id)
+        scene.objects[mesh.id].skin_binding = SkinBinding(
+            rig.id, list(mesh.mesh.vertices), [{belly.id: 1.0} for _ in mesh.mesh.vertices]
+        )
+        scene.validate()
+        report = rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_fitted")
+        self.assertEqual(["BELLY"], report["collision_volume_joint_names"])
+        with self.assertRaisesRegex(ColladaExportError, "not in the Second Life Classic/Bento name set"):
+            rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_bento")
+
+    def test_shared_skeleton_exports_distinct_palettes_for_each_mesh(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        scene = Scene()
+        body = scene.add_box("Body", (0.2, 0.2, 0.2))
+        accessory = scene.add_box("Hand accessory", (0.1, 0.1, 0.1))
+        rig = scene.create_classic_avatar_skeleton("Shared Bento rig")
+        rig.profile_id = "imported_bento"
+        pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        tail = Bone(str(uuid.uuid4()), "mTail1", pelvis.id, (0, 0, 1), (0, 0, 1.1))
+        hand = Bone(str(uuid.uuid4()), "mHandIndex1Left", pelvis.id, (0, 0, 1), (0, 0, 1.1))
+        rig.bones.extend((tail, hand))
+        for item, bone in ((body, tail), (accessory, hand)):
+            scene.bind_mesh(item.id, rig.id)
+            scene.objects[item.id].skin_binding = SkinBinding(
+                rig.id, list(item.mesh.vertices), [{bone.id: 1.0} for _ in item.mesh.vertices]
+            )
+        scene.validate()
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_collada(Path(directory) / "shared.dae", scene, (body.id, accessory.id),
+                                  target_profile="sl_bento")
+            root = ET.parse(path).getroot()
+        ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        joint_arrays = [item.text.split() for item in root.findall(".//c:controller/c:skin/c:source/c:Name_array", ns)]
+        self.assertEqual([["mTail1"], ["mHandIndex1Left"]], joint_arrays)
+        controllers = root.findall(".//c:instance_controller", ns)
+        self.assertEqual(2, len(controllers))
+        self.assertEqual(controllers[0].find("c:skeleton", ns).text, controllers[1].find("c:skeleton", ns).text)
+
+    def test_export_rejects_over_110_weighted_joints_without_reducing_weights(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        scene = Scene()
+        mesh = scene.add_box("High-joint garment", (0.2, 0.2, 0.2))
+        mesh.mesh = MeshData([(float(i), 0.0, 0.0) for i in range(28)], [tuple(range(28))])
+        rig = scene.create_classic_avatar_skeleton("Custom high-joint rig")
+        rig.profile_id = "custom"
+        pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        active = []
+        for index in range(111):
+            bone = Bone(str(uuid.uuid4()), f"CustomJoint{index}", pelvis.id,
+                        (0.0, 0.0, 1.0), (0.0, 0.0, 1.1))
+            rig.bones.append(bone)
+            active.append(bone)
+        scene.bind_mesh(mesh.id, rig.id)
+        rows = []
+        cursor = 0
+        for vertex in range(28):
+            count = min(4, len(active) - cursor)
+            row = {bone.id: 1.0 / count for bone in active[cursor:cursor + count]}
+            cursor += count
+            rows.append(row)
+        scene.objects[mesh.id].skin_binding = SkinBinding(rig.id, list(mesh.mesh.vertices), rows)
+        scene.validate()
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "preserve-me.dae"
+            destination.write_text("existing output", encoding="utf-8")
+            with self.assertRaisesRegex(ColladaExportError, "111 joints actually influence this mesh"):
+                export_collada(destination, scene, (mesh.id,), target_profile="opensim_custom")
+            self.assertEqual("existing output", destination.read_text(encoding="utf-8"))
+
+    def test_export_uses_source_inverse_bind_and_full_rest_rotation(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        scene = Scene()
+        mesh = scene.add_box("Transformed rig mesh", (0.2, 0.2, 0.2))
+        rig = scene.create_classic_avatar_skeleton("Matrix rig")
+        rig.profile_id = "custom"
+        root_bone = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        root_bone.rest_matrix = ((0.0, -1.0, 0.0, 2.0), (1.0, 0.0, 0.0, 3.0),
+                                 (0.0, 0.0, 1.0, 4.0), (0.0, 0.0, 0.0, 1.0))
+        root_bone.inverse_bind_matrix = ((0.0, 1.0, 0.0, -3.0), (-1.0, 0.0, 0.0, 2.0),
+                                         (0.0, 0.0, 1.0, -4.0), (0.0, 0.0, 0.0, 1.0))
+        scene.bind_mesh(mesh.id, rig.id)
+        scene.objects[mesh.id].skin_binding = SkinBinding(
+            rig.id, list(mesh.mesh.vertices), [{root_bone.id: 1.0} for _ in mesh.mesh.vertices]
+        )
+        scene.validate()
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_collada(Path(directory) / "matrix.dae", scene, (mesh.id,), target_profile="opensim_custom")
+            root = ET.parse(path).getroot()
+        ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        bind = root.find(".//c:skin/c:source[@id='bind-matrices-0']/c:float_array", ns)
+        values = [float(value) for value in bind.text.split()]
+        self.assertEqual([0.0, 1.0, 0.0, -3.0, -1.0, 0.0, 0.0, 2.0], values[:8])
+        root_joint = root.find(".//c:node[@sid='mPelvis']/c:matrix", ns)
+        self.assertEqual([0.0, -1.0, 0.0, 2.0, 1.0, 0.0, 0.0, 3.0],
+                         [float(value) for value in root_joint.text.split()][:8])
 
     def test_collada_export_refuses_unresolved_imported_skin_without_touching_destination(self):
         from aurora_standalone.rigging import UnresolvedSkinData

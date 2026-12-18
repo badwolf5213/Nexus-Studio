@@ -44,9 +44,10 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
     ) from exc
 
 from .auto_recovery import AutoRecoveryEntry, AutoRecoveryStore
+from .anim_export import AnimExportError, export_sl_anim
 from .alice_service import AliceError, AliceProposal, AliceService, ChatGPTWorkspaceProvider, redact_error
 from .diagnostics import configure_diagnostics, install_exception_logging
-from .collada_export import export_collada, rigged_collada_preflight
+from .collada_export import EXPORT_PROFILES, export_collada, rigged_collada_preflight
 from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
@@ -314,7 +315,8 @@ class _ExportWorker(QRunnable):
     """Serialize an immutable scene snapshot and publish a complete output set."""
 
     def __init__(self, extension: str, target: str, scene: Scene, object_ids: tuple[str, ...],
-                 assets: dict[str, bytes], media_types: dict[str, str], receiver):
+                 assets: dict[str, bytes], media_types: dict[str, str], receiver,
+                 target_profile: str = "sl_classic"):
         super().__init__()
         self.extension = extension
         self.target = Path(target).expanduser().resolve()
@@ -322,6 +324,7 @@ class _ExportWorker(QRunnable):
         self.object_ids = object_ids
         self.assets = assets
         self.media_types = media_types
+        self.target_profile = target_profile
         self.cancel_event = threading.Event()
         self.signals = _ExportSignals()
         self.signals.completed.connect(receiver)
@@ -385,6 +388,7 @@ class _ExportWorker(QRunnable):
                     export_collada(
                         staged_target, self.scene, self.object_ids,
                         assets=self.assets, media_types=self.media_types,
+                        target_profile=self.target_profile,
                         cancel_event=self.cancel_event,
                         progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
                     )
@@ -3083,7 +3087,9 @@ class AuroraMainWindow(QMainWindow):
         page, layout = self._page_layout("Animation and Motion")
         layout.addWidget(self._notice_label(
             "Create a clip, pose a bound skeleton in the Avatar tab, and key the selected bone at the chosen frame. "
-            "Supported legacy Blender pose-bone Action curves can also be imported. This first workflow evaluates bone translation and Euler/quaternion rotation, but does not provide playback controls or export animation to COLLADA."
+            "Supported legacy Blender pose-bone Action curves can also be imported. Playback and frame stepping preview translation and Euler/quaternion rotation. "
+            "Second Life .anim export is available for supported rotation and mPelvis translation tracks; BVH export is not available. "
+            "Review exported animation in a compatible viewer before use; it has not been validated in-world."
         ))
         clip_group = QGroupBox("Animation Clip")
         clip_form = QFormLayout(clip_group)
@@ -3126,6 +3132,22 @@ class AuroraMainWindow(QMainWindow):
         playback_options.addWidget(QLabel("Speed"))
         playback_options.addWidget(self.animation_speed_combo)
         clip_form.addRow("Playback options", playback_options)
+        self.animation_export_priority = QComboBox()
+        for priority in range(5):
+            self.animation_export_priority.addItem(f"Priority {priority}", priority)
+        self.animation_export_priority.setCurrentIndex(2)
+        self.animation_export_ease_in = self._number(0.0, 0.0, 60.0)
+        self.animation_export_ease_out = self._number(0.0, 0.0, 60.0)
+        export_options = QHBoxLayout()
+        export_options.addWidget(self.animation_export_priority)
+        export_options.addWidget(QLabel("Ease in (s)"))
+        export_options.addWidget(self.animation_export_ease_in)
+        export_options.addWidget(QLabel("Ease out (s)"))
+        export_options.addWidget(self.animation_export_ease_out)
+        clip_form.addRow("Second Life export", export_options)
+        export_anim = QPushButton("Export Second Life .anim…")
+        export_anim.clicked.connect(self.export_sl_animation)
+        clip_form.addRow(export_anim)
         key_pose = QPushButton("Key Selected Bone Pose")
         key_pose.setToolTip("Store the selected bone's current translation and Euler rotation as six editable animation curves.")
         key_pose.clicked.connect(self.key_selected_bone_pose)
@@ -3377,11 +3399,39 @@ class AuroraMainWindow(QMainWindow):
             return
         self._run("set_animation_frame", {"clip_id": clip_id, "frame": self.animation_frame_control.value()})
 
+    def export_sl_animation(self):
+        clip = self.scene.animation_clips.get(self.animation_clip_combo.currentData())
+        skeleton_id = self.rig_skeleton_combo.currentData() if hasattr(self, "rig_skeleton_combo") else None
+        skeleton = self.scene.skeletons.get(skeleton_id) if skeleton_id else None
+        if clip is None or skeleton is None:
+            self.report_error("Select an animation clip and its skeleton before exporting .anim.")
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export Second Life Animation", f"{clip.name}.anim", "Second Life Animation (*.anim)"
+        )
+        if not path:
+            return
+        try:
+            result = export_sl_anim(
+                path, clip, skeleton, skeleton.id,
+                priority=int(self.animation_export_priority.currentData()),
+                loop=self.animation_loop_checkbox.isChecked(),
+                ease_in=self.animation_export_ease_in.value(),
+                ease_out=self.animation_export_ease_out.value(),
+            )
+        except (AnimExportError, OSError, ValueError) as exc:
+            self.report_error(f"Animation export failed; the current project was not changed: {exc}")
+            return
+        self.statusBar().showMessage(
+            f"Wrote {result.name} ({result.stat().st_size:,} bytes). Review it in a compatible viewer before upload.",
+            8000,
+        )
+
     def _avatar_page(self):
         page, layout = self._page_layout("Avatar Rigging")
         layout.addWidget(QLabel(
             "OpenSim / Second Life classic avatar profile: 26 standard joints, normalized weights, and editable local bone pose. "
-            "Bento fitted-mesh collision bones and animation clips are not included."
+            "Rigged DAE export can target imported Bento and fitted-mesh joint names; this panel does not generate fitted shape-slider behavior or certify in-world compatibility."
         ))
         create_group = QGroupBox("Skeleton")
         create_form = QFormLayout(create_group)
@@ -3795,16 +3845,31 @@ class AuroraMainWindow(QMainWindow):
         if obj is None:
             self.rig_status.setText("Select a mesh to validate rigged COLLADA export.")
             return None
+        labels = [
+            "Second Life Classic (26-joint canonical rig)",
+            "Second Life Bento (extended joints)",
+            "Second Life Fitted Mesh (collision-volume joints)",
+            "OpenSim custom skeleton (confirm target-grid support)",
+        ]
+        label, accepted = QInputDialog.getItem(
+            self, "Rigged COLLADA Preflight", "Target profile:", labels, 0, False
+        )
+        if not accepted:
+            return None
+        target_profile = EXPORT_PROFILES[labels.index(label)]
         try:
-            report = rigged_collada_preflight(self.scene, obj)
+            report = rigged_collada_preflight(self.scene, obj, target_profile)
         except (ValueError, TypeError) as exc:
             self.rig_status.setText(f"Rigged DAE preflight failed: {exc}")
             return None
         message = (
             f"Rigged DAE structure passed: {report['vertex_count']:,} vertices, "
-            f"{report['joint_count']} classic joints, up to {report['maximum_influences']} influences per vertex. "
+            f"{report['mesh_joint_count']}/{report['joint_count']} mesh/skeleton joints, "
+            f"up to {report['maximum_influences']} influences per vertex. "
             "This checks export structure and weights, not fit quality or in-world deformation."
         )
+        if report["warnings"]:
+            message += " " + " ".join(report["warnings"])
         self.rig_status.setText(message)
         return report
 
@@ -7120,13 +7185,37 @@ class AuroraMainWindow(QMainWindow):
             f"{extension.upper()} (*.{extension})")
         if not path:
             return
+        target_profile = "sl_classic"
+        if extension == "dae" and any(self.scene.objects[item].skin_binding is not None for item in selected):
+            labels = [
+                "Second Life Classic (26-joint canonical rig)",
+                "Second Life Bento (extended joints)",
+                "Second Life Fitted Mesh (collision-volume joints)",
+                "OpenSim custom skeleton (confirm target-grid support)",
+            ]
+            label, accepted = QInputDialog.getItem(
+                self, "Rigged COLLADA Target", "Validate rigged output for:", labels, 0, False
+            )
+            if not accepted:
+                return
+            target_profile = EXPORT_PROFILES[labels.index(label)]
+            if target_profile == "opensim_custom":
+                confirm = QMessageBox.question(
+                    self, "OpenSim Grid Compatibility",
+                    "OpenSim grids can differ in mesh and skeleton support. The export will preserve the selected rig data, "
+                    "but Nexus cannot guarantee that your target grid accepts custom joints. Continue?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                if confirm != QMessageBox.StandardButton.Yes:
+                    return
         try:
             snapshot = Scene.from_dict(self.scene.to_dict())
             selected = tuple(selected)
             worker = _ExportWorker(
                 extension, path, snapshot, selected,
                 dict(self._project_assets), dict(self._project_media_types),
-                self._export_model_completed,
+                self._export_model_completed, target_profile,
             )
             selected_materials = {
                 material_id

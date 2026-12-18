@@ -24,6 +24,45 @@ from .task_control import ProgressCallback, check_cancelled, report_progress
 # guard aligned so a DAE intended for that viewer is not silently rejected.
 NLG_COLLADA_MAX_POLYGON_CORNERS = 4096
 CLASSIC_AVATAR_MAX_INFLUENCES = 4
+SL_MESH_JOINT_LIMIT = 110
+EXPORT_PROFILES = ("sl_classic", "sl_bento", "sl_fitted", "opensim_custom")
+
+# Public Second Life Bento and fitted-mesh joint labels, cross-checked against
+# avatar_skeleton.xml and attributed in licenses/AVATAR_SKELETON_ATTRIBUTION.md.
+# Used only to validate names; source skeleton data/hierarchy are not replaced.
+_BENTO_FACE_JOINTS = frozenset("""
+mFaceForeheadLeft mFaceForeheadCenter mFaceForeheadRight
+mFaceEyebrowOuterLeft mFaceEyebrowCenterLeft mFaceEyebrowInnerLeft
+mFaceEyebrowOuterRight mFaceEyebrowCenterRight mFaceEyebrowInnerRight
+mFaceEyeLidUpperLeft mFaceEyeLidLowerLeft mFaceEyeLidUpperRight mFaceEyeLidLowerRight
+mFaceEyeAltLeft mFaceEyeAltRight mFaceEyecornerInnerLeft mFaceEyecornerInnerRight
+mFaceEar1Left mFaceEar2Left mFaceEar1Right mFaceEar2Right
+mFaceNoseLeft mFaceNoseCenter mFaceNoseRight mFaceNoseBase mFaceNoseBridge
+mFaceCheekUpperLeft mFaceCheekLowerLeft mFaceCheekUpperRight mFaceCheekLowerRight
+mFaceJaw mFaceLipUpperLeft mFaceLipUpperCenter mFaceLipUpperRight
+mFaceLipCornerLeft mFaceLipCornerRight mFaceTongueBase mFaceTongueTip
+mFaceLipLowerLeft mFaceLipLowerCenter mFaceLipLowerRight
+mFaceTeethLower mFaceTeethUpper mFaceChin mFaceJawShaper mFaceRoot
+mSpine1 mSpine2 mSpine3 mSpine4 mWingsRoot mHindLimbsRoot mGroin
+""".split()) | frozenset(
+    f"mHand{finger}{number}{side}"
+    for finger in ("Thumb", "Index", "Middle", "Ring", "Pinky")
+    for number in (1, 2, 3) for side in ("Left", "Right")
+) | frozenset(
+    f"m{family}{number}{side}"
+    for family, maximum in (("Wing", 4), ("HindLimb", 4))
+    for number in range(1, maximum + 1) for side in ("Left", "Right")
+) | frozenset(f"mTail{number}" for number in range(1, 7)) | frozenset(
+    ("mWing4FanLeft", "mWing4FanRight")
+)
+_FITTED_COLLISION_JOINTS = frozenset("""
+PELVIS BELLY CHEST NECK HEAD L_CLAVICLE L_UPPER_ARM L_LOWER_ARM L_HAND
+R_CLAVICLE R_UPPER_ARM R_LOWER_ARM R_HAND L_UPPER_LEG L_LOWER_LEG L_FOOT
+R_UPPER_LEG R_LOWER_LEG R_FOOT BUTT LEFT_PEC RIGHT_PEC LEFT_HANDLE RIGHT_HANDLE
+LOWER_BACK UPPER_BACK
+""".split())
+_CLASSIC_NAMES = frozenset(name for name, *_ in CLASSIC_JOINTS)
+_BENTO_NAMES = _CLASSIC_NAMES | _BENTO_FACE_JOINTS
 
 _IMAGE_EXTENSIONS = {
     "image/png": "png",
@@ -135,23 +174,6 @@ def _rig_export_data(scene: Scene, obj: SceneObject):
         raise ColladaExportError(f"{obj.name}: invalid skeleton or skin weights: {exc}") from exc
     if obj.id not in rig.bound_object_ids():
         raise ColladaExportError(f"{obj.name}: skeleton and mesh binding targets disagree")
-    if rig.profile_id != CLASSIC_PROFILE_ID:
-        raise ColladaExportError(
-            f"{obj.name}: rigged COLLADA export currently requires the OpenSim/Second Life Classic Avatar profile"
-        )
-    expected = {name: parent for name, parent, _head, _tail in CLASSIC_JOINTS}
-    actual = {bone.name: (next((item.name for item in rig.bones if item.id == bone.parent_id), None))
-              for bone in rig.bones}
-    expected_order = [name for name, _parent, _head, _tail in CLASSIC_JOINTS]
-    if (len(rig.bones) != MAX_CLASSIC_JOINTS or actual != expected
-            or [bone.name for bone in rig.bones] != expected_order):
-        raise ColladaExportError(f"{obj.name}: avatar skeleton names or hierarchy no longer match the classic profile")
-    canonical = {name: (head, tail) for name, _parent, head, tail in CLASSIC_JOINTS}
-    if any(any(abs(value - reference) > 1e-4 for value, reference in zip(point, expected_point))
-           for bone in rig.bones for point, expected_point in zip((bone.head, bone.tail), canonical[bone.name])):
-        raise ColladaExportError(
-            f"{obj.name}: the classic profile rest joint positions were changed; rigged export requires the standard bind skeleton"
-        )
     if any(row is None or not row for row in binding.weights):
         raise ColladaExportError(
             f"{obj.name}: every vertex needs at least one normalized bone weight before rigged COLLADA export"
@@ -159,8 +181,78 @@ def _rig_export_data(scene: Scene, obj: SceneObject):
     return rig, binding
 
 
-def rigged_collada_preflight(scene: Scene, obj: SceneObject) -> dict[str, object]:
-    """Validate a mesh against the currently supported rigged DAE contract.
+def _profile_errors(rig, palette, target_profile: str) -> list[str]:
+    if target_profile not in EXPORT_PROFILES:
+        raise ColladaExportError(f"Unknown rigged COLLADA target profile: {target_profile!r}")
+    names = {bone.name for bone in palette}
+    if target_profile == "sl_classic":
+        if rig.profile_id != CLASSIC_PROFILE_ID:
+            return ["the rig is not marked as the canonical Classic Avatar profile (26 joints)"]
+        expected_parent = {name: parent for name, parent, *_ in CLASSIC_JOINTS}
+        actual_parent = {bone.name: next((item.name for item in rig.bones if item.id == bone.parent_id), None)
+                         for bone in rig.bones}
+        expected_order = [name for name, *_ in CLASSIC_JOINTS]
+        canonical = {name: (head, tail) for name, _parent, head, tail in CLASSIC_JOINTS}
+        if (len(rig.bones) != MAX_CLASSIC_JOINTS or actual_parent != expected_parent
+                or [bone.name for bone in rig.bones] != expected_order):
+            return ["avatar skeleton names or hierarchy differ from the canonical classic profile"]
+        if any(any(abs(value - reference) > 1e-4 for value, reference in zip(point, expected_point))
+               for bone in rig.bones for point, expected_point in zip((bone.head, bone.tail), canonical[bone.name])):
+            return ["classic rest joint positions differ from the canonical bind profile"]
+    elif target_profile == "sl_bento":
+        unsupported = sorted(names - _BENTO_NAMES)
+        if unsupported:
+            return ["weighted joints are not in the Second Life Classic/Bento name set: " + ", ".join(unsupported)]
+    elif target_profile == "sl_fitted":
+        allowed = _BENTO_NAMES | _FITTED_COLLISION_JOINTS
+        unsupported = sorted(names - allowed)
+        if unsupported:
+            return ["weighted joints are not recognized Second Life Bento/Fitted names: " + ", ".join(unsupported)]
+    return []
+
+
+def _mesh_joint_palette(rig, binding, target_profile: str, object_name: str):
+    by_id = {bone.id: bone for bone in rig.bones}
+    used_ids = {bone_id for row in binding.weights for bone_id, weight in row.items() if weight > 0.0}
+    missing = used_ids - by_id.keys()
+    if missing:
+        raise ColladaExportError(f"{object_name}: weights reference missing joints")
+    palette = [bone for bone in rig.bones if bone.id in used_ids]
+    exported_ids = set(used_ids)
+    for bone in palette:
+        parent_id = bone.parent_id
+        while parent_id is not None and parent_id not in exported_ids:
+            exported_ids.add(parent_id)
+            parent_id = by_id[parent_id].parent_id
+    exported_bones = [bone for bone in rig.bones if bone.id in exported_ids]
+    controls = [bone.name for bone in palette if not bone.use_deform or bone.is_control]
+    if controls:
+        raise ColladaExportError(
+            f"{object_name}: control/non-deforming joints carry skin weights ({', '.join(controls)}); "
+            "review the binding before export"
+        )
+    errors = _profile_errors(rig, exported_bones, target_profile)
+    if errors:
+        raise ColladaExportError(f"{object_name}: {errors[0]}")
+    if len(palette) > SL_MESH_JOINT_LIMIT:
+        raise ColladaExportError(
+            f"{object_name}: {len(palette)} joints actually influence this mesh; Second Life's per-mesh "
+            f"limit is {SL_MESH_JOINT_LIMIT}. Split the mesh by influence set or explicitly review weights; "
+            "Nexus will not remove joints or weights automatically."
+        )
+    palette_index = {bone.id: index for index, bone in enumerate(palette)}
+    counts = [len(row) for row in binding.weights]
+    maximum_influences = max(counts, default=0)
+    if maximum_influences > CLASSIC_AVATAR_MAX_INFLUENCES:
+        raise ColladaExportError(
+            f"{object_name}: a vertex uses {maximum_influences} influences; this target supports at most "
+            f"{CLASSIC_AVATAR_MAX_INFLUENCES}. Reduce weights explicitly; Nexus will not discard them."
+        )
+    return palette, palette_index, counts, maximum_influences
+
+
+def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str = "sl_classic") -> dict[str, object]:
+    """Validate actual per-mesh influences and profile naming before rigged DAE export.
 
     This verifies structural upload prerequisites only; it cannot determine
     whether the user's garment fit or weight distribution deforms well in a
@@ -170,20 +262,26 @@ def rigged_collada_preflight(scene: Scene, obj: SceneObject) -> dict[str, object
     if data is None:
         raise ColladaExportError(f"{obj.name}: mesh is not bound to a skeleton")
     rig, binding = data
-    counts = [len(row) for row in binding.weights]
-    maximum_influences = max(counts, default=0)
-    if maximum_influences > CLASSIC_AVATAR_MAX_INFLUENCES:
-        raise ColladaExportError(
-            f"{obj.name}: a vertex uses {maximum_influences} influences; classic virtual-world rigged COLLADA output is limited to "
-            f"{CLASSIC_AVATAR_MAX_INFLUENCES}. Reduce weights explicitly before export; Nexus will not discard influences silently."
-        )
+    palette, _indices, counts, maximum_influences = _mesh_joint_palette(rig, binding, target_profile, obj.name)
     return {
         "profile_id": rig.profile_id,
+        "target_profile": target_profile,
         "joint_count": len(rig.bones),
+        "mesh_joint_count": len(palette),
         "vertex_count": len(binding.weights),
         "weighted_vertex_count": sum(bool(row) for row in binding.weights),
         "maximum_influences": maximum_influences,
-        "joint_names": [bone.name for bone in rig.bones],
+        "joint_names": [bone.name for bone in palette],
+        "unused_skeleton_bone_count": len(rig.bones) - len(palette),
+        "collision_volume_joint_names": [bone.name for bone in palette if bone.name in _FITTED_COLLISION_JOINTS],
+        "warnings": (["No fitted-mesh collision-volume joints carry weights; shape-slider fitting will not be represented."]
+                     if target_profile == "sl_fitted"
+                     and not any(bone.name in _FITTED_COLLISION_JOINTS for bone in palette) else []),
+        "source_inverse_bind_count": sum(bone.inverse_bind_matrix is not None for bone in palette),
+        "fallback_inverse_bind_count": sum(bone.inverse_bind_matrix is None for bone in palette),
+        "source_rest_matrix_count": sum(bone.rest_matrix is not None for bone in palette),
+        "grid_compatibility_note": ("OpenSim grid capabilities vary; verify its mesh importer limits."
+                                    if target_profile == "opensim_custom" else None),
         "structural_checks_passed": True,
     }
 
@@ -192,12 +290,48 @@ def _identity_matrix_values() -> str:
     return "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"
 
 
-def _inverse_bind_values(head) -> str:
-    # Keep the COLLADA textual matrix order used by the working Aurora
-    # OpenSim exporter and LL/Firestorm DAE reader: row-major values, with the
-    # joint translation in the final column. Profile bind rotations are identity.
+def _translation_matrix(head):
     x, y, z = head
-    return f"1 0 0 {-x:.9g} 0 1 0 {-y:.9g} 0 0 1 {-z:.9g} 0 0 0 1"
+    return ((1.0, 0.0, 0.0, x), (0.0, 1.0, 0.0, y),
+            (0.0, 0.0, 1.0, z), (0.0, 0.0, 0.0, 1.0))
+
+
+def _multiply_matrix(a, b):
+    return tuple(tuple(sum(a[row][k] * b[k][column] for k in range(4)) for column in range(4))
+                 for row in range(4))
+
+
+def _inverse_affine(matrix):
+    a = [list(matrix[row][:3]) + [1.0 if row == column else 0.0 for column in range(3)] for row in range(3)]
+    for column in range(3):
+        pivot = max(range(column, 3), key=lambda row: abs(a[row][column]))
+        if abs(a[pivot][column]) <= 1e-12:
+            raise ColladaExportError("A bone rest transform is singular")
+        a[column], a[pivot] = a[pivot], a[column]
+        divisor = a[column][column]
+        a[column] = [value / divisor for value in a[column]]
+        for row in range(3):
+            if row != column:
+                factor = a[row][column]
+                a[row] = [a[row][index] - factor * a[column][index] for index in range(6)]
+    linear = [row[3:] for row in a]
+    offset = tuple(-sum(linear[row][column] * matrix[column][3] for column in range(3)) for row in range(3))
+    return tuple(tuple(linear[row][column] for column in range(3)) + (offset[row],) for row in range(3)) + ((0.0, 0.0, 0.0, 1.0),)
+
+
+def _matrix_values(matrix) -> str:
+    return " ".join(f"{value:.9g}" for row in matrix for value in row)
+
+
+def _rest_global(bone):
+    return bone.rest_matrix or _translation_matrix(bone.head)
+
+
+def _inverse_bind_values(bone) -> str:
+    # Imported source bind matrices take precedence; synthesized fallback uses
+    # the complete rest transform rather than translating away only the head.
+    matrix = bone.inverse_bind_matrix or _inverse_affine(_rest_global(bone))
+    return _matrix_values(matrix)
 
 
 def export_collada(
@@ -207,6 +341,7 @@ def export_collada(
     *,
     assets: Mapping[str, bytes] | None = None,
     media_types: Mapping[str, str] | None = None,
+    target_profile: str = "sl_classic",
     cancel_event=None,
     progress: ProgressCallback | None = None,
 ) -> Path:
@@ -215,8 +350,8 @@ def export_collada(
     Polygons and source scene geometry are preserved with transforms baked into
     positions. Diffuse images are written as content-addressed sidecar files and
     referenced through standard COLLADA image/material bindings. Rigged output
-    is restricted to the 26-joint OpenSim/Second Life classic profile with
-    normalized weights and no fitted-mesh collision volumes or animation data.
+    uses a per-mesh joint palette and an explicit Classic, Bento, Fitted Mesh,
+    or OpenSim custom profile. Animation remains a separate workflow.
     """
     try:
         scene.validate()
@@ -227,6 +362,8 @@ def export_collada(
         raise ColladaExportError("Select one or more scene objects to export")
     if len(set(selected)) != len(selected):
         raise ColladaExportError("Select each scene object only once")
+    if target_profile not in EXPORT_PROFILES:
+        raise ColladaExportError(f"Unknown rigged COLLADA target profile: {target_profile!r}")
     objects = []
     for object_id in selected:
         if not isinstance(object_id, str) or object_id not in scene.objects:
@@ -275,19 +412,22 @@ def export_collada(
         if data is None:
             continue
         rig, binding = data
-        if max((len(row) for row in binding.weights), default=0) > CLASSIC_AVATAR_MAX_INFLUENCES:
-            raise ColladaExportError(
-                f"{obj.name}: rigged COLLADA output is limited to {CLASSIC_AVATAR_MAX_INFLUENCES} influences per vertex. "
-                "Reduce weights explicitly; Nexus will not discard influences silently."
-            )
+        palette, palette_index, _counts, _maximum = _mesh_joint_palette(rig, binding, target_profile, obj.name)
         if rig.id not in {entry["rig"].id for entry in rig_entries}:
             rig_index = len(rig_entries)
             entry = {"rig": rig, "index": rig_index,
-                     "joint_ids": {bone.id: f"joint-{rig_index}-{index}" for index, bone in enumerate(rig.bones)}}
+                     "joint_ids": {bone.id: f"joint-{rig_index}-{index}" for index, bone in enumerate(rig.bones)},
+                     "required_ids": set()}
             rig_entries.append(entry)
         else:
             entry = next(item for item in rig_entries if item["rig"].id == rig.id)
-        rig_by_object[obj.id] = (entry, binding)
+        by_id = {bone.id: bone for bone in rig.bones}
+        for bone in palette:
+            cursor = bone
+            while cursor is not None and cursor.id not in entry["required_ids"]:
+                entry["required_ids"].add(cursor.id)
+                cursor = by_id.get(cursor.parent_id) if cursor.parent_id else None
+        rig_by_object[obj.id] = (entry, binding, palette, palette_index)
 
     asset_payloads = assets or {}
     asset_types = media_types or {}
@@ -465,14 +605,14 @@ def export_collada(
                     rig_data = rig_by_object.get(obj.id)
                     if rig_data is None:
                         continue
-                    rig_entry, binding = rig_data
+                    rig_entry, binding, palette, palette_index = rig_data
                     rig = rig_entry["rig"]
                     rig_index = rig_entry["index"]
-                    joint_source = f"joints-{rig_index}"
-                    bind_source = f"bind-matrices-{rig_index}"
+                    joint_source = f"joints-{object_index}"
+                    bind_source = f"bind-matrices-{object_index}"
                     weight_source = f"weights-{object_index}"
-                    joint_names = " ".join(_xml(bone.name) for bone in rig.bones)
-                    inverse_binds = " ".join(_inverse_bind_values(bone.head) for bone in rig.bones)
+                    joint_names = " ".join(_xml(bone.name) for bone in palette)
+                    inverse_binds = " ".join(_inverse_bind_values(bone) for bone in palette)
                     weights_by_value: dict[float, int] = {}
                     packed_weights = []
                     packed_counts = []
@@ -480,25 +620,26 @@ def export_collada(
                         if row_index % 2048 == 0:
                             check_cancelled(cancel_event)
                         packed_counts.append(len(row))
-                        for bone in rig.bones:
-                            value = row.get(bone.id)
-                            if value is None:
+                        for bone_id, value in row.items():
+                            if value <= 0.0:
                                 continue
+                            if bone_id not in palette_index:
+                                raise ColladaExportError(f"{obj.name}: skin data references a joint outside its mesh palette")
                             value = float(value)
                             weight_index = weights_by_value.get(value)
                             if weight_index is None:
                                 weight_index = len(weights_by_value)
                                 weights_by_value[value] = weight_index
-                            packed_weights.extend((rig.bones.index(bone), weight_index))
+                            packed_weights.extend((palette_index[bone_id], weight_index))
                     weight_values = " ".join(f"{value:.9g}" for value in weights_by_value)
                     stream.write(
                         f'<controller id="controller-{object_index}" name="{_collada_name(obj.name)}">'
                         f'<skin source="#geometry-{object_index}"><bind_shape_matrix>{_identity_matrix_values()}</bind_shape_matrix>'
-                        f'<source id="{joint_source}"><Name_array id="{joint_source}-array" count="{len(rig.bones)}">{joint_names}</Name_array>'
-                        f'<technique_common><accessor source="#{joint_source}-array" count="{len(rig.bones)}" stride="1">'
+                        f'<source id="{joint_source}"><Name_array id="{joint_source}-array" count="{len(palette)}">{joint_names}</Name_array>'
+                        f'<technique_common><accessor source="#{joint_source}-array" count="{len(palette)}" stride="1">'
                         '<param name="JOINT" type="Name"/></accessor></technique_common></source>'
-                        f'<source id="{bind_source}"><float_array id="{bind_source}-array" count="{len(rig.bones) * 16}">{inverse_binds}</float_array>'
-                        f'<technique_common><accessor source="#{bind_source}-array" count="{len(rig.bones)}" stride="16">'
+                        f'<source id="{bind_source}"><float_array id="{bind_source}-array" count="{len(palette) * 16}">{inverse_binds}</float_array>'
+                        f'<technique_common><accessor source="#{bind_source}-array" count="{len(palette)}" stride="16">'
                         '<param name="TRANSFORM" type="float4x4"/></accessor></technique_common></source>'
                         f'<source id="{weight_source}"><float_array id="{weight_source}-array" count="{len(weights_by_value)}">{weight_values}</float_array>'
                         f'<technique_common><accessor source="#{weight_source}-array" count="{len(weights_by_value)}" stride="1">'
@@ -529,21 +670,24 @@ def export_collada(
             for rig_entry in rig_entries:
                 rig = rig_entry["rig"]
                 joint_ids = rig_entry["joint_ids"]
+                by_id = {bone.id: bone for bone in rig.bones}
                 by_parent: dict[str | None, list] = {}
                 for bone in rig.bones:
-                    by_parent.setdefault(bone.parent_id, []).append(bone)
+                    if bone.id in rig_entry["required_ids"]:
+                        by_parent.setdefault(bone.parent_id, []).append(bone)
 
-                def write_joint(bone, parent_head=None):
+                def write_joint(bone):
                     joint_id = joint_ids[bone.id]
-                    local_head = bone.head if parent_head is None else tuple(
-                        bone.head[axis] - parent_head[axis] for axis in range(3)
-                    )
+                    global_rest = _rest_global(bone)
+                    parent = by_id.get(bone.parent_id) if bone.parent_id else None
+                    local_rest = (_multiply_matrix(_inverse_affine(_rest_global(parent)), global_rest)
+                                  if parent else global_rest)
                     stream.write(
                         f'<node id="{joint_id}" sid="{_xml(bone.name)}" name="{_xml(bone.name)}" type="JOINT">'
-                        f'<translate>{" ".join(f"{value:.9g}" for value in local_head)}</translate>'
+                        f'<matrix>{_matrix_values(local_rest)}</matrix>'
                     )
                     for child in by_parent.get(bone.id, ()):
-                        write_joint(child, bone.head)
+                        write_joint(child)
                     stream.write('</node>')
 
                 stream.write(f'<node id="avatar-skeleton-{rig_entry["index"]}" name="{_collada_name(rig.name)}">')
@@ -556,10 +700,13 @@ def export_collada(
                 if rig_data is None:
                     stream.write(f'<node id="node-{index}" name="{_collada_name(label)}"><instance_geometry url="#geometry-{index}">')
                 else:
-                    rig_entry, _binding = rig_data
+                    rig_entry, _binding, _palette, _palette_index = rig_data
                     root_bone = next(bone for bone in rig_entry["rig"].bones if bone.parent_id is None)
                     stream.write(f'<node id="node-{index}" name="{_collada_name(label)}"><instance_controller url="#controller-{index}">')
-                    stream.write(f'<skeleton>#{rig_entry["joint_ids"][root_bone.id]}</skeleton>')
+                    required_roots = [bone for bone in rig_entry["rig"].bones
+                                      if bone.parent_id is None and bone.id in rig_entry["required_ids"]]
+                    for skeleton_root in required_roots or [root_bone]:
+                        stream.write(f'<skeleton>#{rig_entry["joint_ids"][skeleton_root.id]}</skeleton>')
                 stream.write('<bind_material><technique_common>')
                 for entry in object_material_slots[index][1]:
                     effect_index = entry["effect_index"]

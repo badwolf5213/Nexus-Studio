@@ -90,6 +90,29 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertFalse(self.window._animation_timer.isActive())
         self.assertIn("one pose only", self.window.animation_status.text())
 
+    def test_motion_panel_exports_selected_clip_to_sl_anim_file(self):
+        from unittest.mock import patch
+        from aurora_standalone.anim_export import build_sl_anim
+        from aurora_standalone.avatar_rig import CLASSIC_PROFILE_ID
+
+        rig = self.window.scene.skeletons[self.skeleton_id]
+        rig.profile_id = CLASSIC_PROFILE_ID
+        rig.bones[0].name = "mPelvis"
+        self.window._refresh_rig_controls()
+        self.window.rig_skeleton_combo.setCurrentIndex(self.window.rig_skeleton_combo.findData(self.skeleton_id))
+        with tempfile.TemporaryDirectory() as directory:
+            destination = os.path.join(directory, "walk.anim")
+            with patch("aurora_standalone.qt_app.QFileDialog.getSaveFileName",
+                       return_value=(destination, "Second Life Animation (*.anim)")):
+                self.window.export_sl_animation()
+            with open(destination, "rb") as stream:
+                payload = stream.read()
+            self.assertEqual(build_sl_anim(
+                self.window.scene.animation_clips[self.clip.id], rig, self.skeleton_id,
+                priority=2, loop=True, ease_in=0.0, ease_out=0.0,
+            ), payload)
+        self.assertIn("Review it in a compatible viewer", self.window.statusBar().currentMessage())
+
     def test_imported_skin_map_preview_approval_and_undo(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox
