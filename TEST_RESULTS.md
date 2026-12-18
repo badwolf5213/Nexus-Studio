@@ -4,7 +4,8 @@
 
 - Verified fresh box, sphere, cylinder, cone, plane, torus, capsule, cloth, editable line and 3D text meshes contain no UV channel. Imported UV layers remain unchanged. Added operation coverage for Planar, Box, Cylindrical and Spherical map creation and named-channel activation.
 - Offscreen UI coverage verifies shading is hosted by the top Quick Access toolbar, absent from Display, and that the Live Mesh grid/session label and Viewer port persist in preferences. The Viewer target grid remains controlled by its active login; Nexus does not send any grid identity or direct grid traffic.
-- Full isolated suite: 235 passed, 37 skipped. `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed. No test build was produced during these checks; packaged GUI review is pending.
+- Full isolated suite: 235 passed, 0 failures. `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed.
+- Generated the one-folder standalone test executable from source commit `f7254443b3a6f5dbaa2ccc54bd2bc6f04fb8b758` using the existing isolated Python 3.11 build environment and `build_files/standalone/build-standalone.ps1`. Output: `Test Builds/Aurora-Nexus-Standalone-Test-Build-20261217-UVLiveMesh/AuroraNexus/AuroraNexus.exe` (6,021,482 bytes; SHA-256 `B57EFC4E60313F3A724F97C7FC3F4577741A7C7DC1A7C3089F0A42B16D38B278`). The executable was not launched; graphical behavior and Viewer interoperability remain unverified. No installer, archive package, Actions run, or release was created.
 
 ## Viewport selection, default layout, UV creation and GPU diagnostics - 2026-12-17
 

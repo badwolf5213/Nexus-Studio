@@ -2,7 +2,7 @@
 
 ## Standalone UV creation, shading toolbar and Live Mesh target settings - source implemented (2026-12-17)
 
-Newly created geometry starts without UV maps; users can create named Planar, Box, Cylindrical or Spherical maps in UV / Materials. Imported UV layers are retained. Viewport shading is in the top Quick Access toolbar. Live Mesh saves a grid/session label and Viewer port. The protocol remains authenticated localhost to Aurora Viewer; the target grid is selected by the Viewer login, and Nexus does not route directly to a grid. Full isolated suite: 235 passed, 37 skipped; packaged build pending.
+Newly created geometry starts without UV maps; users can create named Planar, Box, Cylindrical or Spherical maps in UV / Materials. Imported UV layers are retained. Viewport shading is in the top Quick Access toolbar. Live Mesh saves a grid/session label and Viewer port. The protocol remains authenticated localhost to Aurora Viewer; the target grid is selected by the Viewer login, and Nexus does not route directly to a grid. Full isolated suite: 235 passed, 0 skipped. A one-folder executable was generated, but packaged GUI review is pending.
 
 ## Viewport and workspace usability corrections - source implemented (2026-12-17)
 
