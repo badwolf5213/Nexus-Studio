@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import platform
@@ -57,7 +58,7 @@ from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
     object_bounds, object_world_axes, object_world_origin, pick_scene, project_scene, project_world_point,
-    hidden_object_ids, projected_object_rects, scene_bounds, viewport_drag_delta,
+    hidden_object_ids, projected_components_in_rect, projected_object_rects, scene_bounds, viewport_drag_delta,
     translate_object_world,
 )
 from .gpu_viewport import build_grid_buffer, build_mesh_geometry, view_projection
@@ -66,6 +67,9 @@ from .gpu_viewport import build_grid_buffer, build_mesh_geometry, view_projectio
 _STYLE = """
 QMainWindow, QWidget { background: #111820; color: #dce6ed; }
 QToolBar, QMenuBar, QMenu { background: #17232d; color: #dce6ed; border: 0; }
+QMenuBar::item:selected { background: #22535b; color: #f1fbfc; }
+QMenu::item { padding: 5px 28px 5px 22px; }
+QMenu::item:selected { background: #22535b; color: #f1fbfc; }
 QToolButton, QPushButton { background: #20313c; color: #e4eef3; border: 1px solid #304550;
   border-radius: 3px; padding: 5px 8px; }
 QToolButton:hover, QPushButton:hover { background: #29444e; border-color: #38b9aa; }
@@ -477,6 +481,7 @@ class ViewportCanvas(QOpenGLWidget):
         self._gl = None
         self._gpu_ready = False
         self._gpu_error = ""
+        self._gpu_error_logged = False
         self._geometry_signature = None
         self._geometry = None
         self._grid_signature = None
@@ -533,8 +538,26 @@ class ViewportCanvas(QOpenGLWidget):
             self.context().aboutToBeDestroyed.connect(self._cleanup_gl)
             self._gpu_ready = True
         except Exception as exc:  # Driver/API failures must not prevent project access.
-            self._gpu_error = str(exc) or type(exc).__name__
+            self._record_gpu_failure("initialization", exc)
             self._gpu_ready = False
+
+    def _record_gpu_failure(self, stage: str, error: Exception):
+        detail = str(error).strip() or type(error).__name__
+        context = self.context()
+        if context is not None:
+            fmt = context.format()
+            detail = (f"{detail} (context {fmt.majorVersion()}.{fmt.minorVersion()}, "
+                      f"profile {fmt.profile()})")
+        self._gpu_error = detail
+        self.setToolTip(f"OpenGL {stage} failed. Aurora is using CPU viewport rendering.\n{detail}")
+        if not self._gpu_error_logged:
+            logging.getLogger("aurora_standalone").warning(
+                "Viewport OpenGL %s failed; using CPU renderer: %s", stage, detail
+            )
+            self._gpu_error_logged = True
+            self.window.statusBar().showMessage(
+                f"OpenGL viewport unavailable; CPU fallback: {detail[:180]}", 15000
+            )
 
     def resizeGL(self, width: int, height: int):  # noqa: N802
         if self._gl is not None:
@@ -624,7 +647,7 @@ class ViewportCanvas(QOpenGLWidget):
             self._program.release()
             self._draw_labels()
         except Exception as exc:
-            self._gpu_error = str(exc) or type(exc).__name__
+            self._record_gpu_failure("rendering", exc)
             self._gpu_ready = False
             self._paint_cpu_fallback()
 
@@ -756,7 +779,7 @@ class ViewportCanvas(QOpenGLWidget):
             painter.drawText(15, 23, frame.view_name.upper())
             if self._gpu_error:
                 painter.setPen(QColor("#e6b96f"))
-                painter.drawText(10, 44, "OpenGL unavailable; CPU fallback")
+                painter.drawText(10, 44, "OpenGL unavailable; CPU fallback (hover for details)")
             if self.window.layout.active_viewport_id == self.state.viewport_id:
                 painter.setPen(QPen(QColor("#39c9b7"), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -803,14 +826,11 @@ class ViewportCanvas(QOpenGLWidget):
             event.accept()
             return
         if self._drag_button == Qt.MouseButton.LeftButton and self._press_point is not None:
-            if self.window.selection_mode.currentData() == "object":
-                movement = event.position() - self._press_point
-                if abs(movement.x()) + abs(movement.y()) >= 5:
-                    self._selection_rect = QRectF(self._press_point, event.position()).normalized()
-                    self.update()
-                    event.accept()
-                    return
-            else:
+            movement = event.position() - self._press_point
+            if abs(movement.x()) + abs(movement.y()) >= 5:
+                self._selection_rect = QRectF(self._press_point, event.position()).normalized()
+                self.update()
+                event.accept()
                 return
         elif self._drag_button == Qt.MouseButton.MiddleButton:
             delta = event.position() - self._last
@@ -835,7 +855,12 @@ class ViewportCanvas(QOpenGLWidget):
             if button == Qt.MouseButton.LeftButton:
                 if self._press_point is not None:
                     if self._selection_rect is not None:
-                        self.window.select_objects_in_rect(self, self._selection_rect, self._press_additive)
+                        if self.window.selection_mode.currentData() == "object":
+                            self.window.select_objects_in_rect(self, self._selection_rect, self._press_additive)
+                        else:
+                            self.window.select_components_in_rect(
+                                self, self._selection_rect, self._press_additive
+                            )
                     else:
                         self._select_at(event.position(), additive=self._press_additive)
                 elif self.window._move_drag is not None:
@@ -2911,7 +2936,8 @@ class AuroraMainWindow(QMainWindow):
         layout.addWidget(self.alice_approval_label)
         layout.addStretch(1)
         self.alice_dock = self._dock("Alice", self.alice_panel, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.splitDockWidget(self.command_dock, self.alice_dock, Qt.Orientation.Vertical)
+        self.tabifyDockWidget(self.command_dock, self.alice_dock)
+        self.command_dock.raise_()
         self.alice_dock.setMinimumHeight(150)
         self.refresh_alice_provider_status()
 
@@ -4054,6 +4080,35 @@ class AuroraMainWindow(QMainWindow):
         self.mark_dirty()
         self.refresh_scene()
 
+    def select_components_in_rect(self, canvas: ViewportCanvas, rectangle: QRectF, additive: bool):
+        mode = self.selection_mode.currentData()
+        object_id = self.scene.component_object_id or self.scene.active_object_id
+        if mode not in {"vertex", "edge", "face"} or object_id not in self.scene.objects:
+            self.report_error("Select a mesh object and choose Vertex, Edge, or Polygon / Face mode first.")
+            return
+        try:
+            hits = projected_components_in_rect(
+                self.scene, canvas.state, max(1, canvas.width()), max(1, canvas.height()),
+                object_id, mode,
+                (rectangle.left(), rectangle.top(), rectangle.right(), rectangle.bottom()),
+            )
+            if additive and self.scene.component_object_id == object_id and self.scene.selection_mode == mode:
+                current = {
+                    "vertex": self.scene.selected_vertex_indices,
+                    "edge": self.scene.selected_edges,
+                    "face": self.scene.selected_face_indices,
+                }[mode]
+                combined = list(current)
+                combined.extend(item for item in hits if item not in combined)
+            else:
+                combined = hits
+            self.scene.set_component_selection(object_id, mode, combined)
+        except (ValueError, KeyError) as exc:
+            self.report_error(str(exc))
+            return
+        self.mark_dirty()
+        self.refresh_scene()
+
     def frame_selected(self):
         hidden = hidden_object_ids(self.scene)
         ids = [item for item in self.scene.selected_object_ids
@@ -4897,6 +4952,8 @@ class AuroraMainWindow(QMainWindow):
                 "name": name,
                 "vertices": mesh.vertices,
                 "faces": mesh.faces,
+                "uv_maps": mesh.uv_maps,
+                "active_uv_map": mesh.active_uv_map,
             })
             if was_empty and result and result.created_object_ids:
                 self.frame_all()

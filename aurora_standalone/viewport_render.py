@@ -589,6 +589,81 @@ def _point_in_polygon(point: tuple[float, float], polygon: Iterable[tuple[float,
     return inside
 
 
+def _segment_intersects_rect(start, end, bounds) -> bool:
+    """Return whether a projected segment crosses an axis-aligned marquee."""
+    left, top, right, bottom = bounds
+    dx, dy = end[0] - start[0], end[1] - start[1]
+    lower, upper = 0.0, 1.0
+    for p, q in ((-dx, start[0] - left), (dx, right - start[0]),
+                 (-dy, start[1] - top), (dy, bottom - start[1])):
+        if abs(p) <= 1e-15:
+            if q < 0:
+                return False
+            continue
+        amount = q / p
+        if p < 0:
+            lower = max(lower, amount)
+        else:
+            upper = min(upper, amount)
+        if lower > upper:
+            return False
+    return True
+
+
+def projected_components_in_rect(
+    scene: Scene, viewport: ViewportState, width: int, height: int,
+    object_id: str, mode: str, rectangle: tuple[float, float, float, float],
+):
+    """Return component indices intersecting a viewport marquee on one mesh."""
+    if mode not in {"vertex", "edge", "face"}:
+        raise ViewportRenderError("Component marquee mode must be vertex, edge, or face")
+    if type(width) is not int or type(height) is not int or width < 1 or height < 1:
+        raise ViewportRenderError("Viewport dimensions must be positive integers")
+    if (not isinstance(rectangle, (tuple, list)) or len(rectangle) != 4
+            or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                   or not math.isfinite(value) for value in rectangle)):
+        raise ViewportRenderError("Component marquee bounds must contain four finite coordinates")
+    viewport.validate()
+    obj = scene.objects.get(object_id)
+    if obj is None or obj.id in hidden_object_ids(scene):
+        return []
+    mesh = obj.mesh
+    left, top, right, bottom = rectangle
+    left, right = sorted((left, right))
+    top, bottom = sorted((top, bottom))
+    bounds = (left, top, right, bottom)
+    camera = _camera(viewport, width, height)
+    matrix = _world_matrices(scene)[object_id]
+    projected = []
+    for vertex in mesh.vertices:
+        result = _project(_transform_point(matrix, vertex), camera, width, height)
+        projected.append(result[0] if result is not None else None)
+    inside = lambda point: point is not None and left <= point[0] <= right and top <= point[1] <= bottom
+
+    if mode == "vertex":
+        return [index for index, point in enumerate(projected) if inside(point)]
+    if mode == "edge":
+        return [edge for edge in mesh.edges
+                if projected[edge[0]] is not None and projected[edge[1]] is not None
+                and _segment_intersects_rect(projected[edge[0]], projected[edge[1]], bounds)]
+
+    corners = ((left, top), (right, top), (right, bottom), (left, bottom))
+    selected_faces = []
+    for face_index, face in enumerate(mesh.faces):
+        polygon = [projected[index] for index in face]
+        if any(point is None for point in polygon):
+            continue
+        intersects = any(inside(point) for point in polygon)
+        if not intersects:
+            intersects = any(_segment_intersects_rect(start, end, bounds)
+                             for start, end in zip(polygon, polygon[1:] + polygon[:1]))
+        if not intersects:
+            intersects = any(_point_in_polygon(corner, polygon) for corner in corners)
+        if intersects:
+            selected_faces.append(face_index)
+    return selected_faces
+
+
 def _pick_object_faces_numpy(obj, world_matrix, camera, width: int, height: int, x: float, y: float,
                              mesh=None):
     """Vectorized point-in-projected-face search; return nearest (depth, face index)."""

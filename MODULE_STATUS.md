@@ -1,5 +1,9 @@
 # Aurora Nexus Module Status
 
+## Viewport and workspace usability corrections - source implemented (2026-12-17)
+
+Vertex, edge and face component modes support click-drag marquee selection with Shift-add. Alice is tabbed below the Command Panel by default, and menu hover states are visibly highlighted. Built-in mesh, line, cloth and generated text creation produce default UV coordinates. OpenGL fallback details are surfaced in the canvas tooltip/status and local log. Source/offscreen suite: 233 passed. Seam-aware unwrap and visible packaged-GUI acceptance remain incomplete.
+
 ## Standalone Alice provider boundary - 2026-12-17
 
 **Implemented in source; authentication paths covered by offline test doubles; standalone live sign-in unverified.** Nikki confirmed the existing Blender-based Aurora app successfully authorized her ChatGPT workspace and completed plan inference. `chatgpt_auth.py` ports that proven browser/PKCE flow, workspace/account profiles, signed identity validation, plan-scope status, refresh and sign-out into the standalone package without Blender imports. `ChatGPTWorkspaceProvider` is registered in the Alice service and the panel exposes account/workspace settings. Standalone credentials use Windows DPAPI-protected app-local storage; the legacy Blender implementation is unchanged and its credential file is not copied. No live sign-in or provider request was made. The manual API billing opt-in is in Preferences > Alice & AI, defaults off and does not activate a provider or automatic fallback. Local AI is not yet connected. Scene proposals still pass the typed allowlist, explicit review, operation validation, protection, rollback, and undo path.

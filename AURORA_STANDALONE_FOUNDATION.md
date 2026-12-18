@@ -1,5 +1,13 @@
 # Aurora Nexus Standalone Foundation
 
+## Viewport selection, default workspace, UVs and GPU diagnostics - implemented in source (2026-12-17)
+
+- Click-drag marquee selection now works in Vertex, Edge and Face modes as well as Object mode. Shift-drag adds hit components to the current component selection; component hits are projected from the active mesh into the active viewport.
+- Alice is tabified with the Command Panel and the Command Panel is selected at startup. The Alice conversation remains available from its dock tab. Main-menu and popup-menu items receive a visible teal hover highlight.
+- Built-in box, sphere, cylinder, cone, plane, torus, capsule, line and cloth meshes have default UV maps. Generated 3D text now includes UVs for caps and sides, and the custom-mesh operation preserves those maps. Seam-aware unwrap is not implemented; UVs can be refined with existing projection/editor tools.
+- OpenGL fallback failures now include the stage and error detail in the viewport tooltip, status bar and local application log. The visible fallback banner points users to the tooltip. On this PC, a hidden source-window check using the installed NVIDIA RTX 5050 Laptop GPU initialized all four OpenGL viewport contexts; this does not reproduce Nikki's screenshot or constitute packaged-app visual acceptance.
+- Source/offscreen suite: 233 tests passed; `compileall` and `git diff --check` passed. No executable/package was created for this increment. Interactive packaged-app review remains outstanding.
+
 ## Single Quick Access toolbar - implemented in source
 
 The redundant vertical modeling toolbar has been removed from the standalone main window. The horizontal Quick Access toolbar below the menu bar remains the single toolbar and contains Select, Move, Rotate, Scale, Frame Selected, Frame All, Undo, Redo, snapping, Knife Cut, and Loop Cut. The framing actions formerly available only on the side bar were moved to the top bar.

@@ -38,13 +38,14 @@ from aurora_standalone.preferences import DEFAULTS as PREFERENCE_DEFAULTS, Prefe
 from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.scene import Material, MeshData, Scene, SceneError
-from aurora_standalone.text_geometry import _cap_triangle_faces, _ring_groups
+from aurora_standalone.text_geometry import _cap_triangle_faces, _ring_groups, create_text_mesh
 from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
 from aurora_standalone.three_ds_io import ThreeDSFormatError, import_3ds
 from aurora_standalone.universal_import import UniversalImportError, import_asset
 from aurora_standalone.viewport import ViewportError, ViewportLayout
 from aurora_standalone.viewport_render import (
-    ViewportRenderError, pick_edge, pick_face, pick_object, pick_scene, pick_vertex, project_scene, scene_bounds,
+    ViewportRenderError, pick_edge, pick_face, pick_object, pick_scene, pick_vertex,
+    project_scene, projected_components_in_rect, scene_bounds,
 )
 
 
@@ -123,6 +124,28 @@ class NexusProjectTests(unittest.TestCase):
 
 
 class SceneModelTests(unittest.TestCase):
+    def test_create_tab_mesh_primitives_have_default_uv_maps(self):
+        scene = Scene()
+        created = [
+            scene.add_box("Box", (2, 2, 2)),
+            scene.add_plane("Plane", 2, 2),
+            scene.add_cylinder("Cylinder", 1, 2),
+            scene.add_cylinder("Cone", 1, 2, top_radius=0),
+            scene.add_torus("Torus", 1, 0.25),
+            scene.add_capsule("Capsule", 0.5, 2),
+            scene.add_sphere("Sphere", 1),
+            scene.add_line("Line", [(0, 0, 0), (0, 0, 2)]),
+            scene.add_cloth_sheet("Cloth", 2, 2, segments=2),
+        ]
+        for obj in created:
+            with self.subTest(object=obj.name):
+                obj.mesh.validate()
+                self.assertEqual("UVMap", obj.mesh.active_uv_map)
+                self.assertIn("UVMap", obj.mesh.uv_maps)
+                self.assertEqual(len(obj.mesh.faces), len(obj.mesh.uv_maps["UVMap"]))
+                for face, uv_face in zip(obj.mesh.faces, obj.mesh.uv_maps["UVMap"]):
+                    self.assertEqual(len(face), len(uv_face))
+
     def test_create_edit_hierarchy_and_serialize_scene(self):
         scene = Scene()
         material = scene.add_material(Material(name="Weathered wood", texture_maps={"diffuse": "wood"}))
@@ -1147,6 +1170,30 @@ class TextOutlineTests(unittest.TestCase):
             [(20, 0), (30, 0), (30, 10), (20, 10)],
         ]
         self.assertEqual([(0, [1]), (2, []), (3, [])], list(_ring_groups(rings)))
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("PySide6") and Path(r"C:\Windows\Fonts\arial.ttf").is_file(),
+        "Arial and the standalone text dependencies are not available",
+    )
+    def test_generated_3d_text_has_active_uvs_preserved_by_create_operation(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance() or QApplication([])
+        mesh = create_text_mesh(r"C:\Windows\Fonts\arial.ttf", "A8", 2.0, 0.1, "UV Text")
+        mesh.validate()
+        self.assertEqual("UVMap", mesh.active_uv_map)
+        self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
+        for face, uv_face in zip(mesh.faces, mesh.uv_maps["UVMap"]):
+            self.assertEqual(len(face), len(uv_face))
+        scene = Scene()
+        engine = OperationEngine(scene)
+        result = engine.execute("create_custom_mesh", {
+            "name": "UV Text", "vertices": mesh.vertices, "faces": mesh.faces,
+            "uv_maps": mesh.uv_maps, "active_uv_map": mesh.active_uv_map,
+        })
+        text_obj = scene.objects[result.created_object_ids[0]]
+        self.assertEqual(mesh.uv_maps, text_obj.mesh.uv_maps)
+        self.assertEqual("UVMap", text_obj.mesh.active_uv_map)
 
 
 class OperationAndRecoveryTests(unittest.TestCase):
@@ -2746,6 +2793,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertEqual("Command Panel", window.command_dock.windowTitle())
             self.assertEqual("Scene Explorer", window.explorer_dock.windowTitle())
             self.assertEqual("Alice", window.alice_dock.windowTitle())
+            self.assertIn(window.command_dock, window.tabifiedDockWidgets(window.alice_dock))
             self.assertIn("subdivision", [window.modifier_type.itemData(index)
                                             for index in range(window.modifier_type.count())])
             quick_access = {action.text() for action in window.quick_access_toolbar.actions()}
@@ -2755,6 +2803,8 @@ class DesktopShellWiringTests(unittest.TestCase):
             toolbars = window.findChildren(self.toolbar_class)
             self.assertEqual(["AuroraQuickAccessToolbar"], [toolbar.objectName() for toolbar in toolbars])
             self.assertTrue(all(toolbar.orientation() == self.qt.Orientation.Horizontal for toolbar in toolbars))
+            self.assertIn("QMenuBar::item:selected", window.styleSheet())
+            self.assertIn("QMenu::item:selected", window.styleSheet())
             self.assertIsNotNone(window.snap_toggle.parent())
             button_labels = {button.text() for button in window.findChildren(self.push_button_class)}
             self.assertIn("Create Editable Line", button_labels)
@@ -3499,6 +3549,69 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertEqual(self.qt.MouseButton.NoButton, canvas._drag_button)
             self.assertIsNone(canvas._selection_rect)
             show_menu.assert_called_once_with(canvas, QPointF(30, 30).toPoint())
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_viewport_rubber_band_selects_vertices_edges_and_faces(self):
+        from PySide6.QtCore import QPointF
+
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        window.resize(1200, 800)
+        window.show()
+        self.app.processEvents()
+        try:
+            obj = window.scene.add_box("Marquee target", (2, 2, 2))
+            window.refresh_scene()
+            canvas = window._canvases[window.layout.active_viewport_id]
+            qt = self.qt
+
+            class MouseEvent:
+                def __init__(self, button, point):
+                    self._button = button
+                    self._point = point
+
+                def button(self):
+                    return self._button
+
+                def modifiers(self):
+                    return qt.KeyboardModifier.NoModifier
+
+                def position(self):
+                    return self._point
+
+                def accept(self):
+                    pass
+
+            for mode, expected in (("vertex", 8), ("edge", 12), ("face", 6)):
+                window.scene.set_component_selection(obj.id, mode, [])
+                window.refresh_scene()
+                start = QPointF(1, 1)
+                end = QPointF(max(2, canvas.width() - 1), max(2, canvas.height() - 1))
+                canvas.mousePressEvent(MouseEvent(qt.MouseButton.LeftButton, start))
+                canvas.mouseMoveEvent(MouseEvent(qt.MouseButton.NoButton, end))
+                self.assertIsNotNone(canvas._selection_rect)
+                canvas.mouseReleaseEvent(MouseEvent(qt.MouseButton.LeftButton, end))
+                selected = {
+                    "vertex": window.scene.selected_vertex_indices,
+                    "edge": window.scene.selected_edges,
+                    "face": window.scene.selected_face_indices,
+                }[mode]
+                self.assertEqual(expected, len(selected), mode)
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_gpu_fallback_exposes_diagnostic_reason(self):
+        window = self._new_window()
+        try:
+            canvas = window._canvases[window.layout.active_viewport_id]
+            canvas._record_gpu_failure("initialization", RuntimeError("test shader compile failure"))
+            self.assertIn("test shader compile failure", canvas.toolTip())
+            self.assertIn("CPU viewport rendering", canvas.toolTip())
         finally:
             window.close()
             window.deleteLater()

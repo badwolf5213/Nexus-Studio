@@ -1,5 +1,10 @@
 # Known issues
 
+## Standalone viewport selection and UV limitations - 2026-12-17
+
+- Component marquee selection, default UV generation for built-in mesh/line/cloth primitives and generated 3D text, and Alice's default tabbed dock layout are implemented in source and covered by offscreen tests. Seam-aware automatic unwrap is still not implemented. Some primitive UVs (notably box faces) overlap by design and need editing or a future unwrap workflow for unique texture regions.
+- OpenGL fallback now exposes the initialization/rendering error on hover and in diagnostics. The screenshot's exact failure was not reproduced; source hidden-window checks initialized OpenGL on this machine, but packaged-GUI verification on Nikki's graphics setup is still required.
+
 ## Standalone application foundation - current limits (2026-12-17)
 
 - Alice's standalone ChatGPT workspace flow is ported in source from the proven Blender implementation, which Nikki confirmed completed workspace authorization and plan inference. The standalone UI exposes sign-in/account/workspace controls and stores its own session with Windows DPAPI; no live standalone sign-in or inference has been run. Current ChatGPT replies are complete text responses from a single prompt: streaming UI, conversation history/context and ChatGPT-generated scene-operation proposals are not yet connected. Provider request cancellation is cooperative at the service boundary but cannot interrupt the current blocking HTTP stream mid-read. Manual API and local providers are not connected; API remains optional and must never be selected without Nikki's explicit choice and per-request billing consent.

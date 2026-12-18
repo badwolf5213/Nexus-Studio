@@ -131,6 +131,7 @@ def create_text_mesh(font_path: str | Path, text: str, height: float, depth: flo
         half = thickness * 0.5
         vertices: list[tuple[float, float, float]] = []
         faces: list[tuple[int, ...]] = []
+        uv_faces: list[list[tuple[float, float]]] = []
         for outer, holes in _ring_groups(rings):
             contour_indices = [outer, *holes]
             flat = [point for ring_index in contour_indices for point in rings[ring_index]]
@@ -145,20 +146,34 @@ def create_text_mesh(font_path: str | Path, text: str, height: float, depth: flo
             for offset in range(0, len(triangles), 3):
                 a, b, c = (int(triangles[offset + index]) for index in range(3))
                 faces.extend(_cap_triangle_faces(base, (a, b, c)))
+                for cap_face in _cap_triangle_faces(base, (a, b, c)):
+                    uv_faces.append([
+                        ((vertices[index][0]) / (bounds.width() * scale),
+                         vertices[index][2] / height)
+                        for index in cap_face
+                    ])
             ring_start = 0
             for ring_index in contour_indices:
                 count = len(rings[ring_index])
+                contour = [((x - bounds.left()) * scale, (bounds.bottom() - y) * scale)
+                           for x, y in rings[ring_index]]
+                lengths = [0.0]
+                for current, following in zip(contour, contour[1:] + contour[:1]):
+                    lengths.append(lengths[-1] + math.dist(current, following))
+                perimeter = max(lengths[-1], 1e-12)
                 for index in range(count):
                     current = base + ring_start + index
                     following = base + ring_start + (index + 1) % count
                     faces.append((current * 2, following * 2,
                                   following * 2 + 1, current * 2 + 1))
+                    u0, u1 = lengths[index] / perimeter, lengths[index + 1] / perimeter
+                    uv_faces.append([(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)])
                 ring_start += count
         if not vertices or not faces:
             raise SceneError("Font outlines could not be triangulated into text geometry")
         if len(vertices) > 100_000 or len(faces) > 100_000:
             raise SceneError("Generated text exceeds the standalone geometry safety limit")
-        mesh = MeshData(vertices, faces)
+        mesh = MeshData(vertices, faces, {"UVMap": uv_faces}, "UVMap")
         mesh.validate()
         return mesh
     finally:

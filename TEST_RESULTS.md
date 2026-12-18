@@ -1,5 +1,12 @@
 # Test results
 
+## Viewport selection, default layout, UV creation and GPU diagnostics - 2026-12-17
+
+- Added offscreen coverage for marquee selection of all vertices, edges and faces, Alice default tabification, menu hover styling, and actionable OpenGL fallback diagnostics.
+- Added coverage that built-in mesh, line and cloth creation has valid default UV maps, and that generated 3D text receives UVs which survive the validated custom-mesh operation.
+- Full isolated PySide6 suite: 233 tests passed. `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed.
+- A hidden-window source check on this PC initialized all four OpenGL viewport contexts on the RTX 5050 Laptop GPU. It did not reproduce the user's fallback screenshot and is not a packaged GUI visual check. No new executable or package was generated. Seam-aware UV unwrap remains unimplemented.
+
 
 ## Single Quick Access toolbar - 2026-12-17
 

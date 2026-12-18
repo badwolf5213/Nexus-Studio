@@ -766,7 +766,7 @@ class OperationEngine:
                 raise OperationError("Custom mesh exceeds the standalone geometry safety limit")
             if sum(len(face) for face in faces) > 600_000:
                 raise OperationError("Custom mesh has too many polygon corners")
-            mesh = MeshData(vertices, faces)
+            mesh = MeshData(vertices, faces, args.get("uv_maps", {}), args.get("active_uv_map"))
             obj = scene.add_mesh(args["name"], mesh)
             return (obj.id,), {"object_name": obj.name}
 
@@ -1286,7 +1286,8 @@ class OperationEngine:
             ("create_torus", {"name", "major_radius", "minor_radius"}, {"major_segments", "minor_segments"}, create_torus, ()),
             ("create_capsule", {"name", "radius", "height"}, {"segments", "hemisphere_rings"}, create_capsule, ()),
             ("create_sphere", {"name", "radius"}, {"segments", "rings"}, create_sphere, ()),
-            ("create_custom_mesh", {"name", "vertices", "faces"}, set(), create_custom_mesh, ()),
+            ("create_custom_mesh", {"name", "vertices", "faces"},
+             {"uv_maps", "active_uv_map"}, create_custom_mesh, ()),
             ("create_line", {"name", "points", "radius"}, {"sides"}, create_line, ()),
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
             ("move_object_world", {"object_id", "delta"}, set(), move_world, ("object_id",)),
