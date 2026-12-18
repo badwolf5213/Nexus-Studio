@@ -1777,6 +1777,7 @@ class AuroraMainWindow(QMainWindow):
         self._weight_transfer_worker = None
         self._weight_transfer_progress_dialog = None
         self._weight_locked_bone_ids = set()
+        self._weight_clipboard = None
         self._quick_tool_actions = {}
         self.alice_service = AliceService()
         alice_auth_root = Path(QStandardPaths.writableLocation(
@@ -4088,6 +4089,18 @@ class AuroraMainWindow(QMainWindow):
         assign_weight_button.clicked.connect(self.assign_rig_weight)
         weight_row.addWidget(assign_weight_button)
         weight_layout.addLayout(weight_row)
+        copy_paste_row = QHBoxLayout()
+        self.weight_copy_button = QPushButton("Copy One Vertex Weights")
+        self.weight_copy_button.clicked.connect(self._copy_selected_skin_weights)
+        self.weight_paste_policy = QComboBox()
+        self.weight_paste_policy.addItem("Replace", "replace")
+        self.weight_paste_policy.addItem("Blend", "blend")
+        self.weight_paste_button = QPushButton("Paste to Selected Vertices")
+        self.weight_paste_button.clicked.connect(self._paste_selected_skin_weights)
+        copy_paste_row.addWidget(self.weight_copy_button)
+        copy_paste_row.addWidget(self.weight_paste_policy)
+        copy_paste_row.addWidget(self.weight_paste_button)
+        weight_layout.addLayout(copy_paste_row)
         self.weight_editor_summary = QLabel("Select mesh vertices in Vertex mode to inspect their influences.")
         self.weight_editor_summary.setWordWrap(True)
         weight_layout.addWidget(self.weight_editor_summary)
@@ -5236,6 +5249,46 @@ class AuroraMainWindow(QMainWindow):
             "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": bone_id,
             "vertex_indices": list(self.scene.selected_vertex_indices), "mode": "replace",
             "value": self.rig_weight.value(), "strength": 1.0,
+            "locked_bone_ids": sorted(self._weight_locked_bone_ids),
+        })
+
+    def _copy_selected_skin_weights(self):
+        object_id = self.scene.active_object_id
+        obj = self.scene.objects.get(object_id) if object_id else None
+        if (obj is None or obj.skin_binding is None or obj.unresolved_skin is not None
+                or self.scene.selection_mode != "vertex" or self.scene.component_object_id != obj.id
+                or len(self.scene.selected_vertex_indices) != 1):
+            self.report_error("Copy Weights requires exactly one selected vertex on a resolved, bound mesh.")
+            return
+        vertex = self.scene.selected_vertex_indices[0]
+        row = obj.skin_binding.weights[vertex]
+        if not row:
+            self.report_error("The selected vertex has no weights to copy.")
+            return
+        self._weight_clipboard = (obj.skin_binding.skeleton_id, dict(row))
+        self.weight_editor_summary.setText(
+            f"Copied {len(row)} influences from vertex {vertex}; paste supports compatible meshes on the same skeleton."
+        )
+
+    def _paste_selected_skin_weights(self):
+        object_id = self.scene.active_object_id
+        obj = self.scene.objects.get(object_id) if object_id else None
+        if self._weight_clipboard is None:
+            self.report_error("Copy one weighted vertex before pasting.")
+            return
+        if (obj is None or obj.skin_binding is None or obj.unresolved_skin is not None
+                or self.scene.selection_mode != "vertex" or self.scene.component_object_id != obj.id
+                or not self.scene.selected_vertex_indices):
+            self.report_error("Paste Weights requires selected vertices on a resolved, bound mesh.")
+            return
+        skeleton_id, row = self._weight_clipboard
+        if obj.skin_binding.skeleton_id != skeleton_id:
+            self.report_error("Weight copy/paste requires the exact same skeleton; no bone remapping is inferred.")
+            return
+        rows = {index: dict(row) for index in self.scene.selected_vertex_indices}
+        self._run("paste_skin_weights", {
+            "object_id": obj.id, "skeleton_id": skeleton_id, "vertex_weights": rows,
+            "policy": self.weight_paste_policy.currentData(), "blend_amount": 0.5,
             "locked_bone_ids": sorted(self._weight_locked_bone_ids),
         })
 

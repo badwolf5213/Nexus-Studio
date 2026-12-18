@@ -148,6 +148,23 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual(["Root"], parsed.joint_names)
         self.assertIn("viewer behavior remains unverified", self.window.statusBar().currentMessage())
 
+    def test_weight_copy_paste_controls_use_explicit_one_to_many_rows(self):
+        obj = self.window.scene.objects[self.mesh_id]
+        self.window.scene.active_object_id = obj.id
+        self.window.scene.selected_object_ids = [obj.id]
+        child = self.window.scene.add_bone(self.skeleton_id, "Copy target", (0, 0, 1), (0, 0, 2), self.bone_id)
+        obj.skin_binding.weights[0] = {self.bone_id: 1.0}
+        obj.skin_binding.weights[1] = {child.id: 1.0}
+        obj.skin_binding.weights[2] = {child.id: 1.0}
+        self.window.scene.set_component_selection(obj.id, "vertex", [0])
+        self.window._copy_selected_skin_weights()
+        self.assertEqual((self.skeleton_id, {self.bone_id: 1.0}), self.window._weight_clipboard)
+        self.window.scene.set_component_selection(obj.id, "vertex", [1, 2])
+        self.window._paste_selected_skin_weights()
+        self.assertEqual({self.bone_id: 1.0}, obj.skin_binding.weights[1])
+        self.assertEqual({self.bone_id: 1.0}, obj.skin_binding.weights[2])
+        self.assertTrue(self.window.engine.undo())
+
     def test_viewport_weight_paint_preview_cancel_commit_and_undo(self):
         from PySide6.QtCore import QPointF
         from aurora_standalone.viewport_render import project_world_point

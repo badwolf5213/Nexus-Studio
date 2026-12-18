@@ -1,5 +1,10 @@
 # Test results
 
+## Weight copy/paste completion - 2026-12-18
+
+- Avatar > Weight Painting now copies one selected vertex's editable influences and pastes that assignment to one or more explicitly selected vertices on the same exact skeleton. Replace and Blend policies are available; locked influences are preserved where feasible, and missing bones, invalid rows, lock conflicts, unresolved bindings, and cross-skeleton paste attempts fail without mutation. A paste is one validated operation and participates in undo/redo. Original imported `source_weights` are never changed. Multi-source-row correspondence is deliberately not inferred; this UI path is one-to-many from a single source vertex.
+- Focused weight and offscreen animation/Avatar UI tests: **34 passed, 0 failures, 0 skips**. Coverage includes successful one-to-many UI paste, replace behavior, source baseline preservation, undo/redo, unknown bone rejection, and locked influence conflict rollback. Full isolated standalone suite: **376 run, 374 passed, 0 failed, 2 skipped** (`QT_QPA_PLATFORM=offscreen`). Both skips require the unavailable Ruth2 fixture. `compileall` and `git diff --check` passed; expected injected OpenGL failure diagnostic came from CPU fallback coverage.
+
 ## Clothing transform and surface-intersection increment - 2026-12-18
 
 - New/manual `SkinBinding` data can store an additive mesh-local-to-skeleton affine bind matrix; absent matrices preserve the historical identity interpretation. Unrigged clothing binding now captures the garment's parent-composed world transform and uses an inverse-validated matrix for skinning. Translation, rotation, nonuniform and negative scales are supported as invertible affine transforms. Singular/nonfinite transforms reject before approval. New garment geometry, placement, UVs, materials and source state remain detached through preview; approval remains one undoable `creator_approved_transfer` operation. Transfer correspondence is measured in the current world space.

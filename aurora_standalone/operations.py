@@ -1163,6 +1163,18 @@ class OperationEngine:
             count = scene.restore_original_skin_weights(args["object_id"])
             return (), {"object_id": args["object_id"], "restored_vertices": count}
 
+        def paste_skin_weights(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Weight paste requires the target mesh's established skeleton")
+            count = scene.apply_skin_weight_rows(
+                args["object_id"], args["vertex_weights"], policy=args.get("policy", "replace"),
+                blend_amount=args.get("blend_amount", 1.0),
+                locked_bone_ids=args.get("locked_bone_ids", []),
+            )
+            return (), {"object_id": args["object_id"], "pasted_vertices": count,
+                        "policy": args.get("policy", "replace")}
+
         def apply_skin_weight_transfer(scene: Scene, args: Mapping[str, Any]):
             from .skin_transfer import commit_weight_transfer_rows
 
@@ -1618,6 +1630,8 @@ class OperationEngine:
              ("object_id", "skeleton_id")),
             ("restore_original_skin_weights", {"object_id", "skeleton_id"}, set(),
              restore_original_skin_weights, ("object_id", "skeleton_id")),
+            ("paste_skin_weights", {"object_id", "skeleton_id", "vertex_weights"},
+             {"policy", "blend_amount", "locked_bone_ids"}, paste_skin_weights, ("object_id", "skeleton_id")),
             ("apply_skin_weight_transfer",
              {"source_id", "target_id", "method", "policy", "maximum_distance",
               "expected_fingerprint", "vertex_weights"},

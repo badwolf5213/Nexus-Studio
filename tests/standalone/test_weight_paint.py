@@ -91,6 +91,42 @@ class WeightPaintModelTests(unittest.TestCase):
         self.assertEqual(before, self.scene.to_dict())
         self.assertEqual(generation, self.engine.generation)
 
+    def test_explicit_weight_copy_paste_is_compatible_locked_and_undoable(self):
+        binding = self.mesh.skin_binding
+        baseline = copy.deepcopy(binding.source_weights)
+        binding.weights[0] = {self.bone_b: 1.0}
+        self.engine = OperationEngine(self.scene)
+        copied = dict(binding.weights[0])
+        result = self.engine.execute("paste_skin_weights", {
+            "object_id": self.mesh.id, "skeleton_id": self.rig.id,
+            "vertex_weights": {1: copied, 2: copied}, "policy": "replace",
+        })
+        self.assertEqual(2, result.details["pasted_vertices"])
+        self.assertEqual(copied, binding.weights[1])
+        self.assertEqual(copied, binding.weights[2])
+        self.assertEqual(baseline, binding.source_weights)
+        pasted = copy.deepcopy(binding.weights)
+        self.assertTrue(self.engine.undo())
+        self.assertNotEqual(pasted, self.scene.objects[self.mesh.id].skin_binding.weights)
+        self.assertTrue(self.engine.redo())
+        self.assertEqual(pasted, self.scene.objects[self.mesh.id].skin_binding.weights)
+
+    def test_weight_paste_rejects_unknown_bones_and_locked_conflicts(self):
+        before = copy.deepcopy(self.scene.to_dict())
+        unknown = str(uuid.uuid4())
+        with self.assertRaisesRegex(OperationError, "absent from the target skeleton"):
+            self.engine.execute("paste_skin_weights", {
+                "object_id": self.mesh.id, "skeleton_id": self.rig.id,
+                "vertex_weights": {0: {unknown: 1.0}},
+            })
+        with self.assertRaisesRegex(OperationError, "Locked influences"):
+            self.engine.execute("paste_skin_weights", {
+                "object_id": self.mesh.id, "skeleton_id": self.rig.id,
+                "vertex_weights": {0: {self.bone_a: 1.0}},
+                "locked_bone_ids": [self.bone_a],
+            })
+        self.assertEqual(before, self.scene.to_dict())
+
     def test_undo_redo_and_project_round_trip_keep_source_and_editable_layers(self):
         original = copy.deepcopy(self.mesh.skin_binding.source_weights)
         self.edit("replace", 0.75)

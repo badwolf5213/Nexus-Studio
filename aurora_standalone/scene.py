@@ -2406,6 +2406,79 @@ class Scene:
             raise
         return len(replacements)
 
+    def apply_skin_weight_rows(self, object_id: str, vertex_weights: Mapping[int, Mapping[str, float]], *,
+                               policy: str = "replace", blend_amount: float = 1.0,
+                               locked_bone_ids: list[str] | None = None) -> int:
+        """Apply explicitly paired editable rows without changing source weights."""
+        obj = self._object(object_id)
+        binding = obj.skin_binding
+        if binding is None or obj.unresolved_skin is not None:
+            raise SceneError("Weight paste requires an established, resolved binding")
+        rig = self._skeleton(binding.skeleton_id)
+        bone_ids = {bone.id for bone in rig.bones}
+        if policy not in {"replace", "blend"}:
+            raise SceneError("Weight paste policy must be Replace or Blend")
+        blend_amount = _number(blend_amount, "Weight paste blend amount")
+        if not 0.0 <= blend_amount <= 1.0:
+            raise SceneError("Weight paste blend amount must be from 0 to 1")
+        if (not isinstance(vertex_weights, Mapping) or not vertex_weights
+                or any(type(index) is not int or not 0 <= index < len(binding.weights)
+                       for index in vertex_weights)):
+            raise SceneError("Weight paste requires explicit valid target-vertex assignments")
+        locked = set(locked_bone_ids or [])
+        if not locked.issubset(bone_ids):
+            raise SceneError("Locked paste influences must belong to the target skeleton")
+        replacements = {}
+        for index, raw in vertex_weights.items():
+            if not isinstance(raw, Mapping) or not raw:
+                raise SceneError(f"Pasted weight row for vertex {index} is empty or invalid")
+            row = {}
+            for bone_id, weight in raw.items():
+                if bone_id not in bone_ids:
+                    raise SceneError(f"Pasted row references a bone absent from the target skeleton: {bone_id}")
+                weight = _number(weight, "Pasted bone weight")
+                if weight < 0.0 or weight > 1.0:
+                    raise SceneError("Pasted bone weights must be from 0 to 1")
+                if weight > 1e-12:
+                    row[bone_id] = weight
+            total = sum(row.values())
+            if total <= 1e-12 or not math.isclose(total, 1.0, rel_tol=1e-6, abs_tol=1e-6):
+                raise SceneError(f"Pasted row for vertex {index} must have normalized weights")
+            current = binding.weights[index]
+            if policy == "blend":
+                candidate = {bone_id: current.get(bone_id, 0.0) * (1.0 - blend_amount)
+                             + row.get(bone_id, 0.0) * blend_amount
+                             for bone_id in set(current) | set(row)}
+            else:
+                candidate = dict(row)
+            fixed = {bone_id: current.get(bone_id, 0.0) for bone_id in locked
+                     if current.get(bone_id, 0.0) > 0.0}
+            fixed_total = sum(fixed.values())
+            remaining = 1.0 - fixed_total
+            movable = {bone_id: value for bone_id, value in candidate.items() if bone_id not in locked}
+            movable_total = sum(movable.values())
+            if fixed_total > 1.0 + 1e-8 or (remaining > 1e-8 and movable_total <= 1e-12):
+                raise SceneError(f"Locked influences conflict at vertex {index}; no weights were pasted")
+            result = dict(fixed)
+            if remaining > 1e-12:
+                result.update({bone_id: value * remaining / movable_total for bone_id, value in movable.items()
+                               if value > 1e-12})
+            replacements[index] = result
+        previous = {index: binding.weights[index] for index in replacements}
+        old_vertices = obj.mesh.vertices
+        try:
+            for index, row in replacements.items():
+                binding.weights[index] = row
+            obj.mesh.vertices = deformed_vertices(rig, binding)
+            obj.mesh.validate()
+            binding.validate(len(obj.mesh.vertices), bone_ids)
+        except Exception:
+            for index, row in previous.items():
+                binding.weights[index] = row
+            obj.mesh.vertices = old_vertices
+            raise
+        return len(replacements)
+
     def restore_original_skin_weights(self, object_id: str) -> int:
         """Restore a verified imported/approved source baseline, if one exists."""
         obj = self._object(object_id)
