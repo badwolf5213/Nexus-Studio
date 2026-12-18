@@ -1161,7 +1161,8 @@ class OperationEngine:
             rig = scene._skeleton(args["skeleton_id"])
             if args["object_ids"] != rig.bound_object_ids():
                 raise OperationError("Shape operation must name all and only the skeleton's bound meshes")
-            count = scene.set_avatar_shape(args["skeleton_id"], args["values"], args["sex"])
+            count = scene.set_avatar_shape(args["skeleton_id"], args["values"], args["sex"],
+                                           args.get("source_xml_b64"))
             return (), {"skeleton_id": args["skeleton_id"], "evaluated_vertices": count,
                         "reference": rig.avatar_shape_reference}
 
@@ -1542,7 +1543,7 @@ class OperationEngine:
             ("pose_bone_transform", {"skeleton_id", "bone_id", "translation", "rotation_degrees", "object_ids"},
              set(), pose_bone_transform, ("skeleton_id", "object_ids")),
             ("set_avatar_shape", {"skeleton_id", "values", "sex", "object_ids"},
-             set(), set_avatar_shape, ("skeleton_id", "object_ids")),
+             {"source_xml_b64"}, set_avatar_shape, ("skeleton_id", "object_ids")),
             ("set_animation_frame", {"clip_id", "frame"}, set(), set_animation_frame, ("clip_id",)),
             ("create_animation_clip", {"name"}, {"frame_rate", "clip_id"}, create_animation_clip, ()),
             ("key_bone_pose", {"clip_id", "skeleton_id", "bone_id", "frame"}, set(), key_bone_pose,

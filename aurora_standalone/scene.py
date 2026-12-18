@@ -2093,33 +2093,40 @@ class Scene:
         return sum(sum(bool(weights.get(bone_id)) for weights in obj.skin_binding.weights)
                    for obj in objects)
 
-    def set_avatar_shape(self, skeleton_id: str, values: Mapping[str, float], sex: str) -> int:
+    def set_avatar_shape(self, skeleton_id: str, values: Mapping[str, float], sex: str,
+                         source_xml_b64: str | None = None) -> int:
         """Evaluate official rig/collision-volume distortions from bind data."""
         rig = self._skeleton(skeleton_id)
-        from .avatar_shape import REFERENCE_ID, validate_shape_values
+        from .avatar_shape import REFERENCE_ID, validate_shape_values, validate_shape_xml_source
         try:
             validate_shape_values(dict(values), sex)
+            if source_xml_b64 is not None:
+                validate_shape_xml_source(source_xml_b64)
         except RiggingError as exc:
             raise SceneError(str(exc)) from exc
         object_ids = rig.bound_object_ids()
         objects = [self._object(object_id) for object_id in object_ids]
         if any(obj.skin_binding is None or obj.skin_binding.skeleton_id != rig.id for obj in objects):
             raise SceneError("Avatar shape preview found an inconsistent mesh binding")
-        old_values, old_sex, old_reference = (
-            rig.avatar_shape_values, rig.avatar_shape_sex, rig.avatar_shape_reference
+        old_values, old_sex, old_reference, old_source_xml = (
+            rig.avatar_shape_values, rig.avatar_shape_sex, rig.avatar_shape_reference,
+            rig.avatar_shape_xml_source_b64
         )
         old_vertices = [obj.mesh.vertices for obj in objects]
         try:
             rig.avatar_shape_values = dict(values)
             rig.avatar_shape_sex = sex
             rig.avatar_shape_reference = REFERENCE_ID
+            if source_xml_b64 is not None:
+                rig.avatar_shape_xml_source_b64 = source_xml_b64
             for obj in objects:
                 obj.mesh.vertices = deformed_vertices(rig, obj.skin_binding)
                 obj.mesh.validate()
             self.validate()
         except Exception as exc:
-            rig.avatar_shape_values, rig.avatar_shape_sex, rig.avatar_shape_reference = (
-                old_values, old_sex, old_reference
+            (rig.avatar_shape_values, rig.avatar_shape_sex, rig.avatar_shape_reference,
+             rig.avatar_shape_xml_source_b64) = (
+                old_values, old_sex, old_reference, old_source_xml
             )
             for obj, vertices in zip(objects, old_vertices):
                 obj.mesh.vertices = vertices

@@ -163,6 +163,25 @@ class AvatarShapeTests(unittest.TestCase):
         scene.set_avatar_shape(rig.id, {}, "female")
         self.assertEqual(baseline, {object_id: list(scene.objects[object_id].mesh.vertices)
                                    for object_id in rig.bound_object_ids()})
+        # Official Body Fat driver 637 generates the directly represented
+        # Fat Torso (634) and Fat Legs (635) parameter values.
+        scene.set_avatar_shape(rig.id, {"637": 0.5}, "female")
+        driven_differences = [
+            ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
+            for object_id in rig.bound_object_ids()
+            for a, b in zip(baseline[object_id], scene.objects[object_id].mesh.vertices)
+        ]
+        self.assertGreater(sum(value > 1e-10 for value in driven_differences), 1000)
+        self.assertAlmostEqual(0.5, rig.avatar_shape_values["637"])
+        scene.set_avatar_shape(rig.id, {"637": 0.5, "999001": 4.25}, "female")
+        compatibility = shape_compatibility(rig)
+        self.assertGreaterEqual(compatibility["generated_driver_parameters"], 1)
+        self.assertEqual(1, compatibility["preserved_unsupported_parameters"])
+        self.assertEqual(original_weights, {object_id: [dict(row) for row in scene.objects[object_id].skin_binding.weights]
+                                           for object_id in rig.bound_object_ids()})
+        scene.set_avatar_shape(rig.id, {}, "female")
+        self.assertEqual(baseline, {object_id: list(scene.objects[object_id].mesh.vertices)
+                                   for object_id in rig.bound_object_ids()})
 
 
 if __name__ == "__main__":

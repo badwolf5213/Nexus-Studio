@@ -217,6 +217,8 @@ class Skeleton:
     avatar_shape_values: dict[str, float] = field(default_factory=dict)
     avatar_shape_sex: str = "female"
     avatar_shape_reference: str | None = None
+    # Original Linden archetype bytes, base64-encoded for exact round trips.
+    avatar_shape_xml_source_b64: str | None = None
 
     def validate(self) -> None:
         _id(self.id, "Skeleton ID")
@@ -246,6 +248,8 @@ class Skeleton:
         if self.avatar_shape_reference is not None and (
                 not isinstance(self.avatar_shape_reference, str) or len(self.avatar_shape_reference) > 128):
             raise RiggingError("Avatar shape reference identifier is invalid")
+        from .avatar_shape import validate_shape_xml_source
+        validate_shape_xml_source(self.avatar_shape_xml_source_b64, parse=False)
         if not isinstance(self.bones, list) or not 1 <= len(self.bones) <= MAX_BONES:
             raise RiggingError(f"A skeleton must contain 1-{MAX_BONES} bones")
         ids: set[str] = set()
@@ -281,6 +285,8 @@ class Skeleton:
             result["avatar_shape_sex"] = self.avatar_shape_sex
         if self.avatar_shape_reference is not None:
             result["avatar_shape_reference"] = self.avatar_shape_reference
+        if self.avatar_shape_xml_source_b64 is not None:
+            result["avatar_shape_xml_source_b64"] = self.avatar_shape_xml_source_b64
         if self.mesh_object_ids:
             result["mesh_object_ids"] = list(self.mesh_object_ids)
         return result
@@ -294,7 +300,8 @@ class Skeleton:
                        list(data.get("mesh_object_ids", [])),
                        dict(data.get("avatar_shape_values", {})),
                        data.get("avatar_shape_sex", "female"),
-                       data.get("avatar_shape_reference"))
+                       data.get("avatar_shape_reference"),
+                       data.get("avatar_shape_xml_source_b64"))
         skeleton.validate()
         return skeleton
 

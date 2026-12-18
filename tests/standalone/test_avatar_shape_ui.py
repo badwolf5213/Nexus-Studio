@@ -61,9 +61,49 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(before, self.window.scene.objects[self.mesh_id].mesh.vertices)
         self.assertTrue(self.window.engine.redo())
         self.assertEqual({"34": 1.0}, self.window.scene.skeletons[self.rig_id].avatar_shape_values)
-        self.assertIn("surface morph targets and parameter-driver dependencies are not bundled or evaluated",
+        self.assertIn("surface morph and appearance/material effects need viewer assets",
                       self.window.avatar_shape_status.text().lower())
         self.assertIn("(-0.7 to 1.5)", self.window.avatar_shape_default_label.text())
+
+    def test_shape_xml_import_original_export_current_export_and_undo(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+        import base64
+        from aurora_standalone.avatar_shape import parse_shape_xml
+        source_bytes = (b'<linden_genepool version="1.0"><archetype name="XML UI">'
+                        b'<param id="637" value="0.5"/><param id="999001" value="2.5"/>'
+                        b'<texture te="3" uuid="00000000-0000-4000-8000-000000000000"/>'
+                        b'</archetype></linden_genepool>')
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, "shape.xml")
+            original_export = os.path.join(folder, "original.xml")
+            current_export = os.path.join(folder, "current.xml")
+            with open(source, "wb") as stream:
+                stream.write(source_bytes)
+            with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                       return_value=(source, "")), \
+                 patch("aurora_standalone.qt_app.QMessageBox.question",
+                       return_value=QMessageBox.StandardButton.Apply):
+                self.window.import_avatar_shape_xml()
+            rig = self.window.scene.skeletons[self.rig_id]
+            parsed = parse_shape_xml(source_bytes)
+            self.assertEqual(parsed["values"], rig.avatar_shape_values)
+            self.assertEqual(source_bytes, base64.b64decode(rig.avatar_shape_xml_source_b64))
+            self.assertTrue(self.window.engine.undo())
+            self.assertIsNone(self.window.scene.skeletons[self.rig_id].avatar_shape_xml_source_b64)
+            self.assertTrue(self.window.engine.redo())
+            with patch("aurora_standalone.qt_app.QFileDialog.getSaveFileName",
+                       return_value=(original_export, "")):
+                self.window.export_original_avatar_shape_xml()
+            with open(original_export, "rb") as stream:
+                self.assertEqual(source_bytes, stream.read())
+            with patch("aurora_standalone.qt_app.QFileDialog.getSaveFileName",
+                       return_value=(current_export, "")):
+                self.window.export_current_avatar_shape_xml()
+            with open(current_export, "rb") as stream:
+                exported = parse_shape_xml(stream.read())
+            self.assertEqual(parsed["values"], exported["values"])
+            self.assertEqual(parsed["textures"], exported["textures"])
 
 
 if __name__ == "__main__":

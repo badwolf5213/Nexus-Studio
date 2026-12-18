@@ -54,7 +54,10 @@ from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
 from .rigging import deformed_vertices, transform_provenance_summary
-from .avatar_shape import REFERENCE_ID, parameter_map, shape_parameters, shape_compatibility
+from .avatar_shape import (
+    REFERENCE_ID, MAX_SHAPE_XML_BYTES, export_shape_xml, parameter_map, parse_shape_xml,
+    shape_parameters, shape_compatibility, evaluate_parameter_drivers,
+)
 from .scene_project import load_scene_project, save_scene_project
 from .source_documents import SourceDocument
 from .skeleton_import import SkeletonImportError, import_skeleton_file
@@ -3600,6 +3603,17 @@ class AuroraMainWindow(QMainWindow):
         load_shape_button.clicked.connect(self.load_avatar_shape_preset)
         shape_actions.addWidget(load_shape_button)
         shape_form.addRow(shape_actions)
+        xml_actions = QHBoxLayout()
+        import_shape_xml_button = QPushButton("Import Shape XML…")
+        import_shape_xml_button.clicked.connect(self.import_avatar_shape_xml)
+        xml_actions.addWidget(import_shape_xml_button)
+        export_current_xml_button = QPushButton("Export Current Shape XML…")
+        export_current_xml_button.clicked.connect(self.export_current_avatar_shape_xml)
+        xml_actions.addWidget(export_current_xml_button)
+        export_original_xml_button = QPushButton("Export Original XML…")
+        export_original_xml_button.clicked.connect(self.export_original_avatar_shape_xml)
+        xml_actions.addWidget(export_original_xml_button)
+        shape_form.addRow(xml_actions)
         self.avatar_shape_status = QLabel()
         self.avatar_shape_status.setWordWrap(True)
         shape_form.addRow("Compatibility", self.avatar_shape_status)
@@ -3746,9 +3760,15 @@ class AuroraMainWindow(QMainWindow):
             else:
                 report = shape_compatibility(rig)
                 self.avatar_shape_status.setText(
-                    f"Reference: Second Life avatar_lad.xml {REFERENCE_ID.rsplit('-', 1)[-1][:12]}; "
-                    f"{report['evaluated_bones']} joints currently affected. Body-surface morph targets and parameter-driver dependencies are not bundled or evaluated. "
-                    "Only exact matching joints in the selected skeleton are changed; original bind data and weights remain untouched."
+                    f"Viewer definition {REFERENCE_ID.rsplit('-', 1)[-1][:12]}: "
+                    f"{report['recognized_parameters']} recognized values; "
+                    f"{report['evaluated_parameters']} direct or driven parameters; "
+                    f"{report['generated_driver_parameters']} driver values evaluated; "
+                    f"{report['preserved_unsupported_parameters']} preserved but unsupported. "
+                    f"{report['evaluated_bones']} exact-name joints currently affected. "
+                    f"{len(report['unsupported_driver_targets'])} driver targets lack safe range metadata. "
+                    "Surface morph and appearance/material effects need viewer assets not bundled with Nexus; "
+                    "original bind data and weights remain untouched."
                 )
         finally:
             self._avatar_shape_refreshing = False
@@ -3791,18 +3811,28 @@ class AuroraMainWindow(QMainWindow):
         rig = self._active_shape_rig()
         if definition is None:
             return
-        value = (rig.avatar_shape_values.get(definition["id"], definition["default"])
+        effective, driver_report = evaluate_parameter_drivers(
+            rig.avatar_shape_values, rig.avatar_shape_sex,
+            include_defaults=bool(rig.avatar_shape_xml_source_b64)
+        ) if rig else ({}, {"generated": {}})
+        value = (effective.get(definition["id"], definition["default"])
                  if rig else definition["default"])
+        generated = definition["id"] in driver_report["generated"]
         self._avatar_shape_refreshing = True
         try:
             spin_blocker = QSignalBlocker(self.avatar_shape_value)
             slider_blocker = QSignalBlocker(self.avatar_shape_slider)
-            self.avatar_shape_default_label.setText(f"{definition['default']:g}  ({definition['minimum']:g} to {definition['maximum']:g})")
+            source_note = "  (viewer-driven preview; source value is preserved)" if generated else ""
+            self.avatar_shape_default_label.setText(
+                f"{definition['default']:g}  ({definition['minimum']:g} to {definition['maximum']:g}){source_note}"
+            )
             self.avatar_shape_value.setRange(definition["minimum"], definition["maximum"])
             self.avatar_shape_value.setValue(value)
             span = definition["maximum"] - definition["minimum"]
             self.avatar_shape_slider.setValue(round((value - definition["minimum"]) / span * 1000)
                                               if span else 0)
+            self.avatar_shape_slider.setEnabled(not generated)
+            self.avatar_shape_value.setEnabled(not generated)
             del spin_blocker, slider_blocker
         finally:
             self._avatar_shape_refreshing = False
@@ -3844,14 +3874,18 @@ class AuroraMainWindow(QMainWindow):
             values[definition["id"]] = value
         self._commit_avatar_shape(values, self.avatar_shape_sex.currentData())
 
-    def _commit_avatar_shape(self, values: dict[str, float], sex: str):
+    def _commit_avatar_shape(self, values: dict[str, float], sex: str,
+                             source_xml_b64: str | None = None):
         rig = self._active_shape_rig()
         if rig is None:
             return
-        self._run("set_avatar_shape", {
+        args = {
             "skeleton_id": rig.id, "values": values, "sex": sex,
             "object_ids": rig.bound_object_ids(),
-        })
+        }
+        if source_xml_b64 is not None:
+            args["source_xml_b64"] = source_xml_b64
+        self._run("set_avatar_shape", args)
         self._refresh_avatar_shape_controls()
 
     def _apply_avatar_shape_sex(self, *_args):
@@ -3874,6 +3908,90 @@ class AuroraMainWindow(QMainWindow):
         rig = self._active_shape_rig()
         if rig is not None:
             self._commit_avatar_shape({}, rig.avatar_shape_sex)
+
+    def import_avatar_shape_xml(self):
+        rig = self._active_shape_rig()
+        if rig is None:
+            self.report_error("Select or create the target skeleton before importing an avatar shape.")
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Import Second Life Avatar Shape", "",
+                                              "Avatar shape XML (*.xml);;All files (*.*)")
+        if not path:
+            return
+        try:
+            source = Path(path)
+            if source.stat().st_size > MAX_SHAPE_XML_BYTES:
+                raise ValueError("Shape XML exceeds the 4 MiB safety limit")
+            parsed = parse_shape_xml(source.read_bytes())
+            preview = (
+                f"Parameters: {parsed['parameter_count']}\n"
+                f"Recognized by the pinned viewer catalog: {parsed['recognized_count']}\n"
+                f"Recognized direct or driven parameter values: {parsed['evaluated_count']}\n"
+                f"Preserved but not directly previewed: {parsed['preserved_unsupported_count']}\n"
+                f"Viewer defaults evaluated for omitted driver inputs: {parsed['default_driver_input_count']} "
+                "(evaluation only; not added to saved source values)\n"
+                f"Default-driven preview values: {parsed['generated_from_defaults_count']}\n"
+                f"Texture UUID records preserved (not downloaded): {len(parsed['textures'])}\n\n"
+                "The original XML will be retained in the project. Continue and apply supported preview effects?"
+            )
+            if QMessageBox.question(self, "Review Avatar Shape Import", preview,
+                                    QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel,
+                                    QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Apply:
+                return
+            self._commit_avatar_shape(parsed["values"], parsed["sex"], parsed["raw_b64"])
+            if parsed["warnings"]:
+                self.report_error("Shape imported with preserved records Nexus does not interpret: "
+                                  + "; ".join(parsed["warnings"][:5]))
+        except (OSError, ValueError, TypeError) as exc:
+            self.report_error(f"Could not import avatar shape XML: {exc}")
+
+    def _write_avatar_shape_xml(self, title: str, payload: bytes) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, title, "Aurora Avatar Shape.xml",
+                                              "Avatar shape XML (*.xml)")
+        if not path:
+            return
+        target = Path(path)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(prefix=f".{target.name}.", suffix=".tmp",
+                                             dir=target.parent, delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+        except OSError as exc:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+            self.report_error(f"Could not export avatar shape XML: {exc}")
+
+    def export_current_avatar_shape_xml(self):
+        rig = self._active_shape_rig()
+        if rig is None:
+            self.report_error("Select a skeleton before exporting its avatar shape.")
+            return
+        try:
+            payload = export_shape_xml(rig.avatar_shape_values, rig.avatar_shape_xml_source_b64,
+                                       rig.name, rig.avatar_shape_sex)
+            self._write_avatar_shape_xml("Export Current Avatar Shape", payload)
+        except (ValueError, TypeError) as exc:
+            self.report_error(f"Could not create current avatar shape XML: {exc}")
+
+    def export_original_avatar_shape_xml(self):
+        rig = self._active_shape_rig()
+        if rig is None or rig.avatar_shape_xml_source_b64 is None:
+            self.report_error("This skeleton has no imported shape XML source to preserve.")
+            return
+        try:
+            from .avatar_shape import validate_shape_xml_source
+            import base64
+            validate_shape_xml_source(rig.avatar_shape_xml_source_b64)
+            self._write_avatar_shape_xml(
+                "Export Original Imported Shape XML",
+                base64.b64decode(rig.avatar_shape_xml_source_b64, validate=True),
+            )
+        except (ValueError, TypeError) as exc:
+            self.report_error(f"Could not export original avatar shape XML: {exc}")
 
     def save_avatar_shape_preset(self):
         rig = self._active_shape_rig()
