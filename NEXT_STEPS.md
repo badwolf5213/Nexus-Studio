@@ -10,7 +10,7 @@ OBJ, STL, and COLLADA import/export now accept cooperative cancellation tokens a
 
 ## Product requirements still incomplete
 
-Avastar `.blend` import now has an initial source implementation for a single armature plus multiple weighted mesh objects, tested against Nikki's supplied Ruth2/Partial Linden file. Continue with broader Avastar-format fixtures and safe metadata/material/texture handling, then rigged Bento/custom COLLADA export and animation import/playback. The current importer does not preserve Avastar animation/actions, constraints, shape keys, evaluated modifiers, or full Blender scene state. Do not call this complete Avastar compatibility yet.
+Continue the `.blend` scene bridge toward high-fidelity project migration: safe external/packed image resolution, broader UV/material texture assignment, hierarchy/collection data, shape keys, supported modifier evaluation, animation/actions, and camera/light data, with explicit unsupported-data reports. Current work preserves single-armature weights, multiple meshes, classic material names/colors, per-face material assignments, and supported UV layers from Nikki's Ruth2 file; it does not import arbitrary shader graphs, external images, actions, constraints, shape keys, evaluated modifiers, or all scene state. Then expand Avastar/Bento rig export and animation playback. Do not describe this as complete Blender or Avastar compatibility until each supported data family is implemented and validated.
 
 The classic map authoring slice and the initial standalone Alice provider boundary are implemented in source and covered by offscreen/fake-provider tests. See the foundation and test reports for exact capabilities. The application is not feature-complete.
 

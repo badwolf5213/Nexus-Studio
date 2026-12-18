@@ -639,7 +639,7 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
     ) for warning in mesh_result.warnings]
     warnings.extend((
         "Avastar armature rest hierarchy and mesh vertex-group weights were imported. Non-unit weight sums were normalized to match Blender skin evaluation.",
-        "Avastar animation, constraints, shape keys, material/texture setup, and non-armature modifier evaluation are not imported.",
+        "Avastar animation, constraints, shape keys, texture/shader node setup, and non-armature modifier evaluation are not imported; Blender material names, diffuse colors, and per-face assignments are retained.",
         "Mesh object transforms were baked into rigged vertices to align them with the armature rest space.",
         "Blender scene hierarchy and all non-rig mesh resources are not preserved by the standalone interchange path.",
     ))

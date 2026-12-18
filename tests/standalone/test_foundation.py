@@ -4682,6 +4682,24 @@ class BlendImportTests(unittest.TestCase):
         self.assertAlmostEqual(-5.0660853, imported[1].position[0], places=5)
         self.assertAlmostEqual(0.3881984, imported[1].scale[0], places=5)
 
+    def test_blend_import_preserves_material_slots_face_assignments_and_nexus_roundtrip(self):
+        fixture = Path(__file__).resolve().parents[2] / "tests" / "files" / "gameengine" / "framing_extend.blend"
+        if not fixture.is_file():
+            self.skipTest("Legacy Blender multi-material fixture is not present in this checkout")
+        scene = Scene()
+        result = import_blend(fixture, scene)
+        self.assertEqual(5, len(scene.materials))
+        meshes = [scene.objects[object_id].mesh for object_id in result.object_ids]
+        self.assertEqual(54, sum(sum(value is not None for value in mesh.face_material_ids) for mesh in meshes))
+        self.assertTrue(all(material_id in scene.materials
+                            for mesh in meshes for material_id in mesh.face_material_ids if material_id))
+        scene.validate()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "materials.nexus"
+            save_scene_project(path, name="Imported materials", scene=scene)
+            reopened = load_scene_project(path)
+        self.assertEqual(scene.to_dict(), reopened.scene.to_dict())
+
     def test_zstandard_compressed_legacy_repository_fixture_imports(self):
         try:
             import zstandard

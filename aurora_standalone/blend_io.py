@@ -18,7 +18,7 @@ import struct
 import tempfile
 from typing import BinaryIO
 
-from .scene import MeshData, Scene, SceneError
+from .scene import Material, MeshData, Scene, SceneError
 from ._vendor import blendfile
 
 
@@ -329,21 +329,27 @@ def _read_mesh(file, mesh_block) -> MeshData:
         faces.append(face)
 
     mesh = MeshData(vertices, faces)
-    uv_data, uv_name = _first_uv_layer(file, mesh_block)
-    if uv_data is not None:
+    uv_layers = _uv_layers(file, mesh_block)
+    for uv_data, uv_name in uv_layers:
         if uv_data.count != loop_count:
             raise BlendImportError(".blend UV layer size does not match mesh loops")
         loop_uvs = []
         for index in range(loop_count):
             try:
-                uv = (uv_data.get((b"x",), base_index=index), uv_data.get((b"y",), base_index=index))
+                if b"uv" in uv_data.dna_type.field_from_name:
+                    uv = uv_data.get((b"uv",), base_index=index)
+                else:
+                    uv = (uv_data.get((b"x",), base_index=index), uv_data.get((b"y",), base_index=index))
             except (KeyError, ValueError, AssertionError, IndexError) as exc:
                 raise BlendImportError("Unsupported .blend UV layer layout") from exc
-            if any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in uv):
+            if (not isinstance(uv, (tuple, list)) or len(uv) < 2
+                    or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(value) for value in uv[:2])):
                 raise BlendImportError(".blend UV layer contains a non-finite coordinate")
             loop_uvs.append((float(uv[0]), float(uv[1])))
         mesh.uv_maps[uv_name] = [loop_uvs[offsets[i]:offsets[i + 1]] for i in range(face_count)]
-        mesh.active_uv_map = uv_name
+    if uv_layers:
+        mesh.active_uv_map = uv_layers[0][1]
     try:
         mesh.validate()
     except SceneError as exc:
@@ -418,6 +424,27 @@ def _read_legacy_mesh(file, mesh_block, vertex_count: int, loop_count: int, face
             loop_uvs.append((float(uv[0]), float(uv[1])))
         mesh.uv_maps["UVMap"] = [loop_uvs[start:start + count] for start, count in loop_ranges]
         mesh.active_uv_map = "UVMap"
+    # Blender 2.8-era files can keep legacy geometry arrays while storing UVs
+    # in CustomData. Prefer those named layers and retain every supported map.
+    custom_uv_layers = _uv_layers(file, mesh_block)
+    for layer, name in custom_uv_layers:
+        if layer.count != loop_count:
+            raise BlendImportError(".blend UV layer size does not match legacy mesh loops")
+        loop_uvs = []
+        for index in range(loop_count):
+            try:
+                uv = (layer.get((b"uv",), base_index=index) if b"uv" in layer.dna_type.field_from_name
+                      else (layer.get((b"x",), base_index=index), layer.get((b"y",), base_index=index)))
+            except (KeyError, ValueError, AssertionError, IndexError) as exc:
+                raise BlendImportError("Unsupported legacy .blend UV layer layout") from exc
+            if (not isinstance(uv, (tuple, list)) or len(uv) < 2
+                    or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(value) for value in uv[:2])):
+                raise BlendImportError("Legacy .blend UV layer contains a non-finite coordinate")
+            loop_uvs.append((float(uv[0]), float(uv[1])))
+        mesh.uv_maps[name] = [loop_uvs[start:start + count] for start, count in loop_ranges]
+    if custom_uv_layers and not mesh.uv_maps:
+        mesh.active_uv_map = custom_uv_layers[0][1]
     try:
         mesh.validate()
     except SceneError as exc:
@@ -429,13 +456,15 @@ def reader_endian(file) -> str:
     return file.header.endian_str.decode("ascii")
 
 
-def _first_uv_layer(file, mesh):
+def _uv_layers(file, mesh):
     pointer = _pointer(mesh, (b"ldata", b"layers"))
     layers = _data_block(file, pointer, "loop custom data")
     if layers is None:
-        return None, ""
+        return []
     if layers.count < 0 or layers.count > 4096:
         raise BlendImportError(".blend mesh has an unsafe custom-data layer count")
+    result = []
+    names = set()
     for index in range(layers.count):
         try:
             layer_type = layers.get((b"type",), base_index=index)
@@ -443,11 +472,159 @@ def _first_uv_layer(file, mesh):
             data_pointer = layers.get((b"data",), base_index=index)
         except (KeyError, ValueError, AssertionError, IndexError) as exc:
             raise BlendImportError("Malformed .blend UV layer metadata") from exc
-        if layer_type == 49:
+        # Blender's legacy MLoopUV custom-data layer used type 16; newer
+        # versions serialize UVs as generic float2 layers (type 49).
+        if layer_type in (16, 49):
             if not isinstance(name, str) or not name or len(name) > MAX_NAME_BYTES:
                 raise BlendImportError(".blend UV layer has an invalid name")
-            return _data_block(file, data_pointer, name), name
-    return None, ""
+            if name in names:
+                raise BlendImportError(".blend mesh has duplicate UV layer names")
+            data = _data_block(file, data_pointer, name)
+            if data is None:
+                raise BlendImportError(f".blend UV layer {name!r} has no coordinate data")
+            result.append((data, name))
+            names.add(name)
+    return result
+
+
+def _material_pointer_array(file, address: int, count: int, label: str) -> list[int]:
+    """Read a bounded Blender ID-pointer array (the SDNA type is not reliable here)."""
+    if count < 0 or count > 4096:
+        raise BlendImportError(f".blend {label} count exceeds the safe limit")
+    if not count:
+        return []
+    block = _data_block(file, address, label)
+    pointer_size = file.header.pointer_size
+    expected = count * pointer_size
+    if block is None or block.size != expected:
+        raise BlendImportError(f".blend {label} array has an invalid size")
+    old_position = file.handle.tell()
+    try:
+        file.handle.seek(block.file_offset)
+        payload = file.handle.read(expected)
+    finally:
+        file.handle.seek(old_position)
+    if len(payload) != expected:
+        raise BlendImportError(f".blend {label} array is truncated")
+    byte_order = "<" if file.header.is_little_endian else ">"
+    return list(struct.unpack(byte_order + ("I" if pointer_size == 4 else "Q") * count, payload))
+
+
+def _read_blend_materials(file) -> tuple[dict[int, Material], list[str]]:
+    """Read material names and classic diffuse colors; shader graphs remain unsupported."""
+    materials: dict[int, Material] = {}
+    warnings: list[str] = []
+    blocks = file.find_blocks_from_code(b"MA")
+    if len(blocks) > 100_000:
+        raise BlendImportError(".blend file contains too many material datablocks")
+    for block in blocks:
+        if block.dna_type_name != "Material":
+            continue
+        try:
+            name = _name(block)
+            if all(field in block.dna_type.field_from_name for field in (b"r", b"g", b"b")):
+                rgb = tuple(block.get((field,)) for field in (b"r", b"g", b"b"))
+                alpha_field = b"a" if b"a" in block.dna_type.field_from_name else b"alpha"
+                alpha = block.get((alpha_field,), default=1.0)
+                color = (*rgb, alpha)
+            elif b"diffuse_color" in block.dna_type.field_from_name:
+                color = block.get((b"diffuse_color",))
+            else:
+                color = (0.8, 0.8, 0.8, 1.0)
+            if (not isinstance(color, (tuple, list)) or len(color) != 4
+                    or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(value) for value in color)):
+                raise BlendImportError(f"Material {name!r} has invalid diffuse color data")
+            diffuse = tuple(max(0.0, min(1.0, float(value))) for value in color)
+            material = Material(name=name, diffuse_color=diffuse)
+            material.validate()
+            materials[block.addr_old] = material
+            if _pointer(block, (b"nodetree",)):
+                warnings.append("Blender shader node graphs are not translated; imported material base colors are retained")
+        except BlendImportError:
+            raise
+        except (KeyError, ValueError, TypeError, OverflowError, AssertionError) as exc:
+            raise BlendImportError(f"Could not read Blender material data: {exc}") from exc
+    return materials, list(dict.fromkeys(warnings))
+
+
+def _mesh_material_slots(file, obj, mesh, imported_materials: dict[int, Material]) -> list[Material | None]:
+    """Resolve the supported object override or mesh-level material slots."""
+    object_count = obj.get((b"totcol",), default=0)
+    mesh_count = mesh.get((b"totcol",), default=0)
+    if any(type(count) is not int or count < 0 or count > 4096 for count in (object_count, mesh_count)):
+        raise BlendImportError(".blend object or mesh has an invalid material-slot count")
+    object_pointers = (_material_pointer_array(file, _pointer(obj, (b"mat",)), object_count,
+                                               "object material slots") if object_count else [])
+    mesh_pointers = (_material_pointer_array(file, _pointer(mesh, (b"mat",)), mesh_count,
+                                             "mesh material slots") if mesh_count else [])
+    if not object_pointers and not mesh_pointers:
+        return []
+    # Empty Object.mat entries mean “inherit this slot from the Mesh”, as in Blender.
+    pointers = [
+        (object_pointers[index] if index < len(object_pointers) and object_pointers[index]
+         else mesh_pointers[index] if index < len(mesh_pointers) else 0)
+        for index in range(max(len(object_pointers), len(mesh_pointers)))
+    ]
+    slots: list[Material | None] = []
+    for address in pointers:
+        material = imported_materials.get(address)
+        slots.append(material)
+    return slots
+
+
+def _face_material_indexes(file, mesh, face_count: int) -> list[int]:
+    """Read stored polygon slot indices from legacy MPoly or modern custom data."""
+    if b"mpoly" in mesh.dna_type.field_from_name:
+        pointer = _pointer(mesh, (b"mpoly",))
+        # In modern files the legacy compatibility pointer can be non-zero but
+        # have no serialized block; the named polygon custom-data layer below is
+        # authoritative for those versions.
+        polygons = file.find_block_from_offset(pointer) if pointer else None
+        if polygons is not None:
+            if polygons.count == face_count and b"mat_nr" in polygons.dna_type.field_from_name:
+                indexes = [polygons.get((b"mat_nr",), base_index=index) for index in range(face_count)]
+                if any(type(index) is not int or index < 0 for index in indexes):
+                    raise BlendImportError(".blend polygon references an invalid material slot")
+                return indexes
+    pointer = _pointer(mesh, (b"pdata", b"layers")) if b"pdata" in mesh.dna_type.field_from_name else 0
+    layers = _data_block(file, pointer, "polygon custom data")
+    if layers is not None:
+        if layers.count > 4096:
+            raise BlendImportError(".blend polygon custom data has too many layers")
+        for layer_index in range(layers.count):
+            layer_type = layers.get((b"type",), base_index=layer_index)
+            name = layers.get((b"name",), base_index=layer_index)
+            data_pointer = layers.get((b"data",), base_index=layer_index)
+            if name in (".material_index", "material_index"):
+                data = _data_block(file, data_pointer, "polygon material indices")
+                if data is None or data.count != face_count:
+                    raise BlendImportError(".blend polygon material index layer is truncated")
+                value_field = next((field for field in (b"value", b"i")
+                                    if field in data.dna_type.field_from_name), None)
+                if value_field is None:
+                    raise BlendImportError(".blend polygon material index layer has an unsupported layout")
+                values = [data.get((value_field,), base_index=index) for index in range(face_count)]
+                if any(type(index) is not int or index < 0 for index in values):
+                    raise BlendImportError(".blend polygon references an invalid material slot")
+                return values
+    return [0] * face_count
+
+
+def _assign_face_materials(file, obj, source_mesh, mesh: MeshData,
+                           imported_materials: dict[int, Material]) -> list[Material]:
+    slots = _mesh_material_slots(file, obj, source_mesh, imported_materials)
+    if not slots:
+        return []
+    indexes = _face_material_indexes(file, source_mesh, len(mesh.faces))
+    assignments: list[str | None] = []
+    for index in indexes:
+        if index >= len(slots):
+            raise BlendImportError(".blend polygon refers to a missing material slot")
+        material = slots[index]
+        assignments.append(material.id if material is not None else None)
+    mesh.face_material_ids = assignments
+    return [material for material in slots if material is not None]
 
 
 def _name(block) -> str:
@@ -535,7 +712,7 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
     except Exception as exc:
         raise BlendImportError(f"Could not safely parse .blend file: {exc}") from exc
 
-    prepared: list[tuple[object, MeshData]] = []
+    prepared: list[tuple[object, MeshData, list[Material]]] = []
     warnings: list[str] = []
     try:
         if len(reader.blocks) > MAX_BLEND_BLOCKS:
@@ -544,18 +721,22 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
         object_blocks = reader.find_blocks_from_code(b"OB")
         if len(object_blocks) > MAX_BLEND_OBJECTS:
             raise BlendImportError(".blend file contains too many objects")
+        imported_materials, material_warnings = _read_blend_materials(reader)
+        warnings.extend(material_warnings)
         for obj in object_blocks:
             data_pointer = _pointer(obj, (b"data",))
             mesh_block = mesh_blocks.get(data_pointer)
             if mesh_block is None:
                 continue
-            prepared.append((obj, _read_mesh(reader, mesh_block)))
+            mesh = _read_mesh(reader, mesh_block)
+            used_materials = _assign_face_materials(reader, obj, mesh_block, mesh, imported_materials)
+            prepared.append((obj, mesh, used_materials))
         if not prepared:
             raise BlendImportError(".blend file contains no supported polygon mesh objects")
 
         # Validate every imported transform before touching the destination.
         staged_objects = []
-        for obj, mesh in prepared:
+        for obj, mesh, _used_materials in prepared:
             position = _transform(obj, b"loc")
             rotation = _rotation_degrees(obj)
             scale = _transform(obj, b"size")
@@ -567,6 +748,10 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
         candidate = Scene.from_dict(scene.to_dict())
         created = []
         object_ids_by_address: dict[int, str] = {}
+        imported_ids = {material.id for _obj, _mesh, materials in prepared for material in materials}
+        for material in imported_materials.values():
+            if material.id in imported_ids:
+                candidate.add_material(material)
         for obj, mesh, name, position, rotation, scale in staged_objects:
             target = candidate.add_mesh(name, mesh)
             target.position = position
@@ -581,15 +766,21 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
                 candidate.objects[object_ids_by_address[obj.addr_old]].parent_id = object_ids_by_address[parent_pointer]
             elif parent_pointer:
                 unsupported_parent = True
-        if any(len(uv_mesh.uv_maps) == 0 for _obj, uv_mesh in prepared):
-            warnings.append("Some imported meshes have no active UVMap; additional UV layers are not imported")
+        if any(len(uv_mesh.uv_maps) == 0 for _obj, uv_mesh, _materials in prepared):
+            warnings.append("Some imported meshes have no UVMap")
+        if any(mesh.face_material_ids and any(value is None for value in mesh.face_material_ids)
+               for _obj, mesh, _materials in prepared):
+            warnings.append("Some polygons use empty or externally linked material slots that are unavailable in the source file")
         warnings.extend((
-            "Only stored polygon mesh geometry, object transforms, mesh-object parent links, and the first UV layer are imported.",
-            "Modifiers are not evaluated; materials, textures, curves, armatures, animation, linked libraries, and collection state are not imported.",
+            "Stored polygon mesh geometry, object transforms, mesh-object parent links, and all supported UV layers are imported; active UV defaults to the legacy UVMap when present, otherwise the first detected layer.",
+            "Material names, classic diffuse colors, and per-polygon material assignments are imported; texture images and shader graphs are not translated.",
+            "Modifiers are not evaluated; curves, armatures, animation, linked libraries, and collection state are not imported by this static mesh path.",
         ))
         if unsupported_parent:
             warnings.append("Parent relationships to non-mesh or otherwise unimported objects are omitted")
         candidate.validate()
+        for material_id in imported_ids:
+            scene.materials[material_id] = candidate.materials[material_id]
         for object_id in created:
             scene.objects[object_id] = candidate.objects[object_id]
         # Imports do not change the user's active object or existing selection.
