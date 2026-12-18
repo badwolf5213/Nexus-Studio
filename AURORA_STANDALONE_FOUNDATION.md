@@ -1,5 +1,15 @@
 # Aurora Nexus Standalone Foundation
 
+## Unrigged clothing bind and transfer approval - source implemented (2026-12-18)
+
+Avatar > Controlled Weight Transfer can now target an unrigged mesh. The creator selects an established source body and the intended existing skeleton, previews nearest-surface or nearest-vertex transfer in a detached scene, then explicitly approves. Approval creates the garment binding and transfers the reviewed rows as one undoable operation. New bindings persist as `creator_approved_transfer`; they have no claimed imported source-weight baseline. Source weights, target topology, UVs, materials, and target object transforms are not changed by preview. Unresolved imported skin maps are rejected, so this cannot bypass Ruth2's binding review.
+
+This path currently requires source and garment world transforms to be identity. The native skinning model has not established a safe general conversion between arbitrary object transforms and skeleton bind space; transformed cases fail closed. It also requires the exact same skeleton ID and does not support remapping. The supplied repository has no authentic clothing fixture, so approval/persistence/undo were tested with a clearly synthetic box garment. The vertex-sampled clearance diagnostic below is not a complete intersection or fit test. See `TEST_RESULTS.md` for current evidence and remaining Clothing Fit Studio work.
+
+## Clothing surface-clearance diagnostic - source implemented (2026-12-18)
+
+Avatar > Clothing Fit Diagnostics asynchronously samples current garment vertices against an accelerated reference-body triangle surface. It reports unsigned distance min/mean/max and below-threshold vertices, supports cancellation/stale-snapshot rejection, and can select flagged garment vertices. For a closed edge-manifold body it reports provisional ray-parity inside candidates. It does not test body self-intersections or triangle/triangle crossings; open/nonmanifold bodies have no inside/outside classification. This is current-pose/current-geometry sampling only: shape/animation batch coverage, a viewport clearance color overlay, and geometry fitting adjustments are not implemented. A report is a diagnostic, not an automated fitting result.
+
 ## Native skin-weight editing and controlled transfer - source implemented (2026-12-18)
 
 Bound meshes now distinguish a verified imported/approved source weight baseline from the editable weight layer. Old `.nexus` bindings without the optional baseline remain readable; manually bound meshes do not pretend to have original weights. The Avatar tab offers Add/Subtract/Replace/Smooth/Erase viewport strokes, radius/strength/falloff/spacing controls, selected-vertex restriction, selected-bone heat-map colors and legend, a numerical selected-vertex influence table with locks, and Restore Original. Each completed stroke or numerical edit is a validated undoable operation. Deformation is recalculated from original binding vertices and current pose/shape data; the paint preview does not change source weights. Painting is screen-projected and does not yet occlude hidden surfaces.

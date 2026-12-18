@@ -76,7 +76,11 @@ from .viewport_render import (
 from .weight_reduction import (
     WeightReductionError, analyze_weight_reduction, apply_weight_reduction_to_export_snapshot,
 )
-from .skin_transfer import preview_weight_transfer as build_weight_transfer_preview
+from .skin_transfer import (
+    preview_clothing_binding_transfer as build_clothing_binding_preview,
+    preview_weight_transfer as build_weight_transfer_preview,
+)
+from .clothing_fit import analyze_clothing_clearance
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
 
@@ -476,13 +480,52 @@ class _WeightTransferWorker(QRunnable):
     def run(self):
         try:
             scene = Scene.from_dict(self.scene_data)
-            preview = build_weight_transfer_preview(
-                scene, **self.parameters, cancel_event=self.cancel_event,
+            parameters = dict(self.parameters)
+            creates_binding = parameters.pop("create_binding", False)
+            preview_builder = build_clothing_binding_preview if creates_binding else build_weight_transfer_preview
+            preview = preview_builder(
+                scene, **parameters, cancel_event=self.cancel_event,
                 progress=lambda done, total, phase: self.signals.progress.emit(
                     self, done, total, phase
                 ),
             )
             self.signals.completed.emit(self, preview, None, False)
+        except Exception as exc:
+            self.signals.completed.emit(
+                self, None, str(exc) or type(exc).__name__, self.cancel_event.is_set()
+            )
+
+
+class _ClothingFitSignals(QObject):
+    completed = Signal(object, object, object, bool)
+    progress = Signal(object, int, int, str)
+
+
+class _ClothingFitWorker(QRunnable):
+    """Analyze a detached scene snapshot without blocking or mutating the project."""
+
+    def __init__(self, scene_data, body_id, garment_id, threshold, receiver, progress_receiver):
+        super().__init__()
+        self.scene_data = scene_data
+        self.body_id = body_id
+        self.garment_id = garment_id
+        self.threshold = threshold
+        self.cancel_event = threading.Event()
+        self.scene_fingerprint = None
+        self.signals = _ClothingFitSignals()
+        self.signals.completed.connect(receiver)
+        self.signals.progress.connect(progress_receiver)
+
+    @Slot()
+    def run(self):
+        try:
+            scene = Scene.from_dict(self.scene_data)
+            report = analyze_clothing_clearance(
+                scene, self.body_id, self.garment_id, threshold=self.threshold,
+                cancel_event=self.cancel_event,
+                progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
+            )
+            self.signals.completed.emit(self, report, None, False)
         except Exception as exc:
             self.signals.completed.emit(
                 self, None, str(exc) or type(exc).__name__, self.cancel_event.is_set()
@@ -4105,7 +4148,8 @@ class AuroraMainWindow(QMainWindow):
         transfer_buttons.addWidget(self.weight_transfer_cancel_button)
         transfer_form.addRow(transfer_buttons)
         self.weight_transfer_report = QLabel(
-            "Choose a bound source and target on the same confirmed skeleton. Preview is detached until approved."
+            "Choose a confirmed source body and an established target, or an unrigged garment. "
+            "For a new garment, select its intended skeleton above. Preview remains detached until approved."
         )
         self.weight_transfer_report.setWordWrap(True)
         transfer_form.addRow(self.weight_transfer_report)
@@ -4114,6 +4158,40 @@ class AuroraMainWindow(QMainWindow):
             "Ruth2 unresolved candidates are never accepted as source or target bindings."
         ))
         layout.addWidget(transfer_group)
+
+        fit_group = QGroupBox("Clothing Fit Diagnostics")
+        fit_form = QFormLayout(fit_group)
+        self.clothing_fit_body = QComboBox()
+        fit_form.addRow("Reference body", self.clothing_fit_body)
+        self.clothing_fit_garment = QComboBox()
+        fit_form.addRow("Garment", self.clothing_fit_garment)
+        self.clothing_fit_threshold = self._number(0.005, 0.0, 1000.0)
+        self.clothing_fit_threshold.setDecimals(5)
+        self.clothing_fit_threshold.setSuffix(" m")
+        fit_form.addRow("Minimum surface clearance", self.clothing_fit_threshold)
+        fit_actions = QHBoxLayout()
+        self.clothing_fit_analyze_button = QPushButton("Analyze Current Pose")
+        self.clothing_fit_analyze_button.clicked.connect(self.analyze_clothing_fit)
+        self.clothing_fit_cancel_button = QPushButton("Cancel")
+        self.clothing_fit_cancel_button.setEnabled(False)
+        self.clothing_fit_cancel_button.clicked.connect(self.cancel_clothing_fit)
+        self.clothing_fit_select_button = QPushButton("Select Reported Vertices")
+        self.clothing_fit_select_button.setEnabled(False)
+        self.clothing_fit_select_button.clicked.connect(self.select_clothing_fit_vertices)
+        fit_actions.addWidget(self.clothing_fit_analyze_button)
+        fit_actions.addWidget(self.clothing_fit_cancel_button)
+        fit_actions.addWidget(self.clothing_fit_select_button)
+        fit_form.addRow(fit_actions)
+        self.clothing_fit_report = QLabel(
+            "Samples garment vertices against the current body surface and current evaluated pose. "
+            "This is a discrete unsigned-distance check; triangle intersections and animation between frames are not tested."
+        )
+        self.clothing_fit_report.setWordWrap(True)
+        fit_form.addRow(self.clothing_fit_report)
+        layout.addWidget(fit_group)
+        self._clothing_fit_worker = None
+        self._clothing_fit_progress_dialog = None
+        self._clothing_fit_report_data = None
 
         pose_group = QGroupBox("Bone Pose Preview")
         pose_form = QFormLayout(pose_group)
@@ -4144,6 +4222,8 @@ class AuroraMainWindow(QMainWindow):
         layout.addStretch(1)
         self.rig_skeleton_combo.currentIndexChanged.connect(self._refresh_rig_bones)
         self.rig_bone_combo.currentIndexChanged.connect(self._select_rig_bone_in_tree)
+        self.rig_skeleton_combo.currentIndexChanged.connect(self._refresh_weight_transfer_controls)
+        self._refresh_clothing_fit_controls()
         self._refresh_rig_controls()
         self._refresh_animation_controls()
         return page
@@ -4485,7 +4565,144 @@ class AuroraMainWindow(QMainWindow):
         self._refresh_unresolved_skin_controls()
         self._refresh_avatar_shape_controls()
         self._refresh_weight_transfer_controls()
+        self._refresh_clothing_fit_controls()
         self._refresh_weight_editor()
+
+    def _refresh_clothing_fit_controls(self):
+        if not hasattr(self, "clothing_fit_body"):
+            return
+        if self._clothing_fit_worker is not None:
+            self.cancel_clothing_fit()
+        options = sorted((obj for obj in self.scene.objects.values() if obj.mesh is not None),
+                         key=lambda item: item.name.casefold())
+        for combo in (self.clothing_fit_body, self.clothing_fit_garment):
+            previous = combo.currentData()
+            blocker = QSignalBlocker(combo)
+            combo.clear()
+            for obj in options:
+                combo.addItem(obj.name, obj.id)
+            index = combo.findData(previous)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+            del blocker
+        self._clothing_fit_report_data = None
+        self.clothing_fit_select_button.setEnabled(False)
+
+    def analyze_clothing_fit(self):
+        body_id = self.clothing_fit_body.currentData()
+        garment_id = self.clothing_fit_garment.currentData()
+        if not body_id or not garment_id or body_id == garment_id:
+            self.report_error("Choose two different mesh objects for fit analysis.")
+            return
+        try:
+            scene_data = self.scene.to_dict()
+            worker = _ClothingFitWorker(
+                scene_data, body_id, garment_id, self.clothing_fit_threshold.value(),
+                self._clothing_fit_completed, self._clothing_fit_progress,
+            )
+            worker.scene_fingerprint = self._scene_export_fingerprint(scene_data)
+        except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
+            self.clothing_fit_report.setText(f"Fit analysis was not started: {exc}")
+            return
+        self._clothing_fit_report_data = None
+        self._clothing_fit_worker = worker
+        dialog = QProgressDialog("Analyzing current body and garment geometry…", "Cancel", 0, 0, self)
+        dialog.setWindowTitle("Clothing Fit Diagnostics")
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.canceled.connect(worker.cancel_event.set)
+        dialog.show()
+        self._clothing_fit_progress_dialog = dialog
+        self.clothing_fit_analyze_button.setEnabled(False)
+        self.clothing_fit_cancel_button.setEnabled(True)
+        self.clothing_fit_select_button.setEnabled(False)
+        self.clothing_fit_report.setText("Analyzing sampled garment vertices; project geometry is unchanged…")
+        self._export_pool.start(worker)
+
+    @Slot(object, int, int, str)
+    def _clothing_fit_progress(self, worker, done, total, phase):
+        if worker is not self._clothing_fit_worker or self._clothing_fit_progress_dialog is None:
+            return
+        dialog = self._clothing_fit_progress_dialog
+        if total > 0:
+            dialog.setRange(0, 1000)
+            dialog.setValue(min(1000, int(done * 1000 / total)))
+            dialog.setLabelText(f"{phase} ({min(100, int(done * 100 / total))}%)")
+        else:
+            dialog.setRange(0, 0)
+            dialog.setLabelText(phase)
+
+    @Slot(object, object, object, bool)
+    def _clothing_fit_completed(self, worker, report, error, cancelled):
+        if worker is not self._clothing_fit_worker:
+            return
+        self._clothing_fit_worker = None
+        dialog = self._clothing_fit_progress_dialog
+        self._clothing_fit_progress_dialog = None
+        if dialog is not None:
+            dialog.close()
+        self.clothing_fit_analyze_button.setEnabled(True)
+        self.clothing_fit_cancel_button.setEnabled(False)
+        if cancelled:
+            self.clothing_fit_report.setText("Fit analysis cancelled; the scene was not changed.")
+            return
+        if error:
+            self.clothing_fit_report.setText(f"Fit analysis failed safely: {error}")
+            return
+        try:
+            current = self._scene_export_fingerprint(self.scene.to_dict())
+        except (ValueError, TypeError, KeyError):
+            current = None
+        if current != worker.scene_fingerprint:
+            self.clothing_fit_report.setText("Fit report discarded because the project changed during analysis.")
+            return
+        self._clothing_fit_report_data = report
+        summary = report.summary()
+        if report.body_closed:
+            status = (f"{summary['inside_by_parity_candidates']:,} ray-parity inside candidates on a closed-edge body; "
+                      f"{summary['insufficient_clearance_vertices']:,} additional vertices below threshold; "
+                      f"{summary['clear_vertices']:,} meet threshold.")
+        else:
+            status = (f"Body is open/nonmanifold; inside/outside is unknown. "
+                      f"{summary['insufficient_clearance_vertices']:,} vertices are below threshold; "
+                      f"{summary['clear_vertices']:,} meet sampled distance threshold.")
+        self.clothing_fit_report.setText(
+            f"{report.sampled_vertices:,} garment vertices sampled. {status} "
+            f"Unsigned surface distance min/mean/max: {report.minimum_distance:.6g} / "
+            f"{report.mean_distance:.6g} / {report.maximum_distance:.6g} m. "
+            "Inside candidates use ray parity; body self-intersections are not checked. "
+            "Triangle-triangle crossings, continuous garment clearance, and animation between frames are not tested."
+        )
+        self.clothing_fit_select_button.setEnabled(bool(
+            report.inside_candidate_vertices or report.insufficient_clearance_vertices
+        ))
+
+    def cancel_clothing_fit(self):
+        worker = self._clothing_fit_worker
+        if worker is not None:
+            worker.cancel_event.set()
+            self._clothing_fit_worker = None
+        dialog = self._clothing_fit_progress_dialog
+        self._clothing_fit_progress_dialog = None
+        if dialog is not None:
+            dialog.close()
+        if hasattr(self, "clothing_fit_analyze_button"):
+            self.clothing_fit_analyze_button.setEnabled(True)
+            self.clothing_fit_cancel_button.setEnabled(False)
+            self.clothing_fit_report.setText("Fit analysis cancelled; the scene was not changed.")
+
+    def select_clothing_fit_vertices(self):
+        report = self._clothing_fit_report_data
+        if report is None:
+            return
+        indices = sorted(set(report.inside_candidate_vertices) | set(report.insufficient_clearance_vertices))
+        if not indices:
+            return
+        garment_id = report.garment_id
+        self.scene.set_component_selection(garment_id, "vertex", indices)
+        self.refresh_scene()
 
     def _refresh_rig_transform_provenance(self, *_args):
         if not hasattr(self, "rig_transform_provenance"):
@@ -5067,23 +5284,25 @@ class AuroraMainWindow(QMainWindow):
             if pending_dialog is not None:
                 pending_dialog.close()
         target = self.scene.objects.get(self.scene.active_object_id)
+        selected_skeleton_id = (target.skin_binding.skeleton_id if target is not None and target.skin_binding is not None
+                                else self.rig_skeleton_combo.currentData()
+                                if hasattr(self, "rig_skeleton_combo") else None)
         previous = self.weight_transfer_source.currentData()
         blocker = QSignalBlocker(self.weight_transfer_source)
         self.weight_transfer_source.clear()
         compatible = []
-        if target is not None and target.skin_binding is not None and target.unresolved_skin is None:
+        if selected_skeleton_id and target is not None and target.mesh is not None and target.unresolved_skin is None:
             compatible = [obj for obj in self.scene.objects.values()
                           if obj.id != target.id and obj.skin_binding is not None
                           and obj.unresolved_skin is None
-                          and obj.skin_binding.skeleton_id == target.skin_binding.skeleton_id]
+                          and obj.skin_binding.skeleton_id == selected_skeleton_id]
         for obj in sorted(compatible, key=lambda item: item.name.casefold()):
             self.weight_transfer_source.addItem(obj.name, obj.id)
         index = self.weight_transfer_source.findData(previous)
         if index >= 0:
             self.weight_transfer_source.setCurrentIndex(index)
         del blocker
-        rig = (self.scene.skeletons.get(target.skin_binding.skeleton_id)
-               if target is not None and target.skin_binding is not None else None)
+        rig = self.scene.skeletons.get(selected_skeleton_id) if selected_skeleton_id else None
         if hasattr(self, "weight_transfer_locked"):
             old_locked = {self.weight_transfer_locked.item(row).data(Qt.ItemDataRole.UserRole)
                           for row in range(self.weight_transfer_locked.count())
@@ -5097,7 +5316,9 @@ class AuroraMainWindow(QMainWindow):
                     item.setCheckState(Qt.CheckState.Checked if bone.id in old_locked
                                        else Qt.CheckState.Unchecked)
                     self.weight_transfer_locked.addItem(item)
-        enabled = target is not None and target.skin_binding is not None and target.unresolved_skin is None
+        enabled = (target is not None and target.mesh is not None and target.unresolved_skin is None
+                   and (target.skin_binding is None or target.skin_binding.skeleton_id == selected_skeleton_id)
+                   and selected_skeleton_id in self.scene.skeletons)
         self.weight_transfer_source.setEnabled(enabled and bool(compatible))
         self.weight_transfer_method.setEnabled(enabled and bool(compatible))
         self.weight_transfer_policy.setEnabled(enabled and bool(compatible))
@@ -5116,10 +5337,14 @@ class AuroraMainWindow(QMainWindow):
         target = self.scene.objects.get(self.scene.active_object_id)
         source_id = self.weight_transfer_source.currentData()
         source = self.scene.objects.get(source_id) if source_id else None
-        if (target is None or source is None or target.skin_binding is None
-                or source.skin_binding is None or target.unresolved_skin is not None
+        skeleton_id = (target.skin_binding.skeleton_id if target is not None and target.skin_binding is not None
+                       else self.rig_skeleton_combo.currentData())
+        create_binding = target is not None and target.skin_binding is None
+        if (target is None or source is None or source.skin_binding is None
+                or (target.skin_binding is not None and target.skin_binding.skeleton_id != skeleton_id)
+                or source.skin_binding.skeleton_id != skeleton_id or target.unresolved_skin is not None
                 or source.unresolved_skin is not None):
-            self.report_error("Choose confirmed, bound source and target meshes on the same skeleton.")
+            self.report_error("Choose a confirmed source and a compatible target. New clothing uses the selected skeleton.")
             return
         selected_vertices = None
         if self.weight_transfer_selected_only.isChecked():
@@ -5139,6 +5364,9 @@ class AuroraMainWindow(QMainWindow):
             "blend_amount": self.weight_transfer_blend.value(),
             "influence_limit": 4, "locked_bone_ids": locked,
         }
+        if create_binding:
+            parameters["skeleton_id"] = skeleton_id
+            parameters["create_binding"] = True
         try:
             scene_data = self.scene.to_dict()
             worker = _WeightTransferWorker(
@@ -5247,14 +5475,16 @@ class AuroraMainWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Apply:
             return
+        creates_binding = preview.creates_binding
         args = {key: value for key, value in parameters.items()
-                if value is not None and key != "influence_limit"}
+                if value is not None and key not in {"influence_limit", "create_binding"}}
         args.update({"maximum_distance": parameters["maximum_distance"],
                      "influence_limit": parameters["influence_limit"],
                      "expected_fingerprint": preview.fingerprint,
                      "vertex_weights": preview.vertex_weights})
         try:
-            result = self.engine.execute("apply_skin_weight_transfer", args)
+            operation = "approve_clothing_binding_transfer" if creates_binding else "apply_skin_weight_transfer"
+            result = self.engine.execute(operation, args)
             self._weight_transfer_preview = None
             self.mark_dirty()
             self.refresh_scene()

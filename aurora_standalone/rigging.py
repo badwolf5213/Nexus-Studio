@@ -361,9 +361,13 @@ class SkinBinding:
     # Older projects omit it and remain readable; manual binds have no source
     # baseline to restore.
     source_weights: list[dict[str, float]] | None = None
+    binding_origin: str = "unknown"
 
     def validate(self, vertex_count: int, bone_ids: set[str]) -> None:
         _id(self.skeleton_id, "Skin skeleton ID")
+        if self.binding_origin not in {"unknown", "manual", "source_confirmed",
+                                        "user_approved_import", "creator_approved_transfer"}:
+            raise RiggingError("Skin binding origin is invalid")
         if (not isinstance(self.rest_vertices, list) or len(self.rest_vertices) != vertex_count
                 or not isinstance(self.weights, list) or len(self.weights) != vertex_count):
             raise RiggingError("Skin binding data must match the mesh vertex count")
@@ -406,6 +410,8 @@ class SkinBinding:
                 "weights": [dict(sorted(row.items())) for row in self.weights]}
         if self.source_weights is not None:
             result["source_weights"] = [dict(sorted(row.items())) for row in self.source_weights]
+        if self.binding_origin != "unknown":
+            result["binding_origin"] = self.binding_origin
         return result
 
     @classmethod
@@ -419,7 +425,8 @@ class SkinBinding:
         return cls(data.get("skeleton_id", ""), [_vec3(item, "Bind vertex") for item in rest],
                    [dict(row) if isinstance(row, Mapping) else row for row in data["weights"]],
                    ([dict(row) if isinstance(row, Mapping) else row for row in source]
-                    if isinstance(source, list) else None))
+                    if isinstance(source, list) else None),
+                   data.get("binding_origin", "unknown"))
 
 
 @dataclass

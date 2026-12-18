@@ -1887,7 +1887,7 @@ class Scene:
             rig.mesh_object_id = object_id  # schema-1 compatibility alias
         rig.mesh_object_ids.append(object_id)
         obj.skin_binding = SkinBinding(skeleton_id, list(obj.mesh.vertices),
-                                       [{} for _ in obj.mesh.vertices])
+                                       [{} for _ in obj.mesh.vertices], None, "manual")
 
     def unresolved_skin_candidate(self, object_id: str, skeleton_id: str, group_map_index: int,
                                   bone_ids: list[str | None]) -> tuple[SkinBinding, dict[str, int]]:
@@ -1945,7 +1945,8 @@ class Scene:
             else:
                 unweighted_vertices += 1
             weights.append(row)
-        binding = SkinBinding(skeleton_id, list(obj.mesh.vertices), weights)
+        binding = SkinBinding(skeleton_id, list(obj.mesh.vertices), weights,
+                              copy.deepcopy(weights), "user_approved_import")
         binding.source_weights = copy.deepcopy(weights)
         try:
             binding.validate(len(obj.mesh.vertices), valid_bones)

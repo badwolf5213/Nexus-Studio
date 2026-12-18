@@ -8,6 +8,12 @@ The UV Editor supports direct UV-face picking, Shift add/remove, Select All/Clea
 
 # Aurora Nexus Module Status
 
+## Clothing bind/transfer increment - source implemented (2026-12-18)
+
+An unrigged garment can receive a detached nearest-surface or nearest-vertex weight preview from a confirmed body when both use the creator-selected, exact same skeleton. Explicit approval creates and records a `creator_approved_transfer` binding plus weights as one undoable transaction. New clothing is not assigned a fictional source-weight baseline. Unresolved imported weight maps remain blocked. Nonidentity source/garment world transforms currently fail closed because general bind-space conversion is not implemented. Synthetic garment logic and offscreen UI approval/undo are tested; there is no authentic clothing fixture or viewer/grid fit validation. See `TEST_RESULTS.md`.
+
+Clothing Fit Diagnostics now samples current-pose garment vertices against body triangles and reports unsigned surface distances plus below-threshold samples. Ray-parity inside candidates are provisional for closed edge-manifold bodies; self-intersection and triangle-crossing checks are absent. Open/nonmanifold bodies remain unsigned and unclassified. This does not establish continuous or viewer-equivalent garment fit.
+
 ## Avatar shape XML and parameter drivers (2026-12-18)
 
 Source implementation supports Linden `linden_genepool` 1.0 archetypes, safe 4 MiB/100,000-element bounded parsing, numeric-ID/range handling, ID-32 Male_Skeleton sex inference, texture UUID retention without fetching, and lossless original XML preservation in `.nexus`. The UI offers import, byte-exact original export, and current-value export. A 672-ID viewer catalog and 359 pinned driver edges are included; the viewer's piecewise mapping is evaluated in dependency order, including pinned defaults for omitted inputs in imported XML, while source values remain distinct from generated preview values. Direct bone/collision-volume effects cover 42 parameters, with 26 driver edges targeting those transforms. Controlled XML and UI tests use synthetic files, not an authentic viewer-generated archetype. Full surface morph/material appearance effects, clothing-fit diagnostics, desktop review, and viewer/grid results are not implemented or verified.

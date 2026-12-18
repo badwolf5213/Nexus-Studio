@@ -6,6 +6,10 @@
 
 # Known issues
 
+## Clothing bind/fit limitations (2026-12-18)
+
+Unrigged clothing can be bound from a confirmed body only when the body and garment have identity world transforms and both use the explicitly selected same skeleton. The operation has synthetic box-garment and offscreen UI tests; no authentic clothing file is in the supplied fixture set. Clearance currently samples garment vertices only. Closed edge-manifold bodies receive provisional ray-parity inside candidates, but self-intersections and triangle crossings are not checked; open/nonmanifold bodies have no inside classification. No clearance color overlay, fitting adjustment, or shape/animation batch diagnostics exist. Current support does not establish Second Life/OpenSim garment fit. See `TEST_RESULTS.md` for the evidence and next steps.
+
 ## Skin-weight tools: current scope (2026-12-18)
 
 Native painting and transfer are implemented in source and covered by offscreen tests. Current boundaries: brush projection is not occlusion-aware; mirroring, verified left/right vertex correspondence, copy/paste, and invalid-weight viewport highlighting are absent. Transfer currently requires the exact same confirmed skeleton ID, and the UI offers nearest surface/nearest vertex only. Exact-topology service use requires an explicit map but has no UI control. The deformation result is reported numerically, not shown as a temporary target-mesh overlay. Snapshot serialization and owner-thread scene/undo snapshots can still take UI time for large projects. The only realistic timing recorded is one within-rig Aurora_Rig_03 pair; no authentic clothing fixture, high-poly performance campaign, desktop visual acceptance, or viewer/grid fit validation has been performed. Ruth2's separate ambiguous candidates remain unresolved and cannot use these tools.

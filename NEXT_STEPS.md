@@ -1,5 +1,9 @@
 ﻿# Standalone product status and remaining implementation gaps
 
+## Clothing Fit Studio - current source boundary (2026-12-18)
+
+The controlled transfer UI now supports a detached, creator-approved new bind for an unrigged garment using an established body and the selected exact same skeleton. Binding plus initial weights is one undoable operation. It accepts identity world transforms only and has synthetic, not authentic-clothing, coverage. A cancellable current-pose vertex-to-surface clearance scan now reports unsigned distances and provisional ray-parity inside candidates for closed edge-manifold bodies. Next high-value work is triangle intersection and validated inside classification, then a viewport clearance overlay and non-destructive fit previews/adjustments. Also open: shape/animation batch sampling, verified mirror painting, copy/paste, occlusion-aware strokes, provisional transfer deformation display, and safe remapping only after a validated transform model exists. Do not treat nearest-surface transfer or a synthetic garment as fit validation.
+
 ## Native skin weight tools (2026-12-18)
 
 Avatar Studio now has source-baseline preservation, native Add/Subtract/Replace/Smooth/Erase viewport painting, selected-weight heat colors, a numerical influence table with lock controls, and source-weight restoration. Controlled transfer has worker-based nearest-surface/nearest-vertex previews, distance and deformation reports, stale/cancel safeguards, replace/blend/fill-unweighted policies, locked influences, and one-step undoable approval. The standalone suite and independent `pycollada` test cover edited Aurora_Rig_03 output; no desktop visual acceptance or actual clothing fit test occurred. Ruth2's unresolved source-weight-map candidates remain unpaintable/untransferable unless explicitly resolved and approved first.

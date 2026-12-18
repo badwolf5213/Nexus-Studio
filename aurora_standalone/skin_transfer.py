@@ -10,6 +10,7 @@ import copy
 from dataclasses import dataclass
 from typing import Any
 
+from .rigging import SkinBinding, deformed_vertices
 from .scene import Scene, SceneError
 from .viewport_render import _transform_point, _world_matrices
 
@@ -45,6 +46,7 @@ class WeightTransferPreview:
     deformation_max: float
     deformation_mean: float
     deformation_rms: float
+    creates_binding: bool = False
 
     def report(self) -> dict[str, Any]:
         return {
@@ -405,6 +407,103 @@ def preview_weight_transfer(scene: Scene, source_id: str, target_id: str, *,
         None if correspondence is None else tuple(correspondence), tuple(sorted(locked)),
         deformation_max, deformation_mean, deformation_rms,
     )
+
+
+def _detached_clothing_scene(scene: Scene, target_id: str, skeleton_id: str) -> Scene:
+    """Create an uncommitted empty binding so existing transfer math can be reused safely."""
+    if not isinstance(skeleton_id, str) or skeleton_id not in scene.skeletons:
+        raise SceneError("Choose an existing skeleton for the new clothing binding")
+    target = scene.objects.get(target_id)
+    if target is None or target.mesh is None:
+        raise SceneError("Choose a mesh object for clothing binding")
+    if target.unresolved_skin is not None:
+        raise SceneError("Resolve ambiguous imported skin ownership before binding this mesh")
+    if target.skin_binding is not None:
+        raise SceneError("Clothing binding preview requires an unbound target mesh")
+    if target_id in scene.skeletons[skeleton_id].bound_object_ids():
+        raise SceneError("Skeleton already lists this unbound target; repair the stale relationship first")
+    detached = Scene.from_dict(scene.to_dict())
+    garment = detached.objects[target_id]
+    rig = detached.skeletons[skeleton_id]
+    garment.skin_binding = SkinBinding(
+        skeleton_id, list(garment.mesh.vertices), [{} for _ in garment.mesh.vertices],
+        None, "creator_approved_transfer",
+    )
+    if rig.mesh_object_id is None:
+        rig.mesh_object_id = target_id
+    rig.mesh_object_ids.append(target_id)
+    detached.validate()
+    return detached
+
+
+def preview_clothing_binding_transfer(scene: Scene, source_id: str, target_id: str,
+                                      skeleton_id: str, **options) -> WeightTransferPreview:
+    """Preview an approved new garment binding; the original scene stays untouched."""
+    source = scene.objects.get(source_id)
+    if source is None or source.skin_binding is None or source.unresolved_skin is not None:
+        raise SceneError("Select a source mesh with a confirmed skin binding")
+    if source.skin_binding.skeleton_id != skeleton_id:
+        raise SceneError("Selected source does not use the explicitly selected skeleton")
+    matrices = _world_matrices(scene)
+    identity = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
+                (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+    for object_id, role in ((source_id, "bound source"), (target_id, "unrigged garment")):
+        matrix = matrices[object_id]
+        if any(not math.isclose(matrix[row][column], identity[row][column], abs_tol=1e-8)
+               for row in range(4) for column in range(4)):
+            raise SceneError(
+                f"New clothing binding currently requires the {role} world transform to be identity; "
+                "apply or resolve transforms explicitly before previewing"
+            )
+    detached = _detached_clothing_scene(scene, target_id, skeleton_id)
+    preview = preview_weight_transfer(detached, source_id, target_id, **options)
+    return WeightTransferPreview(**{**preview.__dict__, "creates_binding": True})
+
+
+def commit_clothing_binding_transfer(scene: Scene, *, source_id: str, target_id: str,
+                                     skeleton_id: str, method: str, policy: str,
+                                     maximum_distance: float, expected_fingerprint: str,
+                                     vertex_weights: dict, selected_vertices=None,
+                                     blend_amount=0.5, influence_limit=4,
+                                     locked_bone_ids=None) -> int:
+    """Revalidate, then atomically create the new binding and apply approved weights."""
+    preview = preview_clothing_binding_transfer(
+        scene, source_id, target_id, skeleton_id, method=method, policy=policy,
+        maximum_distance=maximum_distance, selected_vertices=selected_vertices,
+        blend_amount=blend_amount, influence_limit=influence_limit,
+        locked_bone_ids=locked_bone_ids,
+    )
+    if preview.fingerprint != expected_fingerprint or preview.vertex_weights != vertex_weights:
+        raise SceneError("Clothing binding preview is stale; create a fresh preview before approval")
+    target = scene.objects[target_id]
+    rig = scene.skeletons[skeleton_id]
+    if target.skin_binding is not None or target_id in rig.bound_object_ids():
+        raise SceneError("Clothing or skeleton relationships changed after preview")
+    if target.unresolved_skin is not None:
+        raise SceneError("Ambiguous imported weight ownership cannot be bypassed by clothing binding")
+    rows = [{} for _ in target.mesh.vertices]
+    for index, row in preview.vertex_weights.items():
+        if type(index) is not int or not 0 <= index < len(rows) or not isinstance(row, dict) or not row:
+            raise SceneError("Clothing transfer preview contains an invalid weight row")
+        rows[index] = dict(row)
+    binding = SkinBinding(skeleton_id, list(target.mesh.vertices), rows, None,
+                          "creator_approved_transfer")
+    binding.validate(len(target.mesh.vertices), {bone.id for bone in rig.bones})
+    old_alias, old_ids = rig.mesh_object_id, list(rig.mesh_object_ids)
+    old_binding, old_vertices = target.skin_binding, target.mesh.vertices
+    try:
+        if rig.mesh_object_id is None:
+            rig.mesh_object_id = target_id
+        rig.mesh_object_ids.append(target_id)
+        target.skin_binding = binding
+        target.mesh.vertices = deformed_vertices(rig, binding)
+        target.mesh.validate()
+        scene.validate()
+    except Exception:
+        rig.mesh_object_id, rig.mesh_object_ids = old_alias, old_ids
+        target.skin_binding, target.mesh.vertices = old_binding, old_vertices
+        raise
+    return len(preview.vertex_weights)
 
 
 def apply_weight_transfer(scene: Scene, preview: WeightTransferPreview, *,

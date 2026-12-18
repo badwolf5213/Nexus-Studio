@@ -22,7 +22,9 @@ from aurora_standalone.rigging import weight_color
 from aurora_standalone.viewport import ViewportState
 from aurora_standalone.viewport_render import project_scene
 from aurora_standalone.universal_import import import_asset
-from aurora_standalone.skin_transfer import preview_weight_transfer
+from aurora_standalone.skin_transfer import (
+    preview_clothing_binding_transfer, preview_weight_transfer,
+)
 
 
 class WeightPaintModelTests(unittest.TestCase):
@@ -123,6 +125,89 @@ class WeightPaintModelTests(unittest.TestCase):
                                               for _ in self.mesh.mesh.vertices])
         with self.assertRaisesRegex(SceneError, "finite"):
             self.scene.edit_skin_weights(self.mesh.id, [0], self.bone_b, "replace", math.nan)
+
+    def test_unrigged_clothing_binding_is_detached_approved_undoable_and_persistent(self):
+        source = self.mesh
+        target = self.scene.add_box("Unrigged clothing", (0.9, 0.9, 0.9))
+        target.position = (0.0, 0.0, 0.0)
+        target_data = target.to_dict()
+        source_weights = copy.deepcopy(source.skin_binding.weights)
+        source_data = source.to_dict()
+        preview = preview_clothing_binding_transfer(
+            self.scene, source.id, target.id, self.rig.id,
+            method="nearest_surface", policy="replace", maximum_distance=10.0,
+        )
+        self.assertTrue(preview.creates_binding)
+        self.assertIsNone(target.skin_binding)
+        self.assertEqual(source_weights, source.skin_binding.weights)
+        self.assertEqual(target_data, target.to_dict())
+
+        args = {
+            "source_id": source.id, "target_id": target.id, "skeleton_id": self.rig.id,
+            "method": preview.method, "policy": preview.policy,
+            "maximum_distance": preview.maximum_distance,
+            "expected_fingerprint": preview.fingerprint,
+            "vertex_weights": preview.vertex_weights,
+            "influence_limit": preview.influence_limit,
+        }
+        result = self.engine.execute("approve_clothing_binding_transfer", args)
+        bound = self.scene.objects[target.id]
+        self.assertEqual("creator_approved_transfer", bound.skin_binding.binding_origin)
+        self.assertIsNone(bound.skin_binding.source_weights)
+        self.assertEqual(source_weights, self.scene.objects[source.id].skin_binding.weights)
+        self.assertEqual(target_data["mesh"], bound.to_dict()["mesh"])
+        self.assertEqual(len(target.mesh.vertices), result.details["transferred_vertices"])
+        edited = copy.deepcopy(bound.skin_binding.weights)
+        self.assertTrue(self.engine.undo())
+        self.assertIsNone(self.scene.objects[target.id].skin_binding)
+        self.assertEqual(source_data, self.scene.objects[source.id].to_dict())
+        self.assertTrue(self.engine.redo())
+        reopened_binding = self.scene.objects[target.id].skin_binding
+        self.assertEqual("creator_approved_transfer", reopened_binding.binding_origin)
+        self.assertEqual(edited, reopened_binding.weights)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "clothing.nexus"
+            save_scene_project(path, name="Clothing binding", scene=self.scene)
+            reopened = load_scene_project(path).scene
+        self.assertEqual(edited, reopened.objects[target.id].skin_binding.weights)
+        self.assertEqual("creator_approved_transfer",
+                         reopened.objects[target.id].skin_binding.binding_origin)
+
+    def test_clothing_binding_rejects_ambiguous_import_and_stale_approval(self):
+        target = self.scene.add_box("Target", (1.0, 1.0, 1.0))
+        preview = preview_clothing_binding_transfer(
+            self.scene, self.mesh.id, target.id, self.rig.id,
+            method="nearest_vertex", policy="replace", maximum_distance=10.0,
+        )
+        point = target.mesh.vertices[0]
+        target.mesh.vertices[0] = (point[0] + 0.1, point[1], point[2])
+        with self.assertRaisesRegex(OperationError, "stale"):
+            self.engine.execute("approve_clothing_binding_transfer", {
+                "source_id": self.mesh.id, "target_id": target.id, "skeleton_id": self.rig.id,
+                "method": preview.method, "policy": preview.policy,
+                "maximum_distance": preview.maximum_distance,
+                "expected_fingerprint": preview.fingerprint,
+                "vertex_weights": preview.vertex_weights,
+            })
+        self.assertIsNone(target.skin_binding)
+
+        ambiguous = self.scene.add_box("Ambiguous", (1.0, 1.0, 1.0))
+        ambiguous.unresolved_skin = object()
+        with self.assertRaisesRegex(SceneError, "ambiguous imported"):
+            preview_clothing_binding_transfer(
+                self.scene, self.mesh.id, ambiguous.id, self.rig.id,
+                method="nearest_vertex", policy="replace", maximum_distance=10.0,
+            )
+
+    def test_new_clothing_bind_fails_closed_on_unresolved_object_transform(self):
+        target = self.scene.add_box("Moved target", (1.0, 1.0, 1.0))
+        target.position = (1.0, 0.0, 0.0)
+        with self.assertRaisesRegex(SceneError, "world transform to be identity"):
+            preview_clothing_binding_transfer(
+                self.scene, self.mesh.id, target.id, self.rig.id,
+                method="nearest_surface", policy="replace", maximum_distance=10.0,
+            )
+        self.assertIsNone(target.skin_binding)
 
     def test_heat_ramp_and_gpu_cpu_weight_visualization_use_selected_bone_weights(self):
         colors = [weight_color(value) for value in (0.0, 0.25, 0.5, 0.75, 1.0)]

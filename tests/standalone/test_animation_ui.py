@@ -248,6 +248,78 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertTrue(self.window.engine.undo())
         self.assertEqual(before, self.window.scene.objects[target.id].skin_binding.weights)
 
+    def test_unrigged_clothing_binding_preview_is_approved_as_one_undoable_operation(self):
+        from unittest.mock import patch
+        import time
+        from PySide6.QtWidgets import QApplication, QMessageBox
+
+        target = self.window.scene.add_box("Unrigged garment", (0.8, 0.8, 0.8))
+        target_id = target.id
+        target_mesh = target.to_dict()["mesh"]
+        source_weights = [dict(row) for row in self.window.scene.objects[self.mesh_id].skin_binding.weights]
+        self.window.scene.active_object_id = target_id
+        self.window.scene.selected_object_ids = [target_id]
+        self.window._refresh_rig_controls()
+        self.window.rig_skeleton_combo.setCurrentIndex(
+            self.window.rig_skeleton_combo.findData(self.skeleton_id)
+        )
+        self.window._refresh_weight_transfer_controls()
+        self.window.weight_transfer_max_distance.setValue(10.0)
+        self.assertIsNone(target.skin_binding)
+        self.assertGreater(self.window.weight_transfer_source.count(), 0)
+
+        self.window.preview_skin_weight_transfer()
+        deadline = time.monotonic() + 5.0
+        while self.window._weight_transfer_worker is not None and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        QApplication.processEvents()
+        self.assertIsNotNone(self.window._weight_transfer_preview)
+        preview, _parameters = self.window._weight_transfer_preview
+        self.assertTrue(preview.creates_binding)
+        self.assertIsNone(self.window.scene.objects[target_id].skin_binding)
+        self.assertEqual(target_mesh, self.window.scene.objects[target_id].to_dict()["mesh"])
+        self.assertEqual(source_weights, self.window.scene.objects[self.mesh_id].skin_binding.weights)
+
+        with patch("aurora_standalone.qt_app.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.Apply):
+            self.window.apply_skin_weight_transfer()
+        binding = self.window.scene.objects[target_id].skin_binding
+        self.assertIsNotNone(binding)
+        self.assertEqual("creator_approved_transfer", binding.binding_origin)
+        self.assertTrue(self.window.engine.undo())
+        self.assertIsNone(self.window.scene.objects[target_id].skin_binding)
+
+    def test_clothing_fit_worker_reports_current_pose_and_selects_sampled_vertices(self):
+        import time
+        from PySide6.QtWidgets import QApplication
+
+        garment = self.window.scene.add_box("Diagnostic garment", (0.2, 0.2, 0.2))
+        self.window._refresh_clothing_fit_controls()
+        self.window.clothing_fit_body.setCurrentIndex(
+            self.window.clothing_fit_body.findData(self.mesh_id)
+        )
+        self.window.clothing_fit_garment.setCurrentIndex(
+            self.window.clothing_fit_garment.findData(garment.id)
+        )
+        self.window.clothing_fit_threshold.setValue(0.01)
+        before = self.window.scene.to_dict()
+        self.window.analyze_clothing_fit()
+        deadline = time.monotonic() + 5.0
+        while self.window._clothing_fit_worker is not None and time.monotonic() < deadline:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        QApplication.processEvents()
+        report = self.window._clothing_fit_report_data
+        self.assertIsNotNone(report)
+        self.assertTrue(report.body_closed)
+        self.assertEqual(8, len(report.inside_candidate_vertices))
+        self.assertIn("triangle-triangle crossings", self.window.clothing_fit_report.text().casefold())
+        self.assertEqual(before, self.window.scene.to_dict())
+        self.window.select_clothing_fit_vertices()
+        self.assertEqual("vertex", self.window.scene.selection_mode)
+        self.assertEqual(8, len(self.window.scene.selected_vertex_indices))
+
     def test_weight_table_inspects_locks_and_edits_exact_influence(self):
         from PySide6.QtCore import Qt
 

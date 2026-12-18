@@ -1184,6 +1184,24 @@ class OperationEngine:
                         "over_influence_vertices": sum(len(row) > args.get("influence_limit", 4)
                                                         for row in args["vertex_weights"].values())}
 
+        def approve_clothing_binding_transfer(scene: Scene, args: Mapping[str, Any]):
+            from .skin_transfer import commit_clothing_binding_transfer
+
+            count = commit_clothing_binding_transfer(
+                scene, source_id=args["source_id"], target_id=args["target_id"],
+                skeleton_id=args["skeleton_id"], method=args["method"], policy=args["policy"],
+                maximum_distance=args["maximum_distance"],
+                expected_fingerprint=args["expected_fingerprint"],
+                vertex_weights=args["vertex_weights"],
+                selected_vertices=args.get("selected_vertices"),
+                blend_amount=args.get("blend_amount", 0.5),
+                influence_limit=args.get("influence_limit", 4),
+                locked_bone_ids=args.get("locked_bone_ids", []),
+            )
+            return (), {"source_id": args["source_id"], "target_id": args["target_id"],
+                        "skeleton_id": args["skeleton_id"], "transferred_vertices": count,
+                        "binding_origin": "creator_approved_transfer"}
+
         def auto_weight_mesh(scene: Scene, args: Mapping[str, Any]):
             binding = scene._object(args["object_id"]).skin_binding
             if binding is None or binding.skeleton_id != args["skeleton_id"]:
@@ -1605,6 +1623,11 @@ class OperationEngine:
               "expected_fingerprint", "vertex_weights"},
              {"selected_vertices", "exact_correspondence", "blend_amount", "influence_limit", "locked_bone_ids"},
              apply_skin_weight_transfer, ("target_id",)),
+            ("approve_clothing_binding_transfer",
+             {"source_id", "target_id", "skeleton_id", "method", "policy", "maximum_distance",
+              "expected_fingerprint", "vertex_weights"},
+             {"selected_vertices", "blend_amount", "influence_limit", "locked_bone_ids"},
+             approve_clothing_binding_transfer, ("target_id", "skeleton_id")),
             ("auto_weight_mesh", {"object_id", "skeleton_id"}, set(), auto_weight_mesh,
              ("object_id", "skeleton_id")),
             ("pose_bone_translation", {"skeleton_id", "bone_id", "translation", "object_ids"},

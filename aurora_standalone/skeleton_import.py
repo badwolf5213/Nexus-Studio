@@ -981,7 +981,8 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                 target.scale = (1.0, 1.0, 1.0)
                 target.parent_id = None
                 target.skin_binding = SkinBinding(
-                    skeleton.id, list(target.mesh.vertices), weights, copy.deepcopy(weights)
+                    skeleton.id, list(target.mesh.vertices), weights, copy.deepcopy(weights),
+                    "source_confirmed"
                 )
                 bound_ids.append(object_id)
         skeleton.mesh_object_id = bound_ids[0] if bound_ids else None
