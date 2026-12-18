@@ -277,7 +277,15 @@ def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str
         "warnings": (["No fitted-mesh collision-volume joints carry weights; shape-slider fitting will not be represented."]
                      if target_profile == "sl_fitted"
                      and not any(bone.name in _FITTED_COLLISION_JOINTS for bone in palette) else []),
-        "source_inverse_bind_count": sum(bone.inverse_bind_matrix is not None for bone in palette),
+        "source_inverse_bind_count": sum(
+            bone.inverse_bind_matrix is not None and bone.inverse_bind_source == "source" for bone in palette
+        ),
+        "derived_inverse_bind_count": sum(
+            bone.inverse_bind_matrix is not None and bone.inverse_bind_source == "derived_rest" for bone in palette
+        ),
+        "unknown_inverse_bind_count": sum(
+            bone.inverse_bind_matrix is not None and bone.inverse_bind_source == "unknown" for bone in palette
+        ),
         "fallback_inverse_bind_count": sum(bone.inverse_bind_matrix is None for bone in palette),
         "source_rest_matrix_count": sum(bone.rest_matrix is not None for bone in palette),
         "grid_compatibility_note": ("OpenSim grid capabilities vary; verify its mesh importer limits."

@@ -66,6 +66,9 @@ from .viewport_render import (
     hidden_object_ids, projected_components_in_rect, projected_object_rects, scene_bounds, viewport_drag_delta,
     translate_object_world,
 )
+from .weight_reduction import (
+    WeightReductionError, analyze_weight_reduction, apply_weight_reduction_to_export_snapshot,
+)
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
 
@@ -407,6 +410,41 @@ class _ExportWorker(QRunnable):
             self.signals.completed.emit(str(self.target), None, False)
         except Exception as exc:
             self.signals.completed.emit(None, str(exc) or type(exc).__name__, self.cancel_event.is_set())
+
+
+class _WeightPreviewSignals(QObject):
+    completed = Signal(object, object, object, bool)
+    progress = Signal(object, int, int, str)
+
+
+class _WeightPreviewWorker(QRunnable):
+    """Analyze target-only weight reduction without blocking or mutating the UI scene."""
+
+    def __init__(self, scene_data: dict, object_ids: tuple[str, ...], tolerance: float, receiver):
+        super().__init__()
+        self.scene_data = scene_data
+        self.object_ids = object_ids
+        self.tolerance = tolerance
+        self.cancel_event = threading.Event()
+        self.signals = _WeightPreviewSignals()
+        self.signals.completed.connect(receiver)
+        owner = getattr(receiver, "__self__", None)
+        if owner is not None and hasattr(owner, "_weight_preview_progress"):
+            self.signals.progress.connect(owner._weight_preview_progress)
+
+    @Slot()
+    def run(self):
+        try:
+            scene = Scene.from_dict(self.scene_data)
+            report = analyze_weight_reduction(
+                scene, self.object_ids, displacement_tolerance=self.tolerance,
+                cancel_event=self.cancel_event,
+                progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
+            )
+            self.signals.completed.emit(self, report, None, False)
+        except Exception as exc:
+            cancelled = self.cancel_event.is_set()
+            self.signals.completed.emit(self, None, str(exc) or type(exc).__name__, cancelled)
 
 
 def _decode_live_mesh_images(scene: Scene, selected_ids: list[str], assets: dict[str, bytes], cancel_event):
@@ -7174,7 +7212,8 @@ class AuroraMainWindow(QMainWindow):
         if extension not in {"dae", "obj", "stl"}:
             self.report_error(f"Export for .{extension} is not available.")
             return
-        if getattr(self, "_export_worker", None) is not None:
+        if (getattr(self, "_export_worker", None) is not None
+                or getattr(self, "_weight_preview_worker", None) is not None):
             self.statusBar().showMessage("An export is already in progress.", 4000)
             return
         selected = tuple(self.scene.selected_object_ids) or None
@@ -7209,14 +7248,166 @@ class AuroraMainWindow(QMainWindow):
                 )
                 if confirm != QMessageBox.StandardButton.Yes:
                     return
+        if extension == "dae" and self._selection_needs_weight_reduction(selected):
+            tolerance, accepted = QInputDialog.getDouble(
+                self, "Rigged DAE Weight Preview", "Flag vertices exceeding this displacement (meters):",
+                0.01, 0.00001, 10.0, 5,
+            )
+            if not accepted:
+                return
+            self._start_weight_reduction_preview(path, selected, target_profile, tolerance)
+            return
+        self._start_model_export(extension, path, selected, target_profile)
+
+    def _selection_needs_weight_reduction(self, object_ids):
+        for object_id in object_ids:
+            obj = self.scene.objects.get(object_id)
+            binding = obj.skin_binding if obj else None
+            if binding is None:
+                continue
+            if any(sum(weight > 0 for weight in row.values()) > 4 for row in binding.weights):
+                return True
+        return False
+
+    def _scene_export_fingerprint(self, scene_data):
+        payload = json.dumps(scene_data, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
+
+    def _start_weight_reduction_preview(self, path, selected, target_profile, tolerance):
+        scene_data = self.scene.to_dict()
+        worker = _WeightPreviewWorker(scene_data, tuple(selected), tolerance,
+                                      self._weight_reduction_preview_completed)
+        worker.target = path
+        worker.target_profile = target_profile
+        worker.scene_fingerprint = self._scene_export_fingerprint(scene_data)
+        self._weight_preview_worker = worker
+        self._weight_preview_progress_dialog = QProgressDialog(
+            "Measuring export-only weight reduction; the scene remains unchanged…",
+            "Cancel Preview", 0, 0, self,
+        )
+        self._weight_preview_progress_dialog.setWindowTitle("Rigged DAE Export Preview")
+        self._weight_preview_progress_dialog.setWindowModality(Qt.WindowModality.NonModal)
+        self._weight_preview_progress_dialog.setMinimumDuration(0)
+        self._weight_preview_progress_dialog.setAutoClose(False)
+        self._weight_preview_progress_dialog.setAutoReset(False)
+        self._weight_preview_progress_dialog.canceled.connect(worker.cancel_event.set)
+        self._weight_preview_progress_dialog.show()
+        self.statusBar().showMessage("Analyzing proposed four-influence export conversion; no project weights are being changed.")
+        self._export_pool.start(worker)
+
+    @Slot(object, int, int, str)
+    def _weight_preview_progress(self, worker, done, total, phase):
+        if worker is not getattr(self, "_weight_preview_worker", None):
+            return
+        dialog = getattr(self, "_weight_preview_progress_dialog", None)
+        if dialog is None:
+            return
+        if total > 0:
+            dialog.setRange(0, 1000)
+            dialog.setValue(min(1000, int(done * 1000 / total)))
+            dialog.setLabelText(f"{phase} ({min(100, int(done * 100 / total))}%)")
+        else:
+            dialog.setRange(0, 0)
+            dialog.setLabelText(phase)
+
+    @Slot(object, object, object, bool)
+    def _weight_reduction_preview_completed(self, worker, report, error, cancelled):
+        if worker is not getattr(self, "_weight_preview_worker", None):
+            return
+        dialog = getattr(self, "_weight_preview_progress_dialog", None)
+        if dialog is not None:
+            dialog.close()
+            dialog.deleteLater()
+        self._weight_preview_progress_dialog = None
+        self._weight_preview_worker = None
+        if cancelled:
+            self.statusBar().showMessage("Weight-reduction preview cancelled; project and export destination are unchanged.", 6000)
+            return
+        if error or report is None:
+            self.report_error(f"Could not preview rigged export weights: {error or 'unknown error'}")
+            return
+        if self._scene_export_fingerprint(self.scene.to_dict()) != worker.scene_fingerprint:
+            self.report_error("The scene changed during the weight preview. Review and start the export again.")
+            return
+        lines = [
+            f"Profile: {worker.target_profile}",
+            f"Meshes requiring conversion: {len(report['meshes'])}",
+            f"Affected vertices: {report['affected_vertex_count']:,}",
+            f"Influences removed from the export copy: {report['removed_influence_count']:,}",
+            f"Maximum displacement: {report['maximum_displacement_m']:.8g} m",
+            f"Mean displacement: {report['mean_displacement_m']:.8g} m",
+            f"RMS displacement: {report['rms_displacement_m']:.8g} m",
+            f"Vertices over tolerance ({report['displacement_tolerance_m']:.6g} m): {report['vertices_over_tolerance']:,}",
+            "",
+            "Per-mesh affected vertices and diagnostic-pose error:",
+        ]
+        for mesh in report["meshes"]:
+            lines.append(
+                f"• {mesh['object_name']}: {mesh['affected_vertex_count']:,}/{mesh['vertex_count']:,}; "
+                f"max {mesh['maximum_displacement_m']:.6g} m, RMS {mesh['rms_displacement_m']:.6g} m; "
+                f"palette {mesh['original_palette_joint_count']} → {mesh['proposed_palette_joint_count']}; "
+                f"weight sums {mesh['original_weight_sum_min']:.6g}–{mesh['original_weight_sum_max']:.6g} → "
+                f"{mesh['proposed_weight_sum_min']:.6g}–{mesh['proposed_weight_sum_max']:.6g}"
+            )
+        lines.extend(("", "Representative bends are deterministic synthetic stress poses, not imported animations.",
+                      "Only the temporary export snapshot will be reduced. The .nexus scene and original weights remain unchanged."))
+        detail_lines = []
+        remaining = 100
+        for mesh in report["meshes"]:
+            rig = self.scene.skeletons[self.scene.objects[mesh["object_id"]].skin_binding.skeleton_id]
+            bone_names = {bone.id: bone.name for bone in rig.bones}
+            detail_lines.append(f"[{mesh['object_name']}]")
+            for changed in mesh["changed_vertices"][:remaining]:
+                before = ", ".join(f"{bone_names.get(bone_id, bone_id)}={weight:.5f}"
+                                    for bone_id, weight in changed["original"])
+                after = ", ".join(f"{bone_names.get(bone_id, bone_id)}={weight:.5f}"
+                                   for bone_id, weight in changed["proposed"])
+                detail_lines.append(
+                    f"vertex {changed['vertex_index']}: [{before}] → [{after}] "
+                    f"(discarded mass {changed['discarded_weight']:.5f})"
+                )
+            remaining -= min(remaining, len(mesh["changed_vertices"]))
+            if remaining <= 0:
+                detail_lines.append("Additional changed vertices are included in the export preview metrics.")
+                break
+        prompt = QMessageBox(self)
+        prompt.setWindowTitle("Approve export-only weight conversion?")
+        prompt.setIcon(QMessageBox.Icon.Warning if report["vertices_over_tolerance"] else QMessageBox.Icon.Information)
+        prompt.setText("The target format permits at most four influences per vertex. Review the measured conversion before exporting.")
+        prompt.setInformativeText("Approve temporary strongest-weight retention and renormalization for this DAE export?")
+        prompt.setDetailedText("\n".join(detail_lines))
+        prompt.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+        prompt.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        prompt.button(QMessageBox.StandardButton.Yes).setText("Approve and Export")
+        if prompt.exec() != QMessageBox.StandardButton.Yes:
+            self.statusBar().showMessage("Weight conversion declined; project and destination are unchanged.", 6000)
+            return
+        self._start_model_export("dae", worker.target, worker.object_ids,
+                                 worker.target_profile, weight_report=report)
+
+    def _start_model_export(self, extension, path, selected, target_profile, *, weight_report=None):
         try:
             snapshot = Scene.from_dict(self.scene.to_dict())
             selected = tuple(selected)
+            if weight_report is not None:
+                apply_weight_reduction_to_export_snapshot(snapshot, weight_report)
+                for object_id in selected:
+                    obj = snapshot.objects.get(object_id)
+                    if obj is not None and obj.skin_binding is not None:
+                        rigged_collada_preflight(snapshot, obj, target_profile)
             worker = _ExportWorker(
                 extension, path, snapshot, selected,
                 dict(self._project_assets), dict(self._project_media_types),
                 self._export_model_completed, target_profile,
             )
+            worker.used_weight_reduction = weight_report is not None
+            if weight_report is not None:
+                worker.weight_reduction_summary = {
+                    key: weight_report[key] for key in (
+                        "affected_vertex_count", "removed_influence_count", "maximum_displacement_m",
+                        "mean_displacement_m", "rms_displacement_m", "vertices_over_tolerance",
+                    )
+                }
             selected_materials = {
                 material_id
                 for object_id in selected
@@ -7325,6 +7516,13 @@ class AuroraMainWindow(QMainWindow):
             return
         message = f"Exported {Path(path).name}"
         if worker is not None and worker.extension == "dae":
+            if getattr(worker, "used_weight_reduction", False):
+                reduction = worker.weight_reduction_summary
+                message += (
+                    f" using a temporary four-influence conversion ({reduction['affected_vertex_count']:,} vertices; "
+                    f"max/RMS error {reduction['maximum_displacement_m']:.6g}/"
+                    f"{reduction['rms_displacement_m']:.6g} m); source weights remain unchanged"
+                )
             if worker.has_diffuse:
                 message += " with diffuse texture sidecar files"
             if worker.extra_maps:

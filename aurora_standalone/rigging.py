@@ -61,6 +61,10 @@ class Bone:
     inverse_bind_matrix: Mat4 | None = None
     use_deform: bool = True
     is_control: bool = False
+    # Distinguish a source-provided inverse bind from the common fallback
+    # computed from the imported rest transform. Older projects load as
+    # unknown, never retroactively relabeled as source-authored.
+    inverse_bind_source: str = "unknown"
 
     def validate(self) -> None:
         _id(self.id, "Bone ID")
@@ -102,6 +106,10 @@ class Bone:
             self.inverse_bind_matrix = matrix
         if type(self.use_deform) is not bool or type(self.is_control) is not bool:
             raise RiggingError("Bone deform and control flags must be booleans")
+        if self.inverse_bind_source not in {"source", "derived_rest", "unknown", "not_provided"}:
+            raise RiggingError("Bone inverse-bind provenance is invalid")
+        if self.inverse_bind_matrix is None and self.inverse_bind_source == "source":
+            raise RiggingError("A source-provided inverse bind must contain its matrix")
         if math.dist(self.head, self.tail) <= 1e-8:
             raise RiggingError("Bone head and tail must be different")
 
@@ -117,6 +125,7 @@ class Bone:
             result["inverse_bind_matrix"] = [list(row) for row in self.inverse_bind_matrix]
         result["use_deform"] = self.use_deform
         result["is_control"] = self.is_control
+        result["inverse_bind_source"] = self.inverse_bind_source
         return result
 
     @classmethod
@@ -129,7 +138,8 @@ class Bone:
                    _vec3(data.get("pose_rotation_degrees", (0, 0, 0)), "Bone pose rotation"),
                    tuple(tuple(row) for row in data["rest_matrix"]) if "rest_matrix" in data else None,
                    tuple(tuple(row) for row in data["inverse_bind_matrix"]) if "inverse_bind_matrix" in data else None,
-                   data.get("use_deform", True), data.get("is_control", False))
+                   data.get("use_deform", True), data.get("is_control", False),
+                   data.get("inverse_bind_source", "unknown" if "inverse_bind_matrix" in data else "not_provided"))
         bone.validate()
         return bone
 
@@ -328,7 +338,7 @@ class UnresolvedSkinData:
         return result
 
 
-def deformed_vertices(skeleton: Skeleton, binding: SkinBinding) -> list[Vec3]:
+def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=None) -> list[Vec3]:
     """Apply bounded linear blend skinning from immutable bind positions."""
     if all(bone.pose_translation == (0.0, 0.0, 0.0)
            and bone.pose_rotation_degrees == (0.0, 0.0, 0.0) for bone in skeleton.bones):
@@ -388,7 +398,10 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding) -> list[Vec3]:
             posed_global[bone.id], bone.inverse_bind_matrix or inverse_affine(rest_global[bone.id])
         )
     result: list[Vec3] = []
-    for rest, weights in zip(binding.rest_vertices, binding.weights):
+    from .task_control import check_cancelled
+    for vertex_index, (rest, weights) in enumerate(zip(binding.rest_vertices, binding.weights)):
+        if vertex_index % 1024 == 0:
+            check_cancelled(cancel_event)
         point = [0.0, 0.0, 0.0]
         total = sum(weight for bone_id, weight in weights.items() if by_id[bone_id].use_deform)
         if total <= 0.0:

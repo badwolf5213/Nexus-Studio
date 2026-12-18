@@ -169,7 +169,8 @@ def _make_skeleton(name: str, entries, source: str) -> Skeleton:
                           ids.get(entry["parent"]), head, tail,
                           rest_matrix=matrix, inverse_bind_matrix=_inv_affine(matrix),
                           use_deform=entry.get("use_deform", True),
-                          is_control=not entry.get("use_deform", True)))
+                          is_control=not entry.get("use_deform", True),
+                          inverse_bind_source="derived_rest"))
     skeleton = Skeleton(str(uuid.uuid4()), name, bones=bones,
                         profile_id=f"imported_{source}_hierarchy")
     try:
