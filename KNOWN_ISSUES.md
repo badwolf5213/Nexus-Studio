@@ -6,9 +6,11 @@
 
 # Known issues
 
-## Standalone rigging foundation limits - 2026-12-17
+## Standalone avatar rigging qualification - 2026-12-17
 
-- Current source supports one mesh per skeleton, parented bones, four-influence normalized vertex weights, and translation-only local posing with inherited parent offsets. It does not draw bones in the viewport or implement bone rotation/scale, production skinning, animation clips/timeline/keyframes, rigged export, fitted mesh, or Avatar/Clothing Studio. Bound mesh vertex-coordinate/count changes are rejected until the mesh is unbound; unbinding keeps its current deformed geometry. This is offscreen-tested source functionality, not packaged or visually accepted.
+- Source now writes structurally validated rigged COLLADA for the classic 26-joint Second Life/OpenSim profile and has a preflight for normalized weights, supported joint hierarchy, and bound mesh consistency. No rigged DAE has been uploaded to a grid or validated in a viewer, so successful in-world deformation is not yet established.
+- Automatic weights are nearest-segment starting weights, not Avastar-equivalent heat/volume-based weights. They require inspection and correction for each model. There is no weight-paint color display, fitted-mesh/Bento collision skeleton, bind-fit preview, animation timeline/keyframes, or full Avatar/Clothing Studio.
+- One skeleton binds to one mesh. Editing bound mesh topology or vertex coordinates is rejected; unbind first. The preflight validates export structure, not garment fit or quality of deformation.
 
 ## Display toolbar, texture preview and Live Mesh runtime limits - 2026-12-17
 

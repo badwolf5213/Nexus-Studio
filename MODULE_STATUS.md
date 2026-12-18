@@ -4,9 +4,9 @@ The UV Editor supports direct UV-face picking, Shift add/remove, Select All/Clea
 
 # Aurora Nexus Module Status
 
-## Standalone rigging foundation - source implemented, offscreen tested (2026-12-17)
+## Avatar / rigging - classic skeleton and rigged COLLADA source implemented; viewer qualification pending (2026-12-17)
 
-The Motion tab now creates skeletons and parented bones, binds one mesh, assigns normalized per-vertex weights, applies undoable translation-only poses, and unbinds while preserving current geometry. Stable IDs and optional scene/object fields are serialized in `.nexus` without changing schema version 1; existing nonrigged files remain readable. Tests cover hierarchy/binding validation, protection, rollback, undo/redo, and asset-bearing save/reopen. Bone drawing, rotation, production skinning, animation timeline/keyframes, rigged interchange, and avatar/clothing workflows remain incomplete. Offscreen UI wiring passed; no source-app visual review was performed.
+The dedicated Avatar tab creates a 26-joint classic Second Life/OpenSim skeleton, custom skeletons, and one-mesh skin bindings. It provides four-influence normalized auto starting weights, manual selected-vertex assignment, translation/rotation pose preview, unbind, and a structural rigged-DAE preflight. `.nexus` persistence remains compatible with existing schema-version-1 files. Rigged DAE writes classic joint hierarchy, inverse binds and weights, and rejects unsupported fitted/custom profiles. Offscreen tests cover transforms, undo/redo, persistence, weight validation and DAE structure. Automatic weights require artist review; no rigged mesh has been uploaded or validated in-world. This is not Avastar parity. Weight paint visualization, bind fit validation, fitted/Bento meshes, animation clips/timeline and broader Avatar/Clothing Studio work remain incomplete. No visual desktop review was performed.
 
 ## Display toolbar, file textures and Viewer bridge - source implemented (2026-12-17)
 

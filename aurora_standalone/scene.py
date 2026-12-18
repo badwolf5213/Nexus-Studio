@@ -12,6 +12,7 @@ from typing import Any, Mapping
 import uuid
 
 from .rigging import Bone, RiggingError, Skeleton, SkinBinding, deformed_vertices
+from .avatar_rig import create_classic_skeleton
 
 
 Vec3 = tuple[float, float, float]
@@ -1825,6 +1826,15 @@ class Scene:
         self.skeletons[rig.id] = rig
         return rig
 
+    def create_classic_avatar_skeleton(self, name: str = "OpenSim Classic Avatar") -> Skeleton:
+        if not isinstance(name, str) or not name.strip() or len(name) > 256:
+            raise SceneError("Skeleton name must contain 1-256 characters")
+        rig = create_classic_skeleton(name.strip())
+        if rig.id in self.skeletons:
+            raise SceneError("Skeleton ID already exists")
+        self.skeletons[rig.id] = rig
+        return rig
+
     def add_bone(self, skeleton_id: str, name: str, head: Vec3, tail: Vec3,
                  parent_id: str | None = None, bone_id: str | None = None) -> Bone:
         rig = self._skeleton(skeleton_id)
@@ -1873,6 +1883,7 @@ class Scene:
         # bind starts from this geometry with a neutral pose.
         for bone in rig.bones:
             bone.pose_translation = (0.0, 0.0, 0.0)
+            bone.pose_rotation_degrees = (0.0, 0.0, 0.0)
         rig.mesh_object_id = None
         obj.skin_binding = None
         return skeleton_id
@@ -1917,7 +1928,45 @@ class Scene:
             binding.weights[index] = row
         return len(vertex_indices)
 
+    def auto_weight_mesh(self, object_id: str, *, max_vertices: int = 100_000) -> int:
+        obj = self._object(object_id)
+        binding = obj.skin_binding
+        if binding is None:
+            raise SceneError("Bind the mesh to a skeleton before automatic weighting")
+        if len(obj.mesh.vertices) > max_vertices:
+            raise SceneError(f"Automatic weighting is limited to {max_vertices:,} vertices per operation")
+        rig = self._skeleton(binding.skeleton_id)
+        if not rig.bones:
+            raise SceneError("Skeleton has no bones to influence the mesh")
+
+        def distance_to_segment(point, start, end):
+            direction = tuple(b - a for a, b in zip(start, end))
+            length_squared = sum(value * value for value in direction)
+            factor = (sum((value - a) * d for value, a, d in zip(point, start, direction)) / length_squared
+                      if length_squared > 1e-16 else 0.0)
+            factor = min(1.0, max(0.0, factor))
+            closest = tuple(a + factor * d for a, d in zip(start, direction))
+            return sum((value - target) ** 2 for value, target in zip(point, closest))
+
+        candidate = []
+        for point in binding.rest_vertices:
+            distances = sorted((distance_to_segment(point, bone.head, bone.tail), bone.id)
+                               for bone in rig.bones)[:4]
+            inverse = [(bone_id, 1.0 / max(distance, 1e-8)) for distance, bone_id in distances]
+            total = sum(value for _bone_id, value in inverse)
+            candidate.append({bone_id: value / total for bone_id, value in inverse})
+        binding.weights = candidate
+        return len(candidate)
+
     def pose_bone_translation(self, skeleton_id: str, bone_id: str, translation: Vec3) -> int:
+        rig = self._skeleton(skeleton_id)
+        bone = next((item for item in rig.bones if item.id == bone_id), None)
+        if bone is None:
+            raise SceneError("Pose target bone does not exist")
+        return self.pose_bone_transform(skeleton_id, bone_id, translation, bone.pose_rotation_degrees)
+
+    def pose_bone_transform(self, skeleton_id: str, bone_id: str, translation: Vec3,
+                            rotation_degrees: Vec3 = (0.0, 0.0, 0.0)) -> int:
         rig = self._skeleton(skeleton_id)
         bone = next((item for item in rig.bones if item.id == bone_id), None)
         if bone is None:
@@ -1928,13 +1977,18 @@ class Scene:
         if obj.skin_binding is None or obj.skin_binding.skeleton_id != rig.id:
             raise SceneError("Skeleton mesh binding is missing or inconsistent")
         old_translation = bone.pose_translation
+        old_rotation = bone.pose_rotation_degrees
         old_vertices = obj.mesh.vertices
         try:
             bone.pose_translation = tuple(_vector(translation, 3, "Bone pose translation"))
+            bone.pose_rotation_degrees = tuple(_vector(rotation_degrees, 3, "Bone pose rotation"))
+            if any(abs(component) > 360_000.0 for component in bone.pose_rotation_degrees):
+                raise SceneError("Bone pose rotation exceeds the supported 360,000-degree range")
             obj.mesh.vertices = deformed_vertices(rig, obj.skin_binding)
             obj.mesh.validate()
         except (RiggingError, SceneError) as exc:
             bone.pose_translation = old_translation
+            bone.pose_rotation_degrees = old_rotation
             obj.mesh.vertices = old_vertices
             raise SceneError(str(exc)) from exc
         return sum(bool(weights.get(bone_id)) for weights in obj.skin_binding.weights)

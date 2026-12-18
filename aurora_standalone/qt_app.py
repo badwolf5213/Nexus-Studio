@@ -45,7 +45,7 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
 from .auto_recovery import AutoRecoveryEntry, AutoRecoveryStore
 from .alice_service import AliceError, AliceProposal, AliceService, ChatGPTWorkspaceProvider, redact_error
 from .diagnostics import configure_diagnostics, install_exception_logging
-from .collada_export import export_collada
+from .collada_export import export_collada, rigged_collada_preflight
 from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
@@ -2083,6 +2083,7 @@ class AuroraMainWindow(QMainWindow):
         tabs.addTab(self._command_scroll(self._hierarchy_page()), "Hierarchy")
         tabs.addTab(self._command_scroll(self._motion_page()), "Motion")
         tabs.addTab(self._command_scroll(self._utilities_page()), "Utilities")
+        tabs.addTab(self._command_scroll(self._avatar_page()), "Avatar")
         self.command_tabs = tabs
         self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
         # Keep the command panel useful without letting its pages force the
@@ -3058,20 +3059,35 @@ class AuroraMainWindow(QMainWindow):
         return page
 
     def _motion_page(self):
-        page, layout = self._page_layout("Skeleton and Skinning")
+        return self._notice_page(
+            "Animation clips, keyframes, constraints, and motion editing are not implemented yet. "
+            "Avatar skeleton and skin tools are in the Avatar tab."
+        )
+
+    def _avatar_page(self):
+        page, layout = self._page_layout("Avatar Rigging")
         layout.addWidget(QLabel(
-            "First-pass rigging: one mesh per skeleton, normalized vertex weights, and translation-only bone posing. "
-            "Bone rotation, animation clips, constraints, and production skinning are not included."
+            "OpenSim / Second Life classic avatar profile: 26 standard joints, normalized weights, and editable local bone pose. "
+            "Bento fitted-mesh collision bones and animation clips are not included."
         ))
         create_group = QGroupBox("Skeleton")
         create_form = QFormLayout(create_group)
         self.rig_name = QLineEdit("Skeleton")
         create_form.addRow("Name", self.rig_name)
-        create_button = QPushButton("Create Skeleton")
+        create_button = QPushButton("Create Custom Skeleton")
         create_button.clicked.connect(self.create_skeleton)
         create_form.addRow(create_button)
+        avatar_button = QPushButton("Create Classic Avatar Skeleton (26 joints)")
+        avatar_button.setToolTip("Create the standard mPelvis-based classic SL/OpenSim joint hierarchy for rigged COLLADA export.")
+        avatar_button.clicked.connect(self.create_avatar_skeleton)
+        create_form.addRow(avatar_button)
         self.rig_skeleton_combo = QComboBox()
         create_form.addRow("Active skeleton", self.rig_skeleton_combo)
+        self.rig_hierarchy_tree = QTreeWidget()
+        self.rig_hierarchy_tree.setHeaderLabels(["Joint", "Parent", "Rest head (m)"])
+        self.rig_hierarchy_tree.setMinimumHeight(150)
+        self.rig_hierarchy_tree.itemSelectionChanged.connect(self._select_rig_bone_from_tree)
+        create_form.addRow("Skeleton hierarchy", self.rig_hierarchy_tree)
         bind_button = QPushButton("Bind Active Mesh")
         bind_button.setToolTip("Bind the selected mesh to the active skeleton; binding records its current vertices as the rest shape.")
         bind_button.clicked.connect(self.bind_active_mesh)
@@ -3113,23 +3129,43 @@ class AuroraMainWindow(QMainWindow):
         assign_weight_button.clicked.connect(self.assign_rig_weight)
         weight_row.addWidget(assign_weight_button)
         weight_layout.addLayout(weight_row)
+        auto_weight_button = QPushButton("Auto Weight Bound Mesh")
+        auto_weight_button.setToolTip(
+            "Assign normalized weights to every vertex using nearest bone segments. Limited to 100,000 vertices; review weights before export."
+        )
+        auto_weight_button.clicked.connect(self.auto_weight_active_mesh)
+        weight_layout.addWidget(auto_weight_button)
         layout.addWidget(weight_group)
 
-        pose_group = QGroupBox("Basic Pose")
+        pose_group = QGroupBox("Bone Pose Preview")
         pose_form = QFormLayout(pose_group)
         self.rig_pose_translation = [self._number(0.0) for _ in range(3)]
+        self.rig_pose_rotation = [self._number(0.0, -360.0, 360.0) for _ in range(3)]
         self.rig_pose_translation_label = QLabel(f"Bone translation offset ({self.display_unit})")
         pose_form.addRow(self.rig_pose_translation_label, self._number_triple(self.rig_pose_translation))
-        pose_button = QPushButton("Apply Bone Translation")
-        pose_button.setToolTip("Apply an absolute local translation to the active bone; weighted vertices deform from the saved bind shape.")
+        pose_form.addRow("Local rotation (degrees)", self._number_triple(self.rig_pose_rotation))
+        pose_button = QPushButton("Apply Bone Pose")
+        pose_button.setToolTip("Apply absolute local translation and XYZ rotation; deformation is calculated from the stored rest shape.")
         pose_button.clicked.connect(self.pose_active_bone)
         pose_form.addRow(pose_button)
         layout.addWidget(pose_group)
         self.rig_status = QLabel("Create a skeleton, add bones, select a mesh, and bind it to begin.")
         self.rig_status.setWordWrap(True)
         layout.addWidget(self.rig_status)
+        layout.addWidget(QLabel(
+            "Rigged DAE export is limited to the built-in classic 26-joint profile, at most four normalized influences "
+            "per vertex, and meshes with weights on every vertex. Viewer upload and in-world deformation still need owner validation."
+        ))
+        preflight_button = QPushButton("Validate Rigged DAE")
+        preflight_button.setToolTip(
+            "Check the classic skeleton, bind relationship, and vertex weights required for rigged COLLADA export. "
+            "This does not predict garment fit or certify viewer deformation."
+        )
+        preflight_button.clicked.connect(self.preflight_active_rig)
+        layout.addWidget(preflight_button)
         layout.addStretch(1)
         self.rig_skeleton_combo.currentIndexChanged.connect(self._refresh_rig_bones)
+        self.rig_bone_combo.currentIndexChanged.connect(self._select_rig_bone_in_tree)
         self._refresh_rig_controls()
         return page
 
@@ -3180,9 +3216,85 @@ class AuroraMainWindow(QMainWindow):
                 parent_index = self.rig_parent_combo.findData(rig.bones[0].id)
             if parent_index >= 0:
                 self.rig_parent_combo.setCurrentIndex(parent_index)
+        self.rig_hierarchy_tree.clear()
+        if rig:
+            by_parent = {}
+            for bone in rig.bones:
+                by_parent.setdefault(bone.parent_id, []).append(bone)
+
+            def add_tree_bone(bone, parent_item=None):
+                parent_name = next((item.name for item in rig.bones if item.id == bone.parent_id), "")
+                item = QTreeWidgetItem([
+                    bone.name, parent_name, ", ".join(f"{value:.3f}" for value in bone.head),
+                ])
+                item.setData(0, Qt.ItemDataRole.UserRole, bone.id)
+                if parent_item is None:
+                    self.rig_hierarchy_tree.addTopLevelItem(item)
+                else:
+                    parent_item.addChild(item)
+                for child in by_parent.get(bone.id, ()):
+                    add_tree_bone(child, item)
+
+            for root in by_parent.get(None, ()):
+                add_tree_bone(root)
+            self.rig_hierarchy_tree.expandAll()
+            self._select_rig_bone_in_tree()
+
+    def _select_rig_bone_from_tree(self):
+        items = self.rig_hierarchy_tree.selectedItems()
+        if items:
+            index = self.rig_bone_combo.findData(items[0].data(0, Qt.ItemDataRole.UserRole))
+            if index >= 0:
+                self.rig_bone_combo.setCurrentIndex(index)
+
+    def _select_rig_bone_in_tree(self, *_args):
+        bone_id = self.rig_bone_combo.currentData()
+        if bone_id is None or not hasattr(self, "rig_hierarchy_tree"):
+            return
+        root = self.rig_hierarchy_tree.invisibleRootItem()
+
+        def find(item):
+            if item.data(0, Qt.ItemDataRole.UserRole) == bone_id:
+                return item
+            for index in range(item.childCount()):
+                found = find(item.child(index))
+                if found is not None:
+                    return found
+            return None
+
+        for index in range(root.childCount()):
+            found = find(root.child(index))
+            if found is not None:
+                self.rig_hierarchy_tree.setCurrentItem(found)
+                return
 
     def create_skeleton(self):
         result = self._run("create_skeleton", {"name": self.rig_name.text().strip() or "Skeleton"})
+        if result:
+            self.rig_skeleton_combo.setCurrentIndex(self.rig_skeleton_combo.findData(result.details["skeleton_id"]))
+
+    def preflight_active_rig(self):
+        obj = self.scene.objects.get(self.scene.active_object_id)
+        if obj is None:
+            self.rig_status.setText("Select a mesh to validate rigged COLLADA export.")
+            return None
+        try:
+            report = rigged_collada_preflight(self.scene, obj)
+        except (ValueError, TypeError) as exc:
+            self.rig_status.setText(f"Rigged DAE preflight failed: {exc}")
+            return None
+        message = (
+            f"Rigged DAE structure passed: {report['vertex_count']:,} vertices, "
+            f"{report['joint_count']} classic joints, up to {report['maximum_influences']} influences per vertex. "
+            "This checks export structure and weights, not fit quality or in-world deformation."
+        )
+        self.rig_status.setText(message)
+        return report
+
+    def create_avatar_skeleton(self):
+        result = self._run("create_avatar_skeleton", {
+            "name": self.rig_name.text().strip() or "OpenSim Classic Avatar",
+        })
         if result:
             self.rig_skeleton_combo.setCurrentIndex(self.rig_skeleton_combo.findData(result.details["skeleton_id"]))
 
@@ -3232,6 +3344,13 @@ class AuroraMainWindow(QMainWindow):
             "vertex_indices": list(self.scene.selected_vertex_indices), "weight": self.rig_weight.value(),
         })
 
+    def auto_weight_active_mesh(self):
+        object_id, skeleton_id = self.scene.active_object_id, self.rig_skeleton_combo.currentData()
+        if not object_id or not skeleton_id:
+            self.report_error("Select a bound mesh and skeleton before automatic weighting.")
+            return
+        self._run("auto_weight_mesh", {"object_id": object_id, "skeleton_id": skeleton_id})
+
     def pose_active_bone(self):
         skeleton_id, bone_id = self.rig_skeleton_combo.currentData(), self.rig_bone_combo.currentData()
         rig = self.scene.skeletons.get(skeleton_id)
@@ -3240,8 +3359,10 @@ class AuroraMainWindow(QMainWindow):
             return
         factor = self._unit_to_meters(self.display_unit)
         translation = tuple(field.value() * factor for field in self.rig_pose_translation)
-        self._run("pose_bone_translation", {
+        rotation_degrees = tuple(field.value() for field in self.rig_pose_rotation)
+        self._run("pose_bone_transform", {
             "skeleton_id": skeleton_id, "bone_id": bone_id, "translation": translation,
+            "rotation_degrees": rotation_degrees,
             "object_ids": [rig.mesh_object_id],
         })
 

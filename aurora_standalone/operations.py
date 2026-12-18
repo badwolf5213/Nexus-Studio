@@ -1000,6 +1000,11 @@ class OperationEngine:
             return (), {"skeleton_id": rig.id, "root_bone_id": rig.bones[0].id,
                         "bone_count": len(rig.bones)}
 
+        def create_avatar_skeleton(scene: Scene, args: Mapping[str, Any]):
+            rig = scene.create_classic_avatar_skeleton(args["name"])
+            return (), {"skeleton_id": rig.id, "root_bone_id": rig.bones[0].id,
+                        "bone_count": len(rig.bones), "profile_id": rig.profile_id}
+
         def add_bone(scene: Scene, args: Mapping[str, Any]):
             bone = scene.add_bone(args["skeleton_id"], args["name"], args["head"], args["tail"],
                                   args.get("parent_id"), args.get("bone_id"))
@@ -1027,12 +1032,29 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "bone_id": args["bone_id"],
                         "weighted_vertices": count}
 
+        def auto_weight_mesh(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Selected mesh is not bound to this skeleton")
+            count = scene.auto_weight_mesh(args["object_id"])
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"],
+                        "weighted_vertices": count}
+
         def pose_bone_translation(scene: Scene, args: Mapping[str, Any]):
             rig = scene._skeleton(args["skeleton_id"])
             if args["object_ids"] != [rig.mesh_object_id]:
                 raise OperationError("Pose operation must name the skeleton's exact bound mesh")
             count = scene.pose_bone_translation(args["skeleton_id"], args["bone_id"],
                                                 args["translation"])
+            return (), {"skeleton_id": args["skeleton_id"], "bone_id": args["bone_id"],
+                        "affected_vertices": count}
+
+        def pose_bone_transform(scene: Scene, args: Mapping[str, Any]):
+            rig = scene._skeleton(args["skeleton_id"])
+            if args["object_ids"] != [rig.mesh_object_id]:
+                raise OperationError("Pose operation must name the skeleton's exact bound mesh")
+            count = scene.pose_bone_transform(args["skeleton_id"], args["bone_id"],
+                                              args["translation"], args["rotation_degrees"])
             return (), {"skeleton_id": args["skeleton_id"], "bone_id": args["bone_id"],
                         "affected_vertices": count}
 
@@ -1373,6 +1395,7 @@ class OperationEngine:
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis", "projection"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color", "material_id"}, create_material, ()),
             ("create_skeleton", {"name"}, {"skeleton_id"}, create_skeleton, ()),
+            ("create_avatar_skeleton", {"name"}, set(), create_avatar_skeleton, ()),
             ("add_bone", {"skeleton_id", "name", "head", "tail"}, {"parent_id", "bone_id"},
              add_bone, ("skeleton_id",)),
             ("bind_mesh_to_skeleton", {"object_id", "skeleton_id"}, set(), bind_mesh,
@@ -1381,8 +1404,12 @@ class OperationEngine:
              ("object_id", "skeleton_id")),
             ("set_vertex_bone_weight", {"object_id", "skeleton_id", "bone_id", "vertex_indices", "weight"},
              set(), set_vertex_weight, ("object_id", "skeleton_id")),
+            ("auto_weight_mesh", {"object_id", "skeleton_id"}, set(), auto_weight_mesh,
+             ("object_id", "skeleton_id")),
             ("pose_bone_translation", {"skeleton_id", "bone_id", "translation", "object_ids"},
              set(), pose_bone_translation, ("skeleton_id", "object_ids")),
+            ("pose_bone_transform", {"skeleton_id", "bone_id", "translation", "rotation_degrees", "object_ids"},
+             set(), pose_bone_transform, ("skeleton_id", "object_ids")),
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
             ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
             ("make_cloth", {"object_id"}, {"pinned_vertices", "stiffness", "damping", "gravity", "floor_height"}, make_cloth, ("object_id",)),

@@ -13,6 +13,7 @@ import re
 import tempfile
 from typing import Mapping
 
+from .avatar_rig import CLASSIC_JOINTS, CLASSIC_PROFILE_ID, MAX_CLASSIC_JOINTS
 from .scene import Scene, SceneError, SceneObject
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
 from .task_control import ProgressCallback, check_cancelled, report_progress
@@ -118,6 +119,80 @@ def _display_name_extra(value: str) -> str:
     )
 
 
+def _rig_export_data(scene: Scene, obj: SceneObject):
+    binding = obj.skin_binding
+    if binding is None:
+        return None
+    try:
+        rig = scene.skeletons[binding.skeleton_id]
+    except KeyError as exc:
+        raise ColladaExportError(f"{obj.name}: bound skeleton is missing") from exc
+    try:
+        rig.validate()
+        binding.validate(len(obj.mesh.vertices), {bone.id for bone in rig.bones})
+    except (ValueError, TypeError) as exc:
+        raise ColladaExportError(f"{obj.name}: invalid skeleton or skin weights: {exc}") from exc
+    if rig.mesh_object_id != obj.id:
+        raise ColladaExportError(f"{obj.name}: skeleton and mesh binding targets disagree")
+    if rig.profile_id != CLASSIC_PROFILE_ID:
+        raise ColladaExportError(
+            f"{obj.name}: rigged COLLADA export currently requires the OpenSim/Second Life Classic Avatar profile"
+        )
+    expected = {name: parent for name, parent, _head, _tail in CLASSIC_JOINTS}
+    actual = {bone.name: (next((item.name for item in rig.bones if item.id == bone.parent_id), None))
+              for bone in rig.bones}
+    expected_order = [name for name, _parent, _head, _tail in CLASSIC_JOINTS]
+    if (len(rig.bones) != MAX_CLASSIC_JOINTS or actual != expected
+            or [bone.name for bone in rig.bones] != expected_order):
+        raise ColladaExportError(f"{obj.name}: avatar skeleton names or hierarchy no longer match the classic profile")
+    canonical = {name: (head, tail) for name, _parent, head, tail in CLASSIC_JOINTS}
+    if any(any(abs(value - reference) > 1e-4 for value, reference in zip(point, expected_point))
+           for bone in rig.bones for point, expected_point in zip((bone.head, bone.tail), canonical[bone.name])):
+        raise ColladaExportError(
+            f"{obj.name}: the classic profile rest joint positions were changed; rigged export requires the standard bind skeleton"
+        )
+    if any(row is None or not row for row in binding.weights):
+        raise ColladaExportError(
+            f"{obj.name}: every vertex needs at least one normalized bone weight before rigged COLLADA export"
+        )
+    return rig, binding
+
+
+def rigged_collada_preflight(scene: Scene, obj: SceneObject) -> dict[str, object]:
+    """Validate a mesh against the currently supported rigged DAE contract.
+
+    This verifies structural upload prerequisites only; it cannot determine
+    whether the user's garment fit or weight distribution deforms well in a
+    target viewer.
+    """
+    data = _rig_export_data(scene, obj)
+    if data is None:
+        raise ColladaExportError(f"{obj.name}: mesh is not bound to a skeleton")
+    rig, binding = data
+    counts = [len(row) for row in binding.weights]
+    return {
+        "profile_id": rig.profile_id,
+        "joint_count": len(rig.bones),
+        "vertex_count": len(binding.weights),
+        "weighted_vertex_count": sum(bool(row) for row in binding.weights),
+        "maximum_influences": max(counts, default=0),
+        "joint_names": [bone.name for bone in rig.bones],
+        "structural_checks_passed": True,
+    }
+
+
+def _identity_matrix_values() -> str:
+    return "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"
+
+
+def _inverse_bind_values(head) -> str:
+    # Keep the COLLADA textual matrix order used by the working Aurora
+    # OpenSim exporter and LL/Firestorm DAE reader: row-major values, with the
+    # joint translation in the final column. Profile bind rotations are identity.
+    x, y, z = head
+    return f"1 0 0 {-x:.9g} 0 1 0 {-y:.9g} 0 0 1 {-z:.9g} 0 0 0 1"
+
+
 def export_collada(
     path: str | os.PathLike[str],
     scene: Scene,
@@ -128,12 +203,13 @@ def export_collada(
     cancel_event=None,
     progress: ProgressCallback | None = None,
 ) -> Path:
-    """Write a meter-based, Z-up COLLADA 1.4.1 static mesh for viewer upload.
+    """Write a meter-based, Z-up COLLADA 1.4.1 mesh for viewer upload.
 
     Polygons and source scene geometry are preserved with transforms baked into
     positions. Diffuse images are written as content-addressed sidecar files and
-    referenced through standard COLLADA image/material bindings. Other map roles,
-    rigs, fitted weights, animations, and physics meshes are not serialized.
+    referenced through standard COLLADA image/material bindings. Rigged output
+    is restricted to the 26-joint OpenSim/Second Life classic profile with
+    normalized weights and no fitted-mesh collision volumes or animation data.
     """
     try:
         scene.validate()
@@ -150,6 +226,10 @@ def export_collada(
             raise ColladaExportError(f"Unknown scene object: {object_id}")
         source_obj = scene.objects[object_id]
         obj = SceneObject.from_dict(source_obj.to_dict())
+        if obj.skin_binding is not None:
+            _rig_export_data(scene, obj)
+            # Export the immutable bind shape, not a temporary preview pose.
+            obj.mesh.vertices = list(obj.skin_binding.rest_vertices)
         if obj.modifiers:
             obj.mesh = obj.mesh.evaluated(obj.modifiers)
         if any(len(face) > NLG_COLLADA_MAX_POLYGON_CORNERS for face in obj.mesh.faces):
@@ -175,6 +255,22 @@ def export_collada(
         if not math.isfinite(determinant) or determinant == 0.0:
             raise ColladaExportError(f"{obj.name}: world transform is not finite and invertible")
         world_reflections[obj.id] = determinant < 0.0
+
+    rig_entries = []
+    rig_by_object = {}
+    for object_index, obj in enumerate(objects):
+        data = _rig_export_data(scene, obj)
+        if data is None:
+            continue
+        rig, binding = data
+        if rig.id not in {entry["rig"].id for entry in rig_entries}:
+            rig_index = len(rig_entries)
+            entry = {"rig": rig, "index": rig_index,
+                     "joint_ids": {bone.id: f"joint-{rig_index}-{index}" for index, bone in enumerate(rig.bones)}}
+            rig_entries.append(entry)
+        else:
+            entry = next(item for item in rig_entries if item["rig"].id == rig.id)
+        rig_by_object[obj.id] = (entry, binding)
 
     asset_payloads = assets or {}
     asset_types = media_types or {}
@@ -346,6 +442,58 @@ def export_collada(
                     stream.write('</p></polylist>')
                 stream.write('</mesh></geometry>\n')
             stream.write('</library_geometries>')
+            if rig_by_object:
+                stream.write('<library_controllers>')
+                for object_index, obj in enumerate(objects):
+                    rig_data = rig_by_object.get(obj.id)
+                    if rig_data is None:
+                        continue
+                    rig_entry, binding = rig_data
+                    rig = rig_entry["rig"]
+                    rig_index = rig_entry["index"]
+                    joint_source = f"joints-{rig_index}"
+                    bind_source = f"bind-matrices-{rig_index}"
+                    weight_source = f"weights-{object_index}"
+                    joint_names = " ".join(_xml(bone.name) for bone in rig.bones)
+                    inverse_binds = " ".join(_inverse_bind_values(bone.head) for bone in rig.bones)
+                    weights_by_value: dict[float, int] = {}
+                    packed_weights = []
+                    packed_counts = []
+                    for row_index, row in enumerate(binding.weights):
+                        if row_index % 2048 == 0:
+                            check_cancelled(cancel_event)
+                        packed_counts.append(len(row))
+                        for bone in rig.bones:
+                            value = row.get(bone.id)
+                            if value is None:
+                                continue
+                            value = float(value)
+                            weight_index = weights_by_value.get(value)
+                            if weight_index is None:
+                                weight_index = len(weights_by_value)
+                                weights_by_value[value] = weight_index
+                            packed_weights.extend((rig.bones.index(bone), weight_index))
+                    weight_values = " ".join(f"{value:.9g}" for value in weights_by_value)
+                    stream.write(
+                        f'<controller id="controller-{object_index}" name="{_collada_name(obj.name)}">'
+                        f'<skin source="#geometry-{object_index}"><bind_shape_matrix>{_identity_matrix_values()}</bind_shape_matrix>'
+                        f'<source id="{joint_source}"><Name_array id="{joint_source}-array" count="{len(rig.bones)}">{joint_names}</Name_array>'
+                        f'<technique_common><accessor source="#{joint_source}-array" count="{len(rig.bones)}" stride="1">'
+                        '<param name="JOINT" type="Name"/></accessor></technique_common></source>'
+                        f'<source id="{bind_source}"><float_array id="{bind_source}-array" count="{len(rig.bones) * 16}">{inverse_binds}</float_array>'
+                        f'<technique_common><accessor source="#{bind_source}-array" count="{len(rig.bones)}" stride="16">'
+                        '<param name="TRANSFORM" type="float4x4"/></accessor></technique_common></source>'
+                        f'<source id="{weight_source}"><float_array id="{weight_source}-array" count="{len(weights_by_value)}">{weight_values}</float_array>'
+                        f'<technique_common><accessor source="#{weight_source}-array" count="{len(weights_by_value)}" stride="1">'
+                        '<param name="WEIGHT" type="float"/></accessor></technique_common></source>'
+                        f'<joints><input semantic="JOINT" source="#{joint_source}"/>'
+                        f'<input semantic="INV_BIND_MATRIX" source="#{bind_source}"/></joints>'
+                        f'<vertex_weights count="{len(binding.weights)}"><input semantic="JOINT" source="#{joint_source}" offset="0"/>'
+                        f'<input semantic="WEIGHT" source="#{weight_source}" offset="1"/><vcount>'
+                        f'{" ".join(str(value) for value in packed_counts)}</vcount><v>'
+                        f'{" ".join(str(value) for value in packed_weights)}</v></vertex_weights></skin></controller>'
+                    )
+                stream.write('</library_controllers>')
             if texture_payloads:
                 stream.write('<library_images>\n')
                 for index, filename in enumerate(texture_payloads):
@@ -361,9 +509,40 @@ def export_collada(
                              f'<instance_effect url="#effect-{index}"/>{_display_name_extra(label)}</material>\n')
             stream.write('</library_materials>')
             stream.write('<library_visual_scenes><visual_scene id="scene" name="Aurora_Nexus_Scene">')
+            for rig_entry in rig_entries:
+                rig = rig_entry["rig"]
+                joint_ids = rig_entry["joint_ids"]
+                by_parent: dict[str | None, list] = {}
+                for bone in rig.bones:
+                    by_parent.setdefault(bone.parent_id, []).append(bone)
+
+                def write_joint(bone, parent_head=None):
+                    joint_id = joint_ids[bone.id]
+                    local_head = bone.head if parent_head is None else tuple(
+                        bone.head[axis] - parent_head[axis] for axis in range(3)
+                    )
+                    stream.write(
+                        f'<node id="{joint_id}" sid="{_xml(bone.name)}" name="{_xml(bone.name)}" type="JOINT">'
+                        f'<translate>{" ".join(f"{value:.9g}" for value in local_head)}</translate>'
+                    )
+                    for child in by_parent.get(bone.id, ()):
+                        write_joint(child, bone.head)
+                    stream.write('</node>')
+
+                stream.write(f'<node id="avatar-skeleton-{rig_entry["index"]}" name="{_collada_name(rig.name)}">')
+                for root_bone in by_parent.get(None, ()):
+                    write_joint(root_bone)
+                stream.write('</node>')
             for index, obj in enumerate(objects):
                 label = obj.name.strip() or f"Object {index + 1}"
-                stream.write(f'<node id="node-{index}" name="{_collada_name(label)}"><instance_geometry url="#geometry-{index}">')
+                rig_data = rig_by_object.get(obj.id)
+                if rig_data is None:
+                    stream.write(f'<node id="node-{index}" name="{_collada_name(label)}"><instance_geometry url="#geometry-{index}">')
+                else:
+                    rig_entry, _binding = rig_data
+                    root_bone = next(bone for bone in rig_entry["rig"].bones if bone.parent_id is None)
+                    stream.write(f'<node id="node-{index}" name="{_collada_name(label)}"><instance_controller url="#controller-{index}">')
+                    stream.write(f'<skeleton>#{rig_entry["joint_ids"][root_bone.id]}</skeleton>')
                 stream.write('<bind_material><technique_common>')
                 for entry in object_material_slots[index][1]:
                     effect_index = entry["effect_index"]
@@ -375,7 +554,8 @@ def export_collada(
                         )
                     stream.write('</instance_material>')
                 stream.write('</technique_common></bind_material>')
-                stream.write(f'</instance_geometry>{_display_name_extra(label)}</node>')
+                closing = '</instance_geometry>' if rig_data is None else '</instance_controller>'
+                stream.write(f'{closing}{_display_name_extra(label)}</node>')
             stream.write('</visual_scene></library_visual_scenes><scene><instance_visual_scene url="#scene"/></scene></COLLADA>\n')
             stream.flush()
             os.fsync(stream.fileno())

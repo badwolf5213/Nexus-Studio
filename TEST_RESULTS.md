@@ -469,3 +469,11 @@ GitHub Asset Library registration is untested.
 - Viewport mouse handling now explicitly captures and releases the pointer, clears stale marquee/drag state on a new press, Escape, or focus loss, and cancels interrupted transform previews safely. Right-click menus are dispatched on right-button release, avoiding platform context-event differences; a selected active object remains a menu target if point picking misses.
 - Added Qt regressions for a missed left-release followed by right-click, right-click menu dispatch, and active-selection fallback. The full 177-test suite and both focused pointer tests passed in the isolated PySide6 environment.
 - Built a new one-folder test app at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-PointerRecovery\AuroraNexus\AuroraNexus.exe`. It has not been launched for desktop validation.
+
+## Avatar rigging and UV readiness review - source/offscreen validation (2026-12-17)
+
+- Added a dedicated Avatar command tab with classic 26-joint and custom skeleton creation, hierarchy, one-mesh binding, selected-vertex weights, automatic starting weights, translation/rotation pose preview, and a rigged DAE structural preflight.
+- Rigged COLLADA export fails closed unless the canonical classic hierarchy/rest profile is used and every mesh vertex has one to four normalized weights. Regression checks validate joint names, controller references, all 26 inverse-bind translations, weight indices/counts/sums, and invalid preflight rejection. `.nexus` save/reopen and undo/redo coverage remains green.
+- UV / Materials remains a dedicated command tab. UV creation uses a projection dropdown; editor select/move/rotate/scale, island selection/packing, map selection, and material/image assignment are source-tested. No GUI visual review was performed.
+- Full isolated PySide6 suite: 226 passed, 0 failed. Focused rigging/Avatar/UV tests: 12 passed. `py_compile` passed. This is not packaged-runtime or visual acceptance.
+- Rigged DAE structure is checked, but no Second Life/OpenSim upload or viewer deformation test was run. Automatic weights are starting weights, not Avastar-equivalent; weight-paint visualization, fitted/Bento mesh support, and animation are outstanding. The preflight is not a quality or in-world certification.

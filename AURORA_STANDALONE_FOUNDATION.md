@@ -1,18 +1,18 @@
+# Aurora Nexus Standalone Foundation
+
+## Avatar command tab and classic rigged DAE - source implemented and offscreen tested (2026-12-17)
+
+The Command Panel now has a dedicated Avatar tab, appended after existing tabs to preserve saved tab indices. It exposes custom and OpenSim/Second Life classic skeleton creation, the complete 26-joint hierarchy, one-mesh binding, selected-vertex weights, normalized four-influence automatic starting weights, local translation/rotation pose preview, and a rigged DAE structural preflight. Rigging state remains Aurora-owned and is persisted in schema-version-1 `.nexus` projects without changing nonrigged project compatibility. Skin export writes a COLLADA controller, joint names, hierarchy, inverse bind matrices, per-vertex weights and an `instance_controller`; export explicitly rejects custom/fitted rigs until their conventions are implemented.
+
+The classic profile is derived from the cited Second Life avatar skeleton data in the Northern Lights Grid Viewer source. It is the classic body-joint profile, not a fitted-mesh/Bento collision rig. Automatic weights use nearest bone segments and are starting weights that require inspection and correction for the shape being rigged; the preflight checks structure, not garment fit or deformation quality. This is not Avastar parity. No rigged DAE has yet been uploaded to Second Life/OpenSim or tested in a viewer, so in-world compatibility is not certified. Bound mesh topology/vertex edits require unbinding first. Bone display, weight-paint visualization, scale posing, fitted mesh, and animation clips/timeline/keyframes remain incomplete.
+
+Focused offscreen regressions cover hierarchy and skin validation, auto weights, rotation/translation deformation, protection, rollback, undo/redo, `.nexus` save/reopen, DAE weight limits and inverse-bind positions, and preflight rejection. The Avatar UI and UV interaction tests pass. The complete isolated PySide6 suite passes 226 tests. No GUI visual review has been performed in this increment.
+
 ## UV and material editing interaction - implemented in source (2026-12-17)
 
 The standalone UV Editor now selects UV polygons directly. Shift-click adds/removes polygons; Select All and Clear are available. Select, Move, Rotate and Scale are dedicated editor tools. Move has free, U-axis and V-axis dragging; Rotate and uniform Scale operate around the selection bounds center. Selected UV corners remain directly editable in Select mode. A drag previews without changing the scene and commits as one validated, undoable `transform_uv_faces` operation. Select Island(s) and Pack Selected Islands use UV-editor selection, with viewport face-selection fallback for existing workflows.
 
 The material panel presents the active project's material picker with a diffuse-color swatch and explicit object/face assignment and select-by-material commands. Selecting objects by material preserves the chosen material when it is assigned to the active object's faces. This is an Aurora-native, familiar UV editing workflow, not a claim of full 3ds Max UVW parity. Offscreen tests exercise direct UV selection, all three transforms, undo, selection buttons, and material-based object/face selection. The UI has not been packaged or visually reviewed in this increment.
-
-# Aurora Nexus Standalone Foundation
-
-## Standalone rigging foundation - implemented in source, offscreen tested (2026-12-17)
-
-The Aurora-owned scene model now stores optional skeletons and per-mesh skin bindings while keeping scene schema version 1 readable for existing `.nexus` projects. Skeletons use stable UUIDs, a validated parent hierarchy, and one bound mesh per skeleton. Bindings preserve rest vertices and up to four normalized influences per vertex. The Motion tab can create a root skeleton, add bones, bind/unbind the active mesh, assign a bone weight to selected vertices, and apply an undoable local translation pose; descendant bone translations are accumulated. Unbinding preserves the current deformed mesh as ordinary editable geometry. Rig edits use the registered operation engine, scene rollback, undo/redo, and component protection.
-
-Focused offscreen regressions cover valid and invalid hierarchies, normalized weights, missing references, protection, translation deformation, undo/redo, unbind and rollback, and `.nexus` save/reopen with a material image asset preserved. This is a deliberately limited rigging foundation: bone geometry is not drawn in the viewport, pose rotation/scale, production dual-quaternion skinning, animation clips/timeline/keyframes, rigged interchange export, fitted mesh, and Avatar/Clothing Studio are not implemented. Changing a bound mesh's vertex coordinates or vertex count is rejected by the scene consistency check; unbind first. Existing nonrigged projects load without a migration.
-
-Nikki separately confirmed that standalone Nexus Live Mesh reached the Northern Lights Grid Viewer and appeared in-world; the screenshot shows a static 3D text mesh. This records the user's interactive result, not an automated compatibility matrix or texture/rigged-mesh qualification.
 
 ## Display toolbar, local texture preview and Viewer bridge follow-up - source implemented (2026-12-17)
 

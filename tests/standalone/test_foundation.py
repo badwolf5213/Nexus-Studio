@@ -23,7 +23,8 @@ import zipfile
 from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
 from aurora_standalone.blend_io import BlendImportError, _rotation_degrees, import_blend
 from aurora_standalone.auto_recovery import AutoRecoveryStore
-from aurora_standalone.collada_export import ColladaExportError, export_collada
+from aurora_standalone.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
+from aurora_standalone.avatar_rig import CLASSIC_JOINTS
 from aurora_standalone.collada_io import ColladaImportError, import_collada
 from aurora_standalone.gltf_io import GltfImportError, import_gltf
 from aurora_standalone.gpu_viewport import build_mesh_buffers, build_mesh_geometry, view_projection
@@ -2643,6 +2644,106 @@ class StandaloneRiggingTests(unittest.TestCase):
         self.assertTrue(engine.redo())
         self.assertEqual(posed, scene.to_dict())
 
+    def test_rotation_pose_deforms_about_joint_pivot_and_is_undoable(self):
+        scene, object_id, engine, skeleton_id, root_id, _child_id = self._bound_rig()
+        engine.execute("set_vertex_bone_weight", {
+            "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": root_id,
+            "vertex_indices": [0], "weight": 1.0,
+        })
+        rest = scene.objects[object_id].skin_binding.rest_vertices[0]
+        before = scene.to_dict()
+        engine.execute("pose_bone_transform", {
+            "skeleton_id": skeleton_id, "bone_id": root_id,
+            "translation": (0.0, 0.0, 0.0), "rotation_degrees": (0.0, 0.0, 90.0),
+            "object_ids": [object_id],
+        })
+        posed = scene.objects[object_id].mesh.vertices[0]
+        expected = (-rest[1], rest[0], rest[2])
+        for actual, reference in zip(posed, expected):
+            self.assertAlmostEqual(reference, actual, places=6)
+        pose_state = scene.to_dict()
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+        self.assertTrue(engine.redo())
+        self.assertEqual(pose_state, scene.to_dict())
+
+    def test_classic_avatar_skeleton_auto_weights_and_rigged_collada(self):
+        scene = Scene()
+        mesh = scene.add_box("Avatar garment", (0.3, 0.4, 0.6))
+        engine = OperationEngine(scene)
+        created = engine.execute("create_avatar_skeleton", {"name": "Classic Avatar"})
+        skeleton_id = created.details["skeleton_id"]
+        rig = scene.skeletons[skeleton_id]
+        self.assertEqual("opensim_sl_classic_26", rig.profile_id)
+        self.assertEqual(26, len(rig.bones))
+        self.assertEqual("mPelvis", rig.bones[0].name)
+        self.assertEqual("mPelvis", next(bone.name for bone in rig.bones if bone.id == rig.bones[1].parent_id))
+        engine.execute("bind_mesh_to_skeleton", {"object_id": mesh.id, "skeleton_id": skeleton_id})
+        result = engine.execute("auto_weight_mesh", {"object_id": mesh.id, "skeleton_id": skeleton_id})
+        self.assertEqual(len(mesh.mesh.vertices), result.details["weighted_vertices"])
+        for row in scene.objects[mesh.id].skin_binding.weights:
+            self.assertGreaterEqual(len(row), 1)
+            self.assertLessEqual(len(row), 4)
+            self.assertAlmostEqual(1.0, sum(row.values()), places=7)
+        scene.validate()
+        report = rigged_collada_preflight(scene, scene.objects[mesh.id])
+        self.assertTrue(report["structural_checks_passed"])
+        self.assertEqual(26, report["joint_count"])
+        self.assertEqual(len(mesh.mesh.vertices), report["weighted_vertex_count"])
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_collada(Path(directory) / "avatar-garment.dae", scene, (mesh.id,))
+            root = ET.parse(path).getroot()
+        ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        skin = root.find(".//c:controller/c:skin", ns)
+        self.assertIsNotNone(skin)
+        self.assertEqual("#geometry-0", skin.get("source"))
+        names = skin.find("c:source/c:Name_array", ns)
+        joint_names = names.text.split()
+        self.assertEqual(26, len(joint_names))
+        weights_source = next(source for source in skin.findall("c:source", ns)
+                              if source.find("c:float_array", ns) is not None
+                              and source.get("id", "").startswith("weights-"))
+        weights = [float(value) for value in weights_source.find("c:float_array", ns).text.split()]
+        vertex_weights = skin.find("c:vertex_weights", ns)
+        counts = [int(value) for value in vertex_weights.find("c:vcount", ns).text.split()]
+        pairs = [int(value) for value in vertex_weights.find("c:v", ns).text.split()]
+        self.assertEqual(len(mesh.mesh.vertices), len(counts))
+        self.assertEqual(2 * sum(counts), len(pairs))
+        cursor = 0
+        for count in counts:
+            row = pairs[cursor:cursor + 2 * count]
+            self.assertTrue(all(0 <= joint < len(joint_names) for joint in row[::2]))
+            self.assertAlmostEqual(1.0, sum(weights[index] for index in row[1::2]), places=6)
+            cursor += 2 * count
+        inverse_binds = [float(value) for value in next(
+            source for source in skin.findall("c:source", ns)
+            if source.get("id", "").startswith("bind-matrices-")
+        ).find("c:float_array", ns).text.split()]
+        self.assertEqual(26 * 16, len(inverse_binds))
+        controller_instance = root.find(".//c:instance_controller", ns)
+        self.assertIsNotNone(controller_instance)
+        self.assertEqual("#joint-0-0", controller_instance.find("c:skeleton", ns).text)
+        self.assertEqual(26, len(root.findall(".//c:node[@type='JOINT']", ns)))
+        self.assertEqual(26, len(CLASSIC_JOINTS))
+        for index, (name, _parent, head, _tail) in enumerate(CLASSIC_JOINTS):
+            self.assertEqual(name, joint_names[index])
+            matrix = inverse_binds[index * 16:(index + 1) * 16]
+            for actual, expected in zip((matrix[3], matrix[7], matrix[11]), head):
+                self.assertAlmostEqual(-expected, actual, places=6)
+            self.assertEqual([1.0, 1.0, 1.0, 1.0], [matrix[i] for i in (0, 5, 10, 15)])
+
+    def test_rigged_dae_preflight_rejects_unweighted_vertices_and_nonclassic_profiles(self):
+        scene = Scene()
+        mesh = scene.add_box("Unweighted garment", (0.2, 0.2, 0.2))
+        rig = scene.create_classic_avatar_skeleton()
+        scene.bind_mesh(mesh.id, rig.id)
+        with self.assertRaisesRegex(ColladaExportError, "every vertex"):
+            rigged_collada_preflight(scene, scene.objects[mesh.id])
+        scene.auto_weight_mesh(mesh.id)
+        scene.skeletons[rig.id].profile_id = "custom"
+        with self.assertRaisesRegex(ColladaExportError, "Classic Avatar profile"):
+            rigged_collada_preflight(scene, scene.objects[mesh.id])
+
     def test_invalid_operations_roll_back_and_protected_mesh_or_skeleton_reject_edits(self):
         scene, object_id, engine, skeleton_id, root_id, child_id = self._bound_rig()
         before = scene.to_dict()
@@ -3022,7 +3123,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIn("Knife Cut Selected Polygon", button_labels)
             self.assertIn("Insert Quad Loop Cut", button_labels)
             self.assertEqual(
-                ["Create", "Modify", "UV / Materials", "Hierarchy", "Motion", "Utilities"],
+                ["Create", "Modify", "UV / Materials", "Hierarchy", "Motion", "Utilities", "Avatar"],
                 [window.command_dock.widget().tabText(index)
                  for index in range(window.command_dock.widget().count())],
             )
@@ -3069,14 +3170,17 @@ class DesktopShellWiringTests(unittest.TestCase):
         finally:
             window.close()
 
-    def test_motion_tab_exposes_rigging_and_routes_weight_pose_through_operations(self):
+    def test_avatar_tab_exposes_rigging_and_routes_weight_pose_through_operations(self):
         window = self._new_window()
         window._confirm_discard = lambda: True
         try:
-            window.command_tabs.setCurrentIndex(4)
+            window.command_tabs.setCurrentIndex(6)
             buttons = {button.text() for button in window.findChildren(self.push_button_class)}
-            self.assertTrue({"Create Skeleton", "Add Bone", "Bind Active Mesh", "Unbind Active Mesh",
-                             "Assign to Selected Vertices", "Apply Bone Translation"} <= buttons)
+            self.assertTrue({"Create Custom Skeleton", "Create Classic Avatar Skeleton (26 joints)",
+                             "Add Bone", "Bind Active Mesh", "Unbind Active Mesh",
+                             "Assign to Selected Vertices", "Auto Weight Bound Mesh", "Apply Bone Pose",
+                             "Validate Rigged DAE"} <= buttons)
+            self.assertEqual(2, [window.command_tabs.tabText(i) for i in range(window.command_tabs.count())].index("UV / Materials"))
             window.rig_name.setText("UI Rig")
             window.create_skeleton()
             skeleton_id = window.rig_skeleton_combo.currentData()
@@ -3095,6 +3199,14 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertAlmostEqual(before_z + 0.5, window.scene.objects[object_id].mesh.vertices[0][2])
             self.assertTrue(window.engine.undo())
             self.assertAlmostEqual(before_z, window.scene.objects[object_id].mesh.vertices[0][2])
+            window.create_avatar_skeleton()
+            avatar = window.scene.skeletons[window.rig_skeleton_combo.currentData()]
+            self.assertEqual("opensim_sl_classic_26", avatar.profile_id)
+            self.assertEqual(26, len(avatar.bones))
+            def item_count(item):
+                return 1 + sum(item_count(item.child(index)) for index in range(item.childCount()))
+            root_item = window.rig_hierarchy_tree.topLevelItem(0)
+            self.assertEqual(26, item_count(root_item))
         finally:
             window.close()
             window.deleteLater()

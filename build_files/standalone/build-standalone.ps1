@@ -25,6 +25,7 @@ $brand = Join-Path $repo "build_files\aurora\branding"
 $applicationDocs = @(
     "README.md",
     "AURORA_STANDALONE_FOUNDATION.md",
+    "licenses\AVATAR_SKELETON_ATTRIBUTION.md",
     "COPYING",
     "doc\license\GPL-license.txt",
     "release\license\license.md"

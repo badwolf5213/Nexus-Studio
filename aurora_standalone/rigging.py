@@ -42,6 +42,7 @@ class Bone:
     head: Vec3
     tail: Vec3
     pose_translation: Vec3 = (0.0, 0.0, 0.0)
+    pose_rotation_degrees: Vec3 = (0.0, 0.0, 0.0)
 
     def validate(self) -> None:
         _id(self.id, "Bone ID")
@@ -52,6 +53,9 @@ class Bone:
         self.head = _vec3(self.head, "Bone head")
         self.tail = _vec3(self.tail, "Bone tail")
         self.pose_translation = _vec3(self.pose_translation, "Bone pose translation")
+        self.pose_rotation_degrees = _vec3(self.pose_rotation_degrees, "Bone pose rotation")
+        if any(abs(component) > 360_000.0 for component in self.pose_rotation_degrees):
+            raise RiggingError("Bone pose rotation exceeds the supported 360,000-degree range")
         if math.dist(self.head, self.tail) <= 1e-8:
             raise RiggingError("Bone head and tail must be different")
 
@@ -59,7 +63,8 @@ class Bone:
         self.validate()
         return {"id": self.id, "name": self.name, "parent_id": self.parent_id,
                 "head": list(self.head), "tail": list(self.tail),
-                "pose_translation": list(self.pose_translation)}
+                "pose_translation": list(self.pose_translation),
+                "pose_rotation_degrees": list(self.pose_rotation_degrees)}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Bone:
@@ -67,7 +72,8 @@ class Bone:
             raise RiggingError("Bone data must be an object")
         bone = cls(data.get("id", ""), data.get("name", ""), data.get("parent_id"),
                    _vec3(data.get("head"), "Bone head"), _vec3(data.get("tail"), "Bone tail"),
-                   _vec3(data.get("pose_translation", (0, 0, 0)), "Bone pose translation"))
+                   _vec3(data.get("pose_translation", (0, 0, 0)), "Bone pose translation"),
+                   _vec3(data.get("pose_rotation_degrees", (0, 0, 0)), "Bone pose rotation"))
         bone.validate()
         return bone
 
@@ -78,6 +84,7 @@ class Skeleton:
     name: str
     mesh_object_id: str | None = None
     bones: list[Bone] = field(default_factory=list)
+    profile_id: str | None = None
 
     def validate(self) -> None:
         _id(self.id, "Skeleton ID")
@@ -85,6 +92,8 @@ class Skeleton:
             raise RiggingError("Skeleton name must contain 1-256 characters")
         if self.mesh_object_id is not None:
             _id(self.mesh_object_id, "Bound mesh object ID")
+        if self.profile_id is not None and (not isinstance(self.profile_id, str) or not self.profile_id.strip() or len(self.profile_id) > 128):
+            raise RiggingError("Skeleton profile ID must contain 1-128 characters")
         if not isinstance(self.bones, list) or not 1 <= len(self.bones) <= MAX_BONES:
             raise RiggingError(f"A skeleton must contain 1-{MAX_BONES} bones")
         ids: set[str] = set()
@@ -112,6 +121,7 @@ class Skeleton:
     def to_dict(self) -> dict[str, Any]:
         self.validate()
         return {"id": self.id, "name": self.name, "mesh_object_id": self.mesh_object_id,
+                "profile_id": self.profile_id,
                 "bones": [bone.to_dict() for bone in self.bones]}
 
     @classmethod
@@ -119,7 +129,7 @@ class Skeleton:
         if not isinstance(data, Mapping) or not isinstance(data.get("bones"), list):
             raise RiggingError("Skeleton data must contain a bone list")
         skeleton = cls(data.get("id", ""), data.get("name", ""), data.get("mesh_object_id"),
-                       [Bone.from_dict(item) for item in data["bones"]])
+                       [Bone.from_dict(item) for item in data["bones"]], data.get("profile_id"))
         skeleton.validate()
         return skeleton
 
@@ -168,27 +178,54 @@ class SkinBinding:
 
 
 def deformed_vertices(skeleton: Skeleton, binding: SkinBinding) -> list[Vec3]:
-    """Apply bounded translation-only linear blend skinning from immutable bind positions."""
+    """Apply bounded linear blend skinning from immutable bind positions."""
+    if all(bone.pose_translation == (0.0, 0.0, 0.0)
+           and bone.pose_rotation_degrees == (0.0, 0.0, 0.0) for bone in skeleton.bones):
+        return list(binding.rest_vertices)
     by_id = {bone.id: bone for bone in skeleton.bones}
-    accumulated: dict[str, Vec3] = {}
+    posed_global: dict[str, tuple[tuple[float, ...], ...]] = {}
+
+    def multiply(a, b):
+        return tuple(tuple(sum(a[row][k] * b[k][column] for k in range(4))
+                           for column in range(4)) for row in range(4))
+
+    def translation(value):
+        return ((1.0, 0.0, 0.0, value[0]), (0.0, 1.0, 0.0, value[1]),
+                (0.0, 0.0, 1.0, value[2]), (0.0, 0.0, 0.0, 1.0))
+
+    def rotation(value):
+        x, y, z = (math.radians(component) for component in value)
+        cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+        rx = ((1.0, 0.0, 0.0, 0.0), (0.0, cx, -sx, 0.0), (0.0, sx, cx, 0.0), (0.0, 0.0, 0.0, 1.0))
+        ry = ((cy, 0.0, sy, 0.0), (0.0, 1.0, 0.0, 0.0), (-sy, 0.0, cy, 0.0), (0.0, 0.0, 0.0, 1.0))
+        rz = ((cz, -sz, 0.0, 0.0), (sz, cz, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+        return multiply(multiply(rz, ry), rx)
+
     for bone in skeleton.bones:
-        offset = list(bone.pose_translation)
         parent = by_id.get(bone.parent_id) if bone.parent_id else None
-        seen = {bone.id}
-        while parent is not None:
-            if parent.id in seen:
-                raise RiggingError("Skeleton hierarchy contains a cycle")
-            seen.add(parent.id)
-            for axis in range(3):
-                offset[axis] += parent.pose_translation[axis]
-            parent = by_id.get(parent.parent_id) if parent.parent_id else None
-        accumulated[bone.id] = tuple(offset)
+        local_head = bone.head if parent is None else tuple(bone.head[axis] - parent.head[axis] for axis in range(3))
+        local_pose = multiply(
+            translation(tuple(local_head[axis] + bone.pose_translation[axis] for axis in range(3))),
+            rotation(bone.pose_rotation_degrees),
+        )
+        posed_global[bone.id] = multiply(posed_global[parent.id], local_pose) if parent else local_pose
+
+    skin_matrices = {}
+    for bone in skeleton.bones:
+        # Bind matrices are translation-only in this initial rig format.
+        head = bone.head
+        inverse_bind = translation((-head[0], -head[1], -head[2]))
+        skin_matrices[bone.id] = multiply(posed_global[bone.id], inverse_bind)
     result: list[Vec3] = []
     for rest, weights in zip(binding.rest_vertices, binding.weights):
-        point = list(rest)
+        point = [0.0, 0.0, 0.0]
+        total = 0.0
         for bone_id, weight in weights.items():
-            offset = accumulated[bone_id]
+            matrix = skin_matrices[bone_id]
+            transformed = tuple(sum(matrix[row][column] * (*rest, 1.0)[column] for column in range(4))
+                                for row in range(3))
             for axis in range(3):
-                point[axis] += offset[axis] * weight
-        result.append(tuple(point))
+                point[axis] += transformed[axis] * weight
+            total += weight
+        result.append(tuple(point) if total else rest)
     return result
