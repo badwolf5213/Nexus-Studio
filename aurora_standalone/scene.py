@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections import defaultdict
 from dataclasses import dataclass, field
 import hashlib
@@ -1900,6 +1901,10 @@ class Scene:
         group_map = unresolved.group_maps[group_map_index]
         if not isinstance(bone_ids, list) or len(bone_ids) != len(group_map):
             raise SceneError("The explicit group-to-bone choices do not match the selected source map")
+        candidate_check = self.unresolved_skin_diagnostics(object_id, skeleton_id)["candidates"][group_map_index]
+        if not candidate_check["preview_valid"]:
+            issues = candidate_check["contradictions"]
+            raise SceneError("Imported skin candidate failed integrity checks: " + "; ".join(issues[:4]))
         bone_id_by_name = {bone.name.casefold(): bone.id for bone in rig.bones}
         valid_bones = set(bone_id_by_name.values())
         index_to_bone: dict[int, str] = {}
@@ -1912,6 +1917,13 @@ class Scene:
         weights = []
         normalized_rows = 0
         unweighted_vertices = 0
+        invalid_indices = sorted({index for raw_row in unresolved.indexed_weights for index in raw_row
+                                  if type(index) is not int or not 0 <= index < len(group_map)}, key=str)
+        if invalid_indices:
+            raise SceneError(
+                "The selected source group map does not cover weight indices: "
+                + ", ".join(str(index) for index in invalid_indices[:12])
+            )
         for vertex_index, raw_row in enumerate(unresolved.indexed_weights):
             row: dict[str, float] = {}
             for group_index, weight in raw_row.items():
@@ -1938,32 +1950,273 @@ class Scene:
             binding.validate(len(obj.mesh.vertices), valid_bones)
         except RiggingError as exc:
             raise SceneError(str(exc)) from exc
+        diagnostics = self.unresolved_skin_diagnostics(object_id, skeleton_id)
+        candidate = diagnostics["candidates"][group_map_index]
         return binding, {"normalized_rows": normalized_rows, "unweighted_vertices": unweighted_vertices,
-                         "mapped_groups": len(index_to_bone), "source_groups": len(group_map)}
+                         "mapped_groups": len(index_to_bone), "source_groups": len(group_map),
+                         "candidate_id": candidate["candidate_id"],
+                         "fingerprint": self.unresolved_skin_fingerprint(
+                             object_id, skeleton_id, group_map_index, bone_ids),
+                         "evidence": candidate}
+
+    def unresolved_skin_fingerprint(self, object_id: str, skeleton_id: str, group_map_index: int,
+                                    bone_ids: list[str | None]) -> str:
+        """Bind a review approval to the exact geometry, raw map, rig, and mapping previewed."""
+        obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        unresolved = obj.unresolved_skin
+        if unresolved is None or type(group_map_index) is not int or not 0 <= group_map_index < len(unresolved.group_maps):
+            raise SceneError("The unresolved source skin candidate no longer exists")
+        payload = {
+            "object_id": obj.id,
+            "object_name": obj.name,
+            "mesh": obj.mesh.to_dict(),
+            "unresolved": unresolved.to_dict(),
+            "skeleton": rig.to_dict(),
+            "group_map_index": group_map_index,
+            "bone_ids": list(bone_ids),
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                        allow_nan=False).encode("utf-8")).hexdigest()
+
+    def unresolved_skin_diagnostics(self, object_id: str, skeleton_id: str) -> dict[str, Any]:
+        """Describe ownership evidence and per-map safety without inferring a binding."""
+        obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        unresolved = obj.unresolved_skin
+        if unresolved is None:
+            raise SceneError("Selected mesh has no unresolved imported skin data")
+        used_indices = {index for row in unresolved.indexed_weights for index, value in row.items()
+                        if isinstance(value, (int, float)) and not isinstance(value, bool) and value != 0}
+        weighted_vertices = sum(bool(row) for row in unresolved.indexed_weights)
+        raw_rows = unresolved.raw_weight_records or [
+            [[index, weight] for index, weight in sorted(row.items())]
+            for row in unresolved.indexed_weights
+        ]
+        total_records = sum(len(row) for row in raw_rows)
+        mesh_to_skeleton = ("strong_non_authoritative" if unresolved.source_linkage != "missing"
+                            and unresolved.source_armature_name else "missing")
+        target_names = {bone.name.casefold(): bone for bone in rig.bones}
+        candidates = []
+        seen_map_content: dict[str, int] = {}
+        for index, group_map in enumerate(unresolved.group_maps):
+            encoded = json.dumps(group_map, ensure_ascii=False, separators=(",", ":"))
+            content_hash = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+            duplicate_of = seen_map_content.get(content_hash)
+            seen_map_content.setdefault(content_hash, index)
+            invalid_indices = sorted((group_index for group_index in used_indices
+                                      if type(group_index) is not int or group_index < 0
+                                      or group_index >= len(group_map)), key=str)
+            names_by_casefold: dict[str, list[int]] = defaultdict(list)
+            for group_index, name in enumerate(group_map):
+                names_by_casefold[name.casefold()].append(group_index)
+            duplicated_names = sorted(name for name, positions in names_by_casefold.items()
+                                      if len(positions) > 1)
+            exact = [name for name in group_map if name.casefold() in target_names]
+            unmatched = [name for name in group_map if name.casefold() not in target_names]
+            weighted_groups = sorted(group_index for group_index in used_indices
+                                     if type(group_index) is int and 0 <= group_index < len(group_map))
+            palette = sorted({target_names[group_map[group_index].casefold()].name
+                              for group_index in weighted_groups
+                              if group_map[group_index].casefold() in target_names})
+            nonfinite_weights = sum(1 for row in raw_rows for record in row
+                                    if isinstance(record, (list, tuple)) and len(record) == 2
+                                    and isinstance(record[1], (int, float))
+                                    and not math.isfinite(record[1]))
+            nonpositive_weights = sum(1 for row in unresolved.indexed_weights for weight in row.values()
+                                      if isinstance(weight, (int, float)) and not isinstance(weight, bool)
+                                      and weight <= 0)
+            duplicate_records = 0
+            conflicting_duplicate_records = 0
+            for raw_row in raw_rows:
+                values_by_index: dict[int, list[float]] = defaultdict(list)
+                for pair in raw_row:
+                    if isinstance(pair, (list, tuple)) and len(pair) == 2 and type(pair[0]) is int:
+                        values_by_index[pair[0]].append(pair[1])
+                duplicate_records += sum(max(0, len(values) - 1) for values in values_by_index.values())
+                conflicting_duplicate_records += sum(
+                    1 for values in values_by_index.values()
+                    if len(values) > 1 and any(not math.isclose(values[0], value, abs_tol=1e-12)
+                                               for value in values[1:])
+                )
+            missing_weight_map_owner = unresolved.source_linkage != "authoritative_group_map"
+            evidence = [
+                {"category": mesh_to_skeleton,
+                 "scope": "mesh_to_skeleton",
+                 "description": (f"Source {unresolved.source_linkage.replace('_', ' ')} links this mesh to "
+                                 f"armature {unresolved.source_armature_name!r}; this does not identify its detached weight-map owner.")
+                 if mesh_to_skeleton != "missing" else "No source mesh-to-armature linkage was retained."},
+                {"category": "strong_structural" if exact else "weak_heuristic",
+                 "scope": "group_names_to_bones",
+                 "description": f"{len(exact)}/{len(group_map)} group names match the selected skeleton by exact case-insensitive name; name correspondence is not proof of map ownership."},
+                {"category": "missing" if missing_weight_map_owner else "authoritative_source_linkage",
+                 "scope": "mesh_to_weight_map",
+                 "description": "Blender's per-mesh deform-group list pointer is absent; the source file does not establish which detached map belongs to this mesh."
+                 if missing_weight_map_owner else "The source directly links this group map to the mesh."},
+            ]
+            contradictions = []
+            if duplicate_of is not None:
+                contradictions.append(f"Identical group-map content also occurs in candidate {duplicate_of + 1}; the source does not distinguish those records.")
+            if len(unresolved.group_maps) > 1 and any(candidate != group_map for candidate in unresolved.group_maps):
+                contradictions.append("Other detached candidates have different ordered group names, but there is no per-mesh pointer selecting among them.")
+            if unmatched:
+                contradictions.append(f"{len(unmatched)} group names do not match a bone in the selected skeleton.")
+            if invalid_indices:
+                contradictions.append(f"{len(invalid_indices)} weighted group indices are outside this candidate map.")
+            if duplicate_records:
+                contradictions.append(f"{duplicate_records} duplicate raw group-weight records were found across vertices.")
+            if conflicting_duplicate_records:
+                contradictions.append(f"{conflicting_duplicate_records} group indices have contradictory duplicate weights.")
+            if duplicated_names:
+                contradictions.append(f"Duplicate source group names make indexed mapping ambiguous: {', '.join(duplicated_names[:8])}.")
+            source_map_id = (unresolved.group_map_record_ids[index]
+                             if unresolved.group_map_record_ids is not None
+                             else f"detached-list:{index}:{content_hash[:16]}")
+            candidate_id = f"{source_map_id}:{content_hash[:16]}"
+            last_decision = next((item for item in reversed(unresolved.review_decisions)
+                                  if item["candidate_id"] == candidate_id), None)
+            candidate_status = (last_decision["decision"] if last_decision else "plausible_unconfirmed")
+            if candidate_status == "returned_to_unresolved":
+                candidate_status = "unresolved"
+            candidates.append({
+                "candidate_id": candidate_id,
+                "source_mesh_id": obj.id,
+                "source_mesh_name": obj.name,
+                "source_mesh_data_name": unresolved.source_mesh_data_name,
+                "source_weight_map_id": source_map_id,
+                "content_hash": content_hash,
+                "candidate_skeleton_id": rig.id,
+                "evidence_type": "detached_group_map_with_name_correspondence",
+                "evidence": evidence,
+                "confidence_classification": "plausible_but_unconfirmed" if exact else "weak_unconfirmed",
+                "review_status": candidate_status,
+                "ownership_classification": "missing_evidence",
+                "contradictions": contradictions,
+                "duplicate_of_candidate": duplicate_of,
+                "exact_bone_name_matches": len(exact),
+                "unmatched_group_names": unmatched,
+                "weighted_group_indices": weighted_groups,
+                "invalid_weight_indices": invalid_indices,
+                "duplicate_group_names": duplicated_names,
+                "weighted_vertices": weighted_vertices,
+                "raw_weight_records": total_records,
+                "nonfinite_weights": nonfinite_weights,
+                "nonpositive_weights": nonpositive_weights,
+                "duplicate_weight_records": duplicate_records,
+                "conflicting_duplicate_weight_records": conflicting_duplicate_records,
+                "uncovered_vertices": sum(not row for row in unresolved.indexed_weights),
+                "joint_palette_size": len(palette),
+                "joint_palette": palette,
+                "preview_valid": not invalid_indices and not duplicated_names and nonfinite_weights == 0
+                and duplicate_records == 0,
+                "eligible_for_explicit_approval": not invalid_indices and not duplicated_names
+                and nonfinite_weights == 0 and duplicate_records == 0,
+                "user_confirmation_required": True,
+            })
+        return {
+            "source_mesh_id": obj.id,
+            "source_mesh_name": obj.name,
+            "source_mesh_data_name": unresolved.source_mesh_data_name,
+            "source_object_record_id": unresolved.source_object_record_id,
+            "source_mesh_record_id": unresolved.source_mesh_record_id,
+            "source_armature_record_id": unresolved.source_armature_record_id,
+            "candidate_skeleton_id": rig.id,
+            "source_armature_name": unresolved.source_armature_name,
+            "source_linkage": unresolved.source_linkage,
+            "ownership_classification": "missing_evidence",
+            "binding_status": ("user_confirmed" if obj.skin_binding is not None and any(
+                item["decision"] == "approved" for item in unresolved.review_decisions
+            ) else "unresolved"),
+            "source_reason": unresolved.reason,
+            "mesh_vertices": len(obj.mesh.vertices),
+            "mesh_faces": len(obj.mesh.faces),
+            "candidate_count": len(candidates),
+            "unique_candidate_count": len({item["content_hash"] for item in candidates}),
+            "weighted_vertices": weighted_vertices,
+            "uncovered_vertices": sum(not row for row in unresolved.indexed_weights),
+            "raw_weight_records": total_records,
+            "invalid_weight_indices": sorted(used_indices - set(range(max(map(len, unresolved.group_maps), default=0)))),
+            "review_decisions": copy.deepcopy(unresolved.review_decisions),
+            "candidates": candidates,
+        }
 
     def resolve_unresolved_skin(self, object_id: str, skeleton_id: str, group_map_index: int,
-                                bone_ids: list[str | None]) -> dict[str, int]:
+                                bone_ids: list[str | None], expected_fingerprint: str) -> dict[str, Any]:
         """Apply a user-approved source group map to an imported mesh."""
         obj, rig = self._object(object_id), self._skeleton(skeleton_id)
         if obj.skin_binding is not None:
             raise SceneError("Mesh is already bound to a skeleton")
         if object_id in rig.bound_object_ids():
             raise SceneError("Mesh is already listed in this skeleton's bindings")
+        current_fingerprint = self.unresolved_skin_fingerprint(object_id, skeleton_id, group_map_index, bone_ids)
+        if not isinstance(expected_fingerprint, str) or current_fingerprint != expected_fingerprint:
+            raise SceneError("Imported skin candidate changed after preview; review and preview it again before approval")
         binding, report = self.unresolved_skin_candidate(object_id, skeleton_id, group_map_index, bone_ids)
         old_mesh_ids, old_alias = list(rig.mesh_object_ids), rig.mesh_object_id
         old_binding, old_vertices = obj.skin_binding, obj.mesh.vertices
+        old_decisions = list(obj.unresolved_skin.review_decisions)
         try:
             if rig.mesh_object_id is None:
                 rig.mesh_object_id = object_id
             rig.mesh_object_ids.append(object_id)
             obj.skin_binding = binding
             obj.mesh.vertices = deformed_vertices(rig, binding)
+            obj.unresolved_skin.review_decisions.append({
+                "candidate_id": report["candidate_id"], "decision": "approved",
+                "skeleton_id": skeleton_id, "fingerprint": current_fingerprint,
+                "evidence": report["evidence"],
+            })
             self.validate()
         except Exception:
             rig.mesh_object_ids, rig.mesh_object_id = old_mesh_ids, old_alias
             obj.skin_binding, obj.mesh.vertices = old_binding, old_vertices
+            obj.unresolved_skin.review_decisions = old_decisions
             raise
         return report
+
+    def reject_unresolved_skin_candidate(self, object_id: str, skeleton_id: str,
+                                         group_map_index: int, bone_ids: list[str | None],
+                                         expected_fingerprint: str) -> dict[str, Any]:
+        """Record a user rejection of one reviewed candidate as an undoable scene edit."""
+        obj = self._object(object_id)
+        if obj.skin_binding is not None or obj.unresolved_skin is None:
+            raise SceneError("Only an unresolved mesh candidate can be rejected")
+        current = self.unresolved_skin_fingerprint(object_id, skeleton_id, group_map_index, bone_ids)
+        if current != expected_fingerprint:
+            raise SceneError("Imported skin candidate changed after review; refresh the diagnostics first")
+        diagnostics = self.unresolved_skin_diagnostics(object_id, skeleton_id)
+        report = diagnostics["candidates"][group_map_index]
+        obj.unresolved_skin.review_decisions.append({
+            "candidate_id": report["candidate_id"], "decision": "rejected",
+            "skeleton_id": skeleton_id, "fingerprint": current,
+            "evidence": report,
+        })
+        self.validate()
+        return report
+
+    def return_skin_binding_to_unresolved(self, object_id: str, skeleton_id: str) -> None:
+        """Undo an approved binding while retaining the original indexed-map data."""
+        obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        binding = obj.skin_binding
+        unresolved = obj.unresolved_skin
+        if binding is None or unresolved is None or binding.skeleton_id != skeleton_id:
+            raise SceneError("Selected object has no approved imported binding to return to unresolved")
+        if object_id not in rig.bound_object_ids():
+            raise SceneError("Skeleton and mesh binding targets disagree")
+        approval = next((item for item in reversed(unresolved.review_decisions)
+                         if item["decision"] == "approved" and item["skeleton_id"] == skeleton_id), None)
+        if approval is None:
+            raise SceneError("Binding has no persisted user approval record")
+        unresolved.review_decisions.append({
+            "candidate_id": approval["candidate_id"], "decision": "returned_to_unresolved",
+            "skeleton_id": skeleton_id,
+            "fingerprint": approval["fingerprint"],
+            "evidence": approval["evidence"],
+        })
+        obj.mesh.vertices = list(binding.rest_vertices)
+        obj.skin_binding = None
+        rig.mesh_object_ids = [item for item in rig.mesh_object_ids if item != object_id]
+        if rig.mesh_object_id == object_id:
+            rig.mesh_object_id = rig.mesh_object_ids[0] if rig.mesh_object_ids else None
+        self.validate()
 
     def unbind_mesh(self, object_id: str) -> str:
         obj = self._object(object_id)

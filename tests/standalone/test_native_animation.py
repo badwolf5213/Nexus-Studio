@@ -5,10 +5,12 @@ from __future__ import annotations
 import tempfile
 import unittest
 import uuid
+import copy
 from pathlib import Path
 
 from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from aurora_standalone.operations import OperationEngine, OperationError
+from aurora_standalone.rigging import deformed_vertices
 from aurora_standalone.scene import Scene, SceneError
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.universal_import import import_asset
@@ -233,51 +235,22 @@ class NativeAnimationTests(unittest.TestCase):
             )
             self.assertEqual(len(reopened_body.mesh.vertices), len(candidate.weights))
             self.assertEqual(0, report["unweighted_vertices"])
-            engine = OperationEngine(reopened)
-            before_invalid_bind = reopened.to_dict()
-            with self.assertRaisesRegex(OperationError, "unresolved source group"):
-                engine.execute("resolve_imported_skin", {
-                    "object_id": reopened_body.id, "skeleton_id": reopened_rig.id,
-                    "group_map_index": group_map_index, "bone_ids": [None] * len(group_map),
-                })
-            self.assertEqual(before_invalid_bind, reopened.to_dict())
-            reopened_body = reopened.objects[body.id]
-            engine.execute("resolve_imported_skin", {
-                "object_id": reopened_body.id, "skeleton_id": reopened_rig.id,
-                "group_map_index": group_map_index, "bone_ids": bone_ids,
-            })
-            self.assertIsNotNone(reopened_body.skin_binding)
+            self.assertEqual("missing_evidence", report["evidence"]["ownership_classification"])
+            self.assertTrue(report["evidence"]["user_confirmation_required"])
+            self.assertEqual(0, len(reopened_rig.bound_object_ids()))
+            self.assertEqual([], reopened_body.unresolved_skin.review_decisions)
             self.assertEqual(source_skin.to_dict(), reopened_body.unresolved_skin.to_dict())
-            used_bone_counts = {}
-            for row in reopened_body.skin_binding.weights:
-                for bone_id in row:
-                    used_bone_counts[bone_id] = used_bone_counts.get(bone_id, 0) + 1
-            moving_bone = max(used_bone_counts, key=used_bone_counts.get)
-            initial = list(reopened_body.mesh.vertices)
-            engine.execute("pose_bone_transform", {
-                "skeleton_id": reopened_rig.id, "bone_id": moving_bone,
-                "translation": (0.02, 0.0, 0.0), "rotation_degrees": (0.0, 0.0, 10.0),
-                "object_ids": [reopened_body.id],
-            })
-            posed = list(reopened_body.mesh.vertices)
-            displacement = max((sum((a - b) ** 2 for a, b in zip(first, second)) ** 0.5
-                                for first, second in zip(initial, posed)), default=0.0)
-            self.assertGreater(displacement, 1e-6)
-            self.assertTrue(engine.undo())
-            reopened_body = reopened.objects[body.id]
-            self.assertEqual(len(initial), len(reopened_body.mesh.vertices))
-            for before, after in zip(initial, reopened_body.mesh.vertices):
-                for before_axis, after_axis in zip(before, after):
-                    self.assertAlmostEqual(before_axis, after_axis, delta=1e-7)
-
-            bound_path = Path(folder) / "ruth-resolved.nexus"
-            save_scene_project(bound_path, name="Ruth2 resolved import", scene=reopened,
-                               assets=result.assets, media_types=result.media_types,
-                               source_documents=result.source_documents)
-            reopened_bound = load_scene_project(bound_path).scene
-            restored_body = reopened_bound.objects[body.id]
-            self.assertIsNotNone(restored_body.skin_binding)
-            self.assertEqual(source_skin.to_dict(), restored_body.unresolved_skin.to_dict())
+            source_state = reopened.to_dict()
+            chosen_bone = next(iter(next(row for row in candidate.weights if row)))
+            provisional_rig = copy.deepcopy(reopened_rig)
+            next(bone for bone in provisional_rig.bones if bone.id == chosen_bone).pose_translation = (0.02, 0.0, 0.0)
+            provisional_vertices = deformed_vertices(provisional_rig, candidate)
+            provisional_displacement = max(
+                (sum((a - b) ** 2 for a, b in zip(left, right)) ** 0.5
+                 for left, right in zip(candidate.rest_vertices, provisional_vertices)), default=0.0
+            )
+            self.assertGreater(provisional_displacement, 1e-6)
+            self.assertEqual(source_state, reopened.to_dict())
 
 
 if __name__ == "__main__":

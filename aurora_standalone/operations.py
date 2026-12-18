@@ -1111,9 +1111,22 @@ class OperationEngine:
 
         def resolve_imported_skin(scene: Scene, args: Mapping[str, Any]):
             report = scene.resolve_unresolved_skin(
-                args["object_id"], args["skeleton_id"], args["group_map_index"], args["bone_ids"]
+                args["object_id"], args["skeleton_id"], args["group_map_index"], args["bone_ids"],
+                args["expected_fingerprint"],
             )
             return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"], **report}
+
+        def reject_imported_skin_candidate(scene: Scene, args: Mapping[str, Any]):
+            report = scene.reject_unresolved_skin_candidate(
+                args["object_id"], args["skeleton_id"], args["group_map_index"], args["bone_ids"],
+                args["expected_fingerprint"],
+            )
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"], **report}
+
+        def return_imported_skin_to_unresolved(scene: Scene, args: Mapping[str, Any]):
+            scene.return_skin_binding_to_unresolved(args["object_id"], args["skeleton_id"])
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"],
+                        "binding_state": "unresolved"}
 
         def unbind_mesh(scene: Scene, args: Mapping[str, Any]):
             binding = scene._object(args["object_id"]).skin_binding
@@ -1530,8 +1543,14 @@ class OperationEngine:
              add_bone, ("skeleton_id",)),
             ("bind_mesh_to_skeleton", {"object_id", "skeleton_id"}, set(), bind_mesh,
              ("object_id", "skeleton_id")),
-            ("resolve_imported_skin", {"object_id", "skeleton_id", "group_map_index", "bone_ids"},
+            ("resolve_imported_skin", {"object_id", "skeleton_id", "group_map_index", "bone_ids",
+                                        "expected_fingerprint"},
              set(), resolve_imported_skin, ("object_id", "skeleton_id")),
+            ("reject_imported_skin_candidate", {"object_id", "skeleton_id", "group_map_index",
+                                                 "bone_ids", "expected_fingerprint"},
+             set(), reject_imported_skin_candidate, ("object_id", "skeleton_id")),
+            ("return_imported_skin_to_unresolved", {"object_id", "skeleton_id"},
+             set(), return_imported_skin_to_unresolved, ("object_id", "skeleton_id")),
             ("unbind_mesh_from_skeleton", {"object_id", "skeleton_id"}, set(), unbind_mesh,
              ("object_id", "skeleton_id")),
             ("set_vertex_bone_weight", {"object_id", "skeleton_id", "bone_id", "vertex_indices", "weight"},

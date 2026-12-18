@@ -167,6 +167,9 @@ class AnimationPanelTests(unittest.TestCase):
         self.window._refresh_rig_controls()
         self.assertEqual(self.mesh_id, self.window.unresolved_mesh_combo.currentData())
         self.assertEqual(2, self.window.unresolved_map_combo.count())
+        self.window.unresolved_map_combo.setCurrentIndex(1)
+        self.assertEqual(1, self.window.unresolved_map_combo.currentData())
+        self.window.unresolved_map_combo.setCurrentIndex(0)
         initial = list(mesh.mesh.vertices)
         self.window.rig_pose_translation[0].setValue(0.25)
         self.window.preview_unresolved_skin()
@@ -176,15 +179,29 @@ class AnimationPanelTests(unittest.TestCase):
         self.window._cancel_unresolved_skin_preview()
         self.assertEqual(initial, mesh.mesh.vertices)
 
+        self.window.preview_unresolved_skin()
+        self.window.reject_unresolved_skin_candidate()
+        self.assertEqual("rejected", mesh.unresolved_skin.review_decisions[-1]["decision"])
+        self.assertEqual(initial, mesh.mesh.vertices)
+        self.assertTrue(self.window.engine.undo())
+        mesh = self.window.scene.objects[self.mesh_id]
+        self.window._refresh_rig_controls()
+
+        self.window.preview_unresolved_skin()
         with patch("aurora_standalone.qt_app.QMessageBox.question",
                    return_value=QMessageBox.StandardButton.Yes):
             self.window.approve_unresolved_skin()
         self.assertIsNotNone(mesh.skin_binding)
         self.assertIsNotNone(mesh.unresolved_skin)
+        self.assertEqual("approved", mesh.unresolved_skin.review_decisions[-1]["decision"])
         self.assertEqual(initial, mesh.mesh.vertices)
+        self.window.return_imported_skin_to_unresolved()
+        self.assertIsNone(self.window.scene.objects[self.mesh_id].skin_binding)
+        self.assertEqual("returned_to_unresolved",
+                         self.window.scene.objects[self.mesh_id].unresolved_skin.review_decisions[-1]["decision"])
         self.assertTrue(self.window.engine.undo())
         restored = self.window.scene.objects[self.mesh_id]
-        self.assertIsNone(restored.skin_binding)
+        self.assertIsNotNone(restored.skin_binding)
         self.assertIsNotNone(restored.unresolved_skin)
         self.assertEqual(initial, restored.mesh.vertices)
 

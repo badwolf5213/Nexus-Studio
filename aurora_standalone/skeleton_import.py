@@ -559,7 +559,7 @@ class BlendAvatarImportResult:
     media_types: dict[str, str] | None = None
 
 
-def _blend_group_map_candidates(reader, object_block, block_order, mesh_blocks):
+def _blend_group_map_candidates(reader, object_block, block_order, mesh_blocks, *, include_source_ids=False):
     """Read verified per-object maps or all detached legacy map candidates.
 
     Some exported kits contain valid bDeformGroup chains whose object ListBase
@@ -586,7 +586,10 @@ def _blend_group_map_candidates(reader, object_block, block_order, mesh_blocks):
             pointer = _pointer(group, (b"next",))
         if len({name.casefold() for name in names}) != len(names):
             raise SkeletonImportError("Blender mesh contains duplicate vertex group names")
-        return [names]
+        maps = [names]
+        if include_source_ids:
+            return maps, [f"blend-group-list:{first:x}"]
+        return maps
 
     # Do not correlate detached chains by datablock order. Object and mesh
     # block order can differ, and proximity is not an ownership reference.
@@ -615,6 +618,7 @@ def _blend_group_map_candidates(reader, object_block, block_order, mesh_blocks):
     if covered != {item.addr_old for item in group_blocks}:
         raise SkeletonImportError("Blender contains detached vertex groups with ambiguous mesh ownership")
     ordered_names = []
+    ordered_ids = []
     for head in heads:
         pointer = head.addr_old
         names = []
@@ -635,8 +639,11 @@ def _blend_group_map_candidates(reader, object_block, block_order, mesh_blocks):
                 or len({name.casefold() for name in names}) != len(names)):
             raise SkeletonImportError("Blender detached vertex group list is invalid")
         ordered_names.append(names)
+        ordered_ids.append(f"blend-detached-group-list:{head.addr_old:x}")
     if not ordered_names:
         raise SkeletonImportError("Blender vertex group map candidates are empty")
+    if include_source_ids:
+        return ordered_names, ordered_ids
     return ordered_names
 
 
@@ -728,6 +735,9 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         armature_name = armature_objects[0].get((b"id", b"name"))
         for obj in mesh_objects:
             mesh_block = meshes[_pointer(obj, (b"data",))]
+            mesh_data_name = mesh_block.get((b"id", b"name"))
+            if not isinstance(mesh_data_name, str):
+                mesh_data_name = None
             vertices_count = mesh_block.get(b"totvert", default=0)
             modifier_targets = _blend_armature_modifiers(reader, obj)
             parent_target = _pointer(obj, (b"parent",))
@@ -744,19 +754,24 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                                _blend_matrix(obj, b"obmat", "mesh object transform")))
                 continue
             try:
-                group_maps = _blend_group_map_candidates(reader, obj, block_order, meshes)
+                group_maps, group_map_record_ids = _blend_group_map_candidates(
+                    reader, obj, block_order, meshes, include_source_ids=True
+                )
             except SkeletonImportError as group_error:
                 if "links are absent and cannot be matched safely" not in str(group_error):
                     raise
                 group_maps = []
+                group_map_record_ids = []
             if not group_maps:
                 dvert_pointer = _pointer(mesh_block, (b"dvert",))
                 dverts = _data_block(reader, dvert_pointer, "mesh deform weights")
                 if dverts is not None and dverts.count != vertices_count:
                     raise SkeletonImportError("Blender mesh has malformed per-vertex weight records")
                 indexed_rows: list[dict[int, float]] = []
+                raw_weight_records: list[list[list[int | float]]] = []
                 for vertex_index in range(vertices_count):
                     row = {}
+                    raw_row: list[list[int | float]] = []
                     if dverts is not None:
                         try:
                             influence_count = dverts.get(b"totweight", base_index=vertex_index)
@@ -779,8 +794,10 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                                         or isinstance(weight, bool) or not isinstance(weight, (float, int))
                                         or not math.isfinite(weight) or weight < 0.0 or weight > 1.0):
                                     raise SkeletonImportError("Blender vertex influence is invalid")
+                                raw_row.append([group_index, float(weight)])
                                 row[group_index] = row.get(group_index, 0.0) + float(weight)
                     indexed_rows.append(row)
+                    raw_weight_records.append(raw_row)
                 if any(indexed_rows):
                     if not group_maps:
                         raise SkeletonImportError(
@@ -791,6 +808,13 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                         indexed_rows,
                         "Blender did not retain the per-mesh vertex-group list pointer; select the intended source group map and review the target bones.",
                         armature_name if isinstance(armature_name, str) else None,
+                        mesh_data_name,
+                        "armature_modifier" if modifier_targets else "armature_parent",
+                        raw_weight_records=raw_weight_records,
+                        source_object_record_id=f"blend-object:{obj.addr_old:x}",
+                        source_mesh_record_id=f"blend-mesh:{mesh_block.addr_old:x}",
+                        source_armature_record_id=f"blend-object:{armature_object_address:x}",
+                        group_map_record_ids=group_map_record_ids,
                     )
                     ambiguous_weight_objects.append(obj.addr_old)
                 else:
@@ -804,6 +828,7 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                 if dverts is None or dverts.count != vertices_count:
                     raise SkeletonImportError("Ambiguous Blender group maps have no matching weight records")
                 indexed_rows: list[dict[int, float]] = []
+                raw_weight_records: list[list[list[int | float]]] = []
                 for vertex_index in range(vertices_count):
                     try:
                         influence_count = dverts.get(b"totweight", base_index=vertex_index)
@@ -813,6 +838,7 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                     if type(influence_count) is not int or not 0 <= influence_count <= MAX_INFLUENCES:
                         raise SkeletonImportError("Blender mesh has an invalid influence count")
                     row = {}
+                    raw_row: list[list[int | float]] = []
                     if influence_count:
                         weight_block = _data_block(reader, weights_pointer, "vertex bone influences")
                         if weight_block is None or weight_block.dna_type_name != "MDeformWeight" or weight_block.count < influence_count:
@@ -827,14 +853,23 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                                     or isinstance(weight, bool) or not isinstance(weight, (float, int))
                                     or not math.isfinite(weight) or weight < 0.0 or weight > 1.0):
                                 raise SkeletonImportError("Blender vertex influence is invalid")
+                            raw_row.append([group_index, float(weight)])
                             row[group_index] = row.get(group_index, 0.0) + float(weight)
                     indexed_rows.append(row)
+                    raw_weight_records.append(raw_row)
                 if any(indexed_rows):
                     unresolved_skin_by_address[obj.addr_old] = UnresolvedSkinData(
                         group_maps,
                         indexed_rows,
                         "Blender did not retain the per-mesh vertex-group list pointer; select the intended source group map and review the target bones.",
                         armature_name if isinstance(armature_name, str) else None,
+                        mesh_data_name,
+                        "armature_modifier" if modifier_targets else "armature_parent",
+                        raw_weight_records=raw_weight_records,
+                        source_object_record_id=f"blend-object:{obj.addr_old:x}",
+                        source_mesh_record_id=f"blend-mesh:{mesh_block.addr_old:x}",
+                        source_armature_record_id=f"blend-object:{armature_object_address:x}",
+                        group_map_record_ids=group_map_record_ids,
                     )
                     ambiguous_weight_objects.append(obj.addr_old)
                 else:

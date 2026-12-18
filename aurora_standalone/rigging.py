@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 import math
 from typing import Any, Mapping
@@ -386,6 +387,14 @@ class UnresolvedSkinData:
     indexed_weights: list[dict[int, float]]
     reason: str
     source_armature_name: str | None = None
+    source_mesh_data_name: str | None = None
+    source_linkage: str = "missing"
+    review_decisions: list[dict[str, Any]] = field(default_factory=list)
+    raw_weight_records: list[list[list[int | float]]] | None = None
+    source_object_record_id: str | None = None
+    source_mesh_record_id: str | None = None
+    source_armature_record_id: str | None = None
+    group_map_record_ids: list[str] | None = None
 
     def validate(self, vertex_count: int) -> None:
         if (not isinstance(self.group_maps, list) or not 1 <= len(self.group_maps) <= 100
@@ -403,20 +412,73 @@ class UnresolvedSkinData:
                     raise RiggingError("Unresolved skin map contains duplicate group names")
                 names.add(name.casefold())
             maximum_groups = max(maximum_groups, len(group_map))
-        for row in self.indexed_weights:
+        raw_totals = None
+        if self.raw_weight_records is not None:
+            if not isinstance(self.raw_weight_records, list) or len(self.raw_weight_records) != vertex_count:
+                raise RiggingError("Raw imported weight records must match the mesh vertex count")
+            raw_totals = []
+            for vertex_index, records in enumerate(self.raw_weight_records):
+                if not isinstance(records, list) or len(records) > MAX_INFLUENCES:
+                    raise RiggingError(f"Vertex {vertex_index} has an invalid raw influence record count")
+                aggregate: dict[int, float] = {}
+                for record in records:
+                    if (not isinstance(record, list) or len(record) != 2 or type(record[0]) is not int
+                            or record[0] < 0 or isinstance(record[1], bool)
+                            or not isinstance(record[1], (int, float)) or not math.isfinite(record[1])
+                            or record[1] < 0.0 or record[1] > 1.0):
+                        raise RiggingError(f"Vertex {vertex_index} has a malformed raw influence record")
+                    aggregate[record[0]] = aggregate.get(record[0], 0.0) + float(record[1])
+                raw_totals.append(aggregate)
+        for vertex_index, row in enumerate(self.indexed_weights):
             if not isinstance(row, dict) or len(row) > MAX_INFLUENCES:
                 raise RiggingError("Unresolved skin weights contain an invalid influence row")
+            if raw_totals is not None and row != raw_totals[vertex_index]:
+                if set(row) != set(raw_totals[vertex_index]) or any(
+                    not math.isclose(row[index], raw_totals[vertex_index][index], rel_tol=1e-7, abs_tol=1e-9)
+                    for index in row
+                ):
+                    raise RiggingError(f"Vertex {vertex_index} aggregate differs from retained raw weights")
             for index, weight in row.items():
                 if type(index) is not int or not 0 <= index < maximum_groups:
                     raise RiggingError("Unresolved skin weight references an invalid group index")
                 if (isinstance(weight, bool) or not isinstance(weight, (int, float))
-                        or not math.isfinite(weight) or weight < 0 or weight > 1):
+                        or not math.isfinite(weight) or weight < 0
+                        or weight > (raw_totals[vertex_index].get(index, 0.0)
+                                     if raw_totals is not None else 1.0)):
                     raise RiggingError("Unresolved skin weight is invalid")
         if not isinstance(self.reason, str) or not self.reason.strip() or len(self.reason) > 1024:
             raise RiggingError("Unresolved skin data must explain why its mapping needs review")
         if self.source_armature_name is not None and (
                 not isinstance(self.source_armature_name, str) or len(self.source_armature_name) > 256):
             raise RiggingError("Unresolved skin armature label is invalid")
+        if self.source_mesh_data_name is not None and (
+                not isinstance(self.source_mesh_data_name, str) or len(self.source_mesh_data_name) > 256):
+            raise RiggingError("Unresolved skin mesh-data label is invalid")
+        if self.source_linkage not in {"missing", "armature_modifier", "armature_parent"}:
+            raise RiggingError("Unresolved skin source-linkage classification is invalid")
+        for label, value in (("object", self.source_object_record_id),
+                             ("mesh", self.source_mesh_record_id),
+                             ("armature", self.source_armature_record_id)):
+            if value is not None and (not isinstance(value, str) or len(value) > 128):
+                raise RiggingError(f"Unresolved skin source {label} record identifier is invalid")
+        if self.group_map_record_ids is not None:
+            if (not isinstance(self.group_map_record_ids, list)
+                    or len(self.group_map_record_ids) != len(self.group_maps)
+                    or any(not isinstance(item, str) or not item or len(item) > 128
+                           for item in self.group_map_record_ids)
+                    or len(set(self.group_map_record_ids)) != len(self.group_map_record_ids)):
+                raise RiggingError("Unresolved skin group-map record identifiers are invalid")
+        if not isinstance(self.review_decisions, list) or len(self.review_decisions) > 1000:
+            raise RiggingError("Unresolved skin review history is invalid or excessive")
+        for item in self.review_decisions:
+            if (not isinstance(item, dict)
+                    or set(item) != {"candidate_id", "decision", "skeleton_id", "fingerprint", "evidence"}
+                    or not isinstance(item["candidate_id"], str) or len(item["candidate_id"]) > 128
+                    or item["decision"] not in {"approved", "rejected", "returned_to_unresolved"}
+                    or (item["skeleton_id"] is not None and not isinstance(item["skeleton_id"], str))
+                    or not isinstance(item["fingerprint"], str) or len(item["fingerprint"]) != 64
+                    or not isinstance(item["evidence"], dict)):
+                raise RiggingError("Unresolved skin review history contains an invalid decision")
 
     def to_dict(self) -> dict[str, Any]:
         self.validate(len(self.indexed_weights))
@@ -428,6 +490,17 @@ class UnresolvedSkinData:
             ],
             "reason": self.reason,
             "source_armature_name": self.source_armature_name,
+            "source_mesh_data_name": self.source_mesh_data_name,
+            "source_linkage": self.source_linkage,
+            "review_decisions": copy_review_decisions(self.review_decisions),
+            **({"raw_weight_records": [[list(pair) for pair in row]
+                                        for row in self.raw_weight_records]}
+               if self.raw_weight_records is not None else {}),
+            "source_object_record_id": self.source_object_record_id,
+            "source_mesh_record_id": self.source_mesh_record_id,
+            "source_armature_record_id": self.source_armature_record_id,
+            "group_map_record_ids": (list(self.group_map_record_ids)
+                                      if self.group_map_record_ids is not None else None),
         }
 
     @classmethod
@@ -445,9 +518,32 @@ class UnresolvedSkinData:
                 row[pair[0]] = pair[1]
             rows.append(row)
         result = cls(data.get("group_maps"), rows, data.get("reason", ""),
-                     data.get("source_armature_name"))
+                     data.get("source_armature_name"), data.get("source_mesh_data_name"),
+                     data.get("source_linkage", "missing"),
+                     copy_review_decisions(data.get("review_decisions", [])),
+                     copy_review_weight_records(data.get("raw_weight_records")),
+                     data.get("source_object_record_id"), data.get("source_mesh_record_id"),
+                     data.get("source_armature_record_id"),
+                     list(data["group_map_record_ids"])
+                     if data.get("group_map_record_ids") is not None else None)
         result.validate(len(rows))
         return result
+
+
+def copy_review_decisions(value):
+    """Copy the small, JSON-compatible decision records without aliasing callers."""
+    if not isinstance(value, list):
+        raise RiggingError("Unresolved skin review history must be a list")
+    return copy.deepcopy(value)
+
+
+def copy_review_weight_records(value):
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise RiggingError("Raw imported weight records must be a list")
+    return [[list(record) if isinstance(record, list) else record for record in row]
+            if isinstance(row, list) else row for row in value]
 
 
 def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=None) -> list[Vec3]:

@@ -3645,11 +3645,18 @@ class AuroraMainWindow(QMainWindow):
         self.unresolved_cancel_preview_button.clicked.connect(self._cancel_unresolved_skin_preview)
         self.unresolved_bind_button = QPushButton("Approve and Bind")
         self.unresolved_bind_button.clicked.connect(self.approve_unresolved_skin)
+        self.unresolved_reject_button = QPushButton("Reject Candidate")
+        self.unresolved_reject_button.clicked.connect(self.reject_unresolved_skin_candidate)
+        self.unresolved_return_button = QPushButton("Return to Unresolved")
+        self.unresolved_return_button.clicked.connect(self.return_imported_skin_to_unresolved)
         unresolved_buttons.addWidget(self.unresolved_preview_button)
         unresolved_buttons.addWidget(self.unresolved_cancel_preview_button)
         unresolved_buttons.addWidget(self.unresolved_bind_button)
+        unresolved_buttons.addWidget(self.unresolved_reject_button)
+        unresolved_buttons.addWidget(self.unresolved_return_button)
         unresolved_form.addRow(unresolved_buttons)
         self._unresolved_skin_preview_state = None
+        self._unresolved_skin_preview_fingerprint = None
         self._refresh_unresolved_skin_controls()
         layout.addWidget(unresolved_group)
 
@@ -4086,6 +4093,10 @@ class AuroraMainWindow(QMainWindow):
         self.unresolved_mesh_combo.clear()
         candidates = [obj for obj in self.scene.objects.values()
                       if obj.unresolved_skin is not None and obj.skin_binding is None]
+        active = self.scene.objects.get(self.scene.active_object_id)
+        self.unresolved_return_button.setEnabled(
+            bool(active and active.unresolved_skin is not None and active.skin_binding is not None)
+        )
         for obj in candidates:
             unresolved = obj.unresolved_skin
             self.unresolved_mesh_combo.addItem(
@@ -4104,6 +4115,7 @@ class AuroraMainWindow(QMainWindow):
         obj = self.scene.objects.get(object_id)
         unresolved = obj.unresolved_skin if obj and obj.skin_binding is None else None
         self._cancel_unresolved_skin_preview()
+        previous_map_index = self.unresolved_map_combo.currentData()
         map_blocker = QSignalBlocker(self.unresolved_map_combo)
         self.unresolved_map_combo.clear()
         self.unresolved_group_table.clearContents()
@@ -4113,20 +4125,42 @@ class AuroraMainWindow(QMainWindow):
             self.unresolved_group_table.setEnabled(False)
             self.unresolved_preview_button.setEnabled(False)
             self.unresolved_bind_button.setEnabled(False)
-            self.unresolved_skin_status.setText("No unresolved weighted meshes are waiting for a group-map decision.")
+            self.unresolved_reject_button.setEnabled(False)
+            active = self.scene.objects.get(self.scene.active_object_id)
+            if active and active.skin_binding is not None and active.unresolved_skin is not None:
+                decisions = active.unresolved_skin.review_decisions
+                latest = next((entry for entry in reversed(decisions)
+                               if entry["decision"] in {"approved", "returned_to_unresolved"}), None)
+                self.unresolved_skin_status.setText(
+                    f"{active.name}: user-approved binding is retained with raw imported group maps. "
+                    "Use Return to Unresolved to remove the operational binding without discarding its source weights."
+                    if latest and latest["decision"] == "approved" else
+                    "No unresolved weighted meshes are waiting for a group-map decision."
+                )
+            else:
+                self.unresolved_skin_status.setText("No unresolved weighted meshes are waiting for a group-map decision.")
             del map_blocker
             return
         rig = self.scene.skeletons.get(self.rig_skeleton_combo.currentData())
+        diagnostics = self.scene.unresolved_skin_diagnostics(obj.id, rig.id) if rig else None
         for map_index, group_map in enumerate(unresolved.group_maps):
-            self.unresolved_map_combo.addItem(f"Candidate {map_index + 1} ({len(group_map)} groups)", map_index)
+            candidate = diagnostics["candidates"][map_index] if diagnostics else None
+            marker = "unconfirmed" if candidate is None else candidate["confidence_classification"].replace("_", " ")
+            self.unresolved_map_combo.addItem(
+                f"Candidate {map_index + 1} ({len(group_map)} groups; {marker})", map_index
+            )
         self.unresolved_map_combo.setEnabled(True)
         self.unresolved_group_table.setEnabled(True)
-        self.unresolved_preview_button.setEnabled(rig is not None)
-        self.unresolved_bind_button.setEnabled(rig is not None)
-        self.unresolved_map_combo.setCurrentIndex(0)
+        selected_map_index = self.unresolved_map_combo.findData(previous_map_index)
+        self.unresolved_map_combo.setCurrentIndex(selected_map_index if selected_map_index >= 0 else 0)
         del map_blocker
         map_index = self.unresolved_map_combo.currentData()
         names = unresolved.group_maps[map_index] if type(map_index) is int else []
+        selected_candidate = diagnostics["candidates"][map_index] if diagnostics and type(map_index) is int else None
+        candidate_valid = bool(selected_candidate and selected_candidate["preview_valid"])
+        self.unresolved_preview_button.setEnabled(candidate_valid)
+        self.unresolved_bind_button.setEnabled(candidate_valid)
+        self.unresolved_reject_button.setEnabled(rig is not None)
         used_indices = {index for row in unresolved.indexed_weights for index in row}
         target_ids = {bone.name.casefold(): bone.id for bone in rig.bones} if rig else {}
         matched = sum(name.casefold() in target_ids for name in names)
@@ -4147,11 +4181,25 @@ class AuroraMainWindow(QMainWindow):
                 self.unresolved_group_table.item(row, 1).setToolTip("This source group has no stored vertex weights on this mesh.")
         self.unresolved_group_table.resizeColumnsToContents()
         weighted_vertices = sum(bool(row) for row in unresolved.indexed_weights)
+        candidate = selected_candidate
+        duplicate_warning = (" This candidate duplicates another detached map." if candidate
+                             and candidate["duplicate_of_candidate"] is not None else "")
+        latest = next((entry for entry in reversed(unresolved.review_decisions)
+                       if candidate and entry["candidate_id"] == candidate["candidate_id"]), None)
+        decision_text = f" Latest review: {latest['decision'].replace('_', ' ')}." if latest else ""
+        evidence_text = " ".join(candidate["contradictions"][:2]) if candidate else ""
+        link_text = (f" Source {unresolved.source_linkage.replace('_', ' ')} links the mesh to armature "
+                     f"{unresolved.source_armature_name!r}; this is not weight-map ownership evidence."
+                     if unresolved.source_linkage != "missing" else " No source mesh-to-armature link was retained.")
+        source_ids = (f" Source records: object {unresolved.source_object_record_id or 'unknown'}, "
+                      f"mesh {unresolved.source_mesh_record_id or 'unknown'}, "
+                      f"skeleton {unresolved.source_armature_record_id or 'unknown'}. ")
         self.unresolved_skin_status.setText(
-            f"{unresolved.reason} Source armature: {unresolved.source_armature_name or 'not identified'}. "
-            f"Candidate {map_index + 1}: {matched}/{len(names)} source groups match the selected skeleton by exact name; "
-            f"{len(used_indices)} group indices carry weights across {weighted_vertices:,} vertices. "
-            "Review the candidate before previewing or approving it."
+            f"{unresolved.reason}{link_text} Candidate {map_index + 1} ({candidate['source_weight_map_id'] if candidate else 'unknown'}) "
+            f"has {matched}/{len(names)} exact bone-name "
+            f"matches and {len(used_indices)} weighted group indices across {weighted_vertices:,} vertices. "
+            "Ownership evidence: MISSING. Name matches and plausible deformation do not prove which detached map "
+            f"originally belonged to this mesh.{source_ids}{evidence_text}{duplicate_warning}{decision_text}"
         )
 
     def _unresolved_skin_choices(self):
@@ -4174,6 +4222,8 @@ class AuroraMainWindow(QMainWindow):
         try:
             object_id, skeleton_id, map_index, bone_ids = self._unresolved_skin_choices()
             binding, report = self.scene.unresolved_skin_candidate(object_id, skeleton_id, map_index, bone_ids)
+            if not report["evidence"]["preview_valid"]:
+                raise ValueError("Candidate data failed integrity checks and cannot be previewed safely.")
             rig = copy.deepcopy(self.scene.skeletons[skeleton_id])
             bone_id = self.rig_bone_combo.currentData()
             bone = next((item for item in rig.bones if item.id == bone_id), None)
@@ -4183,15 +4233,18 @@ class AuroraMainWindow(QMainWindow):
                 bone.pose_rotation_degrees = tuple(field.value() for field in self.rig_pose_rotation)
             preview = deformed_vertices(rig, binding)
             obj = self.scene.objects[object_id]
-            self._unresolved_skin_preview_state = (self.scene, object_id, list(obj.mesh.vertices))
+            self._unresolved_skin_preview_state = (self.scene, object_id, list(obj.mesh.vertices),
+                                                   list(preview), report["candidate_id"])
+            self._unresolved_skin_preview_fingerprint = report["fingerprint"]
             obj.mesh.vertices = preview
             for canvas in self._canvases.values():
                 canvas.update()
             self.unresolved_skin_status.setText(
-                f"Preview only; project data is unchanged. {report['mapped_groups']} groups mapped, "
+                f"PROVISIONAL preview only; ownership is unresolved and deformation does not establish original map ownership. "
+                f"{report['mapped_groups']} groups mapped, "
                 f"{report['unweighted_vertices']:,} unweighted vertices, "
                 f"{report['normalized_rows']:,} rows will be normalized on approval. "
-                "Use Restore Preview to return to the original geometry."
+                f"Palette: {report['evidence']['joint_palette_size']} joints. Use Restore Preview to return to source geometry."
             )
         except (KeyError, ValueError, TypeError) as exc:
             self.report_error(f"Could not preview this skin-map candidate: {exc}")
@@ -4200,17 +4253,25 @@ class AuroraMainWindow(QMainWindow):
         state = getattr(self, "_unresolved_skin_preview_state", None)
         if state is None:
             return
-        scene, object_id, vertices = state
+        scene, object_id, vertices, preview_vertices, _candidate_id = state
         if self.scene is scene and object_id in scene.objects:
-            scene.objects[object_id].mesh.vertices = vertices
+            # A concurrent edit invalidates the temporary preview. Restore only
+            # if the displayed geometry is still exactly the preview we made.
+            if scene.objects[object_id].mesh.vertices == preview_vertices:
+                scene.objects[object_id].mesh.vertices = vertices
             for canvas in getattr(self, "_canvases", {}).values():
                 canvas.update()
         self._unresolved_skin_preview_state = None
+        self._unresolved_skin_preview_fingerprint = None
 
     def approve_unresolved_skin(self):
         try:
             object_id, skeleton_id, map_index, bone_ids = self._unresolved_skin_choices()
+            preview_fingerprint = self._unresolved_skin_preview_fingerprint
+            self._cancel_unresolved_skin_preview()
             _binding, report = self.scene.unresolved_skin_candidate(object_id, skeleton_id, map_index, bone_ids)
+            if preview_fingerprint is None or preview_fingerprint != report["fingerprint"]:
+                raise ValueError("Preview this exact candidate and bone mapping before approval.")
         except (KeyError, ValueError, TypeError) as exc:
             self.report_error(f"Cannot bind imported skin: {exc}")
             return
@@ -4227,16 +4288,47 @@ class AuroraMainWindow(QMainWindow):
         )
         if confirmation != QMessageBox.StandardButton.Yes:
             return
-        self._cancel_unresolved_skin_preview()
         result = self._run("resolve_imported_skin", {
             "object_id": object_id, "skeleton_id": skeleton_id,
             "group_map_index": map_index, "bone_ids": bone_ids,
+            "expected_fingerprint": report["fingerprint"],
         })
         if result:
             self.unresolved_skin_status.setText(
                 f"Binding approved and committed: {report['mapped_groups']} groups, "
                 f"{report['unweighted_vertices']:,} unweighted vertices. Use Undo to revert."
             )
+
+    def reject_unresolved_skin_candidate(self):
+        self._cancel_unresolved_skin_preview()
+        try:
+            object_id, skeleton_id, map_index, bone_ids = self._unresolved_skin_choices()
+            fingerprint = self.scene.unresolved_skin_fingerprint(object_id, skeleton_id, map_index, bone_ids)
+            diagnostics = self.scene.unresolved_skin_diagnostics(object_id, skeleton_id)
+            candidate = diagnostics["candidates"][map_index]
+        except (KeyError, ValueError, TypeError) as exc:
+            self.report_error(f"Cannot reject this imported skin candidate: {exc}")
+            return
+        result = self._run("reject_imported_skin_candidate", {
+            "object_id": object_id, "skeleton_id": skeleton_id, "group_map_index": map_index,
+            "bone_ids": bone_ids, "expected_fingerprint": fingerprint,
+        })
+        if result:
+            self.unresolved_skin_status.setText(
+                f"Candidate {candidate['candidate_id']} marked rejected. The mesh and raw source weights remain unresolved and unchanged."
+            )
+
+    def return_imported_skin_to_unresolved(self):
+        obj = self.scene.objects.get(self.scene.active_object_id)
+        if obj is None or obj.skin_binding is None or obj.unresolved_skin is None:
+            self.report_error("Select a mesh with a previously approved imported-skin binding.")
+            return
+        skeleton_id = obj.skin_binding.skeleton_id
+        result = self._run("return_imported_skin_to_unresolved", {
+            "object_id": obj.id, "skeleton_id": skeleton_id,
+        })
+        if result:
+            self._refresh_unresolved_skin_controls()
 
     def _refresh_rig_bones(self, *_args):
         if not hasattr(self, "rig_bone_combo"):
