@@ -758,7 +758,7 @@ class PreferencesServiceTests(unittest.TestCase):
         backend = self.MemorySettings({"standalone/display_unit": "cm"})
         preferences = Preferences(backend)
         self.assertEqual("cm", preferences.value("standalone/default_display_unit"))
-        self.assertEqual(1, preferences.value("standalone/preferences_schema"))
+        self.assertEqual(2, preferences.value("standalone/preferences_schema"))
         for key, value in PREFERENCE_DEFAULTS.items():
             expected = "cm" if key == "standalone/default_display_unit" else value
             self.assertEqual(expected, preferences.value(key))
@@ -771,6 +771,7 @@ class PreferencesServiceTests(unittest.TestCase):
             "standalone/auto_recovery_interval_minutes": 999,
             "standalone/auto_recovery_retention": "bad",
             "standalone/recent_project_limit": 3,
+            "standalone/alice_allow_separate_api_billing": "yes",
         })
         preferences = Preferences(backend)
         self.assertEqual("m", preferences.value("standalone/default_display_unit"))
@@ -778,6 +779,7 @@ class PreferencesServiceTests(unittest.TestCase):
         self.assertEqual(60, preferences.value("standalone/auto_recovery_interval_minutes"))
         self.assertEqual(5, preferences.value("standalone/auto_recovery_retention"))
         self.assertEqual(3, preferences.value("standalone/recent_project_limit"))
+        self.assertTrue(preferences.value("standalone/alice_allow_separate_api_billing"))
 
 
 class DiagnosticsServiceTests(unittest.TestCase):
@@ -2701,7 +2703,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PySide6.QtCore import QSettings, Qt
         from PySide6.QtWidgets import (
-            QApplication, QCheckBox, QComboBox, QDialog, QPushButton, QSpinBox, QTextBrowser,
+            QApplication, QCheckBox, QComboBox, QDialog, QPushButton, QSpinBox, QTabWidget, QTextBrowser,
         )
 
         cls.app = QApplication.instance() or QApplication([])
@@ -2710,6 +2712,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         cls.combo_class = QComboBox
         cls.dialog_class = QDialog
         cls.spin_class = QSpinBox
+        cls.tab_widget_class = QTabWidget
         cls.text_browser_class = QTextBrowser
         cls.qt = Qt
         cls.qsettings_class = QSettings
@@ -2803,14 +2806,14 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_standalone_alice_exposes_chatgpt_signin_without_sending_when_disconnected(self):
-        from PySide6.QtWidgets import QLabel
+        from PySide6.QtWidgets import QCheckBox, QLabel
         window = self._new_window()
         try:
             self.assertIn("ChatGPT workspace", window.alice_connection_status.text())
             self.assertFalse(window.alice_send_button.isEnabled())
-            self.assertFalse(window.alice_api_consent.isChecked())
-            self.assertFalse(window.alice_api_consent.isEnabled())
             self.assertFalse(window.alice_account_button.isHidden())
+            self.assertFalse(any("separately billed" in checkbox.text().casefold()
+                                 for checkbox in window.alice_panel.findChildren(QCheckBox)))
             self.assertTrue(any("existing browser sign-in" in label.text()
                                 for label in window.alice_panel.findChildren(QLabel)))
             window.alice_composer.setPlainText("Create a house")
@@ -2818,6 +2821,61 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIsNone(window._alice_request_worker)
             self.assertIn("No request was sent", window.alice_conversation.toPlainText())
         finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_alice_connection_intro_hides_after_workspace_signin(self):
+        from aurora_standalone.alice_service import ProviderStatus
+        window = self._new_window()
+        try:
+            with patch.object(window._chatgpt_provider, "status", return_value=ProviderStatus(
+                    "chatgpt_workspace", "ChatGPT workspace", True,
+                    "account | plan authorized, not tested")):
+                window.refresh_alice_provider_status()
+            self.assertTrue(window.alice_connection_status.isHidden())
+            self.assertTrue(window.alice_connection_explanation.isHidden())
+            self.assertIn("Connected", window.alice_provider_select.currentText())
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_separately_billed_api_requires_preference_and_per_request_confirmation(self):
+        from PySide6.QtWidgets import QMessageBox
+        from aurora_standalone.alice_service import ProviderStatus
+
+        window = self._new_window()
+        window.alice_composer.setPlainText("Explain this model")
+        api_status = ProviderStatus(
+            "manual_api", "Manual API", True, "Connected", "separate_api"
+        )
+        try:
+            with patch.object(window.alice_service, "status", return_value=api_status), \
+                    patch("aurora_standalone.qt_app.QMessageBox.question") as confirm, \
+                    patch.object(window._alice_pool, "start") as start:
+                window.settings.setValue("standalone/alice_allow_separate_api_billing", False)
+                window.send_alice_message()
+                confirm.assert_not_called()
+                start.assert_not_called()
+                self.assertIsNone(window._alice_request_worker)
+                self.assertIn("Preferences > Alice & AI", window.alice_conversation.toPlainText())
+
+                window.settings.setValue("standalone/alice_allow_separate_api_billing", True)
+                window.alice_composer.setPlainText("Explain this model")
+                confirm.return_value = QMessageBox.StandardButton.Cancel
+                window.send_alice_message()
+                start.assert_not_called()
+                self.assertIsNone(window._alice_request_worker)
+
+                window.alice_composer.setPlainText("Explain this model")
+                confirm.return_value = QMessageBox.StandardButton.Yes
+                window.send_alice_message()
+                confirm.assert_called()
+                start.assert_called_once()
+                self.assertTrue(window._alice_request_worker.api_billing_consent)
+        finally:
+            window._alice_request_worker = None
             window.close()
             window.deleteLater()
             self.app.processEvents()
@@ -3070,6 +3128,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         window = self._new_window()
         captured = []
         try:
+            window.settings.setValue("standalone/alice_allow_separate_api_billing", False)
             def apply_preferences(dialog):
                 captured.append(dialog)
                 units = dialog.findChild(self.combo_class)
@@ -3084,6 +3143,10 @@ class DesktopShellWiringTests(unittest.TestCase):
                 recovery = next(widget for widget in dialog.findChildren(self.checkbox_class)
                                 if "recovery" in widget.text().casefold())
                 recovery.setChecked(False)
+                api_billing = next(widget for widget in dialog.findChildren(self.checkbox_class)
+                                   if "manually selected API" in widget.text())
+                api_billing.setChecked(True)
+                self.assertEqual("Alice & AI", dialog.findChild(self.tab_widget_class).tabText(2))
                 apply_button = next(button for button in dialog.findChildren(self.push_button_class)
                                     if button.text() == "Apply")
                 apply_button.click()
@@ -3096,6 +3159,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertEqual(9, window.settings.value("standalone/auto_recovery_interval_minutes"))
             self.assertEqual(3, window.settings.value("standalone/auto_recovery_retention"))
             self.assertFalse(window.settings.value("standalone/auto_recovery_enabled"))
+            self.assertTrue(window.settings.value("standalone/alice_allow_separate_api_billing"))
             self.assertEqual("cm", window.display_unit)
             self.assertFalse(window._auto_recovery_timer.isActive())
             self.assertTrue(captured)

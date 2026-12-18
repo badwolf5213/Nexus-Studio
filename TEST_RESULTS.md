@@ -1,6 +1,15 @@
 # Test results
 
 
+## Alice billing consent and connected-panel space - 2026-12-17
+
+- The standalone Alice panel no longer shows the separately billed API checkbox. The setting is available in Preferences > Alice & AI and defaults off; after enabling it, each separately billed request still presents a confirmation, and Cancel prevents dispatch.
+- When the selected workspace provider is connected, the introductory connection status and sign-in explanation hide while the provider selector retains the connected state.
+- Four focused offscreen Alice and Preferences UI regressions passed, covering the hidden connected-state introduction, disconnected-state explanation, Preferences placement, preference gating, per-request cancel, and explicit confirmation dispatch.
+- The full isolated PySide6 suite passed: 229 tests, 0 failures. `python -m compileall -q aurora_standalone tests/standalone` and `git diff --check` passed.
+- No provider request, credential action, package build, installer, workflow or release was run for this source validation. Visual behavior in the packaged application remains to be checked by Nikki.
+
+
 ## Standalone ChatGPT workspace sign-in migration and Alice provider - 2026-12-17
 
 - Nine offline authentication tests cover callback state and client validation, browser cancellation, declined authorization, token exchange/plan scopes, identity state, refresh preservation, account selection, sign-out, and provider failure without API fallback. All network, browser and identity dependencies are test doubles.

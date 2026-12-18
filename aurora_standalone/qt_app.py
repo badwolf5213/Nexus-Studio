@@ -2869,6 +2869,7 @@ class AuroraMainWindow(QMainWindow):
             "Manual API setup remains a separate, optional provider and is not enabled here."
         )
         explanation.setWordWrap(True)
+        self.alice_connection_explanation = explanation
         layout.addWidget(explanation)
         account_row = QHBoxLayout()
         self.alice_account_button = QPushButton("ChatGPT Account Settings…")
@@ -2893,11 +2894,6 @@ class AuroraMainWindow(QMainWindow):
         self.alice_composer.setPlaceholderText("Message Alice after connecting ChatGPT…")
         self.alice_composer.setMaximumHeight(100)
         layout.addWidget(self.alice_composer)
-        self.alice_api_consent = QCheckBox("I authorize this request to use separately billed API usage.")
-        self.alice_api_consent.setChecked(False)
-        self.alice_api_consent.setEnabled(False)
-        self.alice_api_consent.setToolTip("Consent is never remembered and is required separately for each API request.")
-        layout.addWidget(self.alice_api_consent)
         controls = QHBoxLayout()
         self.alice_send_button = QPushButton("Send")
         self.alice_send_button.setEnabled(False)
@@ -2940,11 +2936,13 @@ class AuroraMainWindow(QMainWindow):
         if status is None:
             self.alice_connection_status.setText("ChatGPT workspace: not connected")
             self.alice_send_button.setEnabled(False)
-            self.alice_api_consent.setEnabled(False)
+            self.alice_connection_status.setVisible(True)
+            self.alice_connection_explanation.setVisible(True)
         else:
             self.alice_connection_status.setText(f"{status.display_name}: {status.detail}")
             self.alice_send_button.setEnabled(status.connected and self._alice_request_worker is None)
-            self.alice_api_consent.setEnabled(status.connected and status.billing_mode == "separate_api")
+            self.alice_connection_status.setVisible(not status.connected)
+            self.alice_connection_explanation.setVisible(not status.connected)
 
     def show_alice_account_settings(self):
         dialog = QDialog(self)
@@ -3079,10 +3077,30 @@ class AuroraMainWindow(QMainWindow):
             status = self.alice_service.status()
             if status is None or not status.connected:
                 raise AliceError("No connected provider is selected. No request was sent.")
+            api_billing_consent = False
+            if status.billing_mode == "separate_api":
+                if not self.settings.value(
+                        "standalone/alice_allow_separate_api_billing", False, type=bool):
+                    raise AliceError(
+                        "Separately billed API use is disabled. Enable it in Preferences > Alice & AI "
+                        "before selecting a manual API provider. No request was sent."
+                    )
+                answer = QMessageBox.question(
+                    self,
+                    "Confirm separately billed API request",
+                    "This request will use a manually selected API provider and may incur separate charges. "
+                    "Send this request?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Cancel,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
+                api_billing_consent = True
             self.alice_cancel_event = threading.Event()
             worker = _AliceRequestWorker(
                 self.alice_service, prompt, self.alice_cancel_event,
-                self.alice_api_consent.isChecked(), self._alice_request_completed,
+                api_billing_consent,
+                self._alice_request_completed,
                 self.engine, self.engine.generation,
             )
         except AliceError as exc:
@@ -3117,7 +3135,6 @@ class AuroraMainWindow(QMainWindow):
         self._alice_request_worker = None
         self._alice_cancel_event = None
         self.alice_stop_button.setEnabled(False)
-        self.alice_api_consent.setChecked(False)
         if cancelled:
             self._append_alice_message("Alice status", "Request cancelled; no scene changes were applied.")
         elif stale:
@@ -3544,6 +3561,21 @@ class AuroraMainWindow(QMainWindow):
         recovery_form.addRow("Snapshot interval", recovery_interval)
         recovery_form.addRow("Maximum retained snapshots", recovery_retention)
         pages.addTab(recovery, "Projects & Recovery")
+
+        alice = QWidget(dialog)
+        alice_form = QFormLayout(alice)
+        alice_api_billing = QCheckBox(
+            "Allow separately billed usage from a manually selected API provider", alice
+        )
+        alice_api_billing.setChecked(self.settings.value(
+            "standalone/alice_allow_separate_api_billing", False, type=bool
+        ))
+        alice_form.addRow(alice_api_billing)
+        alice_form.addRow(self._notice_label(
+            "Off by default. This applies only after you explicitly configure and select a manual API provider. "
+            "It never changes the ChatGPT workspace provider or enables automatic fallback. No manual API provider is connected yet."
+        ))
+        pages.addTab(alice, "Alice & AI")
         outer.addWidget(pages, 1)
 
         buttons = QDialogButtonBox(
@@ -3559,6 +3591,7 @@ class AuroraMainWindow(QMainWindow):
             self.settings.setValue("standalone/auto_recovery_enabled", recovery_enabled.isChecked())
             self.settings.setValue("standalone/auto_recovery_interval_minutes", recovery_interval.value())
             self.settings.setValue("standalone/auto_recovery_retention", recovery_retention.value())
+            self.settings.setValue("standalone/alice_allow_separate_api_billing", alice_api_billing.isChecked())
             self.settings.sync()
             self._refresh_recent_projects_menu()
             selected_unit = self.units_combo.findData(default_units.currentData())
@@ -3572,6 +3605,7 @@ class AuroraMainWindow(QMainWindow):
             recovery_enabled.setChecked(PREFERENCE_DEFAULTS["standalone/auto_recovery_enabled"])
             recovery_interval.setValue(PREFERENCE_DEFAULTS["standalone/auto_recovery_interval_minutes"])
             recovery_retention.setValue(PREFERENCE_DEFAULTS["standalone/auto_recovery_retention"])
+            alice_api_billing.setChecked(PREFERENCE_DEFAULTS["standalone/alice_allow_separate_api_billing"])
 
         apply_button.clicked.connect(apply_changes)
         defaults_button.clicked.connect(restore_defaults)

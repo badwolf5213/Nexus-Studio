@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 
-PREFERENCES_SCHEMA = 1
+PREFERENCES_SCHEMA = 2
 
 DEFAULTS: dict[str, Any] = {
     "standalone/default_display_unit": "m",
@@ -14,6 +14,7 @@ DEFAULTS: dict[str, Any] = {
     "standalone/auto_recovery_interval_minutes": 5,
     "standalone/auto_recovery_retention": 5,
     "standalone/recent_project_limit": 10,
+    "standalone/alice_allow_separate_api_billing": False,
 }
 
 
@@ -36,6 +37,10 @@ class Preferences:
                 if old_unit not in {"m", "cm", "in"}:
                     old_unit = "m"
                 self.backend.setValue("standalone/default_display_unit", old_unit)
+            for key, value in DEFAULTS.items():
+                if self.backend.value(key, None) is None:
+                    self.backend.setValue(key, value)
+        if version < PREFERENCES_SCHEMA:
             for key, value in DEFAULTS.items():
                 if self.backend.value(key, None) is None:
                     self.backend.setValue(key, value)
@@ -63,6 +68,12 @@ class Preferences:
         else:
             enabled = bool(enabled)
         self.backend.setValue("standalone/auto_recovery_enabled", enabled)
+        api_billing = self.backend.value("standalone/alice_allow_separate_api_billing", False)
+        if isinstance(api_billing, str):
+            api_billing = api_billing.strip().casefold() not in {"false", "0", "no", "off", ""}
+        else:
+            api_billing = bool(api_billing)
+        self.backend.setValue("standalone/alice_allow_separate_api_billing", api_billing)
 
     def value(self, key: str, default: Any = None, **kwargs):
         return self.backend.value(key, default, **kwargs)
