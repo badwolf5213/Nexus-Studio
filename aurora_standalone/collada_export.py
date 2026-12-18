@@ -232,6 +232,11 @@ def export_collada(
         if not isinstance(object_id, str) or object_id not in scene.objects:
             raise ColladaExportError(f"Unknown scene object: {object_id}")
         source_obj = scene.objects[object_id]
+        if source_obj.unresolved_skin is not None and source_obj.skin_binding is None:
+            raise ColladaExportError(
+                f"{source_obj.name}: imported vertex weights still need an explicit group-map and skeleton binding; "
+                "exporting this mesh now would omit its unresolved skin data"
+            )
         obj = SceneObject.from_dict(source_obj.to_dict())
         if obj.skin_binding is not None:
             _rig_export_data(scene, obj)

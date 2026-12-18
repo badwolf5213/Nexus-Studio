@@ -11,7 +11,7 @@ import math
 from typing import Any, Mapping
 import uuid
 
-from .rigging import Bone, RiggingError, Skeleton, SkinBinding, deformed_vertices
+from .rigging import Bone, RiggingError, Skeleton, SkinBinding, UnresolvedSkinData, deformed_vertices
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
 
@@ -1712,6 +1712,7 @@ class SceneObject:
     modifiers: list[dict[str, Any]] = field(default_factory=list)
     cloth_settings: dict[str, Any] | None = None
     skin_binding: SkinBinding | None = None
+    unresolved_skin: UnresolvedSkinData | None = None
 
     def validate(self) -> None:
         try:
@@ -1732,6 +1733,11 @@ class SceneObject:
             raise SceneError("Object visibility state must be boolean")
         if self.material_id is not None and not isinstance(self.material_id, str):
             raise SceneError("Material ID must be a string or null")
+        if self.unresolved_skin is not None:
+            try:
+                self.unresolved_skin.validate(len(self.mesh.vertices))
+            except RiggingError as exc:
+                raise SceneError(str(exc)) from exc
         validate_modifiers(self.modifiers)
         if self.cloth_settings is not None:
             settings = self.cloth_settings
@@ -1771,6 +1777,7 @@ class SceneObject:
             "modifiers": self.modifiers,
             **({"cloth_settings": self.cloth_settings} if self.cloth_settings is not None else {}),
             **({"skin_binding": self.skin_binding.to_dict()} if self.skin_binding is not None else {}),
+            **({"unresolved_skin": self.unresolved_skin.to_dict()} if self.unresolved_skin is not None else {}),
         }
 
     @classmethod
@@ -1791,6 +1798,8 @@ class SceneObject:
             cloth_settings=data.get("cloth_settings"),
             skin_binding=(SkinBinding.from_dict(data["skin_binding"])
                           if data.get("skin_binding") is not None else None),
+            unresolved_skin=(UnresolvedSkinData.from_dict(data["unresolved_skin"])
+                             if data.get("unresolved_skin") is not None else None),
         )
         obj.validate()
         return obj
@@ -1867,6 +1876,8 @@ class Scene:
 
     def bind_mesh(self, object_id: str, skeleton_id: str) -> None:
         obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        if obj.unresolved_skin is not None:
+            raise SceneError("Resolve the imported vertex-group map before binding this mesh")
         if obj.skin_binding is not None:
             raise SceneError("Mesh is already bound to a skeleton")
         if object_id in rig.bound_object_ids():
@@ -1876,6 +1887,83 @@ class Scene:
         rig.mesh_object_ids.append(object_id)
         obj.skin_binding = SkinBinding(skeleton_id, list(obj.mesh.vertices),
                                        [{} for _ in obj.mesh.vertices])
+
+    def unresolved_skin_candidate(self, object_id: str, skeleton_id: str, group_map_index: int,
+                                  bone_ids: list[str | None]) -> tuple[SkinBinding, dict[str, int]]:
+        """Build an explicit group-to-bone candidate without changing the scene."""
+        obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        unresolved = obj.unresolved_skin
+        if unresolved is None:
+            raise SceneError("Selected mesh has no unresolved imported skin data")
+        if (type(group_map_index) is not int or not 0 <= group_map_index < len(unresolved.group_maps)):
+            raise SceneError("Select a valid imported vertex-group map")
+        group_map = unresolved.group_maps[group_map_index]
+        if not isinstance(bone_ids, list) or len(bone_ids) != len(group_map):
+            raise SceneError("The explicit group-to-bone choices do not match the selected source map")
+        bone_id_by_name = {bone.name.casefold(): bone.id for bone in rig.bones}
+        valid_bones = set(bone_id_by_name.values())
+        index_to_bone: dict[int, str] = {}
+        for index, (source_name, bone_id) in enumerate(zip(group_map, bone_ids)):
+            if bone_id is None:
+                continue
+            if not isinstance(bone_id, str) or bone_id not in valid_bones:
+                raise SceneError(f"Source group {source_name!r} maps to an unknown target bone")
+            index_to_bone[index] = bone_id
+        weights = []
+        normalized_rows = 0
+        unweighted_vertices = 0
+        for vertex_index, raw_row in enumerate(unresolved.indexed_weights):
+            row: dict[str, float] = {}
+            for group_index, weight in raw_row.items():
+                if weight == 0.0:
+                    continue
+                bone_id = index_to_bone.get(group_index)
+                if bone_id is None:
+                    source_name = group_map[group_index] if group_index < len(group_map) else f"index {group_index}"
+                    raise SceneError(
+                        f"Vertex {vertex_index} has weight on unresolved source group {source_name!r}; "
+                        "map every weighted group before binding."
+                    )
+                row[bone_id] = row.get(bone_id, 0.0) + float(weight)
+            total = sum(row.values())
+            if total > 0.0:
+                if not math.isclose(total, 1.0, rel_tol=1e-6, abs_tol=1e-6):
+                    normalized_rows += 1
+                row = {bone_id: weight / total for bone_id, weight in row.items()}
+            else:
+                unweighted_vertices += 1
+            weights.append(row)
+        binding = SkinBinding(skeleton_id, list(obj.mesh.vertices), weights)
+        try:
+            binding.validate(len(obj.mesh.vertices), valid_bones)
+        except RiggingError as exc:
+            raise SceneError(str(exc)) from exc
+        return binding, {"normalized_rows": normalized_rows, "unweighted_vertices": unweighted_vertices,
+                         "mapped_groups": len(index_to_bone), "source_groups": len(group_map)}
+
+    def resolve_unresolved_skin(self, object_id: str, skeleton_id: str, group_map_index: int,
+                                bone_ids: list[str | None]) -> dict[str, int]:
+        """Apply a user-approved source group map to an imported mesh."""
+        obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        if obj.skin_binding is not None:
+            raise SceneError("Mesh is already bound to a skeleton")
+        if object_id in rig.bound_object_ids():
+            raise SceneError("Mesh is already listed in this skeleton's bindings")
+        binding, report = self.unresolved_skin_candidate(object_id, skeleton_id, group_map_index, bone_ids)
+        old_mesh_ids, old_alias = list(rig.mesh_object_ids), rig.mesh_object_id
+        old_binding, old_vertices = obj.skin_binding, obj.mesh.vertices
+        try:
+            if rig.mesh_object_id is None:
+                rig.mesh_object_id = object_id
+            rig.mesh_object_ids.append(object_id)
+            obj.skin_binding = binding
+            obj.mesh.vertices = deformed_vertices(rig, binding)
+            self.validate()
+        except Exception:
+            rig.mesh_object_ids, rig.mesh_object_id = old_mesh_ids, old_alias
+            obj.skin_binding, obj.mesh.vertices = old_binding, old_vertices
+            raise
+        return report
 
     def unbind_mesh(self, object_id: str) -> str:
         obj = self._object(object_id)

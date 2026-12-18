@@ -2763,6 +2763,23 @@ class StandaloneRiggingTests(unittest.TestCase):
         with self.assertRaisesRegex(ColladaExportError, "Classic Avatar profile"):
             rigged_collada_preflight(scene, scene.objects[mesh.id])
 
+    def test_collada_export_refuses_unresolved_imported_skin_without_touching_destination(self):
+        from aurora_standalone.rigging import UnresolvedSkinData
+
+        scene = Scene()
+        mesh = scene.add_box("Unresolved garment", (0.2, 0.2, 0.2))
+        mesh.unresolved_skin = UnresolvedSkinData(
+            [["mPelvis"]], [{0: 1.0} for _ in mesh.mesh.vertices],
+            "Source group map needs explicit review.", "Source rig",
+        )
+        scene.validate()
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "garment.dae"
+            destination.write_bytes(b"existing user data")
+            with self.assertRaisesRegex(ColladaExportError, "unresolved skin data"):
+                export_collada(destination, scene, (mesh.id,))
+            self.assertEqual(b"existing user data", destination.read_bytes())
+
     def test_invalid_operations_roll_back_and_protected_mesh_or_skeleton_reject_edits(self):
         scene, object_id, engine, skeleton_id, root_id, child_id = self._bound_rig()
         before = scene.to_dict()

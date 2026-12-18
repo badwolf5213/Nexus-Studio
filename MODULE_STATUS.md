@@ -4,6 +4,10 @@ The UV Editor supports direct UV-face picking, Shift add/remove, Select All/Clea
 
 # Aurora Nexus Module Status
 
+## Ruth2 imported-weight resolution - source implementation (2026-12-18)
+
+The importer now retains indexed weights and all detached group-map candidates for weighted meshes whose per-object mapping pointer is missing. Avatar > Resolve Imported Skin provides mesh/map/skeleton selection, per-group target-bone choices, deformation preview, and explicit approval through an undoable operation. `.nexus` preserves the unresolved source tables after bind. The Ruth2 file's 18 mesh-to-armature parent relationships are present, but its 18 different group lists have no reliable ownership pointer; Nexus does not claim an automatic correct association. Rigged DAE export now rejects unresolved skin so it cannot silently become a static mesh. Focused tests cover the real Ruth2 fixture, save/reopen, preview/deformation, undo, and rejection-safe export. Visual GUI and viewer verification remain unperformed.
+
 ## Native rig import, animation preview and confirmed binding limits (2026-12-18)
 
 The Aurora scene schema now stores animation clips and bounded transform curves/keyframes additively; schema-1 projects with no clips remain readable. Motion now exposes clip selection, three test-animation slots, play/pause/stop, loop, speed, frame stepping, keyframe listing/editing, and transient pose preview. Supported Blender legacy Action F-curves import into native clips. Source deform/control flags are retained; inverse binds are derived from rest matrices. This is not a full Blender Action/NLA bridge.

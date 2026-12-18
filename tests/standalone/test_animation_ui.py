@@ -90,6 +90,46 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertFalse(self.window._animation_timer.isActive())
         self.assertIn("one pose only", self.window.animation_status.text())
 
+    def test_imported_skin_map_preview_approval_and_undo(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+        from aurora_standalone.rigging import UnresolvedSkinData
+
+        mesh = self.window.scene.objects[self.mesh_id]
+        rig = self.window.scene.skeletons[self.skeleton_id]
+        mesh.skin_binding = None
+        rig.mesh_object_id = None
+        rig.mesh_object_ids = []
+        source_map = [rig.bones[0].name]
+        mesh.unresolved_skin = UnresolvedSkinData(
+            [source_map, source_map], [{0: 1.0} for _ in mesh.mesh.vertices],
+            "Test fixture has detached group-map roots.", "Test rig",
+        )
+        self.window.scene.validate()
+        self.window._refresh_rig_controls()
+        self.assertEqual(self.mesh_id, self.window.unresolved_mesh_combo.currentData())
+        self.assertEqual(2, self.window.unresolved_map_combo.count())
+        initial = list(mesh.mesh.vertices)
+        self.window.rig_pose_translation[0].setValue(0.25)
+        self.window.preview_unresolved_skin()
+        preview = list(mesh.mesh.vertices)
+        self.assertNotEqual(initial, preview)
+        self.assertEqual(len(initial), len(mesh.unresolved_skin.indexed_weights))
+        self.window._cancel_unresolved_skin_preview()
+        self.assertEqual(initial, mesh.mesh.vertices)
+
+        with patch("aurora_standalone.qt_app.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.Yes):
+            self.window.approve_unresolved_skin()
+        self.assertIsNotNone(mesh.skin_binding)
+        self.assertIsNotNone(mesh.unresolved_skin)
+        self.assertEqual(initial, mesh.mesh.vertices)
+        self.assertTrue(self.window.engine.undo())
+        restored = self.window.scene.objects[self.mesh_id]
+        self.assertIsNone(restored.skin_binding)
+        self.assertIsNotNone(restored.unresolved_skin)
+        self.assertEqual(initial, restored.mesh.vertices)
+
 
 if __name__ == "__main__":
     unittest.main()

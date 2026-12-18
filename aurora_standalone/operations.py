@@ -1109,6 +1109,12 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"],
                         "weighted_vertices": 0}
 
+        def resolve_imported_skin(scene: Scene, args: Mapping[str, Any]):
+            report = scene.resolve_unresolved_skin(
+                args["object_id"], args["skeleton_id"], args["group_map_index"], args["bone_ids"]
+            )
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"], **report}
+
         def unbind_mesh(scene: Scene, args: Mapping[str, Any]):
             binding = scene._object(args["object_id"]).skin_binding
             if binding is None or binding.skeleton_id != args["skeleton_id"]:
@@ -1515,6 +1521,8 @@ class OperationEngine:
              add_bone, ("skeleton_id",)),
             ("bind_mesh_to_skeleton", {"object_id", "skeleton_id"}, set(), bind_mesh,
              ("object_id", "skeleton_id")),
+            ("resolve_imported_skin", {"object_id", "skeleton_id", "group_map_index", "bone_ids"},
+             set(), resolve_imported_skin, ("object_id", "skeleton_id")),
             ("unbind_mesh_from_skeleton", {"object_id", "skeleton_id"}, set(), unbind_mesh,
              ("object_id", "skeleton_id")),
             ("set_vertex_bone_weight", {"object_id", "skeleton_id", "bone_id", "vertex_indices", "weight"},

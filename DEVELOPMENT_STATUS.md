@@ -1,5 +1,9 @@
 # Repository migration
 
+## Ruth2 skin-map resolution workflow - source update (2026-12-18)
+
+Preserved raw indexed weights and candidate detached group maps for Ruth2 instead of treating those weighted meshes as static-only. Added a user-reviewed map-to-bone binding flow with preview and undoable approval; `.nexus` retains the original indexed data. DAE export now blocks unresolved skin rather than emitting misleading static output. This resolves the data-loss path and enables explicit binding, but does not identify the original Ruth2 map ownership automatically or establish Avastar/Bento equivalence. Current test and GUI status is in `TEST_RESULTS.md`.
+
 ## Native rig binding and animation workflow increment - 2026-12-18
 
 Added transient play/pause/stop preview, frame stepping, loop/speed controls, three test-animation slots, keyframe listing/editing, and animation UI regression coverage. The full disposable PySide6/offscreen suite passes 276 tests with zero skips. `Aurora_Rig_03.blend` now binds 19 meshes to its 208-bone armature using verified modifier pointers and identical detached group maps; two-key synthetic deformation and a `.nexus` round trip preserve weights, clip, geometry and source bytes. The Ruth2 fixture has 18 objects and 128 bones but unresolvable detached per-mesh group mappings and missing Armature modifiers; it imports unbound. Earlier Ruth2 deformation claims are withdrawn. No visual desktop or packaged runtime verification was performed. Full Avastar bind-pose semantics, shape keys, constraints/NLA, animation export, Bento/fitted export, and standalone FBX/MAX/STEP import remain incomplete. See `TEST_RESULTS.md`.

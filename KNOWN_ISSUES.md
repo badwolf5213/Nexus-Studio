@@ -6,10 +6,14 @@
 
 # Known issues
 
+## Ruth2 group-map identity remains user-resolved (2026-12-18)
+
+The supplied Ruth2 source has 18 meshes parented to its 128-bone `Linden Skeleton`, but Blender's per-mesh vertex-group list heads are zero and the 18 detached name/index chains differ. Raw indexed weights and all candidate maps are now retained, and Avatar > Resolve Imported Skin supports explicit review, bone mapping, preview, and undoable approval. The available source does not establish the original mesh-to-detached-map pairing, so Nexus cannot certify a selected candidate without authoritative source metadata or creator review. Do not interpret preview deformation as proof of the original map. Classic DAE export rejects unresolved weighted meshes. Avastar bind/joint-offset semantics, Bento/fitted export, and in-world qualification remain incomplete.
+
 ## Rigged Blender import ownership and animation/export limits (2026-12-18)
 
 - `Aurora_Rig_03.blend` is now resolved using explicit Armature modifier object pointers and equivalent detached group-index chains; 19 meshes bind to the 208-bone armature. Its 896 imported Action curves each contain one key, so this is pose data, not motion.
-- The supplied Ruth2 `.blend` has 18 mesh objects and a 128-bone armature, but the per-mesh vertex-group list heads are absent, detached chains differ, and several meshes have no Armature modifier. Current import preserves source and geometry but leaves all these meshes unbound. No block-order or bone-count guess is used. This is a real acceptance blocker: the Ruth2 weights cannot currently be posed/exported through Nexus.
+- The supplied Ruth2 `.blend` has 18 mesh objects and a 128-bone armature, but the per-mesh vertex-group list heads are absent, detached chains differ, and several meshes have no Armature modifier. Import preserves raw indexed weights and candidate group maps while leaving meshes unbound. Avatar > Resolve Imported Skin lets the creator inspect candidates, map names to bones, preview deformation, and explicitly approve an undoable binding. No block-order or bone-count guess is used; a chosen candidate is not claimed to be the original association without confirmation. DAE export refuses unresolved skin.
 - Rigging supports up to 256 influences internally. Classic Second Life/OpenSim rigged DAE still rejects vertices above four influences and only supports the canonical classic profile; no Bento/fitted custom export or in-world validation. BVH and `.anim` export are not implemented. Full Avastar bind-pose and joint-offset semantics are not represented.
 - Motion playback/keyframe UI is covered offscreen only; no graphical desktop acceptance was performed. See `TEST_RESULTS.md`.
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import copy
 import json
 import math
 import os
@@ -20,7 +21,7 @@ from .blend_io import (MAX_BLEND_BLOCKS, MAX_BLEND_FILE_BYTES, MAX_BLEND_OBJECTS
 from .maya_ascii_io import MAX_MA_BYTES, MayaAsciiImportError, _world_matrices
 from ._vendor.maya_ascii import ma_parser
 from .animation import AnimationClip, AnimationCurve, AnimationKeyframe
-from .rigging import MAX_INFLUENCES, Bone, RiggingError, Skeleton, SkinBinding
+from .rigging import MAX_INFLUENCES, Bone, RiggingError, Skeleton, SkinBinding, UnresolvedSkinData
 from .scene import Scene
 
 MAX_SKELETON_SOURCE_BYTES = 128 * 1024 * 1024
@@ -554,13 +555,13 @@ class BlendAvatarImportResult:
     media_types: dict[str, str] | None = None
 
 
-def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_blocks):
-    """Read vertex group names, including detached legacy datablock lists.
+def _blend_group_map_candidates(reader, object_block, block_order, mesh_blocks):
+    """Read verified per-object maps or all detached legacy map candidates.
 
-    Some exported Avastar kits contain valid bDeformGroup chains whose object
-    ListBase pointers are zero. If all detached per-mesh chains have identical
-    ordered names, their ownership is immaterial: each stored group index maps
-    to the same bone name on every mesh. Otherwise fail closed.
+    Some exported kits contain valid bDeformGroup chains whose object ListBase
+    pointers are zero. No ownership is inferred from block order: callers may
+    use a single/equivalent map, or retain differing candidates for explicit
+    user review.
     """
     first = _pointer(object_block, (b"defbase", b"first"))
     if first:
@@ -581,7 +582,7 @@ def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_block
             pointer = _pointer(group, (b"next",))
         if len({name.casefold() for name in names}) != len(names):
             raise SkeletonImportError("Blender mesh contains duplicate vertex group names")
-        return names
+        return [names]
 
     # Do not correlate detached chains by datablock order. Object and mesh
     # block order can differ, and proximity is not an ownership reference.
@@ -630,11 +631,19 @@ def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_block
                 or len({name.casefold() for name in names}) != len(names)):
             raise SkeletonImportError("Blender detached vertex group list is invalid")
         ordered_names.append(names)
-    if not ordered_names or any(names != ordered_names[0] for names in ordered_names[1:]):
+    if not ordered_names:
+        raise SkeletonImportError("Blender vertex group map candidates are empty")
+    return ordered_names
+
+
+def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_blocks):
+    """Return one proven map or fail when detached chains require user review."""
+    candidates = _blend_group_map_candidates(reader, object_block, block_order, mesh_blocks)
+    if any(names != candidates[0] for names in candidates[1:]):
         raise SkeletonImportError(
             "Blender vertex group links are absent and detached group-index maps differ between meshes"
         )
-    return ordered_names[0]
+    return candidates[0]
 
 
 def _blend_armature_modifiers(reader, object_block) -> list[int]:
@@ -708,53 +717,128 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         unweighted_objects = []
         ambiguous_weight_objects = []
         unbound_armature_objects = []
+        unresolved_skin_by_address: dict[int, UnresolvedSkinData] = {}
         normalized_rows = 0
         unweighted_vertices = 0
         armature_object_address = armature_objects[0].addr_old
+        armature_name = armature_objects[0].get((b"id", b"name"))
         for obj in mesh_objects:
             mesh_block = meshes[_pointer(obj, (b"data",))]
             vertices_count = mesh_block.get(b"totvert", default=0)
             modifier_targets = _blend_armature_modifiers(reader, obj)
-            if len(modifier_targets) != 1 or modifier_targets[0] != armature_object_address:
+            parent_target = _pointer(obj, (b"parent",))
+            has_explicit_target = (
+                len(modifier_targets) == 1 and modifier_targets[0] == armature_object_address
+            ) or (not modifier_targets and parent_target == armature_object_address)
+            if not has_explicit_target:
                 # A mesh is not assigned to this armature merely because it
-                # shares bone-like group names. Only a single explicit source
-                # Armature modifier target establishes the binding.
+                # shares bone-like group names. A single explicit Armature
+                # modifier or direct armature-parent relationship establishes
+                # ownership; complex/multiple modifier relationships do not.
                 unbound_armature_objects.append(obj.addr_old)
                 staged.append((obj, mesh_block, [{} for _ in range(vertices_count)],
                                _blend_matrix(obj, b"obmat", "mesh object transform")))
                 continue
             try:
-                group_names = _blend_group_names(reader, obj, mesh_block, block_order, meshes)
+                group_maps = _blend_group_map_candidates(reader, obj, block_order, meshes)
             except SkeletonImportError as group_error:
-                if not any(message in str(group_error) for message in (
-                    "links are absent and cannot be matched safely",
-                    "links are absent and detached group-index maps differ",
-                )):
+                if "links are absent and cannot be matched safely" not in str(group_error):
                     raise
-                # Keep the mesh, armature, and animation usable as a clearly
-                # partial import. Never guess group-index ownership; preserve
-                # the source file and leave the mesh unbound for recovery.
+                group_maps = []
+            if not group_maps:
                 dvert_pointer = _pointer(mesh_block, (b"dvert",))
                 dverts = _data_block(reader, dvert_pointer, "mesh deform weights")
-                if dverts is None and vertices_count:
-                    group_names = []
-                    unweighted_objects.append(obj.addr_old)
-                elif dverts is not None and dverts.count == vertices_count:
-                    empty_rows = True
-                    for vertex_index in range(vertices_count):
+                if dverts is not None and dverts.count != vertices_count:
+                    raise SkeletonImportError("Blender mesh has malformed per-vertex weight records")
+                indexed_rows: list[dict[int, float]] = []
+                for vertex_index in range(vertices_count):
+                    row = {}
+                    if dverts is not None:
                         try:
-                            if dverts.get(b"totweight", base_index=vertex_index) != 0:
-                                empty_rows = False
-                                break
+                            influence_count = dverts.get(b"totweight", base_index=vertex_index)
+                            weights_pointer = dverts.get(b"dw", base_index=vertex_index)
                         except (KeyError, ValueError, AssertionError, IndexError) as exc:
-                            raise SkeletonImportError("Blender mesh has malformed vertex-group weights") from exc
-                    group_names = []
-                    if empty_rows:
-                        unweighted_objects.append(obj.addr_old)
-                    else:
-                        ambiguous_weight_objects.append(obj.addr_old)
+                            raise SkeletonImportError("Blender mesh has malformed per-vertex weights") from exc
+                        if type(influence_count) is not int or not 0 <= influence_count <= MAX_INFLUENCES:
+                            raise SkeletonImportError("Blender mesh has an invalid influence count")
+                        if influence_count:
+                            weight_block = _data_block(reader, weights_pointer, "vertex bone influences")
+                            if weight_block is None or weight_block.dna_type_name != "MDeformWeight" or weight_block.count < influence_count:
+                                raise SkeletonImportError("Blender vertex influence data is truncated")
+                            for influence_index in range(influence_count):
+                                try:
+                                    group_index = weight_block.get(b"def_nr", base_index=influence_index)
+                                    weight = weight_block.get(b"weight", base_index=influence_index)
+                                except (KeyError, ValueError, AssertionError, IndexError) as exc:
+                                    raise SkeletonImportError("Blender vertex influence record is malformed") from exc
+                                if (type(group_index) is not int or group_index < 0
+                                        or isinstance(weight, bool) or not isinstance(weight, (float, int))
+                                        or not math.isfinite(weight) or weight < 0.0 or weight > 1.0):
+                                    raise SkeletonImportError("Blender vertex influence is invalid")
+                                row[group_index] = row.get(group_index, 0.0) + float(weight)
+                    indexed_rows.append(row)
+                if any(indexed_rows):
+                    if not group_maps:
+                        raise SkeletonImportError(
+                            "Blender mesh has weights but no recoverable vertex-group names; the source is preserved and no bind was guessed"
+                        )
+                    unresolved_skin_by_address[obj.addr_old] = UnresolvedSkinData(
+                        group_maps,
+                        indexed_rows,
+                        "Blender did not retain the per-mesh vertex-group list pointer; select the intended source group map and review the target bones.",
+                        armature_name if isinstance(armature_name, str) else None,
+                    )
+                    ambiguous_weight_objects.append(obj.addr_old)
                 else:
-                    raise group_error
+                    unweighted_objects.append(obj.addr_old)
+                staged.append((obj, mesh_block, [{} for _ in range(vertices_count)],
+                               _blend_matrix(obj, b"obmat", "mesh object transform")))
+                continue
+            if any(names != group_maps[0] for names in group_maps[1:]):
+                dvert_pointer = _pointer(mesh_block, (b"dvert",))
+                dverts = _data_block(reader, dvert_pointer, "mesh deform weights")
+                if dverts is None or dverts.count != vertices_count:
+                    raise SkeletonImportError("Ambiguous Blender group maps have no matching weight records")
+                indexed_rows: list[dict[int, float]] = []
+                for vertex_index in range(vertices_count):
+                    try:
+                        influence_count = dverts.get(b"totweight", base_index=vertex_index)
+                        weights_pointer = dverts.get(b"dw", base_index=vertex_index)
+                    except (KeyError, ValueError, AssertionError, IndexError) as exc:
+                        raise SkeletonImportError("Blender mesh has malformed per-vertex weights") from exc
+                    if type(influence_count) is not int or not 0 <= influence_count <= MAX_INFLUENCES:
+                        raise SkeletonImportError("Blender mesh has an invalid influence count")
+                    row = {}
+                    if influence_count:
+                        weight_block = _data_block(reader, weights_pointer, "vertex bone influences")
+                        if weight_block is None or weight_block.dna_type_name != "MDeformWeight" or weight_block.count < influence_count:
+                            raise SkeletonImportError("Blender vertex influence data is truncated")
+                        for influence_index in range(influence_count):
+                            try:
+                                group_index = weight_block.get(b"def_nr", base_index=influence_index)
+                                weight = weight_block.get(b"weight", base_index=influence_index)
+                            except (KeyError, ValueError, AssertionError, IndexError) as exc:
+                                raise SkeletonImportError("Blender vertex influence record is malformed") from exc
+                            if (type(group_index) is not int or group_index < 0
+                                    or isinstance(weight, bool) or not isinstance(weight, (float, int))
+                                    or not math.isfinite(weight) or weight < 0.0 or weight > 1.0):
+                                raise SkeletonImportError("Blender vertex influence is invalid")
+                            row[group_index] = row.get(group_index, 0.0) + float(weight)
+                    indexed_rows.append(row)
+                if any(indexed_rows):
+                    unresolved_skin_by_address[obj.addr_old] = UnresolvedSkinData(
+                        group_maps,
+                        indexed_rows,
+                        "Blender did not retain the per-mesh vertex-group list pointer; select the intended source group map and review the target bones.",
+                        armature_name if isinstance(armature_name, str) else None,
+                    )
+                    ambiguous_weight_objects.append(obj.addr_old)
+                else:
+                    unweighted_objects.append(obj.addr_old)
+                staged.append((obj, mesh_block, [{} for _ in range(vertices_count)],
+                               _blend_matrix(obj, b"obmat", "mesh object transform")))
+                continue
+            group_names = group_maps[0]
             group_bones = []
             for group_name in group_names:
                 bone_id = bone_by_name.get(group_name.casefold())
@@ -840,6 +924,16 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
             raise SkeletonImportError("Blender mesh staging order does not match the rig data")
         for object_id, (source_object, _mesh_block, weights, transform) in zip(mesh_result.object_ids, staged):
             target = scene.objects[object_id]
+            unresolved = unresolved_skin_by_address.get(source_object.addr_old)
+            if unresolved is not None:
+                for index, vertex in enumerate(target.mesh.vertices):
+                    target.mesh.vertices[index] = _blend_point(transform, vertex, "mesh vertex")
+                target.position = (0.0, 0.0, 0.0)
+                target.rotation_degrees = (0.0, 0.0, 0.0)
+                target.scale = (1.0, 1.0, 1.0)
+                target.parent_id = None
+                target.unresolved_skin = copy.deepcopy(unresolved)
+                continue
             if source_object.addr_old not in unweighted_objects and source_object.addr_old not in ambiguous_weight_objects and any(weights):
                 for index, vertex in enumerate(target.mesh.vertices):
                     target.mesh.vertices[index] = _blend_point(transform, vertex, "mesh vertex")
@@ -896,7 +990,7 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         warnings.append(f"{unweighted_vertices:,} imported vertices have no bone weights. Meshes with ambiguous group ownership were kept as unbound geometry; add weights before rigged export.")
     if ambiguous_weight_objects:
         warnings.append(
-            f"{len(ambiguous_weight_objects)} mesh(es) have stored weights but ambiguous Blender vertex-group ownership. They were imported as unbound static geometry, not as rigged meshes; the original file is required to recover those weights."
+            f"{len(ambiguous_weight_objects)} mesh(es) have retained indexed weights and candidate group maps, but ambiguous Blender vertex-group ownership. They remain unbound until each map is explicitly reviewed in Avatar > Resolve Imported Skin."
         )
     return BlendAvatarImportResult(mesh_result.object_ids, skeleton.id,
                                    tuple(warnings), mesh_result.assets, mesh_result.media_types)

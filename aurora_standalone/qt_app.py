@@ -7,6 +7,7 @@ import math
 import hashlib
 import json
 import logging
+import copy
 import mimetypes
 import os
 import platform
@@ -34,7 +35,7 @@ try:
         QLabel, QLayout, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
         QPlainTextEdit, QSplashScreen, QTabWidget, QTextBrowser, QToolBar, QSizePolicy,
         QToolButton,
-        QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+        QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
     )
 except ImportError as exc:  # pragma: no cover - requires optional desktop dependency
     raise RuntimeError(
@@ -50,6 +51,7 @@ from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
+from .rigging import deformed_vertices
 from .scene_project import load_scene_project, save_scene_project
 from .source_documents import SourceDocument
 from .skeleton_import import SkeletonImportError, import_skeleton_file
@@ -3416,6 +3418,39 @@ class AuroraMainWindow(QMainWindow):
         create_form.addRow(unbind_button)
         layout.addWidget(create_group)
 
+        unresolved_group = QGroupBox("Resolve Imported Skin")
+        unresolved_form = QFormLayout(unresolved_group)
+        self.unresolved_mesh_combo = QComboBox()
+        self.unresolved_mesh_combo.currentIndexChanged.connect(self._refresh_unresolved_skin_map)
+        unresolved_form.addRow("Unbound weighted mesh", self.unresolved_mesh_combo)
+        self.unresolved_map_combo = QComboBox()
+        self.unresolved_map_combo.currentIndexChanged.connect(self._refresh_unresolved_skin_map)
+        unresolved_form.addRow("Source group map", self.unresolved_map_combo)
+        self.unresolved_group_table = QTableWidget(0, 3)
+        self.unresolved_group_table.setHorizontalHeaderLabels(["Index", "Source group", "Target bone"])
+        self.unresolved_group_table.setMinimumHeight(150)
+        self.unresolved_group_table.setAlternatingRowColors(True)
+        unresolved_form.addRow("Review mapping", self.unresolved_group_table)
+        self.unresolved_skin_status = QLabel(
+            "Ambiguous imported weights are retained here. Select the target skeleton and verify every weighted group before binding."
+        )
+        self.unresolved_skin_status.setWordWrap(True)
+        unresolved_form.addRow(self.unresolved_skin_status)
+        unresolved_buttons = QHBoxLayout()
+        self.unresolved_preview_button = QPushButton("Preview Candidate")
+        self.unresolved_preview_button.clicked.connect(self.preview_unresolved_skin)
+        self.unresolved_cancel_preview_button = QPushButton("Restore Preview")
+        self.unresolved_cancel_preview_button.clicked.connect(self._cancel_unresolved_skin_preview)
+        self.unresolved_bind_button = QPushButton("Approve and Bind")
+        self.unresolved_bind_button.clicked.connect(self.approve_unresolved_skin)
+        unresolved_buttons.addWidget(self.unresolved_preview_button)
+        unresolved_buttons.addWidget(self.unresolved_cancel_preview_button)
+        unresolved_buttons.addWidget(self.unresolved_bind_button)
+        unresolved_form.addRow(unresolved_buttons)
+        self._unresolved_skin_preview_state = None
+        self._refresh_unresolved_skin_controls()
+        layout.addWidget(unresolved_group)
+
         bone_group = QGroupBox("Bone Hierarchy")
         bone_form = QFormLayout(bone_group)
         self.rig_bone_name = QLineEdit("Bone")
@@ -3512,6 +3547,167 @@ class AuroraMainWindow(QMainWindow):
             self.rig_status.setText(f"Active mesh: {active.name}. Bind it to the active skeleton to start weighting.")
         else:
             self.rig_status.setText("Create a skeleton, add bones, select a mesh, and bind it to begin.")
+        self._refresh_unresolved_skin_controls()
+
+    def _refresh_unresolved_skin_controls(self, *_args):
+        if not hasattr(self, "unresolved_mesh_combo"):
+            return
+        previous = self.unresolved_mesh_combo.currentData()
+        blocker = QSignalBlocker(self.unresolved_mesh_combo)
+        self.unresolved_mesh_combo.clear()
+        candidates = [obj for obj in self.scene.objects.values()
+                      if obj.unresolved_skin is not None and obj.skin_binding is None]
+        for obj in candidates:
+            unresolved = obj.unresolved_skin
+            self.unresolved_mesh_combo.addItem(
+                f"{obj.name} ({len(unresolved.indexed_weights):,} vertices)", obj.id
+            )
+        preferred = self.scene.active_object_id if any(obj.id == self.scene.active_object_id for obj in candidates) else previous
+        index = self.unresolved_mesh_combo.findData(preferred)
+        self.unresolved_mesh_combo.setCurrentIndex(index if index >= 0 else (0 if candidates else -1))
+        del blocker
+        self._refresh_unresolved_skin_map()
+
+    def _refresh_unresolved_skin_map(self, *_args):
+        if not hasattr(self, "unresolved_group_table"):
+            return
+        object_id = self.unresolved_mesh_combo.currentData()
+        obj = self.scene.objects.get(object_id)
+        unresolved = obj.unresolved_skin if obj and obj.skin_binding is None else None
+        self._cancel_unresolved_skin_preview()
+        map_blocker = QSignalBlocker(self.unresolved_map_combo)
+        self.unresolved_map_combo.clear()
+        self.unresolved_group_table.clearContents()
+        self.unresolved_group_table.setRowCount(0)
+        if unresolved is None:
+            self.unresolved_map_combo.setEnabled(False)
+            self.unresolved_group_table.setEnabled(False)
+            self.unresolved_preview_button.setEnabled(False)
+            self.unresolved_bind_button.setEnabled(False)
+            self.unresolved_skin_status.setText("No unresolved weighted meshes are waiting for a group-map decision.")
+            del map_blocker
+            return
+        rig = self.scene.skeletons.get(self.rig_skeleton_combo.currentData())
+        for map_index, group_map in enumerate(unresolved.group_maps):
+            self.unresolved_map_combo.addItem(f"Candidate {map_index + 1} ({len(group_map)} groups)", map_index)
+        self.unresolved_map_combo.setEnabled(True)
+        self.unresolved_group_table.setEnabled(True)
+        self.unresolved_preview_button.setEnabled(rig is not None)
+        self.unresolved_bind_button.setEnabled(rig is not None)
+        self.unresolved_map_combo.setCurrentIndex(0)
+        del map_blocker
+        map_index = self.unresolved_map_combo.currentData()
+        names = unresolved.group_maps[map_index] if type(map_index) is int else []
+        used_indices = {index for row in unresolved.indexed_weights for index in row}
+        target_ids = {bone.name.casefold(): bone.id for bone in rig.bones} if rig else {}
+        matched = sum(name.casefold() in target_ids for name in names)
+        self.unresolved_group_table.setRowCount(len(names))
+        for row, source_name in enumerate(names):
+            self.unresolved_group_table.setItem(row, 0, QTableWidgetItem(str(row)))
+            self.unresolved_group_table.setItem(row, 1, QTableWidgetItem(source_name))
+            chooser = QComboBox()
+            chooser.addItem("(unmapped)", None)
+            if rig:
+                for bone in rig.bones:
+                    chooser.addItem(bone.name, bone.id)
+                exact = target_ids.get(source_name.casefold())
+                if exact:
+                    chooser.setCurrentIndex(chooser.findData(exact))
+            self.unresolved_group_table.setCellWidget(row, 2, chooser)
+            if row not in used_indices:
+                self.unresolved_group_table.item(row, 1).setToolTip("This source group has no stored vertex weights on this mesh.")
+        self.unresolved_group_table.resizeColumnsToContents()
+        weighted_vertices = sum(bool(row) for row in unresolved.indexed_weights)
+        self.unresolved_skin_status.setText(
+            f"{unresolved.reason} Source armature: {unresolved.source_armature_name or 'not identified'}. "
+            f"Candidate {map_index + 1}: {matched}/{len(names)} source groups match the selected skeleton by exact name; "
+            f"{len(used_indices)} group indices carry weights across {weighted_vertices:,} vertices. "
+            "Review the candidate before previewing or approving it."
+        )
+
+    def _unresolved_skin_choices(self):
+        object_id = self.unresolved_mesh_combo.currentData()
+        obj = self.scene.objects.get(object_id)
+        unresolved = obj.unresolved_skin if obj and obj.skin_binding is None else None
+        map_index = self.unresolved_map_combo.currentData()
+        skeleton_id = self.rig_skeleton_combo.currentData()
+        if unresolved is None or type(map_index) is not int or not skeleton_id:
+            raise ValueError("Select an unresolved mesh, source group map, and target skeleton.")
+        group_map = unresolved.group_maps[map_index]
+        bone_ids = []
+        for row in range(len(group_map)):
+            chooser = self.unresolved_group_table.cellWidget(row, 2)
+            bone_ids.append(chooser.currentData() if chooser is not None else None)
+        return object_id, skeleton_id, map_index, bone_ids
+
+    def preview_unresolved_skin(self):
+        self._cancel_unresolved_skin_preview()
+        try:
+            object_id, skeleton_id, map_index, bone_ids = self._unresolved_skin_choices()
+            binding, report = self.scene.unresolved_skin_candidate(object_id, skeleton_id, map_index, bone_ids)
+            rig = copy.deepcopy(self.scene.skeletons[skeleton_id])
+            bone_id = self.rig_bone_combo.currentData()
+            bone = next((item for item in rig.bones if item.id == bone_id), None)
+            if bone is not None:
+                factor = self._unit_to_meters(self.display_unit)
+                bone.pose_translation = tuple(field.value() * factor for field in self.rig_pose_translation)
+                bone.pose_rotation_degrees = tuple(field.value() for field in self.rig_pose_rotation)
+            preview = deformed_vertices(rig, binding)
+            obj = self.scene.objects[object_id]
+            self._unresolved_skin_preview_state = (self.scene, object_id, list(obj.mesh.vertices))
+            obj.mesh.vertices = preview
+            for canvas in self._canvases.values():
+                canvas.update()
+            self.unresolved_skin_status.setText(
+                f"Preview only; project data is unchanged. {report['mapped_groups']} groups mapped, "
+                f"{report['unweighted_vertices']:,} unweighted vertices, "
+                f"{report['normalized_rows']:,} rows will be normalized on approval. "
+                "Use Restore Preview to return to the original geometry."
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            self.report_error(f"Could not preview this skin-map candidate: {exc}")
+
+    def _cancel_unresolved_skin_preview(self):
+        state = getattr(self, "_unresolved_skin_preview_state", None)
+        if state is None:
+            return
+        scene, object_id, vertices = state
+        if self.scene is scene and object_id in scene.objects:
+            scene.objects[object_id].mesh.vertices = vertices
+            for canvas in getattr(self, "_canvases", {}).values():
+                canvas.update()
+        self._unresolved_skin_preview_state = None
+
+    def approve_unresolved_skin(self):
+        try:
+            object_id, skeleton_id, map_index, bone_ids = self._unresolved_skin_choices()
+            _binding, report = self.scene.unresolved_skin_candidate(object_id, skeleton_id, map_index, bone_ids)
+        except (KeyError, ValueError, TypeError) as exc:
+            self.report_error(f"Cannot bind imported skin: {exc}")
+            return
+        confirmation = QMessageBox.question(
+            self, "Approve Imported Skin Binding",
+            f"Bind {self.scene.objects[object_id].name!r} to {self.scene.skeletons[skeleton_id].name!r} "
+            f"using source group map {map_index + 1}?\n\n"
+            f"Mapped groups: {report['mapped_groups']}/{report['source_groups']}\n"
+            f"Unweighted vertices: {report['unweighted_vertices']:,}\n"
+            f"Weight rows normalized: {report['normalized_rows']:,}\n\n"
+            "This is an undoable scene change. The embedded original file and raw project backup remain available.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if confirmation != QMessageBox.StandardButton.Yes:
+            return
+        self._cancel_unresolved_skin_preview()
+        result = self._run("resolve_imported_skin", {
+            "object_id": object_id, "skeleton_id": skeleton_id,
+            "group_map_index": map_index, "bone_ids": bone_ids,
+        })
+        if result:
+            self.unresolved_skin_status.setText(
+                f"Binding approved and committed: {report['mapped_groups']} groups, "
+                f"{report['unweighted_vertices']:,} unweighted vertices. Use Undo to revert."
+            )
 
     def _refresh_rig_bones(self, *_args):
         if not hasattr(self, "rig_bone_combo"):
@@ -3559,6 +3755,7 @@ class AuroraMainWindow(QMainWindow):
                 add_tree_bone(root)
             self.rig_hierarchy_tree.expandAll()
             self._select_rig_bone_in_tree()
+        self._refresh_unresolved_skin_map()
 
     def _select_rig_bone_from_tree(self):
         items = self.rig_hierarchy_tree.selectedItems()
@@ -6042,6 +6239,7 @@ class AuroraMainWindow(QMainWindow):
 
     def _run(self, operation_id: str, parameters: dict):
         self._before_animation_edit()
+        self._cancel_unresolved_skin_preview()
         if not self._ensure_editable():
             return None
         try:
@@ -7106,6 +7304,7 @@ class AuroraMainWindow(QMainWindow):
             self.report_error(str(exc))
 
     def new_project(self):
+        self._cancel_unresolved_skin_preview()
         if not self._confirm_discard():
             return
         self.stop_animation_playback()
@@ -7132,6 +7331,7 @@ class AuroraMainWindow(QMainWindow):
         self._update_window_title()
 
     def open_project(self):
+        self._cancel_unresolved_skin_preview()
         path, _ = QFileDialog.getOpenFileName(
             self, "Open Aurora Project", self._dialog_start_path(), "Aurora Nexus Project (*.nexus)"
         )
@@ -7213,11 +7413,13 @@ class AuroraMainWindow(QMainWindow):
             worker.cancel_event.set()
 
     def save_project(self):
+        self._cancel_unresolved_skin_preview()
         if self.project_path is None:
             return self.save_project_as()
         return self._save_to(self.project_path)
 
     def save_project_as(self):
+        self._cancel_unresolved_skin_preview()
         path, _ = QFileDialog.getSaveFileName(
             self, "Save Aurora Project", self._dialog_start_path("Untitled.nexus"),
             "Aurora Nexus Project (*.nexus)"
@@ -7277,6 +7479,7 @@ class AuroraMainWindow(QMainWindow):
         self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
 
     def closeEvent(self, event):  # noqa: N802
+        self._cancel_unresolved_skin_preview()
         if self._confirm_discard():
             self.stop_animation_playback()
             timer = getattr(self, "_session_save_timer", None)

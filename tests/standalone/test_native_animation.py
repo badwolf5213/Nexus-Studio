@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 
 from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
-from aurora_standalone.operations import OperationEngine
+from aurora_standalone.operations import OperationEngine, OperationError
 from aurora_standalone.scene import Scene, SceneError
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.universal_import import import_asset
@@ -190,7 +190,7 @@ class NativeAnimationTests(unittest.TestCase):
             self.assertEqual(source.stat().st_size, source_document.size)
             self.assertEqual(source.read_bytes(), project.metadata.read_asset(source_document.asset_id))
 
-    def test_ruth2_source_is_imported_without_guessing_ambiguous_weight_ownership(self):
+    def test_ruth2_source_retains_ambiguous_weights_until_explicit_binding(self):
         source = Path.home() / "Downloads" / "Ruth2v4Dev_PartialLindenSkeleton (1).blend"
         if not source.exists():
             self.skipTest("user-provided Ruth2 fixture is unavailable")
@@ -200,12 +200,84 @@ class NativeAnimationTests(unittest.TestCase):
         self.assertEqual(18, len(result.object_ids))
         self.assertEqual(128, len(rig.bones))
         self.assertEqual(0, len(rig.bound_object_ids()))
-        self.assertTrue(all(scene.objects[item].skin_binding is None for item in result.object_ids))
+        self.assertEqual(18, sum(scene.objects[item].unresolved_skin is not None for item in result.object_ids))
+        body = next(scene.objects[item] for item in result.object_ids if scene.objects[item].name == "Ruth2v4Body")
+        source_skin = body.unresolved_skin
+        self.assertEqual(18, len(source_skin.group_maps))
+        self.assertEqual(len(body.mesh.vertices), len(source_skin.indexed_weights))
+        self.assertGreater(sum(len(row) for row in source_skin.indexed_weights), 0)
         self.assertTrue(any("ambiguous Blender vertex-group ownership" in warning
                             for warning in result.warnings))
         self.assertEqual(1, len(result.source_documents))
         self.assertEqual(source.stat().st_size,
                          len(result.assets[result.source_documents[0].asset_id]))
+
+        with tempfile.TemporaryDirectory() as folder:
+            project_path = Path(folder) / "ruth-unresolved.nexus"
+            save_scene_project(project_path, name="Ruth2 unresolved import", scene=scene,
+                               assets=result.assets, media_types=result.media_types,
+                               source_documents=result.source_documents)
+            project = load_scene_project(project_path)
+            reopened = project.scene
+            reopened_body = reopened.objects[body.id]
+            self.assertEqual(source_skin.to_dict(), reopened_body.unresolved_skin.to_dict())
+            self.assertEqual(source.read_bytes(), project.metadata.read_asset(project.source_documents[0].asset_id))
+
+            reopened_rig = next(iter(reopened.skeletons.values()))
+            group_map_index = 0
+            group_map = reopened_body.unresolved_skin.group_maps[group_map_index]
+            bone_ids_by_name = {bone.name.casefold(): bone.id for bone in reopened_rig.bones}
+            bone_ids = [bone_ids_by_name.get(name.casefold()) for name in group_map]
+            candidate, report = reopened.unresolved_skin_candidate(
+                reopened_body.id, reopened_rig.id, group_map_index, bone_ids
+            )
+            self.assertEqual(len(reopened_body.mesh.vertices), len(candidate.weights))
+            self.assertEqual(0, report["unweighted_vertices"])
+            engine = OperationEngine(reopened)
+            before_invalid_bind = reopened.to_dict()
+            with self.assertRaisesRegex(OperationError, "unresolved source group"):
+                engine.execute("resolve_imported_skin", {
+                    "object_id": reopened_body.id, "skeleton_id": reopened_rig.id,
+                    "group_map_index": group_map_index, "bone_ids": [None] * len(group_map),
+                })
+            self.assertEqual(before_invalid_bind, reopened.to_dict())
+            reopened_body = reopened.objects[body.id]
+            engine.execute("resolve_imported_skin", {
+                "object_id": reopened_body.id, "skeleton_id": reopened_rig.id,
+                "group_map_index": group_map_index, "bone_ids": bone_ids,
+            })
+            self.assertIsNotNone(reopened_body.skin_binding)
+            self.assertEqual(source_skin.to_dict(), reopened_body.unresolved_skin.to_dict())
+            used_bone_counts = {}
+            for row in reopened_body.skin_binding.weights:
+                for bone_id in row:
+                    used_bone_counts[bone_id] = used_bone_counts.get(bone_id, 0) + 1
+            moving_bone = max(used_bone_counts, key=used_bone_counts.get)
+            initial = list(reopened_body.mesh.vertices)
+            engine.execute("pose_bone_transform", {
+                "skeleton_id": reopened_rig.id, "bone_id": moving_bone,
+                "translation": (0.02, 0.0, 0.0), "rotation_degrees": (0.0, 0.0, 10.0),
+                "object_ids": [reopened_body.id],
+            })
+            posed = list(reopened_body.mesh.vertices)
+            displacement = max((sum((a - b) ** 2 for a, b in zip(first, second)) ** 0.5
+                                for first, second in zip(initial, posed)), default=0.0)
+            self.assertGreater(displacement, 1e-6)
+            self.assertTrue(engine.undo())
+            reopened_body = reopened.objects[body.id]
+            self.assertEqual(len(initial), len(reopened_body.mesh.vertices))
+            for before, after in zip(initial, reopened_body.mesh.vertices):
+                for before_axis, after_axis in zip(before, after):
+                    self.assertAlmostEqual(before_axis, after_axis, delta=1e-7)
+
+            bound_path = Path(folder) / "ruth-resolved.nexus"
+            save_scene_project(bound_path, name="Ruth2 resolved import", scene=reopened,
+                               assets=result.assets, media_types=result.media_types,
+                               source_documents=result.source_documents)
+            reopened_bound = load_scene_project(bound_path).scene
+            restored_body = reopened_bound.objects[body.id]
+            self.assertIsNotNone(restored_body.skin_binding)
+            self.assertEqual(source_skin.to_dict(), restored_body.unresolved_skin.to_dict())
 
 
 if __name__ == "__main__":

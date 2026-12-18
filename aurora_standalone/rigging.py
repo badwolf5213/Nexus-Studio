@@ -256,6 +256,78 @@ class SkinBinding:
                    [dict(row) if isinstance(row, Mapping) else row for row in data["weights"]])
 
 
+@dataclass
+class UnresolvedSkinData:
+    """Imported indexed weights retained until a user resolves their source group map."""
+
+    group_maps: list[list[str]]
+    indexed_weights: list[dict[int, float]]
+    reason: str
+    source_armature_name: str | None = None
+
+    def validate(self, vertex_count: int) -> None:
+        if (not isinstance(self.group_maps, list) or not 1 <= len(self.group_maps) <= 100
+                or not isinstance(self.indexed_weights, list) or len(self.indexed_weights) != vertex_count):
+            raise RiggingError("Unresolved skin maps and weight rows must be bounded and match the mesh")
+        maximum_groups = 0
+        for group_map in self.group_maps:
+            if not isinstance(group_map, list) or not 1 <= len(group_map) <= 4096:
+                raise RiggingError("Unresolved skin group map is empty or oversized")
+            names = set()
+            for name in group_map:
+                if not isinstance(name, str) or not name.strip() or len(name) > 128:
+                    raise RiggingError("Unresolved skin map contains an invalid source group name")
+                if name.casefold() in names:
+                    raise RiggingError("Unresolved skin map contains duplicate group names")
+                names.add(name.casefold())
+            maximum_groups = max(maximum_groups, len(group_map))
+        for row in self.indexed_weights:
+            if not isinstance(row, dict) or len(row) > MAX_INFLUENCES:
+                raise RiggingError("Unresolved skin weights contain an invalid influence row")
+            for index, weight in row.items():
+                if type(index) is not int or not 0 <= index < maximum_groups:
+                    raise RiggingError("Unresolved skin weight references an invalid group index")
+                if (isinstance(weight, bool) or not isinstance(weight, (int, float))
+                        or not math.isfinite(weight) or weight < 0 or weight > 1):
+                    raise RiggingError("Unresolved skin weight is invalid")
+        if not isinstance(self.reason, str) or not self.reason.strip() or len(self.reason) > 1024:
+            raise RiggingError("Unresolved skin data must explain why its mapping needs review")
+        if self.source_armature_name is not None and (
+                not isinstance(self.source_armature_name, str) or len(self.source_armature_name) > 256):
+            raise RiggingError("Unresolved skin armature label is invalid")
+
+    def to_dict(self) -> dict[str, Any]:
+        self.validate(len(self.indexed_weights))
+        return {
+            "group_maps": [list(names) for names in self.group_maps],
+            "indexed_weights": [
+                [[index, weight] for index, weight in sorted(row.items())]
+                for row in self.indexed_weights
+            ],
+            "reason": self.reason,
+            "source_armature_name": self.source_armature_name,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "UnresolvedSkinData":
+        if not isinstance(data, Mapping) or not isinstance(data.get("indexed_weights"), list):
+            raise RiggingError("Unresolved skin data must contain indexed weight rows")
+        rows = []
+        for raw_row in data["indexed_weights"]:
+            if not isinstance(raw_row, list):
+                raise RiggingError("Unresolved skin weight row is malformed")
+            row = {}
+            for pair in raw_row:
+                if not isinstance(pair, list) or len(pair) != 2 or type(pair[0]) is not int or pair[0] in row:
+                    raise RiggingError("Unresolved skin weight entry is malformed")
+                row[pair[0]] = pair[1]
+            rows.append(row)
+        result = cls(data.get("group_maps"), rows, data.get("reason", ""),
+                     data.get("source_armature_name"))
+        result.validate(len(rows))
+        return result
+
+
 def deformed_vertices(skeleton: Skeleton, binding: SkinBinding) -> list[Vec3]:
     """Apply bounded linear blend skinning from immutable bind positions."""
     if all(bone.pose_translation == (0.0, 0.0, 0.0)
