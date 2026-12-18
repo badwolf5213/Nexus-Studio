@@ -35,7 +35,7 @@ try:
         QLabel, QLayout, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
         QPlainTextEdit, QSplashScreen, QTabWidget, QTextBrowser, QToolBar, QSizePolicy,
         QToolButton,
-        QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+        QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QSlider,
     )
 except ImportError as exc:  # pragma: no cover - requires optional desktop dependency
     raise RuntimeError(
@@ -54,6 +54,7 @@ from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
 from .rigging import deformed_vertices, transform_provenance_summary
+from .avatar_shape import REFERENCE_ID, parameter_map, shape_parameters, shape_compatibility
 from .scene_project import load_scene_project, save_scene_project
 from .source_documents import SourceDocument
 from .skeleton_import import SkeletonImportError, import_skeleton_file
@@ -3554,6 +3555,57 @@ class AuroraMainWindow(QMainWindow):
         create_form.addRow(unbind_button)
         layout.addWidget(create_group)
 
+        shape_group = QGroupBox("Avatar Shape Preview")
+        shape_form = QFormLayout(shape_group)
+        shape_notice = QLabel(
+            "Rig and fitted collision-volume transforms use the pinned Second Life viewer definitions. "
+            "Avatar surface morphs are not included; clothing fit is a skeletal preview, not a complete body-shape simulation."
+        )
+        shape_notice.setWordWrap(True)
+        shape_form.addRow(shape_notice)
+        self.avatar_shape_sex = QComboBox()
+        self.avatar_shape_sex.addItem("Female shape parameters", "female")
+        self.avatar_shape_sex.addItem("Male shape parameters", "male")
+        self.avatar_shape_sex.currentIndexChanged.connect(self._apply_avatar_shape_sex)
+        shape_form.addRow("Shape definition", self.avatar_shape_sex)
+        self.avatar_shape_category = QComboBox()
+        self.avatar_shape_category.currentIndexChanged.connect(self._refresh_avatar_shape_parameters)
+        shape_form.addRow("Category", self.avatar_shape_category)
+        self.avatar_shape_parameter = QComboBox()
+        self.avatar_shape_parameter.currentIndexChanged.connect(self._refresh_avatar_shape_value)
+        shape_form.addRow("Parameter", self.avatar_shape_parameter)
+        shape_value_row = QHBoxLayout()
+        self.avatar_shape_slider = QSlider(Qt.Orientation.Horizontal)
+        self.avatar_shape_slider.setRange(0, 1000)
+        self.avatar_shape_slider.valueChanged.connect(self._apply_avatar_shape_slider)
+        self.avatar_shape_value = self._number(0.0, -10.0, 10.0)
+        self.avatar_shape_value.setDecimals(3)
+        self.avatar_shape_value.valueChanged.connect(self._apply_avatar_shape_spin)
+        shape_value_row.addWidget(self.avatar_shape_slider, 1)
+        shape_value_row.addWidget(self.avatar_shape_value)
+        shape_form.addRow("Value", shape_value_row)
+        self.avatar_shape_default_label = QLabel("Select a supported parameter")
+        shape_form.addRow("Default value", self.avatar_shape_default_label)
+        shape_actions = QHBoxLayout()
+        reset_shape_button = QPushButton("Reset Parameter")
+        reset_shape_button.clicked.connect(self.reset_avatar_shape_parameter)
+        shape_actions.addWidget(reset_shape_button)
+        reset_all_shape_button = QPushButton("Reset All")
+        reset_all_shape_button.clicked.connect(self.reset_avatar_shape)
+        shape_actions.addWidget(reset_all_shape_button)
+        save_shape_button = QPushButton("Save Preset…")
+        save_shape_button.clicked.connect(self.save_avatar_shape_preset)
+        shape_actions.addWidget(save_shape_button)
+        load_shape_button = QPushButton("Load Preset…")
+        load_shape_button.clicked.connect(self.load_avatar_shape_preset)
+        shape_actions.addWidget(load_shape_button)
+        shape_form.addRow(shape_actions)
+        self.avatar_shape_status = QLabel()
+        self.avatar_shape_status.setWordWrap(True)
+        shape_form.addRow("Compatibility", self.avatar_shape_status)
+        layout.addWidget(shape_group)
+        self._avatar_shape_refreshing = False
+
         unresolved_group = QGroupBox("Resolve Imported Skin")
         unresolved_form = QFormLayout(unresolved_group)
         self.unresolved_mesh_combo = QComboBox()
@@ -3659,6 +3711,211 @@ class AuroraMainWindow(QMainWindow):
         self._refresh_animation_controls()
         return page
 
+    def _active_shape_rig(self):
+        if not hasattr(self, "rig_skeleton_combo"):
+            return None
+        return self.scene.skeletons.get(self.rig_skeleton_combo.currentData())
+
+    def _refresh_avatar_shape_controls(self, *_args):
+        if not hasattr(self, "avatar_shape_category"):
+            return
+        self._avatar_shape_refreshing = True
+        try:
+            rig = self._active_shape_rig()
+            sex_blocker = QSignalBlocker(self.avatar_shape_sex)
+            index = self.avatar_shape_sex.findData(rig.avatar_shape_sex if rig else "female")
+            self.avatar_shape_sex.setCurrentIndex(max(0, index))
+            del sex_blocker
+            available = {bone.name for bone in rig.bones} if rig else set()
+            records = [record for record in shape_parameters()
+                       if record["sex"] in {"all", rig.avatar_shape_sex if rig else "female"}
+                       and ({effect["name"] for effect in (*record["bones"], *record["collision_volumes"])}
+                            & available)]
+            categories = sorted({record["category"] for record in records}, key=str.casefold)
+            category_blocker = QSignalBlocker(self.avatar_shape_category)
+            previous_category = self.avatar_shape_category.currentData()
+            self.avatar_shape_category.clear()
+            for category in categories:
+                self.avatar_shape_category.addItem(category, category)
+            target_category = previous_category if previous_category in categories else (categories[0] if categories else None)
+            self.avatar_shape_category.setCurrentIndex(self.avatar_shape_category.findData(target_category))
+            del category_blocker
+            self._refresh_avatar_shape_parameters()
+            if rig is None:
+                self.avatar_shape_status.setText("Select a skeleton to preview supported viewer-defined joint effects.")
+            else:
+                report = shape_compatibility(rig)
+                self.avatar_shape_status.setText(
+                    f"Reference: Second Life avatar_lad.xml {REFERENCE_ID.rsplit('-', 1)[-1][:12]}; "
+                    f"{report['evaluated_bones']} joints currently affected. Body-surface morph targets and parameter-driver dependencies are not bundled or evaluated. "
+                    "Only exact matching joints in the selected skeleton are changed; original bind data and weights remain untouched."
+                )
+        finally:
+            self._avatar_shape_refreshing = False
+
+    def _refresh_avatar_shape_parameters(self, *_args):
+        if not hasattr(self, "avatar_shape_parameter"):
+            return
+        rig = self._active_shape_rig()
+        category = self.avatar_shape_category.currentData()
+        available = {bone.name for bone in rig.bones} if rig else set()
+        records = [record for record in shape_parameters()
+                   if record["category"] == category
+                   and record["sex"] in {"all", rig.avatar_shape_sex if rig else "female"}
+                   and ({effect["name"] for effect in (*record["bones"], *record["collision_volumes"])}
+                        & available)]
+        blocker = QSignalBlocker(self.avatar_shape_parameter)
+        previous = self.avatar_shape_parameter.currentData()
+        self.avatar_shape_parameter.clear()
+        for record in records:
+            self.avatar_shape_parameter.addItem(record["name"], record["id"])
+            self.avatar_shape_parameter.setItemData(
+                self.avatar_shape_parameter.count() - 1,
+                "Rig/collision transform only. Avatar surface morph target is not available in this standalone build.",
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        index = self.avatar_shape_parameter.findData(previous)
+        self.avatar_shape_parameter.setCurrentIndex(index if index >= 0 else (0 if records else -1))
+        del blocker
+        self.avatar_shape_parameter.setEnabled(bool(records))
+        self.avatar_shape_slider.setEnabled(bool(records))
+        self.avatar_shape_value.setEnabled(bool(records))
+        if not records and hasattr(self, "avatar_shape_status"):
+            self.avatar_shape_status.setText("This skeleton has no exact joint names for the supported viewer shape effects.")
+        self._refresh_avatar_shape_value()
+
+    def _refresh_avatar_shape_value(self, *_args):
+        if not hasattr(self, "avatar_shape_parameter"):
+            return
+        definition = parameter_map().get(self.avatar_shape_parameter.currentData())
+        rig = self._active_shape_rig()
+        if definition is None:
+            return
+        value = (rig.avatar_shape_values.get(definition["id"], definition["default"])
+                 if rig else definition["default"])
+        self._avatar_shape_refreshing = True
+        try:
+            spin_blocker = QSignalBlocker(self.avatar_shape_value)
+            slider_blocker = QSignalBlocker(self.avatar_shape_slider)
+            self.avatar_shape_default_label.setText(f"{definition['default']:g}  ({definition['minimum']:g} to {definition['maximum']:g})")
+            self.avatar_shape_value.setRange(definition["minimum"], definition["maximum"])
+            self.avatar_shape_value.setValue(value)
+            span = definition["maximum"] - definition["minimum"]
+            self.avatar_shape_slider.setValue(round((value - definition["minimum"]) / span * 1000)
+                                              if span else 0)
+            del spin_blocker, slider_blocker
+        finally:
+            self._avatar_shape_refreshing = False
+
+    def _apply_avatar_shape_slider(self, value: int):
+        if self._avatar_shape_refreshing:
+            return
+        definition = parameter_map().get(self.avatar_shape_parameter.currentData())
+        if definition is None:
+            return
+        value = definition["minimum"] + (definition["maximum"] - definition["minimum"]) * value / 1000
+        blocker = QSignalBlocker(self.avatar_shape_value)
+        self.avatar_shape_value.setValue(value)
+        del blocker
+        self._commit_avatar_shape_value(value)
+
+    def _apply_avatar_shape_spin(self, value: float):
+        if self._avatar_shape_refreshing:
+            return
+        definition = parameter_map().get(self.avatar_shape_parameter.currentData())
+        if definition is None:
+            return
+        blocker = QSignalBlocker(self.avatar_shape_slider)
+        span = definition["maximum"] - definition["minimum"]
+        self.avatar_shape_slider.setValue(round((value - definition["minimum"]) / span * 1000)
+                                          if span else 0)
+        del blocker
+        self._commit_avatar_shape_value(value)
+
+    def _commit_avatar_shape_value(self, value: float):
+        rig = self._active_shape_rig()
+        definition = parameter_map().get(self.avatar_shape_parameter.currentData())
+        if rig is None or definition is None:
+            return
+        values = dict(rig.avatar_shape_values)
+        if math.isclose(value, definition["default"], abs_tol=1e-9):
+            values.pop(definition["id"], None)
+        else:
+            values[definition["id"]] = value
+        self._commit_avatar_shape(values, self.avatar_shape_sex.currentData())
+
+    def _commit_avatar_shape(self, values: dict[str, float], sex: str):
+        rig = self._active_shape_rig()
+        if rig is None:
+            return
+        self._run("set_avatar_shape", {
+            "skeleton_id": rig.id, "values": values, "sex": sex,
+            "object_ids": rig.bound_object_ids(),
+        })
+        self._refresh_avatar_shape_controls()
+
+    def _apply_avatar_shape_sex(self, *_args):
+        if self._avatar_shape_refreshing:
+            return
+        rig = self._active_shape_rig()
+        if rig is not None and rig.avatar_shape_sex != self.avatar_shape_sex.currentData():
+            self._commit_avatar_shape(dict(rig.avatar_shape_values), self.avatar_shape_sex.currentData())
+
+    def reset_avatar_shape_parameter(self):
+        rig = self._active_shape_rig()
+        definition = parameter_map().get(self.avatar_shape_parameter.currentData())
+        if rig is None or definition is None:
+            return
+        values = dict(rig.avatar_shape_values)
+        values.pop(definition["id"], None)
+        self._commit_avatar_shape(values, rig.avatar_shape_sex)
+
+    def reset_avatar_shape(self):
+        rig = self._active_shape_rig()
+        if rig is not None:
+            self._commit_avatar_shape({}, rig.avatar_shape_sex)
+
+    def save_avatar_shape_preset(self):
+        rig = self._active_shape_rig()
+        if rig is None:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Save Avatar Shape Preset", "Avatar Shape.json",
+                                              "Aurora shape preset (*.json)")
+        if not path:
+            return
+        payload = {"format": "aurora-avatar-shape", "version": 1, "reference": REFERENCE_ID,
+                   "sex": rig.avatar_shape_sex, "values": rig.avatar_shape_values}
+        target = Path(path)
+        temporary = target.with_name(f".{target.name}.tmp")
+        try:
+            temporary.write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False, indent=2), encoding="utf-8")
+            os.replace(temporary, target)
+        except (OSError, ValueError) as exc:
+            temporary.unlink(missing_ok=True)
+            self.report_error(f"Could not save avatar shape preset: {exc}")
+
+    def load_avatar_shape_preset(self):
+        rig = self._active_shape_rig()
+        if rig is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "Load Avatar Shape Preset", "",
+                                              "Aurora shape preset (*.json)")
+        if not path:
+            return
+        try:
+            source = Path(path)
+            if source.stat().st_size > 1_048_576:
+                raise ValueError("Shape preset exceeds the 1 MiB safety limit")
+            payload = json.loads(source.read_text(encoding="utf-8"))
+            if (not isinstance(payload, dict) or payload.get("format") != "aurora-avatar-shape"
+                    or payload.get("version") != 1 or not isinstance(payload.get("values"), dict)):
+                raise ValueError("Unsupported Aurora avatar shape preset")
+            from .avatar_shape import validate_shape_values
+            validate_shape_values(payload["values"], payload.get("sex"))
+            self._commit_avatar_shape(payload["values"], payload["sex"])
+        except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
+            self.report_error(f"Could not load avatar shape preset: {exc}")
+
     def _refresh_rig_controls(self):
         if not hasattr(self, "rig_skeleton_combo"):
             return
@@ -3685,6 +3942,7 @@ class AuroraMainWindow(QMainWindow):
         else:
             self.rig_status.setText("Create a skeleton, add bones, select a mesh, and bind it to begin.")
         self._refresh_unresolved_skin_controls()
+        self._refresh_avatar_shape_controls()
 
     def _refresh_rig_transform_provenance(self, *_args):
         if not hasattr(self, "rig_transform_provenance"):

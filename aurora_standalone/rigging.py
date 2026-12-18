@@ -212,6 +212,11 @@ class Skeleton:
     # meshes. Keep mesh_object_id as the schema-1 compatibility alias for the
     # first bound object.
     mesh_object_ids: list[str] = field(default_factory=list)
+    # Viewer-reference parameter values are kept separate from imported rest,
+    # bind and inverse-bind data. Unknown IDs survive round trips inertly.
+    avatar_shape_values: dict[str, float] = field(default_factory=dict)
+    avatar_shape_sex: str = "female"
+    avatar_shape_reference: str | None = None
 
     def validate(self) -> None:
         _id(self.id, "Skeleton ID")
@@ -229,6 +234,18 @@ class Skeleton:
             raise RiggingError("Legacy mesh binding is inconsistent with mesh binding list")
         if self.profile_id is not None and (not isinstance(self.profile_id, str) or not self.profile_id.strip() or len(self.profile_id) > 128):
             raise RiggingError("Skeleton profile ID must contain 1-128 characters")
+        if not isinstance(self.avatar_shape_values, dict) or len(self.avatar_shape_values) > 1000:
+            raise RiggingError("Avatar shape values must be a bounded mapping")
+        for parameter_id, value in self.avatar_shape_values.items():
+            if not isinstance(parameter_id, str) or not parameter_id.isdecimal() or len(parameter_id) > 12:
+                raise RiggingError("Avatar shape parameter IDs must be decimal strings")
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise RiggingError("Avatar shape parameter values must be finite numbers")
+        if self.avatar_shape_sex not in {"female", "male"}:
+            raise RiggingError("Avatar shape sex must be female or male")
+        if self.avatar_shape_reference is not None and (
+                not isinstance(self.avatar_shape_reference, str) or len(self.avatar_shape_reference) > 128):
+            raise RiggingError("Avatar shape reference identifier is invalid")
         if not isinstance(self.bones, list) or not 1 <= len(self.bones) <= MAX_BONES:
             raise RiggingError(f"A skeleton must contain 1-{MAX_BONES} bones")
         ids: set[str] = set()
@@ -258,6 +275,12 @@ class Skeleton:
         result = {"id": self.id, "name": self.name, "mesh_object_id": self.mesh_object_id,
                   "profile_id": self.profile_id,
                   "bones": [bone.to_dict() for bone in self.bones]}
+        if self.avatar_shape_values:
+            result["avatar_shape_values"] = dict(sorted(self.avatar_shape_values.items()))
+        if self.avatar_shape_sex != "female":
+            result["avatar_shape_sex"] = self.avatar_shape_sex
+        if self.avatar_shape_reference is not None:
+            result["avatar_shape_reference"] = self.avatar_shape_reference
         if self.mesh_object_ids:
             result["mesh_object_ids"] = list(self.mesh_object_ids)
         return result
@@ -268,7 +291,10 @@ class Skeleton:
             raise RiggingError("Skeleton data must contain a bone list")
         skeleton = cls(data.get("id", ""), data.get("name", ""), data.get("mesh_object_id"),
                        [Bone.from_dict(item) for item in data["bones"]], data.get("profile_id"),
-                       list(data.get("mesh_object_ids", [])))
+                       list(data.get("mesh_object_ids", [])),
+                       dict(data.get("avatar_shape_values", {})),
+                       data.get("avatar_shape_sex", "female"),
+                       data.get("avatar_shape_reference"))
         skeleton.validate()
         return skeleton
 
@@ -420,7 +446,8 @@ class UnresolvedSkinData:
 def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=None) -> list[Vec3]:
     """Apply bounded linear blend skinning from immutable bind positions."""
     if all(bone.pose_translation == (0.0, 0.0, 0.0)
-           and bone.pose_rotation_degrees == (0.0, 0.0, 0.0) for bone in skeleton.bones):
+           and bone.pose_rotation_degrees == (0.0, 0.0, 0.0) for bone in skeleton.bones) \
+            and not skeleton.avatar_shape_values:
         return list(binding.rest_vertices)
     by_id = {bone.id: bone for bone in skeleton.bones}
     posed_global: dict[str, tuple[tuple[float, ...], ...]] = {}
@@ -432,6 +459,10 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
     def translation(value):
         return ((1.0, 0.0, 0.0, value[0]), (0.0, 1.0, 0.0, value[1]),
                 (0.0, 0.0, 1.0, value[2]), (0.0, 0.0, 0.0, 1.0))
+
+    def scale_matrix(value):
+        return ((value[0], 0.0, 0.0, 0.0), (0.0, value[1], 0.0, 0.0),
+                (0.0, 0.0, value[2], 0.0), (0.0, 0.0, 0.0, 1.0))
 
     def inverse_affine(matrix):
         a = [list(matrix[row][:3]) + [1.0 if row == column else 0.0 for column in range(3)]
@@ -462,11 +493,18 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
         rz = ((cz, -sz, 0.0, 0.0), (sz, cz, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
         return multiply(multiply(rz, ry), rx)
 
+    from .avatar_shape import effective_bone_effects
+    shape_effects = effective_bone_effects(skeleton)
     rest_global = {bone.id: (bone.rest_matrix or translation(bone.head)) for bone in skeleton.bones}
     for bone in skeleton.bones:
         parent = by_id.get(bone.parent_id) if bone.parent_id else None
         rest_local = (multiply(inverse_affine(rest_global[parent.id]), rest_global[bone.id])
                       if parent else rest_global[bone.id])
+        if bone.name in shape_effects:
+            local_scale, local_offset = shape_effects[bone.name]
+            rest_local = multiply(rest_local, scale_matrix(local_scale))
+            rest_local = tuple(tuple(row[:3]) + (row[3] + local_offset[index],)
+                               for index, row in enumerate(rest_local[:3])) + (rest_local[3],)
         pose_delta = multiply(translation(bone.pose_translation), rotation(bone.pose_rotation_degrees))
         local_pose = multiply(rest_local, pose_delta)
         posed_global[bone.id] = multiply(posed_global[parent.id], local_pose) if parent else local_pose

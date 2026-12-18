@@ -1157,6 +1157,14 @@ class OperationEngine:
             return (), {"skeleton_id": args["skeleton_id"], "bone_id": args["bone_id"],
                         "affected_vertices": count}
 
+        def set_avatar_shape(scene: Scene, args: Mapping[str, Any]):
+            rig = scene._skeleton(args["skeleton_id"])
+            if args["object_ids"] != rig.bound_object_ids():
+                raise OperationError("Shape operation must name all and only the skeleton's bound meshes")
+            count = scene.set_avatar_shape(args["skeleton_id"], args["values"], args["sex"])
+            return (), {"skeleton_id": args["skeleton_id"], "evaluated_vertices": count,
+                        "reference": rig.avatar_shape_reference}
+
         def set_animation_frame(scene: Scene, args: Mapping[str, Any]):
             count = scene.evaluate_animation_frame(args["clip_id"], args["frame"])
             return (), {"clip_id": args["clip_id"], "frame": args["frame"],
@@ -1533,6 +1541,8 @@ class OperationEngine:
              set(), pose_bone_translation, ("skeleton_id", "object_ids")),
             ("pose_bone_transform", {"skeleton_id", "bone_id", "translation", "rotation_degrees", "object_ids"},
              set(), pose_bone_transform, ("skeleton_id", "object_ids")),
+            ("set_avatar_shape", {"skeleton_id", "values", "sex", "object_ids"},
+             set(), set_avatar_shape, ("skeleton_id", "object_ids")),
             ("set_animation_frame", {"clip_id", "frame"}, set(), set_animation_frame, ("clip_id",)),
             ("create_animation_clip", {"name"}, {"frame_rate", "clip_id"}, create_animation_clip, ()),
             ("key_bone_pose", {"clip_id", "skeleton_id", "bone_id", "frame"}, set(), key_bone_pose,

@@ -206,5 +206,28 @@ class IndependentColladaExportTests(unittest.TestCase):
             self.assertEqual(2, len([item for item in document.scene.objects("controller")]))
 
 
+    def test_shape_preview_does_not_bake_into_fitted_dae_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scene, mesh, rig, _bone = self.make_scene("sl_fitted")
+            baseline_path = export_collada(Path(directory) / "neutral.dae", scene, (mesh.id,),
+                                            target_profile="sl_fitted")
+            _baseline, baseline_controllers = self.parse(baseline_path)
+            baseline_positions = np.asarray(
+                baseline_controllers[0].geometry.sourceById["positions-0"].data, dtype=float
+            ).copy()
+            baseline_weights = [dict(row) for row in mesh.skin_binding.weights]
+            scene.set_avatar_shape(rig.id, {"634": 1.0}, "female")
+            self.assertNotEqual(list(mesh.mesh.vertices), list(mesh.skin_binding.rest_vertices))
+            shaped_path = export_collada(Path(directory) / "shaped-preview.dae", scene, (mesh.id,),
+                                         target_profile="sl_fitted")
+            _shaped, shaped_controllers = self.parse(shaped_path)
+            shaped_positions = np.asarray(
+                shaped_controllers[0].geometry.sourceById["positions-0"].data, dtype=float
+            )
+            self.assertTrue(np.array_equal(baseline_positions, shaped_positions))
+            self.assertEqual(baseline_weights, mesh.skin_binding.weights)
+            self.assertEqual(len(baseline_controllers), len(shaped_controllers))
+
+
 if __name__ == "__main__":
     unittest.main()

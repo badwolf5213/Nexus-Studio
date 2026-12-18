@@ -26,6 +26,7 @@ $applicationDocs = @(
     "README.md",
     "AURORA_STANDALONE_FOUNDATION.md",
     "licenses\AVATAR_SKELETON_ATTRIBUTION.md",
+    "licenses\SL_AVATAR_SHAPE_ATTRIBUTION.md",
     "COPYING",
     "doc\license\GPL-license.txt",
     "release\license\license.md"
@@ -74,6 +75,7 @@ try {
         "--add-data", ((Join-Path $brand "AN_Emblem.png") + ";nexus-art"),
         "--add-data", ($icon + ";nexus-art"),
         "--add-data", ((Join-Path $brand "AN_Logo.png") + ";nexus-art"),
+        "--add-data", ((Join-Path $repo "aurora_standalone\data\avatar_shape_parameters.json") + ";aurora_standalone\data"),
         "--add-data", ($buildInfo + ";.")
     )
     foreach ($document in $applicationDocs) {

@@ -6,6 +6,10 @@
 
 # Known issues
 
+## Avatar shape preview scope (2026-12-18)
+
+The new preview implements direct bone scale/offset and fitted collision-volume scale/position effects from a pinned subset of the Second Life Viewer appearance definition. It does not contain viewer avatar mesh morph targets, visual-parameter driver graphs, or every sex-specific/viewer dependency; many body appearance changes therefore do not appear on the surface mesh. It applies only effects matching exact imported bone names and never invents missing collision bones. JSON presets and `.nexus` persistence work; standard avatar shape XML interchange is not implemented. Aurora_Rig_03 exercised direct deformation, but no authentic Avastar custom-bind fixture, Ruth2 binding, clothing intersection test, desktop review, OpenSim-specific comparison, or viewer/grid acceptance is available. The preview must not be described as complete Fitted Mesh or Avastar compatibility.
+
 ## Animation export and rig compatibility - current source status (2026-12-18)
 
 The Motion panel exports selected clips to bounded BVH at a selected sample rate and to Second Life `.anim`. Tests independently parse BVH using `pybvh` and `.anim` using the viewer-derived Firestorm parser carried in test references. This is format-parser validation only; neither file has been played in Northern Lights Grid Viewer or uploaded to Second Life/OpenSim. SL-style BVH follows the viewer loader's extra reference/terminal frame timing convention and inch-based coordinates, but target playback is unverified. The real Aurora_Rig_03 source Action has one key per curve, so the real-rig animation test uses synthetic motion on the actual weighted imported rig. BVH target-axis, bone-roll, and viewer acceptance remain unproven; BVH cannot represent loops/eases, constraints, scales, or per-joint priorities. `.anim` accepts only supported joint rotations plus `mPelvis` translation and rejects unsupported channels; the 250,000-byte limit is enforced.
@@ -14,7 +18,7 @@ The rig data model separately preserves imported rest transforms, source-authore
 
 ## Rigged DAE profile export limits - current source status (2026-12-18)
 
-The exporter now supports selected Classic, Bento, Fitted Mesh, and OpenSim custom profiles with per-mesh palettes capped at 110 actual weighted joints and four influences per vertex. It preserves provided bind/rest matrices and rejects over-limit weights/joints without changing source data. These source changes have focused tests only. They have not been checked by an independent DAE implementation, actual Avastar result, viewer, or grid. Fitted shape slider deformation is not modeled; an export with no weighted collision-volume joints is explicitly warned. OpenSim custom profile does not guarantee that a particular grid accepts custom names or joint data.
+The exporter now supports selected Classic, Bento, Fitted Mesh, and OpenSim custom profiles with per-mesh palettes capped at 110 actual weighted joints and four influences per vertex. It preserves provided bind/rest matrices and rejects over-limit weights/joints without changing source data. Generated exports are independently parsed in tests, but no actual Avastar result, viewer, or grid has checked the output. Direct skeletal/collision-volume shape transforms are now previewed for matching joints; surface morph targets and driver dependencies remain unavailable. An export with no weighted collision-volume joints is explicitly warned. OpenSim custom profile does not guarantee that a particular grid accepts custom names or joint data.
 
 ## Second Life `.anim` export limits - current source status (2026-12-18)
 
@@ -28,7 +32,7 @@ The supplied Ruth2 source has 18 meshes parented to its 128-bone `Linden Skeleto
 
 - `Aurora_Rig_03.blend` is now resolved using explicit Armature modifier object pointers and equivalent detached group-index chains; 19 meshes bind to the 208-bone armature. Its 896 imported Action curves each contain one key, so this is pose data, not motion.
 - The supplied Ruth2 `.blend` has 18 mesh objects and a 128-bone armature, but the per-mesh vertex-group list heads are absent, detached chains differ, and several meshes have no Armature modifier. Import preserves raw indexed weights and candidate group maps while leaving meshes unbound. Avatar > Resolve Imported Skin lets the creator inspect candidates, map names to bones, preview deformation, and explicitly approve an undoable binding. No block-order or bone-count guess is used; a chosen candidate is not claimed to be the original association without confirmation. DAE export refuses unresolved skin.
-- Rigging supports up to 256 influences internally. Target DAE export rejects vertices above four influences and per-mesh palettes above 110; it does not apply reductions. Bento/fitted profile output and `.anim`/BVH export are source-implemented and independently parsed, but not validated in a target viewer. Full Avastar joint-offset and fitted shape-slider semantics are not represented.
+- Rigging supports up to 256 influences internally. Target DAE export rejects vertices above four influences and per-mesh palettes above 110; it does not apply reductions. Bento/fitted profile output and `.anim`/BVH export are source-implemented and independently parsed, but not validated in a target viewer. Full Avastar joint-offset and viewer shape morph/driver semantics are not represented; the direct transform subset is documented in the latest shape-preview issue above.
 - Motion playback/keyframe UI is covered offscreen only; no graphical desktop acceptance was performed. See `TEST_RESULTS.md`.
 
 ## Standalone Universal Import is intentionally incomplete (2026-12-18)

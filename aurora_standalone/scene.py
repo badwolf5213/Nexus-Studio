@@ -2093,6 +2093,41 @@ class Scene:
         return sum(sum(bool(weights.get(bone_id)) for weights in obj.skin_binding.weights)
                    for obj in objects)
 
+    def set_avatar_shape(self, skeleton_id: str, values: Mapping[str, float], sex: str) -> int:
+        """Evaluate official rig/collision-volume distortions from bind data."""
+        rig = self._skeleton(skeleton_id)
+        from .avatar_shape import REFERENCE_ID, validate_shape_values
+        try:
+            validate_shape_values(dict(values), sex)
+        except RiggingError as exc:
+            raise SceneError(str(exc)) from exc
+        object_ids = rig.bound_object_ids()
+        objects = [self._object(object_id) for object_id in object_ids]
+        if any(obj.skin_binding is None or obj.skin_binding.skeleton_id != rig.id for obj in objects):
+            raise SceneError("Avatar shape preview found an inconsistent mesh binding")
+        old_values, old_sex, old_reference = (
+            rig.avatar_shape_values, rig.avatar_shape_sex, rig.avatar_shape_reference
+        )
+        old_vertices = [obj.mesh.vertices for obj in objects]
+        try:
+            rig.avatar_shape_values = dict(values)
+            rig.avatar_shape_sex = sex
+            rig.avatar_shape_reference = REFERENCE_ID
+            for obj in objects:
+                obj.mesh.vertices = deformed_vertices(rig, obj.skin_binding)
+                obj.mesh.validate()
+            self.validate()
+        except Exception as exc:
+            rig.avatar_shape_values, rig.avatar_shape_sex, rig.avatar_shape_reference = (
+                old_values, old_sex, old_reference
+            )
+            for obj, vertices in zip(objects, old_vertices):
+                obj.mesh.vertices = vertices
+            if isinstance(exc, (RiggingError, SceneError)):
+                raise SceneError(str(exc)) from exc
+            raise
+        return sum(len(obj.mesh.vertices) for obj in objects)
+
     def evaluate_animation_frame(self, clip_id: str, frame: float) -> int:
         """Evaluate one clip frame deterministically and deform every bound mesh."""
         try:
@@ -3997,6 +4032,8 @@ class Scene:
                 raise SceneError("Skeleton map key does not match its stable ID")
             try:
                 rig.validate()
+                from .avatar_shape import validate_shape_values
+                validate_shape_values(rig.avatar_shape_values, rig.avatar_shape_sex)
             except RiggingError as exc:
                 raise SceneError(str(exc)) from exc
             for object_id in rig.bound_object_ids():
