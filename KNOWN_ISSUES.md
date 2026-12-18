@@ -6,16 +6,20 @@
 
 # Known issues
 
+## Standalone rigging foundation limits - 2026-12-17
+
+- Current source supports one mesh per skeleton, parented bones, four-influence normalized vertex weights, and translation-only local posing with inherited parent offsets. It does not draw bones in the viewport or implement bone rotation/scale, production skinning, animation clips/timeline/keyframes, rigged export, fitted mesh, or Avatar/Clothing Studio. Bound mesh vertex-coordinate/count changes are rejected until the mesh is unbound; unbinding keeps its current deformed geometry. This is offscreen-tested source functionality, not packaged or visually accepted.
+
 ## Display toolbar, texture preview and Live Mesh runtime limits - 2026-12-17
 
 - CPU diffuse preview is software-rendered, limited to UV-mapped faces, 16-megapixel images and 50,000 triangles per frame. OpenGL remains the intended high-poly renderer. Bump, normal, specular and alpha shading are not implemented.
 - Freshly created geometry has no UV map by design. Create/select a UV map and assign a diffuse image before the texture can appear on the model.
-- Live Mesh source tests use a local protocol receiver. The Viewer process was running, but port 17655 had no listener; the Viewer panel could not be started because Windows UI automation was unavailable. Actual Viewer receipt and visible preview remain unverified; no grid operation was attempted.
+- Local Live Mesh source tests use a protocol receiver. Nikki later confirmed that a static 7,514-triangle text object from Nexus appeared through Northern Lights Grid Viewer in-world. Texture fidelity, rigged mesh transfer, high-poly behavior, and broader Viewer compatibility remain unqualified; Nexus does not upload directly to a grid.
 
 ## Standalone UV and Live Mesh target boundaries - 2026-12-17
 
 - Freshly created objects intentionally have no UV channel. Users must create a map from the UV tab's Planar, Box, Cylindrical or Spherical projection dropdown before UV-dependent texturing/export workflows. Seam-aware automatic unwrap is not yet implemented; some projections overlap faces or cross the 0–1 tile.
-- Live Mesh's current Viewer bridge is authenticated and bound to localhost. Nexus stores a user-facing grid/session label and port, but cannot change the Viewer login or select a grid through this protocol; choose the target grid in Aurora Viewer first. Nexus still performs local preview transfer only, never direct region upload.
+- Live Mesh's current Viewer bridge is authenticated and bound to localhost. Nexus stores a user-facing grid/session label and port, but cannot change the Viewer login or select a grid through this protocol; choose the target grid in Northern Lights Grid Viewer first. Nexus still performs local preview transfer only, never direct region upload.
 
 ## Standalone viewport selection and UV limitations - 2026-12-17
 
@@ -35,7 +39,7 @@
 
 - Font-based 3D text and meter/centimeter/inch input are source-implemented and passed focused offscreen validation. Text is stored as mesh geometry: font and wording edits require recreation, and the chosen local font is not packed into `.nexus`. Only the selected font's ordinary outline contours have been exercised; broader font/ligature/degenerate-outline coverage is pending.
 - Scene coordinates remain meters. New `.nexus` files save the display-unit choice; older files without this optional field open in meters and update the local preference when opened.
-- The standalone GPU viewport's assigned diffuse-image rendering and Live Mesh per-face diffuse image payloads are implemented in source but have not been visually or Viewer-runtime validated. The CPU fallback previews diffuse images only on UV-mapped faces and is capped at 50,000 triangles per frame. All five classic map roles are authorable and persist in `.nexus`, and UV raw-image inspection works, but non-diffuse shading is not implemented. Alice, Motion/rigging, and animation are not yet connected to this standalone shell.
+- The standalone GPU viewport's assigned diffuse-image rendering and Live Mesh per-face diffuse image payloads are implemented in source. Nikki confirmed one static text object previewed through the Viewer in-world, but texture appearance and broad interoperability remain unverified. The CPU fallback previews diffuse images only on UV-mapped faces and is capped at 50,000 triangles per frame. All five classic map roles are authorable and persist in `.nexus`, and UV raw-image inspection works, but non-diffuse shading is not implemented. Alice has a standalone provider boundary; Motion has only the limited translation rigging foundation described above, with animation still incomplete.
 - These focused checks do not complete interactive GUI acceptance. A fresh one-folder development executable is ready for owner review, but it is not an Alpha/release package; Alice and other legacy modules remain outside the standalone shell. See `AURORA_STANDALONE_FOUNDATION.md` and `NEXT_STEPS.md`.
 
 ## Standalone mesh modeling limits — current (2026-12-16)

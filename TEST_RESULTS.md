@@ -1,3 +1,10 @@
+## Standalone skeleton, skin binding and translation pose foundation - 2026-12-17
+
+- Added Aurora-owned skeleton/bone hierarchy and optional per-object skin binding data to scene schema 1. Existing projects without rig data remain readable. Supports one mesh per skeleton, up to 256 bones, up to four normalized influences per vertex, bind/rest geometry, selected-vertex weight assignment, translation-only posing with inherited parent translations, and safe unbind that preserves posed geometry.
+- Motion tab wiring creates a root skeleton, adds child bones, binds/unbinds the active mesh, assigns weights to selected vertices, and applies bone translation through validated, undoable operations. Protected rigs/meshes reject edits. Invalid hierarchy, missing bone, malformed weights, inconsistent binding, failed transaction rollback, and asset-bearing `.nexus` save/reopen are covered.
+- Focused rigging/model/UI tests: 8 passed. Full isolated PySide6 suite: 248 tests passed, 0 failures. `compileall` and `git diff --check` passed. One expected OpenGL test emits a diagnostic while validating CPU fallback; suite result remained OK.
+- Source/offscreen validation only. No graphical visual review, new executable, package, build, workflow, or release was performed. Rotation/scale deformation, bone viewport display, animation timeline/keyframes, production skinning, rigged interchange, and avatar/clothing workflows remain incomplete.
+
 ## UV editor gizmos and material selection - 2026-12-17
 
 - Added direct UV polygon picking with Shift-add/remove, Select All and Clear controls. Select, Move, Rotate and Scale operate in the UV Editor. Move supports free, U-axis and V-axis drags; rotation and uniform scaling use the selected UV bounds center. Transform previews are temporary and a completed drag commits through `transform_uv_faces` as one undoable operation.

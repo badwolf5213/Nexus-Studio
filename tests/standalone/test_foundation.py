@@ -2564,6 +2564,170 @@ class OperationAndRecoveryTests(unittest.TestCase):
     importlib.util.find_spec("manifold3d") and importlib.util.find_spec("numpy"),
     "mesh Boolean kernel dependencies are not installed in this interpreter",
 )
+class StandaloneRiggingTests(unittest.TestCase):
+    def _bound_rig(self):
+        scene = Scene()
+        mesh = scene.add_box("Rigged box", (2, 2, 2))
+        engine = OperationEngine(scene)
+        result = engine.execute("create_skeleton", {"name": "Test Rig"})
+        skeleton_id = result.details["skeleton_id"]
+        root_id = result.details["root_bone_id"]
+        child = engine.execute("add_bone", {
+            "skeleton_id": skeleton_id, "name": "Arm", "head": (0, 0, 1),
+            "tail": (1, 0, 1), "parent_id": root_id,
+        }).details["bone_id"]
+        engine.execute("bind_mesh_to_skeleton", {"object_id": mesh.id, "skeleton_id": skeleton_id})
+        return scene, mesh.id, engine, skeleton_id, root_id, child
+
+    def test_skeleton_hierarchy_rejects_missing_parents_cycles_and_degenerate_bones(self):
+        scene = Scene()
+        rig = scene.create_skeleton("Hierarchy")
+        root = rig.bones[0]
+        child = scene.add_bone(rig.id, "Child", (0, 0, 1), (0, 1, 1), root.id)
+        scene.validate()
+        child.parent_id = child.id
+        with self.assertRaisesRegex(SceneError, "cycle"):
+            scene.validate()
+        child.parent_id = "00000000-0000-0000-0000-000000000000"
+        with self.assertRaisesRegex(SceneError, "missing parent"):
+            scene.validate()
+        child.parent_id = root.id
+        with self.assertRaisesRegex(SceneError, "different"):
+            scene.add_bone(rig.id, "Point", (1, 1, 1), (1, 1, 1), root.id)
+
+    def test_binding_and_vertex_weight_assignments_normalize_and_validate(self):
+        scene, object_id, engine, skeleton_id, root_id, child_id = self._bound_rig()
+        engine.execute("set_vertex_bone_weight", {
+            "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": root_id,
+            "vertex_indices": [0, 1], "weight": 0.4,
+        })
+        binding = scene.objects[object_id].skin_binding
+        self.assertEqual({root_id: 1.0}, binding.weights[0])
+        engine.execute("set_vertex_bone_weight", {
+            "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": child_id,
+            "vertex_indices": [0, 1], "weight": 0.25,
+        })
+        self.assertAlmostEqual(0.75, binding.weights[0][root_id])
+        self.assertAlmostEqual(0.25, binding.weights[0][child_id])
+        self.assertAlmostEqual(1.0, sum(binding.weights[0].values()))
+        before = scene.to_dict()
+        for invalid in (
+            {"weight": 1.1, "vertex_indices": [0]},
+            {"weight": 0.5, "vertex_indices": [len(binding.weights)]},
+            {"weight": 0.5, "vertex_indices": [0, 0]},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(OperationError):
+                engine.execute("set_vertex_bone_weight", {
+                    "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": child_id, **invalid,
+                })
+            self.assertEqual(before, scene.to_dict())
+
+    def test_translation_pose_deforms_weighted_vertices_and_undo_redo_restore(self):
+        scene, object_id, engine, skeleton_id, _root_id, child_id = self._bound_rig()
+        engine.execute("set_vertex_bone_weight", {
+            "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": child_id,
+            "vertex_indices": [0, 2], "weight": 1.0,
+        })
+        rest = list(scene.objects[object_id].skin_binding.rest_vertices)
+        before = scene.to_dict()
+        result = engine.execute("pose_bone_translation", {
+            "skeleton_id": skeleton_id, "bone_id": child_id,
+            "translation": (0.0, 0.0, 0.5), "object_ids": [object_id],
+        })
+        self.assertEqual(2, result.details["affected_vertices"])
+        self.assertEqual(rest[0][2] + 0.5, scene.objects[object_id].mesh.vertices[0][2])
+        self.assertEqual(rest[1], scene.objects[object_id].mesh.vertices[1])
+        posed = scene.to_dict()
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, scene.to_dict())
+        self.assertTrue(engine.redo())
+        self.assertEqual(posed, scene.to_dict())
+
+    def test_invalid_operations_roll_back_and_protected_mesh_or_skeleton_reject_edits(self):
+        scene, object_id, engine, skeleton_id, root_id, child_id = self._bound_rig()
+        before = scene.to_dict()
+        with self.assertRaises(OperationError):
+            engine.execute("add_bone", {
+                "skeleton_id": skeleton_id, "name": "Orphan", "head": (0, 0, 0),
+                "tail": (0, 1, 0), "parent_id": "00000000-0000-0000-0000-000000000000",
+            })
+        self.assertEqual(before, scene.to_dict())
+        engine.protect(object_id, "Approved mesh")
+        with self.assertRaisesRegex(OperationError, "protected component"):
+            engine.execute("set_vertex_bone_weight", {
+                "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": root_id,
+                "vertex_indices": [0], "weight": 1.0,
+            })
+        engine.unprotect(object_id)
+        engine.protect(skeleton_id, "Approved rig")
+        with self.assertRaisesRegex(OperationError, "protected component"):
+            engine.execute("pose_bone_translation", {
+                "skeleton_id": skeleton_id, "bone_id": child_id,
+                "translation": (1, 0, 0), "object_ids": [object_id],
+            })
+
+    def test_unbind_keeps_the_current_mesh_and_is_undoable(self):
+        scene, object_id, engine, skeleton_id, _root_id, child_id = self._bound_rig()
+        engine.execute("set_vertex_bone_weight", {
+            "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": child_id,
+            "vertex_indices": [0], "weight": 1.0,
+        })
+        engine.execute("pose_bone_translation", {
+            "skeleton_id": skeleton_id, "bone_id": child_id,
+            "translation": (0.25, 0.0, 0.0), "object_ids": [object_id],
+        })
+        posed_geometry = list(scene.objects[object_id].mesh.vertices)
+        engine.execute("unbind_mesh_from_skeleton", {"object_id": object_id, "skeleton_id": skeleton_id})
+        self.assertEqual(posed_geometry, scene.objects[object_id].mesh.vertices)
+        self.assertIsNone(scene.objects[object_id].skin_binding)
+        self.assertIsNone(scene.skeletons[skeleton_id].mesh_object_id)
+        self.assertTrue(engine.undo())
+        self.assertIsNotNone(scene.objects[object_id].skin_binding)
+        self.assertEqual(posed_geometry, scene.objects[object_id].mesh.vertices)
+
+    def test_nexus_round_trip_preserves_rig_weights_mesh_material_and_embedded_asset(self):
+        scene, object_id, engine, skeleton_id, _root_id, child_id = self._bound_rig()
+        material = engine.execute("create_material", {"name": "Fabric"}).details["material_id"]
+        engine.execute("assign_material", {"object_id": object_id, "material_id": material})
+        engine.execute("set_material_map", {
+            "material_id": material, "role": "diffuse", "asset_id": "fabric-image",
+        })
+        engine.execute("set_vertex_bone_weight", {
+            "object_id": object_id, "skeleton_id": skeleton_id, "bone_id": child_id,
+            "vertex_indices": [0, 1, 2], "weight": 1.0,
+        })
+        engine.execute("pose_bone_translation", {
+            "skeleton_id": skeleton_id, "bone_id": child_id,
+            "translation": (0.0, 0.25, 0.0), "object_ids": [object_id],
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "rigged.nexus"
+            save_scene_project(path, name="Rigged", scene=scene, assets={"fabric-image": b"test image"},
+                               media_types={"fabric-image": "image/png"})
+            reopened = load_scene_project(path)
+            recovered_asset = reopened.metadata.read_asset("fabric-image").decode()
+        self.assertEqual(scene.to_dict(), reopened.scene.to_dict())
+        self.assertEqual("test image", recovered_asset)
+        self.assertEqual(scene.objects[object_id].mesh.vertices, reopened.scene.objects[object_id].mesh.vertices)
+        self.assertEqual(scene.objects[object_id].skin_binding.weights,
+                         reopened.scene.objects[object_id].skin_binding.weights)
+
+    def test_malformed_skeleton_and_skin_data_are_rejected(self):
+        scene, object_id, _engine, skeleton_id, _root_id, _child_id = self._bound_rig()
+        malformed = scene.to_dict()
+        malformed["skeletons"][0]["bones"][0]["parent_id"] = malformed["skeletons"][0]["bones"][0]["id"]
+        with self.assertRaisesRegex(SceneError, "cycle"):
+            Scene.from_dict(malformed)
+        malformed = scene.to_dict()
+        malformed["objects"][0]["skin_binding"]["weights"][0] = {"00000000-0000-0000-0000-000000000000": 1.0}
+        with self.assertRaisesRegex(SceneError, "missing bone"):
+            Scene.from_dict(malformed)
+        malformed = scene.to_dict()
+        malformed["skeletons"][0]["mesh_object_id"] = None
+        with self.assertRaisesRegex(SceneError, "disagree"):
+            Scene.from_dict(malformed)
+
+
 class BooleanMeshTests(unittest.TestCase):
     @staticmethod
     def _pair():
@@ -2902,6 +3066,35 @@ class DesktopShellWiringTests(unittest.TestCase):
             saved = next(iter(reopened.scene.objects.values()))
             self.assertEqual("UVMap", saved.mesh.active_uv_map)
             self.assertEqual(len(saved.mesh.faces), len(saved.mesh.uv_maps["UVMap"]))
+        finally:
+            window.close()
+
+    def test_motion_tab_exposes_rigging_and_routes_weight_pose_through_operations(self):
+        window = self._new_window()
+        window._confirm_discard = lambda: True
+        try:
+            window.command_tabs.setCurrentIndex(4)
+            buttons = {button.text() for button in window.findChildren(self.push_button_class)}
+            self.assertTrue({"Create Skeleton", "Add Bone", "Bind Active Mesh", "Unbind Active Mesh",
+                             "Assign to Selected Vertices", "Apply Bone Translation"} <= buttons)
+            window.rig_name.setText("UI Rig")
+            window.create_skeleton()
+            skeleton_id = window.rig_skeleton_combo.currentData()
+            root_id = window.rig_bone_combo.currentData()
+            mesh = window._run("create_box", {"name": "UI mesh", "dimensions": (2, 2, 2)})
+            object_id = mesh.created_object_ids[0]
+            window.refresh_scene()
+            window.bind_active_mesh()
+            window.scene.set_component_selection(object_id, "vertex", [0, 1])
+            window.refresh_scene()
+            window.assign_rig_weight()
+            self.assertEqual({root_id: 1.0}, window.scene.objects[object_id].skin_binding.weights[0])
+            window.rig_pose_translation[2].setValue(0.5)
+            before_z = window.scene.objects[object_id].mesh.vertices[0][2]
+            window.pose_active_bone()
+            self.assertAlmostEqual(before_z + 0.5, window.scene.objects[object_id].mesh.vertices[0][2])
+            self.assertTrue(window.engine.undo())
+            self.assertAlmostEqual(before_z, window.scene.objects[object_id].mesh.vertices[0][2])
         finally:
             window.close()
             window.deleteLater()

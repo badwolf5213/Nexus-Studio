@@ -11,6 +11,8 @@ import math
 from typing import Any, Mapping
 import uuid
 
+from .rigging import Bone, RiggingError, Skeleton, SkinBinding, deformed_vertices
+
 
 Vec3 = tuple[float, float, float]
 Vec4 = tuple[float, float, float, float]
@@ -1707,6 +1709,7 @@ class SceneObject:
     hidden: bool = False
     modifiers: list[dict[str, Any]] = field(default_factory=list)
     cloth_settings: dict[str, Any] | None = None
+    skin_binding: SkinBinding | None = None
 
     def validate(self) -> None:
         try:
@@ -1765,6 +1768,7 @@ class SceneObject:
             "hidden": self.hidden,
             "modifiers": self.modifiers,
             **({"cloth_settings": self.cloth_settings} if self.cloth_settings is not None else {}),
+            **({"skin_binding": self.skin_binding.to_dict()} if self.skin_binding is not None else {}),
         }
 
     @classmethod
@@ -1783,6 +1787,8 @@ class SceneObject:
             hidden=data.get("hidden", False),
             modifiers=data.get("modifiers", []),
             cloth_settings=data.get("cloth_settings"),
+            skin_binding=(SkinBinding.from_dict(data["skin_binding"])
+                          if data.get("skin_binding") is not None else None),
         )
         obj.validate()
         return obj
@@ -1792,6 +1798,7 @@ class SceneObject:
 class Scene:
     objects: dict[str, SceneObject] = field(default_factory=dict)
     materials: dict[str, Material] = field(default_factory=dict)
+    skeletons: dict[str, Skeleton] = field(default_factory=dict)
     protected_components: dict[str, str] = field(default_factory=dict)
     active_object_id: str | None = None
     selected_object_ids: list[str] = field(default_factory=list)
@@ -1802,6 +1809,141 @@ class Scene:
     selected_face_indices: list[int] = field(default_factory=list)
     selection_sets: dict[str, dict[str, Any]] = field(default_factory=dict)
     units: str = "meters"
+
+    def create_skeleton(self, name: str, skeleton_id: str | None = None) -> Skeleton:
+        if not isinstance(name, str) or not name.strip() or len(name) > 256:
+            raise SceneError("Skeleton name must contain 1-256 characters")
+        try:
+            resolved = str(uuid.UUID(skeleton_id)) if skeleton_id else str(uuid.uuid4())
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise SceneError("Skeleton ID must be a UUID") from exc
+        if resolved in self.skeletons:
+            raise SceneError("Skeleton ID already exists")
+        rig = Skeleton(resolved, name.strip(), bones=[Bone(str(uuid.uuid4()), "Root", None,
+                                                            (0.0, 0.0, 0.0), (0.0, 0.0, 1.0))])
+        rig.validate()
+        self.skeletons[rig.id] = rig
+        return rig
+
+    def add_bone(self, skeleton_id: str, name: str, head: Vec3, tail: Vec3,
+                 parent_id: str | None = None, bone_id: str | None = None) -> Bone:
+        rig = self._skeleton(skeleton_id)
+        if len(rig.bones) >= 256:
+            raise SceneError("A skeleton may contain at most 256 bones")
+        try:
+            resolved = str(uuid.UUID(bone_id)) if bone_id else str(uuid.uuid4())
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise SceneError("Bone ID must be a UUID") from exc
+        bone = Bone(resolved, name, parent_id, head, tail)
+        try:
+            bone.validate()
+            if any(item.id == resolved for item in rig.bones):
+                raise RiggingError("Bone ID already exists")
+            if any(item.name.casefold() == bone.name.casefold() for item in rig.bones):
+                raise RiggingError("Bone names must be unique within a skeleton")
+            if parent_id is not None and all(item.id != parent_id for item in rig.bones):
+                raise RiggingError("Bone parent does not exist in this skeleton")
+            rig.bones.append(bone)
+            rig.validate()
+        except RiggingError as exc:
+            if rig.bones and rig.bones[-1] is bone:
+                rig.bones.pop()
+            raise SceneError(str(exc)) from exc
+        return bone
+
+    def bind_mesh(self, object_id: str, skeleton_id: str) -> None:
+        obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        if obj.skin_binding is not None:
+            raise SceneError("Mesh is already bound to a skeleton")
+        if rig.mesh_object_id is not None and rig.mesh_object_id != object_id:
+            raise SceneError("This first-pass skeleton can be bound to one mesh object")
+        rig.mesh_object_id = object_id
+        obj.skin_binding = SkinBinding(skeleton_id, list(obj.mesh.vertices),
+                                       [{} for _ in obj.mesh.vertices])
+
+    def unbind_mesh(self, object_id: str) -> str:
+        obj = self._object(object_id)
+        if obj.skin_binding is None:
+            raise SceneError("Mesh is not bound to a skeleton")
+        skeleton_id = obj.skin_binding.skeleton_id
+        rig = self._skeleton(skeleton_id)
+        if rig.mesh_object_id != object_id:
+            raise SceneError("Skeleton and mesh binding targets disagree")
+        # Keep the current deformed geometry as ordinary mesh data. A future
+        # bind starts from this geometry with a neutral pose.
+        for bone in rig.bones:
+            bone.pose_translation = (0.0, 0.0, 0.0)
+        rig.mesh_object_id = None
+        obj.skin_binding = None
+        return skeleton_id
+
+    def set_vertex_weight(self, object_id: str, vertex_indices: list[int], bone_id: str, weight: float) -> int:
+        obj = self._object(object_id)
+        binding = obj.skin_binding
+        if binding is None:
+            raise SceneError("Bind the mesh to a skeleton before assigning weights")
+        rig = self._skeleton(binding.skeleton_id)
+        if not any(bone.id == bone_id for bone in rig.bones):
+            raise SceneError("Weight target bone does not exist in the bound skeleton")
+        weight = _number(weight, "Bone weight")
+        if not 0.0 <= weight <= 1.0:
+            raise SceneError("Bone weight must be from 0 to 1")
+        if (not isinstance(vertex_indices, list) or not vertex_indices
+                or any(type(index) is not int or not 0 <= index < len(binding.weights)
+                       for index in vertex_indices)
+                or len(set(vertex_indices)) != len(vertex_indices)):
+            raise SceneError("Choose unique, valid mesh vertices for weight assignment")
+        updated: dict[int, dict[str, float]] = {}
+        for index in vertex_indices:
+            current = dict(binding.weights[index])
+            others = {key: value for key, value in current.items() if key != bone_id}
+            other_total = sum(others.values())
+            if weight <= 0.0:
+                if other_total:
+                    updated[index] = {key: value / other_total for key, value in others.items()}
+                else:
+                    updated[index] = {}
+            elif not other_total:
+                updated[index] = {bone_id: 1.0}
+            else:
+                remaining = 1.0 - weight
+                row = {key: value * remaining / other_total for key, value in others.items() if remaining > 0.0}
+                if weight > 0.0:
+                    row[bone_id] = weight
+                updated[index] = row
+            if len(updated[index]) > 4:
+                raise SceneError("A vertex may have at most four bone influences")
+        for index, row in updated.items():
+            binding.weights[index] = row
+        return len(vertex_indices)
+
+    def pose_bone_translation(self, skeleton_id: str, bone_id: str, translation: Vec3) -> int:
+        rig = self._skeleton(skeleton_id)
+        bone = next((item for item in rig.bones if item.id == bone_id), None)
+        if bone is None:
+            raise SceneError("Pose target bone does not exist")
+        if rig.mesh_object_id is None:
+            raise SceneError("Bind a mesh to this skeleton before posing it")
+        obj = self._object(rig.mesh_object_id)
+        if obj.skin_binding is None or obj.skin_binding.skeleton_id != rig.id:
+            raise SceneError("Skeleton mesh binding is missing or inconsistent")
+        old_translation = bone.pose_translation
+        old_vertices = obj.mesh.vertices
+        try:
+            bone.pose_translation = tuple(_vector(translation, 3, "Bone pose translation"))
+            obj.mesh.vertices = deformed_vertices(rig, obj.skin_binding)
+            obj.mesh.validate()
+        except (RiggingError, SceneError) as exc:
+            bone.pose_translation = old_translation
+            obj.mesh.vertices = old_vertices
+            raise SceneError(str(exc)) from exc
+        return sum(bool(weights.get(bone_id)) for weights in obj.skin_binding.weights)
+
+    def _skeleton(self, skeleton_id: str) -> Skeleton:
+        try:
+            return self.skeletons[skeleton_id]
+        except (KeyError, TypeError) as exc:
+            raise SceneError(f"Unknown skeleton: {skeleton_id}") from exc
 
     def set_object_modifiers(self, object_id: str, modifiers: list[dict[str, Any]]) -> None:
         """Replace an object's modifier stack after validating its evaluated result."""
@@ -3363,7 +3505,7 @@ class Scene:
         if self.units != "meters":
             raise SceneError("This scene schema currently stores dimensions in meters")
         if not all(isinstance(value, dict) for value in (
-            self.objects, self.materials, self.protected_components, self.selection_sets
+            self.objects, self.materials, self.skeletons, self.protected_components, self.selection_sets
         )):
             raise SceneError("Scene objects, materials, protection, and selection sets must be maps")
         if self.active_object_id is not None and self.active_object_id not in self.objects:
@@ -3432,12 +3574,37 @@ class Scene:
                 raise SceneError(f"Object {obj.name!r} references a missing face material")
             if obj.parent_id is not None and obj.parent_id not in self.objects:
                 raise SceneError(f"Object references missing parent: {obj.parent_id}")
+            if obj.skin_binding is not None:
+                try:
+                    rig = self.skeletons[obj.skin_binding.skeleton_id]
+                    obj.skin_binding.validate(len(obj.mesh.vertices), {bone.id for bone in rig.bones})
+                except KeyError as exc:
+                    raise SceneError("Mesh binding references a missing skeleton") from exc
+                except RiggingError as exc:
+                    raise SceneError(str(exc)) from exc
+                if rig.mesh_object_id != object_id:
+                    raise SceneError("Skeleton and mesh binding targets disagree")
+                if len(rig.bones) and obj.mesh.vertices != deformed_vertices(rig, obj.skin_binding):
+                    raise SceneError("Bound mesh geometry does not match its saved pose")
         for material_id, material in self.materials.items():
             if material_id != material.id:
                 raise SceneError("Material map key does not match its stable ID")
             material.validate()
+        for skeleton_id, rig in self.skeletons.items():
+            if skeleton_id != rig.id:
+                raise SceneError("Skeleton map key does not match its stable ID")
+            try:
+                rig.validate()
+            except RiggingError as exc:
+                raise SceneError(str(exc)) from exc
+            if rig.mesh_object_id is not None:
+                if rig.mesh_object_id not in self.objects:
+                    raise SceneError("Skeleton references a missing mesh object")
+                binding = self.objects[rig.mesh_object_id].skin_binding
+                if binding is None or binding.skeleton_id != skeleton_id:
+                    raise SceneError("Skeleton mesh has no matching skin binding")
         for component_id, label in self.protected_components.items():
-            if component_id not in self.objects and component_id not in self.materials:
+            if component_id not in self.objects and component_id not in self.materials and component_id not in self.skeletons:
                 raise SceneError(f"Protected component does not exist: {component_id}")
             if not isinstance(label, str) or not label.strip() or len(label) > 256:
                 raise SceneError("Protection labels must contain 1-256 characters")
@@ -3503,14 +3670,16 @@ class Scene:
             "protected_components": dict(sorted(self.protected_components.items())),
             "objects": [self.objects[key].to_dict() for key in sorted(self.objects)],
             "materials": [self.materials[key].to_dict() for key in sorted(self.materials)],
+            "skeletons": [self.skeletons[key].to_dict() for key in sorted(self.skeletons)],
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> Scene:
         if not isinstance(data, Mapping) or data.get("schema_version") != 1:
             raise SceneError("Unsupported Aurora scene schema")
-        if not isinstance(data.get("objects", []), list) or not isinstance(data.get("materials", []), list):
-            raise SceneError("Scene objects and materials must be lists")
+        if (not isinstance(data.get("objects", []), list) or not isinstance(data.get("materials", []), list)
+                or not isinstance(data.get("skeletons", []), list)):
+            raise SceneError("Scene objects, materials, and skeletons must be lists")
         protected = data.get("protected_components", {})
         if not isinstance(protected, dict):
             raise SceneError("Protected components must be a map")
@@ -3545,5 +3714,13 @@ class Scene:
             if obj.id in scene.objects:
                 raise SceneError(f"Duplicate object ID: {obj.id}")
             scene.objects[obj.id] = obj
+        for item in data.get("skeletons", []):
+            try:
+                rig = Skeleton.from_dict(item)
+            except RiggingError as exc:
+                raise SceneError(str(exc)) from exc
+            if rig.id in scene.skeletons:
+                raise SceneError(f"Duplicate skeleton ID: {rig.id}")
+            scene.skeletons[rig.id] = rig
         scene.validate()
         return scene

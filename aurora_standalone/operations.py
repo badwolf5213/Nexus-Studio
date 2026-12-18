@@ -274,6 +274,7 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     """Restore state in place so views holding the Scene keep a stable handle."""
     target.objects = source.objects
     target.materials = source.materials
+    target.skeletons = source.skeletons
     target.protected_components = source.protected_components
     target.active_object_id = source.active_object_id
     target.selected_object_ids = source.selected_object_ids
@@ -339,6 +340,8 @@ def _protected_fingerprint(scene: Scene) -> dict[str, tuple[str, bytes]]:
             value = scene.objects[component_id].to_dict()
         elif component_id in scene.materials:
             value = scene.materials[component_id].to_dict()
+        elif component_id in scene.skeletons:
+            value = scene.skeletons[component_id].to_dict()
         else:
             value = None
         result[component_id] = (label, _canonical_json(value))
@@ -387,6 +390,8 @@ class OperationEngine:
             default = self.scene.objects[component_id].name
         elif component_id in self.scene.materials:
             default = self.scene.materials[component_id].name
+        elif component_id in self.scene.skeletons:
+            default = self.scene.skeletons[component_id].name
         else:
             raise OperationError(f"Cannot protect unknown component: {component_id}")
         if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > 256):
@@ -990,6 +995,47 @@ class OperationEngine:
             scene.set_material_map(args["material_id"], args["role"], args["asset_id"])
             return (), {"material_id": args["material_id"], "role": args["role"]}
 
+        def create_skeleton(scene: Scene, args: Mapping[str, Any]):
+            rig = scene.create_skeleton(args["name"], args.get("skeleton_id"))
+            return (), {"skeleton_id": rig.id, "root_bone_id": rig.bones[0].id,
+                        "bone_count": len(rig.bones)}
+
+        def add_bone(scene: Scene, args: Mapping[str, Any]):
+            bone = scene.add_bone(args["skeleton_id"], args["name"], args["head"], args["tail"],
+                                  args.get("parent_id"), args.get("bone_id"))
+            return (), {"skeleton_id": args["skeleton_id"], "bone_id": bone.id,
+                        "bone_count": len(scene.skeletons[args["skeleton_id"]].bones)}
+
+        def bind_mesh(scene: Scene, args: Mapping[str, Any]):
+            scene.bind_mesh(args["object_id"], args["skeleton_id"])
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"],
+                        "weighted_vertices": 0}
+
+        def unbind_mesh(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Selected mesh is not bound to this skeleton")
+            skeleton_id = scene.unbind_mesh(args["object_id"])
+            return (), {"object_id": args["object_id"], "skeleton_id": skeleton_id}
+
+        def set_vertex_weight(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Selected mesh is not bound to this skeleton")
+            count = scene.set_vertex_weight(args["object_id"], args["vertex_indices"],
+                                            args["bone_id"], args["weight"])
+            return (), {"object_id": args["object_id"], "bone_id": args["bone_id"],
+                        "weighted_vertices": count}
+
+        def pose_bone_translation(scene: Scene, args: Mapping[str, Any]):
+            rig = scene._skeleton(args["skeleton_id"])
+            if args["object_ids"] != [rig.mesh_object_id]:
+                raise OperationError("Pose operation must name the skeleton's exact bound mesh")
+            count = scene.pose_bone_translation(args["skeleton_id"], args["bone_id"],
+                                                args["translation"])
+            return (), {"skeleton_id": args["skeleton_id"], "bone_id": args["bone_id"],
+                        "affected_vertices": count}
+
         def make_cloth(scene: Scene, args: Mapping[str, Any]):
             settings = scene.make_cloth(
                 args["object_id"], pinned_vertices=args.get("pinned_vertices"),
@@ -1326,6 +1372,17 @@ class OperationEngine:
             ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis", "projection"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color", "material_id"}, create_material, ()),
+            ("create_skeleton", {"name"}, {"skeleton_id"}, create_skeleton, ()),
+            ("add_bone", {"skeleton_id", "name", "head", "tail"}, {"parent_id", "bone_id"},
+             add_bone, ("skeleton_id",)),
+            ("bind_mesh_to_skeleton", {"object_id", "skeleton_id"}, set(), bind_mesh,
+             ("object_id", "skeleton_id")),
+            ("unbind_mesh_from_skeleton", {"object_id", "skeleton_id"}, set(), unbind_mesh,
+             ("object_id", "skeleton_id")),
+            ("set_vertex_bone_weight", {"object_id", "skeleton_id", "bone_id", "vertex_indices", "weight"},
+             set(), set_vertex_weight, ("object_id", "skeleton_id")),
+            ("pose_bone_translation", {"skeleton_id", "bone_id", "translation", "object_ids"},
+             set(), pose_bone_translation, ("skeleton_id", "object_ids")),
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
             ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
             ("make_cloth", {"object_id"}, {"pinned_vertices", "stiffness", "damping", "gravity", "floor_height"}, make_cloth, ("object_id",)),
