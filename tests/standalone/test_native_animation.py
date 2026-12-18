@@ -106,7 +106,7 @@ class NativeAnimationTests(unittest.TestCase):
         with self.assertRaises(AnimationError):
             curve.validate()
 
-    def test_repository_blend_action_curves_import_as_native_data(self):
+    def test_repository_blend_action_curves_and_armature_modifier_binding(self):
         source = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
         if not source.exists():
             self.skipTest("repository Blender action fixture is unavailable")
@@ -115,16 +115,97 @@ class NativeAnimationTests(unittest.TestCase):
         self.assertEqual("blend", result.format)
         self.assertTrue(result.object_ids)
         self.assertEqual(1, len(scene.skeletons))
+        rig = next(iter(scene.skeletons.values()))
+        self.assertEqual(208, len(rig.bones))
+        self.assertEqual(19, len(rig.bound_object_ids()))
+        self.assertTrue(all(scene.objects[object_id].skin_binding is not None
+                            for object_id in rig.bound_object_ids()))
+        self.assertFalse(any("ambiguous Blender vertex-group ownership" in warning
+                             for warning in result.warnings))
+        weights = [row for object_id in rig.bound_object_ids()
+                   for row in scene.objects[object_id].skin_binding.weights]
+        self.assertTrue(any(len(row) > 4 for row in weights))
         self.assertTrue(scene.animation_clips)
         clip = next(iter(scene.animation_clips.values()))
         self.assertEqual("blender", clip.source)
-        self.assertGreater(len(clip.curves), 0)
+        self.assertEqual(896, len(clip.curves))
         self.assertEqual(1.0, clip.frame_start)
         self.assertEqual(1.0, clip.frame_end)
-        self.assertTrue(any("ambiguous Blender vertex-group ownership" in warning
-                            for warning in result.warnings))
+
+        # The imported Action is one-key pose data, so independently create
+        # a labeled two-key clip and prove that source weights deform geometry.
+        weighted_bones = {}
+        for object_id in rig.bound_object_ids():
+            binding = scene.objects[object_id].skin_binding
+            for row in binding.weights:
+                for bone_id in row:
+                    weighted_bones[bone_id] = weighted_bones.get(bone_id, 0) + 1
+        bone_id = max(weighted_bones, key=weighted_bones.get)
+        object_id = max(rig.bound_object_ids(),
+                        key=lambda item: sum(bone_id in row
+                                             for row in scene.objects[item].skin_binding.weights))
+        clip_id = str(uuid.uuid4())
+        moving = AnimationClip(clip_id, "Synthetic deformation check", 24.0, [
+            AnimationCurve(rig.id, bone_id, "translation", 0,
+                           [AnimationKeyframe(1, 0.0), AnimationKeyframe(10, 0.05)])
+        ], source="test")
+        scene.animation_clips[clip_id] = moving
+        scene.evaluate_animation_frame(clip_id, 1)
+        at_rest = list(scene.objects[object_id].mesh.vertices)
+        scene.evaluate_animation_frame(clip_id, 10)
+        at_pose = list(scene.objects[object_id].mesh.vertices)
+        displacement = max((sum((a - b) ** 2 for a, b in zip(first, second)) ** 0.5
+                            for first, second in zip(at_rest, at_pose)), default=0.0)
+        self.assertGreater(displacement, 1e-5)
+
         reopened = Scene.from_dict(scene.to_dict())
         self.assertEqual(clip.to_dict(), reopened.animation_clips[clip.id].to_dict())
+        self.assertEqual(moving.to_dict(), reopened.animation_clips[clip_id].to_dict())
+        self.assertEqual(scene.objects[object_id].skin_binding.to_dict(),
+                         reopened.objects[object_id].skin_binding.to_dict())
+        self.assertEqual(1, len(result.source_documents))
+
+        with tempfile.TemporaryDirectory() as folder:
+            project_path = Path(folder) / "aurora-rig.nexus"
+            save_scene_project(project_path, name="Aurora rig round trip", scene=scene,
+                               assets=result.assets, media_types=result.media_types,
+                               source_documents=result.source_documents)
+            project = load_scene_project(project_path)
+            reopened = project.scene
+            reopened_rig = next(iter(reopened.skeletons.values()))
+            self.assertEqual(208, len(reopened_rig.bones))
+            self.assertEqual(19, len(reopened_rig.bound_object_ids()))
+            self.assertEqual(moving.to_dict(), reopened.animation_clips[clip_id].to_dict())
+            self.assertEqual(scene.objects[object_id].skin_binding.to_dict(),
+                             reopened.objects[object_id].skin_binding.to_dict())
+            self.assertTrue(any(len(row) > 4 for bound_id in reopened_rig.bound_object_ids()
+                                for row in reopened.objects[bound_id].skin_binding.weights))
+            reopened.evaluate_animation_frame(clip_id, 1)
+            reopened.evaluate_animation_frame(clip_id, 10)
+            self.assertTrue(all(abs(actual - expected) <= 1e-9
+                                for actual_vertex, expected_vertex in zip(
+                                    reopened.objects[object_id].mesh.vertices, at_pose)
+                                for actual, expected in zip(actual_vertex, expected_vertex)))
+            source_document = project.source_documents[0]
+            self.assertEqual(source.stat().st_size, source_document.size)
+            self.assertEqual(source.read_bytes(), project.metadata.read_asset(source_document.asset_id))
+
+    def test_ruth2_source_is_imported_without_guessing_ambiguous_weight_ownership(self):
+        source = Path.home() / "Downloads" / "Ruth2v4Dev_PartialLindenSkeleton (1).blend"
+        if not source.exists():
+            self.skipTest("user-provided Ruth2 fixture is unavailable")
+        scene = Scene()
+        result = import_asset(source, scene)
+        rig = next(iter(scene.skeletons.values()))
+        self.assertEqual(18, len(result.object_ids))
+        self.assertEqual(128, len(rig.bones))
+        self.assertEqual(0, len(rig.bound_object_ids()))
+        self.assertTrue(all(scene.objects[item].skin_binding is None for item in result.object_ids))
+        self.assertTrue(any("ambiguous Blender vertex-group ownership" in warning
+                            for warning in result.warnings))
+        self.assertEqual(1, len(result.source_documents))
+        self.assertEqual(source.stat().st_size,
+                         len(result.assets[result.source_documents[0].asset_id]))
 
 
 if __name__ == "__main__":

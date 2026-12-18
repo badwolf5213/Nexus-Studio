@@ -3887,18 +3887,19 @@ class DesktopShellWiringTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 source = Path(directory) / "triangle.obj"
                 source.write_text("o Imported\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="utf-8")
-                with patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")):
+                with patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")), \
+                     patch("aurora_standalone.qt_app.QMessageBox.information"):
                     window.import_model()
-                deadline = time.monotonic() + 5
-                while window._import_worker is not None and time.monotonic() < deadline:
-                    self.app.processEvents()
-                    time.sleep(0.005)
-                self.assertIsNone(window._import_worker, "import worker did not finish")
-                self.assertFalse(errors)
-                self.assertEqual(["Imported"], [obj.name for obj in window.scene.objects.values()])
-                self.assertEqual(1, len(window.engine._undo))
-                window.undo()
-                self.assertEqual({}, window.scene.objects)
+                    deadline = time.monotonic() + 5
+                    while window._import_worker is not None and time.monotonic() < deadline:
+                        self.app.processEvents()
+                        time.sleep(0.005)
+                    self.assertIsNone(window._import_worker, "import worker did not finish")
+                    self.assertFalse(errors)
+                    self.assertEqual(["Imported"], [obj.name for obj in window.scene.objects.values()])
+                    self.assertEqual(1, len(window.engine._undo))
+                    window.undo()
+                    self.assertEqual({}, window.scene.objects)
         finally:
             window.close()
             window.deleteLater()

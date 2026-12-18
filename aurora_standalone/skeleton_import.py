@@ -20,7 +20,7 @@ from .blend_io import (MAX_BLEND_BLOCKS, MAX_BLEND_FILE_BYTES, MAX_BLEND_OBJECTS
 from .maya_ascii_io import MAX_MA_BYTES, MayaAsciiImportError, _world_matrices
 from ._vendor.maya_ascii import ma_parser
 from .animation import AnimationClip, AnimationCurve, AnimationKeyframe
-from .rigging import Bone, RiggingError, Skeleton, SkinBinding
+from .rigging import MAX_INFLUENCES, Bone, RiggingError, Skeleton, SkinBinding
 from .scene import Scene
 
 MAX_SKELETON_SOURCE_BYTES = 128 * 1024 * 1024
@@ -558,9 +558,9 @@ def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_block
     """Read vertex group names, including detached legacy datablock lists.
 
     Some exported Avastar kits contain valid bDeformGroup chains whose object
-    ListBase pointers are zero. Recover that serialization only when every
-    mesh has exactly one group chain in matching datablock order and each
-    chain immediately follows its mesh datablock. Ambiguous files fail closed.
+    ListBase pointers are zero. If all detached per-mesh chains have identical
+    ordered names, their ownership is immaterial: each stored group index maps
+    to the same bone name on every mesh. Otherwise fail closed.
     """
     first = _pointer(object_block, (b"defbase", b"first"))
     if first:
@@ -583,8 +583,8 @@ def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_block
             raise SkeletonImportError("Blender mesh contains duplicate vertex group names")
         return names
 
-    # Strict compatibility path for the detached group lists in the supplied
-    # Avastar Linden/Ruth2 kit. It never guesses from group indices alone.
+    # Do not correlate detached chains by datablock order. Object and mesh
+    # block order can differ, and proximity is not an ownership reference.
     mesh_objects = [block for block in reader.find_blocks_from_code(b"OB")
                     if block.dna_type_name == "Object" and block.get(b"type") == 1
                     and _pointer(block, (b"data",)) in mesh_blocks]
@@ -592,13 +592,10 @@ def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_block
     heads = [block for block in group_blocks if not _pointer(block, (b"prev",))]
     heads.sort(key=lambda block: block_order.get(block.addr_old, -1))
     mesh_objects.sort(key=lambda block: block_order.get(block.addr_old, -1))
-    if (len(heads) != len(mesh_objects)
-            or block_order.get(heads[mesh_objects.index(object_block)].addr_old, -999)
-            != block_order.get(mesh_block.addr_old, -1000) + 2):
+    if len(heads) != len(mesh_objects):
         raise SkeletonImportError(
             "Blender vertex group links are absent and cannot be matched safely to mesh objects"
         )
-    group = heads[mesh_objects.index(object_block)]
     covered = set()
     for head in heads:
         pointer = head.addr_old
@@ -612,24 +609,53 @@ def _blend_group_names(reader, object_block, mesh_block, block_order, mesh_block
             pointer = _pointer(item, (b"next",))
     if covered != {item.addr_old for item in group_blocks}:
         raise SkeletonImportError("Blender contains detached vertex groups with ambiguous mesh ownership")
-    pointer = group.addr_old
-    names = []
+    ordered_names = []
+    for head in heads:
+        pointer = head.addr_old
+        names = []
+        visited = set()
+        while pointer:
+            if pointer in visited or len(names) >= 4096:
+                raise SkeletonImportError("Blender detached vertex group list is cyclic or oversized")
+            visited.add(pointer)
+            item = _data_block(reader, pointer, "detached vertex group")
+            if item is None or item.dna_type_name != "bDeformGroup":
+                raise SkeletonImportError("Blender detached vertex group list is malformed")
+            name = item.get(b"name")
+            if not isinstance(name, str) or not name.strip() or len(name) > 128:
+                raise SkeletonImportError("Blender vertex group has an invalid name")
+            names.append(name)
+            pointer = _pointer(item, (b"next",))
+        if (len(names) != len(visited)
+                or len({name.casefold() for name in names}) != len(names)):
+            raise SkeletonImportError("Blender detached vertex group list is invalid")
+        ordered_names.append(names)
+    if not ordered_names or any(names != ordered_names[0] for names in ordered_names[1:]):
+        raise SkeletonImportError(
+            "Blender vertex group links are absent and detached group-index maps differ between meshes"
+        )
+    return ordered_names[0]
+
+
+def _blend_armature_modifiers(reader, object_block) -> list[int]:
+    """Return verified armature-object references from one Blender object."""
+    pointer = _pointer(object_block, (b"modifiers", b"first"))
     visited = set()
+    targets = []
     while pointer:
-        if pointer in visited or len(names) >= 4096:
-            raise SkeletonImportError("Blender detached vertex group list is cyclic or oversized")
+        if pointer in visited or len(visited) >= 4096:
+            raise SkeletonImportError("Blender modifier list contains a cycle or exceeds its safety limit")
         visited.add(pointer)
-        item = _data_block(reader, pointer, "detached vertex group")
-        if item is None or item.dna_type_name != "bDeformGroup":
-            raise SkeletonImportError("Blender detached vertex group list is malformed")
-        name = item.get(b"name")
-        if not isinstance(name, str) or not name.strip() or len(name) > 128:
-            raise SkeletonImportError("Blender vertex group has an invalid name")
-        names.append(name)
-        pointer = _pointer(item, (b"next",))
-    if len(names) != len(visited) or len({name.casefold() for name in names}) != len(names):
-        raise SkeletonImportError("Blender vertex group list is invalid")
-    return names
+        modifier = _data_block(reader, pointer, "object modifier")
+        if modifier is None:
+            raise SkeletonImportError("Blender object references an invalid modifier")
+        if modifier.dna_type_name == "ArmatureModifierData":
+            target = _pointer(modifier, (b"object",))
+            if not target:
+                raise SkeletonImportError("Blender armature modifier has no target object")
+            targets.append(target)
+        pointer = _pointer(modifier, (b"next",))
+    return targets
 
 
 def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvatarImportResult:
@@ -666,7 +692,10 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                 mesh_result.assets, mesh_result.media_types,
             )
         if len(armature_objects) != 1:
-            raise SkeletonImportError("A rigged .blend import requires exactly one armature object")
+            raise SkeletonImportError(
+                "This rigged .blend contains multiple armatures. The importer will not guess which one owns each mesh; "
+                "choose an armature in a supported binding workflow before importing. No scene data was committed."
+            )
         skeleton_result = _import_blend(source)
         staged_clips, animation_warnings = _blend_action_clips(reader, skeleton_result.skeleton)
         mesh_objects = [obj for obj in objects if obj.dna_type_name == "Object" and obj.get(b"type") == 1
@@ -678,15 +707,29 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         staged = []
         unweighted_objects = []
         ambiguous_weight_objects = []
+        unbound_armature_objects = []
         normalized_rows = 0
         unweighted_vertices = 0
+        armature_object_address = armature_objects[0].addr_old
         for obj in mesh_objects:
             mesh_block = meshes[_pointer(obj, (b"data",))]
             vertices_count = mesh_block.get(b"totvert", default=0)
+            modifier_targets = _blend_armature_modifiers(reader, obj)
+            if len(modifier_targets) != 1 or modifier_targets[0] != armature_object_address:
+                # A mesh is not assigned to this armature merely because it
+                # shares bone-like group names. Only a single explicit source
+                # Armature modifier target establishes the binding.
+                unbound_armature_objects.append(obj.addr_old)
+                staged.append((obj, mesh_block, [{} for _ in range(vertices_count)],
+                               _blend_matrix(obj, b"obmat", "mesh object transform")))
+                continue
             try:
                 group_names = _blend_group_names(reader, obj, mesh_block, block_order, meshes)
             except SkeletonImportError as group_error:
-                if "links are absent and cannot be matched safely" not in str(group_error):
+                if not any(message in str(group_error) for message in (
+                    "links are absent and cannot be matched safely",
+                    "links are absent and detached group-index maps differ",
+                )):
                     raise
                 # Keep the mesh, armature, and animation usable as a clearly
                 # partial import. Never guess group-index ownership; preserve
@@ -737,8 +780,10 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
                     weights_pointer = dverts.get(b"dw", base_index=vertex_index)
                 except (KeyError, ValueError, AssertionError, IndexError) as exc:
                     raise SkeletonImportError("Blender mesh has malformed per-vertex weights") from exc
-                if type(influence_count) is not int or not 0 <= influence_count <= 4:
-                    raise SkeletonImportError("Blender mesh has more than four or an invalid number of influences")
+                if type(influence_count) is not int or not 0 <= influence_count <= MAX_INFLUENCES:
+                    raise SkeletonImportError(
+                        f"Blender mesh has more than {MAX_INFLUENCES} or an invalid number of influences"
+                    )
                 row = {}
                 if influence_count:
                     weight_block = _data_block(reader, weights_pointer, "vertex bone influences")
@@ -825,8 +870,9 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         raise SkeletonImportError(f"Rigged Blender scene failed validation and was not imported: {exc}") from exc
 
     warnings = [warning.replace(
-        "curves, animation, linked libraries",
-        "curves and unsupported animation channels, linked libraries",
+        "Modifiers are not evaluated; curves, armatures, animation, linked libraries, and collection state are not imported by this static mesh path.",
+        "Non-armature modifiers are not evaluated; curves, linked libraries, and collection state are not imported. "
+        "This rigged import separately translates supported armature weights and bone-transform Action curves.",
     ) for warning in mesh_result.warnings]
     warnings.extend((
         "Avastar armature rest hierarchy and mesh vertex-group weights were imported where group ownership could be resolved. Nexus derives inverse-bind transforms from the imported rest matrices; non-unit weights are normalized.",
@@ -835,6 +881,10 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         "Blender collections, workspace state, and non-mesh scene objects are not represented; relationships to unimported parent objects are omitted.",
     ))
     warnings.extend(animation_warnings)
+    if unbound_armature_objects:
+        warnings.append(
+            f"{len(unbound_armature_objects)} mesh(es) were imported as unbound static geometry because they do not have exactly one Armature modifier targeting the imported skeleton. No skeleton was guessed."
+        )
     if staged_clips:
         warnings.append(
             f"Imported {len(staged_clips)} Blender Action clip(s), with {sum(len(clip.curves) for clip in staged_clips)} supported bone transform curves. "

@@ -1,8 +1,8 @@
 # Repository migration
 
-## Native rigging and animation increment - 2026-12-18
+## Native rig binding and animation workflow increment - 2026-12-18
 
-Implemented an Aurora-owned animation clip/keyframe model, `.nexus` serialization, pose keying and undoable frame evaluation; added supported legacy Blender bone Action curve translation and deform/control flags. On Nikki's Ruth2 asset, the skin path deformed 18 bound meshes across sampled frames; a temporary `.nexus` round trip retained weights, assets and clip data. A repository `.blend` contributed a one-frame Action clip but its mesh-weight ownership was ambiguous, so geometry remains unbound with a warning. Full standalone suite: 273 passed, 36 skipped. Source compilation passed; the GUI was not visually reviewed. See `TEST_RESULTS.md` for the evidence and limitations. This is not full Avastar/Blender or animation parity: shape keys, constraints/NLA, playback, animated DAE export, Bento/fitted-mesh export and FBX/MAX/STEP import remain incomplete.
+Added transient play/pause/stop preview, frame stepping, loop/speed controls, three test-animation slots, keyframe listing/editing, and animation UI regression coverage. The full disposable PySide6/offscreen suite passes 276 tests with zero skips. `Aurora_Rig_03.blend` now binds 19 meshes to its 208-bone armature using verified modifier pointers and identical detached group maps; two-key synthetic deformation and a `.nexus` round trip preserve weights, clip, geometry and source bytes. The Ruth2 fixture has 18 objects and 128 bones but unresolvable detached per-mesh group mappings and missing Armature modifiers; it imports unbound. Earlier Ruth2 deformation claims are withdrawn. No visual desktop or packaged runtime verification was performed. Full Avastar bind-pose semantics, shape keys, constraints/NLA, animation export, Bento/fitted export, and standalone FBX/MAX/STEP import remain incomplete. See `TEST_RESULTS.md`.
 
 
 ## Standalone foundation completion increment - 2026-12-17

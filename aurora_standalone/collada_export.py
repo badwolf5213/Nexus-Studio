@@ -23,6 +23,7 @@ from .task_control import ProgressCallback, check_cancelled, report_progress
 # (crates/aurora-assets/src/import_mesh/collada.rs). Keep this export-side
 # guard aligned so a DAE intended for that viewer is not silently rejected.
 NLG_COLLADA_MAX_POLYGON_CORNERS = 4096
+CLASSIC_AVATAR_MAX_INFLUENCES = 4
 
 _IMAGE_EXTENSIONS = {
     "image/png": "png",
@@ -170,12 +171,18 @@ def rigged_collada_preflight(scene: Scene, obj: SceneObject) -> dict[str, object
         raise ColladaExportError(f"{obj.name}: mesh is not bound to a skeleton")
     rig, binding = data
     counts = [len(row) for row in binding.weights]
+    maximum_influences = max(counts, default=0)
+    if maximum_influences > CLASSIC_AVATAR_MAX_INFLUENCES:
+        raise ColladaExportError(
+            f"{obj.name}: a vertex uses {maximum_influences} influences; classic virtual-world rigged COLLADA output is limited to "
+            f"{CLASSIC_AVATAR_MAX_INFLUENCES}. Reduce weights explicitly before export; Nexus will not discard influences silently."
+        )
     return {
         "profile_id": rig.profile_id,
         "joint_count": len(rig.bones),
         "vertex_count": len(binding.weights),
         "weighted_vertex_count": sum(bool(row) for row in binding.weights),
-        "maximum_influences": max(counts, default=0),
+        "maximum_influences": maximum_influences,
         "joint_names": [bone.name for bone in rig.bones],
         "structural_checks_passed": True,
     }
@@ -263,6 +270,11 @@ def export_collada(
         if data is None:
             continue
         rig, binding = data
+        if max((len(row) for row in binding.weights), default=0) > CLASSIC_AVATAR_MAX_INFLUENCES:
+            raise ColladaExportError(
+                f"{obj.name}: rigged COLLADA output is limited to {CLASSIC_AVATAR_MAX_INFLUENCES} influences per vertex. "
+                "Reduce weights explicitly; Nexus will not discard influences silently."
+            )
         if rig.id not in {entry["rig"].id for entry in rig_entries}:
             rig_index = len(rig_entries)
             entry = {"rig": rig, "index": rig_index,

@@ -422,6 +422,51 @@ class OperationEngine:
         )
         return results[0]
 
+    def begin_animation_preview(self, clip_id: str) -> dict[str, Any]:
+        """Start a bounded, non-undoable playback preview on the owner thread."""
+        self._require_owner_thread()
+        try:
+            clip = self.scene.animation_clips[clip_id]
+        except (KeyError, TypeError) as exc:
+            raise OperationError("Animation clip does not exist") from exc
+        for skeleton_id in {curve.skeleton_id for curve in clip.curves}:
+            rig = self.scene.skeletons.get(skeleton_id)
+            if rig is None:
+                raise OperationError("Animation clip references a missing skeleton")
+            if skeleton_id in self.scene.protected_components or any(
+                object_id in self.scene.protected_components for object_id in rig.bound_object_ids()
+            ):
+                raise OperationError("Playback preview is disabled for protected skeletons or bound meshes")
+        return self.scene.capture_animation_pose(clip_id)
+
+    def preview_animation_frame(self, clip_id: str, frame: float) -> int:
+        """Evaluate a transient playback frame without adding one undo record per tick."""
+        self._require_owner_thread()
+        try:
+            clip = self.scene.animation_clips[clip_id]
+        except (KeyError, TypeError) as exc:
+            raise OperationError("Animation clip does not exist") from exc
+        for skeleton_id in {curve.skeleton_id for curve in clip.curves}:
+            rig = self.scene.skeletons.get(skeleton_id)
+            if rig is None:
+                raise OperationError("Animation clip references a missing skeleton")
+            if skeleton_id in self.scene.protected_components or any(
+                object_id in self.scene.protected_components for object_id in rig.bound_object_ids()
+            ):
+                raise OperationError("Playback preview is disabled for protected skeletons or bound meshes")
+        try:
+            return self.scene.evaluate_animation_frame(clip_id, frame)
+        except (SceneError, ValueError) as exc:
+            raise OperationError(str(exc)) from exc
+
+    def restore_animation_preview(self, state: Mapping[str, Any]) -> None:
+        """Restore the pose that existed before transient playback began."""
+        self._require_owner_thread()
+        try:
+            self.scene.restore_animation_pose(state)
+        except (SceneError, ValueError, TypeError) as exc:
+            raise OperationError(str(exc)) from exc
+
     def merge_imported_scene(
         self,
         imported_scene: Scene,
@@ -1122,6 +1167,12 @@ class OperationEngine:
             return (), {"clip_id": args["clip_id"], "bone_id": args["bone_id"],
                         "frame": args["frame"], "key_count": count}
 
+        def set_animation_key_value(scene: Scene, args: Mapping[str, Any]):
+            scene.set_animation_key_value(args["clip_id"], args["skeleton_id"], args["bone_id"],
+                                          args["path"], args["component"], args["frame"], args["value"])
+            return (), {"clip_id": args["clip_id"], "bone_id": args["bone_id"],
+                        "frame": args["frame"]}
+
         def make_cloth(scene: Scene, args: Mapping[str, Any]):
             settings = scene.make_cloth(
                 args["object_id"], pinned_vertices=args.get("pinned_vertices"),
@@ -1478,6 +1529,8 @@ class OperationEngine:
             ("create_animation_clip", {"name"}, {"frame_rate", "clip_id"}, create_animation_clip, ()),
             ("key_bone_pose", {"clip_id", "skeleton_id", "bone_id", "frame"}, set(), key_bone_pose,
              ("skeleton_id",)),
+            ("set_animation_key_value", {"clip_id", "skeleton_id", "bone_id", "path", "component", "frame", "value"},
+             set(), set_animation_key_value, ("skeleton_id",)),
             ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
             ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
             ("make_cloth", {"object_id"}, {"pinned_vertices", "stiffness", "damping", "gravity", "floor_height"}, make_cloth, ("object_id",)),

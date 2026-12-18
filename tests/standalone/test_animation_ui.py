@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Offscreen coverage for the native Motion panel playback controls."""
+from __future__ import annotations
+
+import importlib.util
+import os
+import tempfile
+import unittest
+import uuid
+
+from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationKeyframe
+from aurora_standalone.operations import OperationEngine
+from aurora_standalone.scene import Scene
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "standalone Qt dependencies are not installed")
+class AnimationPanelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        from PySide6.QtCore import QSettings
+        from unittest.mock import patch
+        from aurora_standalone.qt_app import AuroraMainWindow
+
+        self.settings_dir = tempfile.TemporaryDirectory()
+        settings = QSettings(os.path.join(self.settings_dir.name, "motion.ini"),
+                             QSettings.Format.IniFormat)
+        with patch("aurora_standalone.qt_app.QSettings", return_value=settings):
+            self.window = AuroraMainWindow()
+        self.window._confirm_discard = lambda: True
+        mesh = self.window.scene.add_box("Test body", (1, 1, 1))
+        skeleton = self.window.scene.create_skeleton("Test rig")
+        bone = skeleton.bones[0]
+        self.window.scene.bind_mesh(mesh.id, skeleton.id)
+        self.window.scene.set_vertex_weight(mesh.id, list(range(len(mesh.mesh.vertices))), bone.id, 1.0)
+        self.mesh_id, self.skeleton_id, self.bone_id = mesh.id, skeleton.id, bone.id
+        self.clip = AnimationClip(str(uuid.uuid4()), "Two pose test", 24.0, [
+            AnimationCurve(skeleton.id, bone.id, "translation", 0, [
+                AnimationKeyframe(1, 0.0), AnimationKeyframe(3, 0.25),
+            ])
+        ], source="test")
+        self.window.scene.animation_clips[self.clip.id] = self.clip
+        self.window.engine = OperationEngine(self.window.scene)
+        self.window._refresh_animation_controls()
+
+    def tearDown(self):
+        self.window.stop_animation_playback()
+        self.window.close()
+        self.settings_dir.cleanup()
+
+    def test_play_pause_stop_key_display_and_three_test_slots(self):
+        self.assertEqual(3, len(self.window.animation_test_slots))
+        self.assertEqual(2, self.window.animation_keys.topLevelItemCount())
+        initial = list(self.window.scene.objects[self.mesh_id].mesh.vertices)
+        history_count = len(self.window.engine._undo)
+
+        self.window.play_animation()
+        self.assertTrue(self.window._animation_timer.isActive())
+        self.window._advance_animation_playback()
+        self.assertEqual(2.0, self.window.animation_frame_control.value())
+        posed = list(self.window.scene.objects[self.mesh_id].mesh.vertices)
+        self.assertNotEqual(initial, posed)
+        self.window.pause_animation()
+        self.assertFalse(self.window._animation_timer.isActive())
+        self.assertEqual(history_count, len(self.window.engine._undo))
+
+        item = self.window.animation_keys.topLevelItem(1)
+        item.setSelected(True)
+        self.window._select_animation_key()
+        self.window.animation_key_value.setValue(0.3)
+        self.window.edit_selected_animation_key()
+        edited = self.window.scene.animation_clips[self.clip.id]
+        self.assertAlmostEqual(0.3, edited.curves[0].keyframes[1].value)
+        self.assertTrue(self.window.engine.undo())
+
+        self.window.play_animation()
+        self.window._advance_animation_playback()
+        self.window.stop_animation_playback()
+        self.assertEqual(initial, self.window.scene.objects[self.mesh_id].mesh.vertices)
+        self.assertIsNone(self.window.scene.active_animation_clip_id)
+
+    def test_single_key_action_is_not_reported_as_moving_playback(self):
+        self.clip.curves[0].keyframes = [AnimationKeyframe(1, 0.0)]
+        self.window._refresh_animation_controls()
+        self.window.play_animation()
+        self.assertFalse(self.window._animation_timer.isActive())
+        self.assertIn("one pose only", self.window.animation_status.text())
+
+
+if __name__ == "__main__":
+    unittest.main()

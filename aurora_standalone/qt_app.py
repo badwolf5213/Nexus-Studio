@@ -1627,6 +1627,11 @@ class AuroraMainWindow(QMainWindow):
         self._live_mesh_status_timer = QTimer(self)
         self._live_mesh_status_timer.timeout.connect(self._refresh_live_mesh_status)
         self._live_mesh_status_timer.start(500)
+        self._animation_timer = QTimer(self)
+        self._animation_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._animation_timer.timeout.connect(self._advance_animation_playback)
+        self._animation_preview_state = None
+        self._animation_preview_clip_id = None
         self._auto_recovery_pool = QThreadPool(self)
         self._auto_recovery_pool.setMaxThreadCount(1)
         self._import_pool = QThreadPool(self)
@@ -3092,6 +3097,33 @@ class AuroraMainWindow(QMainWindow):
         clip_form.addRow("Active clip", self.animation_clip_combo)
         self.animation_frame_control = self._number(1.0, -1_000_000.0, 1_000_000.0)
         clip_form.addRow("Frame", self.animation_frame_control)
+        playback = QHBoxLayout()
+        self.animation_play_button = QPushButton("Play")
+        self.animation_pause_button = QPushButton("Pause")
+        self.animation_stop_button = QPushButton("Stop / Restore")
+        self.animation_previous_button = QPushButton("◀ Frame")
+        self.animation_next_button = QPushButton("Frame ▶")
+        self.animation_play_button.clicked.connect(self.play_animation)
+        self.animation_pause_button.clicked.connect(self.pause_animation)
+        self.animation_stop_button.clicked.connect(self.stop_animation_playback)
+        self.animation_previous_button.clicked.connect(lambda: self.step_animation_frame(-1))
+        self.animation_next_button.clicked.connect(lambda: self.step_animation_frame(1))
+        for button in (self.animation_play_button, self.animation_pause_button,
+                       self.animation_stop_button, self.animation_previous_button,
+                       self.animation_next_button):
+            playback.addWidget(button)
+        clip_form.addRow("Playback", playback)
+        playback_options = QHBoxLayout()
+        self.animation_loop_checkbox = QCheckBox("Loop")
+        self.animation_loop_checkbox.setChecked(True)
+        self.animation_speed_combo = QComboBox()
+        for label, speed in (("0.25×", 0.25), ("0.5×", 0.5), ("1×", 1.0), ("2×", 2.0)):
+            self.animation_speed_combo.addItem(label, speed)
+        self.animation_speed_combo.setCurrentIndex(2)
+        playback_options.addWidget(self.animation_loop_checkbox)
+        playback_options.addWidget(QLabel("Speed"))
+        playback_options.addWidget(self.animation_speed_combo)
+        clip_form.addRow("Playback options", playback_options)
         key_pose = QPushButton("Key Selected Bone Pose")
         key_pose.setToolTip("Store the selected bone's current translation and Euler rotation as six editable animation curves.")
         key_pose.clicked.connect(self.key_selected_bone_pose)
@@ -3103,7 +3135,29 @@ class AuroraMainWindow(QMainWindow):
         self.animation_status.setWordWrap(True)
         clip_form.addRow(self.animation_status)
         layout.addWidget(clip_group)
-        layout.addWidget(QLabel("Constraints, shape-key animation, interpolation editing, playback controls, and animation export are not yet implemented."))
+        test_group = QGroupBox("Avatar / Clothing Test Animations (up to 3)")
+        test_form = QFormLayout(test_group)
+        self.animation_test_slots = []
+        for slot in range(3):
+            combo = QComboBox()
+            combo.currentIndexChanged.connect(lambda _index, field=combo: self._select_test_animation(field))
+            self.animation_test_slots.append(combo)
+            test_form.addRow(f"Test slot {slot + 1}", combo)
+        layout.addWidget(test_group)
+        self.animation_keys = QTreeWidget()
+        self.animation_keys.setHeaderLabels(["Bone", "Channel", "Axis", "Frame", "Value", "Interpolation"])
+        self.animation_keys.itemSelectionChanged.connect(self._select_animation_key)
+        self.animation_keys.setMinimumHeight(120)
+        layout.addWidget(QLabel("Clip keyframes (first 10,000 shown)"))
+        layout.addWidget(self.animation_keys)
+        key_edit = QHBoxLayout()
+        self.animation_key_value = self._number(0.0, -1_000_000.0, 1_000_000.0)
+        edit_key = QPushButton("Update Selected Key")
+        edit_key.clicked.connect(self.edit_selected_animation_key)
+        key_edit.addWidget(self.animation_key_value)
+        key_edit.addWidget(edit_key)
+        layout.addLayout(key_edit)
+        layout.addWidget(QLabel("Constraints, shape-key animation, NLA, and COLLADA animation export remain unsupported."))
         layout.addStretch(1)
         return page
 
@@ -3120,6 +3174,15 @@ class AuroraMainWindow(QMainWindow):
             index = 0
         self.animation_clip_combo.setCurrentIndex(index)
         del blocker
+        for slot in getattr(self, "animation_test_slots", ()):
+            previous_slot = slot.currentData()
+            slot_blocker = QSignalBlocker(slot)
+            slot.clear()
+            slot.addItem("(none)", None)
+            for clip in sorted(self.scene.animation_clips.values(), key=lambda item: item.name.casefold()):
+                slot.addItem(clip.name, clip.id)
+            slot.setCurrentIndex(max(0, slot.findData(previous_slot)))
+            del slot_blocker
         self._sync_animation_frame()
 
     def _sync_animation_frame(self, *_args):
@@ -3135,6 +3198,157 @@ class AuroraMainWindow(QMainWindow):
                 f"{clip.name}: {len(clip.curves)} curves, frames {clip.frame_start:g}–{clip.frame_end:g}."
                 if clip else "No animation clips in this project."
             )
+        self._refresh_animation_keyframes()
+
+    def _refresh_animation_keyframes(self):
+        if not hasattr(self, "animation_keys"):
+            return
+        self.animation_keys.clear()
+        clip = self.scene.animation_clips.get(self.animation_clip_combo.currentData())
+        if clip is None:
+            return
+        bone_names = {bone.id: bone.name for skeleton in self.scene.skeletons.values()
+                      for bone in skeleton.bones}
+        axes = "WXYZ"
+        count = 0
+        for curve in clip.curves:
+            for key in curve.keyframes:
+                if count >= 10_000:
+                    self.animation_keys.addTopLevelItem(QTreeWidgetItem([
+                        "…", "Display limit", "", "", "", "Use exported clip for remaining keys"
+                    ]))
+                    return
+                axis = axes[curve.component] if curve.path == "rotation_quaternion" else "XYZ"[curve.component]
+                channel = {"translation": "Translation", "rotation_euler": "Rotation Euler",
+                           "rotation_quaternion": "Rotation Quaternion"}[curve.path]
+                item = QTreeWidgetItem([bone_names.get(curve.bone_id, "Missing bone"), channel, axis,
+                                        f"{key.frame:g}", f"{key.value:g}", key.interpolation.title()])
+                item.setData(0, Qt.ItemDataRole.UserRole,
+                             (clip.id, curve.skeleton_id, curve.bone_id, curve.path,
+                              curve.component, key.frame, key.value))
+                self.animation_keys.addTopLevelItem(item)
+                count += 1
+
+    def _select_animation_key(self):
+        selected = self.animation_keys.selectedItems() if hasattr(self, "animation_keys") else []
+        if not selected:
+            return
+        data = selected[0].data(0, Qt.ItemDataRole.UserRole)
+        if not data:
+            return
+        _clip_id, skeleton_id, bone_id, _path, _component, frame, value = data
+        self.animation_frame_control.setValue(frame)
+        self.animation_key_value.setValue(value)
+        if hasattr(self, "rig_skeleton_combo"):
+            self.rig_skeleton_combo.setCurrentIndex(self.rig_skeleton_combo.findData(skeleton_id))
+            self.rig_bone_combo.setCurrentIndex(self.rig_bone_combo.findData(bone_id))
+
+    def edit_selected_animation_key(self):
+        selected = self.animation_keys.selectedItems()
+        if not selected:
+            self.report_error("Select a keyframe row to edit its value.")
+            return
+        data = selected[0].data(0, Qt.ItemDataRole.UserRole)
+        if not data:
+            self.report_error("The selected row is informational and cannot be edited.")
+            return
+        clip_id, skeleton_id, bone_id, path, component, frame, _old_value = data
+        self._run("set_animation_key_value", {
+            "clip_id": clip_id, "skeleton_id": skeleton_id, "bone_id": bone_id,
+            "path": path, "component": component, "frame": frame,
+            "value": self.animation_key_value.value(),
+        })
+
+    def _select_test_animation(self, slot):
+        clip_id = slot.currentData()
+        if clip_id:
+            self.animation_clip_combo.setCurrentIndex(self.animation_clip_combo.findData(clip_id))
+
+    def play_animation(self):
+        clip = self.scene.animation_clips.get(self.animation_clip_combo.currentData())
+        if clip is None:
+            self.report_error("Create or select an animation clip first.")
+            return
+        if clip.frame_end <= clip.frame_start:
+            self.animation_status.setText(
+                f"{clip.name} contains one pose only; it has no moving frame range to play."
+            )
+            return
+        if self._animation_preview_state is not None and self._animation_preview_clip_id != clip.id:
+            self.stop_animation_playback()
+        if self._animation_preview_state is None:
+            try:
+                self._animation_preview_state = self.engine.begin_animation_preview(clip.id)
+                self._animation_preview_clip_id = clip.id
+            except ValueError as exc:
+                self.report_error(str(exc))
+                return
+        speed = float(self.animation_speed_combo.currentData() or 1.0)
+        self._animation_timer.start(max(1, round(1000 / clip.frame_rate / speed)))
+        self.animation_status.setText(f"Playing {clip.name}…")
+
+    def pause_animation(self):
+        if self._animation_timer.isActive():
+            self._animation_timer.stop()
+            self.animation_status.setText("Playback paused; the preview pose is held until resumed or restored.")
+
+    def stop_animation_playback(self):
+        timer = getattr(self, "_animation_timer", None)
+        if timer is not None:
+            timer.stop()
+        state = getattr(self, "_animation_preview_state", None)
+        if state is not None:
+            try:
+                self.engine.restore_animation_preview(state)
+            except ValueError as exc:
+                self.report_error(f"Could not restore the pre-playback pose: {exc}")
+            self._animation_preview_state = None
+            self._animation_preview_clip_id = None
+            for canvas in getattr(self, "_canvases", {}).values():
+                canvas.update()
+            if hasattr(self, "animation_status"):
+                self._sync_animation_frame()
+
+    def step_animation_frame(self, direction: int):
+        clip = self.scene.animation_clips.get(self.animation_clip_combo.currentData())
+        if clip is None:
+            self.report_error("Create or select an animation clip first.")
+            return
+        self.stop_animation_playback()
+        first = math.ceil(clip.frame_start)
+        last = math.floor(clip.frame_end)
+        frame = min(last, max(first, round(self.animation_frame_control.value()) + direction))
+        self.animation_frame_control.setValue(frame)
+        self.evaluate_animation_frame()
+
+    def _advance_animation_playback(self):
+        clip_id = self._animation_preview_clip_id
+        clip = self.scene.animation_clips.get(clip_id)
+        if clip is None:
+            self.stop_animation_playback()
+            return
+        frame = self.animation_frame_control.value() + 1.0
+        if frame > clip.frame_end:
+            if self.animation_loop_checkbox.isChecked():
+                frame = clip.frame_start
+            else:
+                self._animation_timer.stop()
+                self.animation_frame_control.setValue(clip.frame_end)
+                self.animation_status.setText("Playback complete; press Stop / Restore to return to the original pose.")
+                return
+        try:
+            self.engine.preview_animation_frame(clip.id, frame)
+        except ValueError as exc:
+            self.stop_animation_playback()
+            self.report_error(str(exc))
+            return
+        self.animation_frame_control.setValue(frame)
+        for canvas in self._canvases.values():
+            canvas.update()
+
+    def _before_animation_edit(self):
+        if getattr(self, "_animation_preview_state", None) is not None:
+            self.stop_animation_playback()
 
     def create_animation_clip(self):
         result = self._run("create_animation_clip", {
@@ -5827,6 +6041,7 @@ class AuroraMainWindow(QMainWindow):
         self.clear_material_map()
 
     def _run(self, operation_id: str, parameters: dict):
+        self._before_animation_edit()
         if not self._ensure_editable():
             return None
         try:
@@ -6869,6 +7084,7 @@ class AuroraMainWindow(QMainWindow):
             self.report_error(str(exc))
 
     def undo(self):
+        self.stop_animation_playback()
         if not self._ensure_editable():
             return
         try:
@@ -6879,6 +7095,7 @@ class AuroraMainWindow(QMainWindow):
             self.report_error(str(exc))
 
     def redo(self):
+        self.stop_animation_playback()
         if not self._ensure_editable():
             return
         try:
@@ -6891,6 +7108,7 @@ class AuroraMainWindow(QMainWindow):
     def new_project(self):
         if not self._confirm_discard():
             return
+        self.stop_animation_playback()
         last_layout = ViewportLayout.from_dict(self.layout.to_dict())
         self._cancel_import_for_project_change()
         self.scene = Scene()
@@ -6931,6 +7149,7 @@ class AuroraMainWindow(QMainWindow):
     ):
         if not self._confirm_discard():
             return False
+        self.stop_animation_playback()
         try:
             opened = load_scene_project(path)
             project_assets: dict[str, bytes] = {}
@@ -7008,6 +7227,7 @@ class AuroraMainWindow(QMainWindow):
         return self._save_to(Path(path))
 
     def _save_to(self, path: Path):
+        self.stop_animation_playback()
         if self._read_only_assets:
             self.report_error(
                 "Saving is disabled for this large-asset project to protect its embedded media. "
@@ -7058,6 +7278,7 @@ class AuroraMainWindow(QMainWindow):
 
     def closeEvent(self, event):  # noqa: N802
         if self._confirm_discard():
+            self.stop_animation_playback()
             timer = getattr(self, "_session_save_timer", None)
             if timer is not None:
                 timer.stop()

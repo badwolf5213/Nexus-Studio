@@ -12,7 +12,9 @@ import uuid
 Vec3 = tuple[float, float, float]
 Mat4 = tuple[tuple[float, float, float, float], ...]
 MAX_BONES = 256
-MAX_INFLUENCES = 4
+# Preserve DCC source weights internally up to the full bounded skeleton size.
+# Viewer-specific exporters enforce their own smaller influence limits.
+MAX_INFLUENCES = MAX_BONES
 
 
 class RiggingError(ValueError):

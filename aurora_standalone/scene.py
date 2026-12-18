@@ -1930,8 +1930,8 @@ class Scene:
                 if weight > 0.0:
                     row[bone_id] = weight
                 updated[index] = row
-            if len(updated[index]) > 4:
-                raise SceneError("A vertex may have at most four bone influences")
+            if len(updated[index]) > len(rig.bones):
+                raise SceneError("A vertex cannot have more bone influences than its skeleton contains")
         for index, row in updated.items():
             binding.weights[index] = row
         return len(vertex_indices)
@@ -2081,6 +2081,76 @@ class Scene:
         except (AnimationError, RiggingError) as exc:
             raise SceneError(str(exc)) from exc
 
+    def capture_animation_pose(self, clip_id: str) -> dict[str, Any]:
+        """Capture the transient pose state needed to restore a playback preview."""
+        clip = self.animation_clips.get(clip_id)
+        if clip is None:
+            raise SceneError("Animation clip does not exist")
+        clip.validate()
+        skeleton_ids = {curve.skeleton_id for curve in clip.curves}
+        for skeleton_id in skeleton_ids:
+            self._skeleton(skeleton_id)
+        return {
+            "clip_id": self.active_animation_clip_id,
+            "frame": self.animation_frame,
+            "skeletons": {
+                skeleton_id: [
+                    (bone.id, bone.pose_translation, bone.pose_rotation_degrees)
+                    for bone in self._skeleton(skeleton_id).bones
+                ] for skeleton_id in skeleton_ids
+            },
+        }
+
+    def restore_animation_pose(self, state: Mapping[str, Any]) -> None:
+        """Restore pre-preview bone pose and recompute bound meshes atomically."""
+        if not isinstance(state, Mapping) or not isinstance(state.get("skeletons"), Mapping):
+            raise SceneError("Animation preview state is invalid")
+        skeleton_states = state["skeletons"]
+        if any(skeleton_id not in self.skeletons for skeleton_id in skeleton_states):
+            raise SceneError("Animation preview references a missing skeleton")
+        old_poses = {
+            skeleton_id: [(bone, bone.pose_translation, bone.pose_rotation_degrees)
+                          for bone in self._skeleton(skeleton_id).bones]
+            for skeleton_id in skeleton_states
+        }
+        object_ids = {object_id for skeleton_id in skeleton_states
+                      for object_id in self._skeleton(skeleton_id).bound_object_ids()}
+        old_vertices = {object_id: self._object(object_id).mesh.vertices for object_id in object_ids}
+        old_clip, old_frame = self.active_animation_clip_id, self.animation_frame
+        try:
+            for skeleton_id, values in skeleton_states.items():
+                if not isinstance(values, list):
+                    raise SceneError("Animation preview bone state is invalid")
+                rig = self._skeleton(skeleton_id)
+                by_id = {bone.id: bone for bone in rig.bones}
+                if len(values) != len(by_id):
+                    raise SceneError("Animation preview bone state is incomplete")
+                for entry in values:
+                    if not isinstance(entry, (tuple, list)) or len(entry) != 3 or entry[0] not in by_id:
+                        raise SceneError("Animation preview bone state contains an invalid bone")
+                    bone = by_id[entry[0]]
+                    bone.pose_translation = _vector(entry[1], 3, "Bone pose translation")
+                    bone.pose_rotation_degrees = _vector(entry[2], 3, "Bone pose rotation")
+            for object_id in object_ids:
+                obj = self._object(object_id)
+                if obj.skin_binding is None:
+                    raise SceneError("Animation preview binding is no longer valid")
+                rig = self._skeleton(obj.skin_binding.skeleton_id)
+                obj.mesh.vertices = deformed_vertices(rig, obj.skin_binding)
+                obj.mesh.validate()
+            self.active_animation_clip_id = state.get("clip_id")
+            self.animation_frame = _number(state.get("frame", 1.0), "Animation frame")
+            self.validate()
+        except Exception:
+            for values in old_poses.values():
+                for bone, translation, rotation in values:
+                    bone.pose_translation, bone.pose_rotation_degrees = translation, rotation
+            for object_id, vertices in old_vertices.items():
+                if object_id in self.objects:
+                    self.objects[object_id].mesh.vertices = vertices
+            self.active_animation_clip_id, self.animation_frame = old_clip, old_frame
+            raise
+
     def create_animation_clip(self, name: str, frame_rate: float = 24.0,
                               clip_id: str | None = None) -> AnimationClip:
         if not isinstance(name, str) or not name.strip() or len(name) > 512:
@@ -2133,6 +2203,28 @@ class Scene:
         self.active_animation_clip_id = candidate.id
         self.animation_frame = frame
         return sum(len(curve.keyframes) for curve in candidate.curves)
+
+    def set_animation_key_value(self, clip_id: str, skeleton_id: str, bone_id: str,
+                                path: str, component: int, frame: float, value: float) -> None:
+        clip = self.animation_clips.get(clip_id)
+        if clip is None:
+            raise SceneError("Animation clip does not exist")
+        frame = _number(frame, "Animation key frame")
+        value = _number(value, "Animation key value")
+        import copy
+        candidate = copy.deepcopy(clip)
+        curve = next((item for item in candidate.curves
+                      if item.skeleton_id == skeleton_id and item.bone_id == bone_id
+                      and item.path == path and item.component == component), None)
+        key = next((item for item in curve.keyframes if item.frame == frame), None) if curve else None
+        if key is None:
+            raise SceneError("Select an existing animation keyframe to edit")
+        key.value = value
+        try:
+            candidate.validate()
+        except AnimationError as exc:
+            raise SceneError(str(exc)) from exc
+        self.animation_clips[clip_id] = candidate
 
     def _skeleton(self, skeleton_id: str) -> Skeleton:
         try:
