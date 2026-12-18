@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import struct
+import importlib.util
 import tempfile
 import unittest
 import uuid
@@ -92,6 +93,47 @@ class SecondLifeAnimationExportTests(unittest.TestCase):
         final_position_x = by_name["mPelvis"]["positions"][-1][1] / 6553.5 - 5.0
         self.assertAlmostEqual(0.1, final_position_x, delta=0.0002)
         self.assertEqual(0, parsed["constraint_count"])
+
+    def test_export_is_readable_by_viewer_derived_independent_parser(self):
+        """Check bytes with Firestorm's LGPL viewer-derived Anim parser, not our decoder."""
+        reference_path = Path(__file__).parent / "references" / "secondlife_anim_tool.py"
+        source = reference_path.read_text(encoding="utf-8")
+        # The reference script is a Python 2 viewer-era translation. This is a
+        # compatibility-only adjustment for Python 3's bytes API; parsing
+        # logic and binary layouts remain the reference implementation's.
+        source = source.replace('split("\\000", 1)', 'split(b"\\000", 1)')
+        spec = importlib.util.spec_from_loader("secondlife_anim_reference", loader=None)
+        reference = importlib.util.module_from_spec(spec)
+        exec(compile(source, str(reference_path), "exec"), reference.__dict__)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_sl_anim(
+                Path(directory) / "motion.anim", self.clip(), self.skeleton, self.skeleton.id,
+                priority=4, loop=True, ease_in=0.2, ease_out=0.3,
+            )
+            parsed = reference.Anim(str(path))
+            payload = path.read_bytes()
+
+        self.assertEqual((1, 0, 4), (parsed.version, parsed.sub_version, parsed.base_priority))
+        self.assertAlmostEqual(2 / 24, parsed.duration, places=6)
+        self.assertTrue(parsed.loop)
+        self.assertAlmostEqual(0.2, parsed.ease_in_duration, places=6)
+        self.assertAlmostEqual(0.3, parsed.ease_out_duration, places=6)
+        by_name = {joint.joint_name.decode("ascii"): joint for joint in parsed.joints}
+        self.assertEqual({"mPelvis", "mTorso"}, set(by_name))
+        pelvis = by_name["mPelvis"]
+        self.assertEqual(3, len(pelvis.rotation_curve.keys))
+        self.assertEqual(3, len(pelvis.position_curve.keys))
+        self.assertAlmostEqual(0.1, pelvis.position_curve.keys[-1].position[0], delta=0.0002)
+        torso = by_name["mTorso"]
+        self.assertGreater(torso.rotation_curve.keys[-1].rotation[0], 0.4)
+        self.assertEqual([], parsed.constraints.constraints)
+
+        with tempfile.TemporaryDirectory() as directory:
+            malformed = Path(directory) / "truncated.anim"
+            malformed.write_bytes(payload[:7])
+            with self.assertRaises(reference.BadFormat):
+                reference.Anim(str(malformed))
 
     def test_export_rejects_static_unsupported_and_out_of_range_channels(self):
         static = self.clip()

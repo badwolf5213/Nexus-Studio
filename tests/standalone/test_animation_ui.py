@@ -113,6 +113,26 @@ class AnimationPanelTests(unittest.TestCase):
             ), payload)
         self.assertIn("Review it in a compatible viewer", self.window.statusBar().currentMessage())
 
+    def test_motion_panel_exports_bvh_with_selected_target(self):
+        from unittest.mock import patch
+        from pybvh import read_bvh_file
+
+        with tempfile.TemporaryDirectory() as directory:
+            destination = os.path.join(directory, "walk.bvh")
+            self.window._refresh_rig_controls()
+            self.window.rig_skeleton_combo.setCurrentIndex(
+                self.window.rig_skeleton_combo.findData(self.skeleton_id)
+            )
+            self.window.bvh_target_combo.setCurrentIndex(self.window.bvh_target_combo.findData("generic"))
+            self.window.bvh_sample_rate.setValue(30.0)
+            with patch("aurora_standalone.qt_app.QFileDialog.getSaveFileName",
+                       return_value=(destination, "BioVision Hierarchy (*.bvh)")):
+                self.window.export_bvh_animation()
+            parsed = read_bvh_file(destination, world_up="+z")
+        self.assertEqual(4, parsed.frame_count)
+        self.assertEqual(["Root"], parsed.joint_names)
+        self.assertIn("viewer behavior remains unverified", self.window.statusBar().currentMessage())
+
     def test_imported_skin_map_preview_approval_and_undo(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox

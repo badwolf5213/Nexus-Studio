@@ -1,2 +1,4 @@
 # Optional independent COLLADA integration-test parser; never imported by Aurora runtime.
 pycollada==0.9.3
+# MIT independent BVH reader/forward-kinematics implementation for export tests; never imported by Aurora runtime.
+pybvh==0.9.0

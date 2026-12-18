@@ -45,6 +45,7 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
 
 from .auto_recovery import AutoRecoveryEntry, AutoRecoveryStore
 from .anim_export import AnimExportError, export_sl_anim
+from .bvh_export import BvhExportError, export_bvh
 from .alice_service import AliceError, AliceProposal, AliceService, ChatGPTWorkspaceProvider, redact_error
 from .diagnostics import configure_diagnostics, install_exception_logging
 from .collada_export import EXPORT_PROFILES, export_collada, rigged_collada_preflight
@@ -3126,7 +3127,7 @@ class AuroraMainWindow(QMainWindow):
         layout.addWidget(self._notice_label(
             "Create a clip, pose a bound skeleton in the Avatar tab, and key the selected bone at the chosen frame. "
             "Supported legacy Blender pose-bone Action curves can also be imported. Playback and frame stepping preview translation and Euler/quaternion rotation. "
-            "Second Life .anim export is available for supported rotation and mPelvis translation tracks; BVH export is not available. "
+            "Second Life .anim export supports documented rotation and mPelvis translation tracks. BVH export can bake the selected clip with a chosen sample rate. "
             "Review exported animation in a compatible viewer before use; it has not been validated in-world."
         ))
         clip_group = QGroupBox("Animation Clip")
@@ -3186,6 +3187,18 @@ class AuroraMainWindow(QMainWindow):
         export_anim = QPushButton("Export Second Life .anim…")
         export_anim.clicked.connect(self.export_sl_animation)
         clip_form.addRow(export_anim)
+        self.bvh_target_combo = QComboBox()
+        self.bvh_target_combo.addItem("General BVH (Z-up, meters)", "generic")
+        self.bvh_target_combo.addItem("SL-style BVH (Z-up, inches; verify target)", "sl_upload")
+        self.bvh_sample_rate = self._number(30.0, 1.0, 240.0)
+        bvh_options = QHBoxLayout()
+        bvh_options.addWidget(self.bvh_target_combo, 2)
+        bvh_options.addWidget(QLabel("Sample rate"))
+        bvh_options.addWidget(self.bvh_sample_rate, 1)
+        clip_form.addRow("BVH target", bvh_options)
+        export_bvh_button = QPushButton("Export BVH…")
+        export_bvh_button.clicked.connect(self.export_bvh_animation)
+        clip_form.addRow(export_bvh_button)
         key_pose = QPushButton("Key Selected Bone Pose")
         key_pose.setToolTip("Store the selected bone's current translation and Euler rotation as six editable animation curves.")
         key_pose.clicked.connect(self.key_selected_bone_pose)
@@ -3464,6 +3477,36 @@ class AuroraMainWindow(QMainWindow):
             f"Wrote {result.name} ({result.stat().st_size:,} bytes). Review it in a compatible viewer before upload.",
             8000,
         )
+
+    def export_bvh_animation(self):
+        clip = self.scene.animation_clips.get(self.animation_clip_combo.currentData())
+        skeleton_id = self.rig_skeleton_combo.currentData() if hasattr(self, "rig_skeleton_combo") else None
+        skeleton = self.scene.skeletons.get(skeleton_id) if skeleton_id else None
+        if clip is None or skeleton is None:
+            self.report_error("Select an animation clip and its skeleton before exporting BVH.")
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Export BVH Animation", f"{clip.name}.bvh",
+                                               "BioVision Hierarchy (*.bvh)")
+        if not path:
+            return
+        try:
+            result, report = export_bvh(
+                path, clip, skeleton, skeleton.id,
+                sample_rate=self.bvh_sample_rate.value(),
+                target=self.bvh_target_combo.currentData(),
+            )
+        except (BvhExportError, OSError, ValueError) as exc:
+            self.report_error(f"BVH export failed; the current project was not changed: {exc}")
+            return
+        details = (f"Wrote {result.name}: {report.joint_count} joints, {report.animated_joint_count} animated, "
+                   f"{report.frame_count} frames, {report.duration_seconds:.4f} seconds at "
+                   f"{report.effective_frame_rate:.4f} fps.\n\n"
+                   "BVH cannot store loop/ease metadata, constraints, scale, or per-joint priorities. "
+                   "This file has not been tested in a viewer/grid.")
+        if report.warnings:
+            details += "\n\n" + "\n".join(report.warnings)
+        self.animation_status.setText(details)
+        self.statusBar().showMessage(f"Wrote {result.name}; viewer behavior remains unverified.", 8000)
 
     def _avatar_page(self):
         page, layout = self._page_layout("Avatar Rigging")

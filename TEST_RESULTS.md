@@ -1,3 +1,12 @@
+## BVH export and independent animation parsing (2026-12-18)
+
+- Full standalone suite: **305 passed, 0 failures, 0 skips** using the disposable PySide6 validation environment and `QT_QPA_PLATFORM=offscreen`. This is isolated source/offscreen validation, not packaged-runtime or visual desktop acceptance. The suite printed the expected injected OpenGL shader-failure diagnostic before its CPU-fallback test.
+- Focused export/UI tests: **16 passed** across `test_bvh_export`, `test_animation_ui`, and `test_animation_export`.
+- BVH output is parsed with independent `pybvh==0.9.0` (MIT, test-only). Coverage checks hierarchy, Z-up offsets, frame duration/rate, sampled rotation and root motion, malformed multi-root rejection, cancellation, and failed/cancelled export preservation. The user-facing Motion controls are exercised offscreen.
+- Real source fixture: `Test Files/Aurora_Rig_03.blend` imported as 19 bound meshes and 208 bones. Its Action contains 896 single-key curves and is not a moving clip. A labeled synthetic two-key diagnostic clip was applied to the actual weighted rig; vertex positions changed, its BVH output independently parsed as 208 joints / 49 frames, and the `.nexus` save/reopen retained rig, weights, clip, and exact source bytes. This does not claim compatibility with a source animation from the fixture.
+- `.anim` output was parsed with Firestorm's viewer-derived `anim_tool.py` reference (upstream source and LGPL notice retained under `tests/standalone/references/`). A test-only Python 3 bytes API adaptation was applied at load time. It verified version/header, priority, duration, loop/ease fields, joint names, quantized rotation and pelvis position samples, empty constraints, and truncated-file rejection. This is independent format-parser evidence, not execution of the Second Life viewer.
+- No source Avastar bind-pose/joint-offset reference comparison, fitted-mesh shape-slider evaluation, Ruth2 authoritative map association, graphical desktop inspection, Northern Lights Grid Viewer playback, live-grid upload, application build, package, installer, workflow, release, or push was performed.
+
 ## Bento/Fitted rigged DAE profiles and Second Life animation export (2026-12-18)
 
 - Full standalone suite: **290 passed, 0 failures, 0 skips** (`QT_QPA_PLATFORM=offscreen`). `compileall -q aurora_standalone tests/standalone` and `git diff --check` passed.
