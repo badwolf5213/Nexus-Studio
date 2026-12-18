@@ -53,7 +53,7 @@ from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
-from .rigging import deformed_vertices
+from .rigging import deformed_vertices, transform_provenance_summary
 from .scene_project import load_scene_project, save_scene_project
 from .source_documents import SourceDocument
 from .skeleton_import import SkeletonImportError, import_skeleton_file
@@ -3534,6 +3534,11 @@ class AuroraMainWindow(QMainWindow):
         create_form.addRow(import_skeleton_button)
         self.rig_skeleton_combo = QComboBox()
         create_form.addRow("Active skeleton", self.rig_skeleton_combo)
+        self.rig_transform_provenance = QLabel()
+        self.rig_transform_provenance.setWordWrap(True)
+        self.rig_transform_provenance.setObjectName("rigTransformProvenance")
+        create_form.addRow("Transform source", self.rig_transform_provenance)
+        self.rig_skeleton_combo.currentIndexChanged.connect(self._refresh_rig_transform_provenance)
         self.rig_hierarchy_tree = QTreeWidget()
         self.rig_hierarchy_tree.setHeaderLabels(["Joint", "Parent", "Rest head (m)", "Role"])
         self.rig_hierarchy_tree.setMinimumHeight(150)
@@ -3667,6 +3672,7 @@ class AuroraMainWindow(QMainWindow):
             index = 0
         self.rig_skeleton_combo.setCurrentIndex(index)
         del blocker
+        self._refresh_rig_transform_provenance()
         self._refresh_rig_bones()
         active = self.scene.objects.get(self.scene.active_object_id)
         if active and active.skin_binding:
@@ -3679,6 +3685,22 @@ class AuroraMainWindow(QMainWindow):
         else:
             self.rig_status.setText("Create a skeleton, add bones, select a mesh, and bind it to begin.")
         self._refresh_unresolved_skin_controls()
+
+    def _refresh_rig_transform_provenance(self, *_args):
+        if not hasattr(self, "rig_transform_provenance"):
+            return
+        active_rig = self.scene.skeletons.get(self.rig_skeleton_combo.currentData())
+        if active_rig is None:
+            self.rig_transform_provenance.setText("No active skeleton transform data.")
+            return
+        provenance = transform_provenance_summary(active_rig)
+        self.rig_transform_provenance.setText(
+            f"Imported rest transforms: {provenance['source_rest']}/{provenance['bones']}. "
+            f"Source bind matrices: {provenance['source_bind']}; source inverse binds: "
+            f"{provenance['source_inverse_bind']}; explicit joint offsets: "
+            f"{provenance['source_joint_offsets']}. Missing bind/offset values remain unknown; "
+            "Nexus does not infer Avastar bind poses from rest transforms."
+        )
 
     def _refresh_unresolved_skin_controls(self, *_args):
         if not hasattr(self, "unresolved_mesh_combo"):

@@ -4,6 +4,10 @@ The UV Editor supports direct UV-face picking, Shift add/remove, Select All/Clea
 
 # Aurora Nexus Module Status
 
+## Rig transform provenance (2026-12-18)
+
+Bone records now distinguish imported rest matrices from optional authored bind matrices, reference transforms, and explicit joint-position offsets, with validated provenance and backward-compatible `.nexus` defaults. Avatar UI reports what is actually known. The real Aurora_Rig_03 and Ruth2 fixtures did not expose separate Avastar bind/offset data in the currently interpreted armature/bone fields; the reader warns instead of deriving it from rest matrices. Existing DAE behavior is unchanged. Avastar-specific conversion/export remains blocked on a genuine fixture or authoritative metadata layout plus reference comparisons.
+
 ## Animation interchange update (2026-12-18)
 
 The Motion panel exposes sampled BVH export with configurable frame rate and General (Z-up/meters) or Second Life/OpenSim (Z-up/inches) targets. It retains hierarchy/names, rejects unsupported SL channels, enforces frame/payload bounds, checks cancellation, and publishes atomically. `pybvh` independently parses BVH output and evaluates sampled motion. `.anim` output is independently read by the Firestorm viewer-derived parser included only in test references (LGPL notice retained). These parser checks do not establish target viewer playback. `Aurora_Rig_03.blend` contains only one-key source Action curves; its motion test uses a labeled synthetic clip on the imported real weighted rig. Avastar bind/joint-offset semantics, fitted shape-slider deformation, Ruth2 source-map identity, and GUI/viewer/grid acceptance remain unverified.

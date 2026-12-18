@@ -65,6 +65,32 @@ class Bone:
     # computed from the imported rest transform. Older projects load as
     # unknown, never retroactively relabeled as source-authored.
     inverse_bind_source: str = "unknown"
+    # Optional matrices use Aurora's column-vector, Z-up, meter scene basis.
+    # Keep transform meanings separate: a DCC rest matrix is not evidence of
+    # an Avastar bind pose or SL joint offset. Importers must convert basis and
+    # record source provenance before filling these fields.
+    rest_transform_source: str = "unknown"
+    source_bind_matrix: Mat4 | None = None
+    source_bind_matrix_source: str = "not_provided"
+    standard_reference_matrix: Mat4 | None = None
+    reference_transform_source: str = "not_provided"
+    joint_position_offset: Vec3 | None = None
+    joint_offset_source: str = "not_provided"
+
+    @staticmethod
+    def _validated_matrix(value, label: str) -> Mat4:
+        if (not isinstance(value, (tuple, list)) or len(value) != 4
+                or any(not isinstance(row, (tuple, list)) or len(row) != 4 for row in value)):
+            raise RiggingError(f"Bone {label} must be a 4x4 matrix")
+        matrix = tuple(tuple(float(component) for component in row) for row in value)
+        if any(not math.isfinite(component) for row in matrix for component in row):
+            raise RiggingError(f"Bone {label} must contain finite numbers")
+        if any(abs(matrix[3][index] - expected) > 1e-8
+               for index, expected in enumerate((0.0, 0.0, 0.0, 1.0))):
+            raise RiggingError(f"Bone {label} must be affine")
+        if abs(_determinant3(matrix)) <= 1e-12:
+            raise RiggingError(f"Bone {label} must be invertible")
+        return matrix
 
     def validate(self) -> None:
         _id(self.id, "Bone ID")
@@ -79,18 +105,7 @@ class Bone:
         if any(abs(component) > 360_000.0 for component in self.pose_rotation_degrees):
             raise RiggingError("Bone pose rotation exceeds the supported 360,000-degree range")
         if self.rest_matrix is not None:
-            if (not isinstance(self.rest_matrix, (tuple, list)) or len(self.rest_matrix) != 4
-                    or any(not isinstance(row, (tuple, list)) or len(row) != 4 for row in self.rest_matrix)):
-                raise RiggingError("Bone rest transform must be a 4x4 matrix")
-            matrix = tuple(tuple(float(value) for value in row) for row in self.rest_matrix)
-            if any(not math.isfinite(value) for row in matrix for value in row):
-                raise RiggingError("Bone rest transform must contain finite numbers")
-            if any(abs(matrix[3][index] - expected) > 1e-8
-                   for index, expected in enumerate((0.0, 0.0, 0.0, 1.0))):
-                raise RiggingError("Bone rest transform must be affine")
-            if abs(_determinant3(matrix)) <= 1e-12:
-                raise RiggingError("Bone rest transform must be invertible")
-            self.rest_matrix = matrix
+            self.rest_matrix = self._validated_matrix(self.rest_matrix, "rest transform")
         if self.inverse_bind_matrix is not None:
             if (not isinstance(self.inverse_bind_matrix, (tuple, list)) or len(self.inverse_bind_matrix) != 4
                     or any(not isinstance(row, (tuple, list)) or len(row) != 4 for row in self.inverse_bind_matrix)):
@@ -104,12 +119,35 @@ class Bone:
             if abs(_determinant3(matrix)) <= 1e-12:
                 raise RiggingError("Bone inverse bind transform must be invertible")
             self.inverse_bind_matrix = matrix
+        if self.source_bind_matrix is not None:
+            self.source_bind_matrix = self._validated_matrix(self.source_bind_matrix, "source bind transform")
+        if self.standard_reference_matrix is not None:
+            self.standard_reference_matrix = self._validated_matrix(
+                self.standard_reference_matrix, "standard reference transform")
         if type(self.use_deform) is not bool or type(self.is_control) is not bool:
             raise RiggingError("Bone deform and control flags must be booleans")
         if self.inverse_bind_source not in {"source", "derived_rest", "unknown", "not_provided"}:
             raise RiggingError("Bone inverse-bind provenance is invalid")
         if self.inverse_bind_matrix is None and self.inverse_bind_source == "source":
             raise RiggingError("A source-provided inverse bind must contain its matrix")
+        provenance_fields = (
+            ("rest_transform_source", self.rest_matrix, "rest transform"),
+            ("source_bind_matrix_source", self.source_bind_matrix, "source bind transform"),
+            ("reference_transform_source", self.standard_reference_matrix, "reference transform"),
+            ("joint_offset_source", self.joint_position_offset, "joint-position offset"),
+        )
+        for field_name, value, label in provenance_fields:
+            source = getattr(self, field_name)
+            if source not in {"source", "derived", "unknown", "not_provided", "viewer_reference"}:
+                raise RiggingError(f"Bone {label} provenance is invalid")
+            if source in {"source", "derived", "viewer_reference"} and value is None:
+                raise RiggingError(f"Bone {label} provenance requires its value")
+            if source == "not_provided" and value is not None:
+                raise RiggingError(f"Bone {label} without provenance cannot contain a value")
+        if self.joint_position_offset is not None:
+            self.joint_position_offset = _vec3(self.joint_position_offset, "Bone joint-position offset")
+        if self.rest_transform_source == "source" and self.rest_matrix is None:
+            raise RiggingError("A source rest transform must contain its matrix")
         if math.dist(self.head, self.tail) <= 1e-8:
             raise RiggingError("Bone head and tail must be different")
 
@@ -126,6 +164,16 @@ class Bone:
         result["use_deform"] = self.use_deform
         result["is_control"] = self.is_control
         result["inverse_bind_source"] = self.inverse_bind_source
+        result["rest_transform_source"] = self.rest_transform_source
+        if self.source_bind_matrix is not None:
+            result["source_bind_matrix"] = [list(row) for row in self.source_bind_matrix]
+        result["source_bind_matrix_source"] = self.source_bind_matrix_source
+        if self.standard_reference_matrix is not None:
+            result["standard_reference_matrix"] = [list(row) for row in self.standard_reference_matrix]
+        result["reference_transform_source"] = self.reference_transform_source
+        if self.joint_position_offset is not None:
+            result["joint_position_offset"] = list(self.joint_position_offset)
+        result["joint_offset_source"] = self.joint_offset_source
         return result
 
     @classmethod
@@ -139,7 +187,16 @@ class Bone:
                    tuple(tuple(row) for row in data["rest_matrix"]) if "rest_matrix" in data else None,
                    tuple(tuple(row) for row in data["inverse_bind_matrix"]) if "inverse_bind_matrix" in data else None,
                    data.get("use_deform", True), data.get("is_control", False),
-                   data.get("inverse_bind_source", "unknown" if "inverse_bind_matrix" in data else "not_provided"))
+                   data.get("inverse_bind_source", "unknown" if "inverse_bind_matrix" in data else "not_provided"),
+                   data.get("rest_transform_source", "unknown"),
+                   tuple(tuple(row) for row in data["source_bind_matrix"]) if "source_bind_matrix" in data else None,
+                   data.get("source_bind_matrix_source", "not_provided"),
+                   tuple(tuple(row) for row in data["standard_reference_matrix"])
+                   if "standard_reference_matrix" in data else None,
+                   data.get("reference_transform_source", "not_provided"),
+                   _vec3(data["joint_position_offset"], "Bone joint-position offset")
+                   if "joint_position_offset" in data else None,
+                   data.get("joint_offset_source", "not_provided"))
         bone.validate()
         return bone
 
@@ -221,6 +278,28 @@ class Skeleton:
         if self.mesh_object_id is not None and self.mesh_object_id not in result:
             result.insert(0, self.mesh_object_id)
         return result
+
+
+def transform_provenance_summary(skeleton: Skeleton) -> dict[str, int]:
+    """Count independently represented rig transforms without inferring missing data."""
+    skeleton.validate()
+    return {
+        "bones": len(skeleton.bones),
+        "source_rest": sum(bone.rest_matrix is not None and bone.rest_transform_source == "source"
+                            for bone in skeleton.bones),
+        "source_bind": sum(bone.source_bind_matrix is not None
+                            and bone.source_bind_matrix_source == "source" for bone in skeleton.bones),
+        "source_inverse_bind": sum(bone.inverse_bind_matrix is not None
+                                    and bone.inverse_bind_source == "source" for bone in skeleton.bones),
+        "reference_transforms": sum(bone.standard_reference_matrix is not None
+                                    for bone in skeleton.bones),
+        "source_joint_offsets": sum(bone.joint_position_offset is not None
+                                     and bone.joint_offset_source == "source" for bone in skeleton.bones),
+        "unknown_bind_or_offset": sum(
+            bone.source_bind_matrix is None or bone.joint_position_offset is None
+            for bone in skeleton.bones
+        ),
+    }
 
 
 @dataclass

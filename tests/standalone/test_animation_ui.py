@@ -90,6 +90,21 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertFalse(self.window._animation_timer.isActive())
         self.assertIn("one pose only", self.window.animation_status.text())
 
+    def test_avatar_panel_reports_unknown_bind_and_joint_data_separately(self):
+        rig = self.window.scene.skeletons[self.skeleton_id]
+        rig.bones[0].rest_matrix = ((1, 0, 0, 0), (0, 1, 0, 0),
+                                    (0, 0, 1, 0), (0, 0, 0, 1))
+        rig.bones[0].rest_transform_source = "source"
+        rig.bones[0].inverse_bind_matrix = ((1, 0, 0, 0), (0, 1, 0, 0),
+                                           (0, 0, 1, 0), (0, 0, 0, 1))
+        rig.bones[0].inverse_bind_source = "derived_rest"
+        self.window._refresh_rig_controls()
+        text = self.window.rig_transform_provenance.text()
+        self.assertIn("Imported rest transforms: 1/1", text)
+        self.assertIn("Source bind matrices: 0", text)
+        self.assertIn("explicit joint offsets: 0", text)
+        self.assertIn("does not infer Avastar bind poses", text)
+
     def test_motion_panel_exports_selected_clip_to_sl_anim_file(self):
         from unittest.mock import patch
         from aurora_standalone.anim_export import build_sl_anim

@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 
 from aurora_standalone.operations import OperationEngine
-from aurora_standalone.rigging import Bone, Skeleton, SkinBinding, deformed_vertices
+from aurora_standalone.rigging import (Bone, RiggingError, Skeleton, SkinBinding,
+                                       deformed_vertices, transform_provenance_summary)
 from aurora_standalone.scene import Scene
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.skeleton_import import SkeletonImportError, import_skeleton_file
@@ -130,6 +131,84 @@ createNode joint -n "mKnee" -p "mPelvis";
         self.assertAlmostEqual(0.0, posed[0], places=6)
         self.assertAlmostEqual(0.0, posed[1], places=6)
         self.assertAlmostEqual(0.0, posed[2], places=6)
+
+    def test_transform_categories_round_trip_without_conflating_rest_bind_or_offsets(self):
+        import uuid
+        identity = ((1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+        bind = ((1, 0, 0, 0.25), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+        reference = ((1, 0, 0, 0.1), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1))
+        bone = Bone(str(uuid.uuid4()), "mPelvis", None, (0, 0, 0), (0, 0, 1),
+                    rest_matrix=identity, inverse_bind_matrix=identity,
+                    inverse_bind_source="source", rest_transform_source="source",
+                    source_bind_matrix=bind, source_bind_matrix_source="source",
+                    standard_reference_matrix=reference, reference_transform_source="viewer_reference",
+                    joint_position_offset=(0.15, 0, 0), joint_offset_source="source")
+        rig = Skeleton(str(uuid.uuid4()), "Authored transforms", bones=[bone])
+        saved = Skeleton.from_dict(rig.to_dict())
+        restored = saved.bones[0]
+        self.assertEqual(identity, restored.rest_matrix)
+        self.assertEqual(bind, restored.source_bind_matrix)
+        self.assertEqual(reference, restored.standard_reference_matrix)
+        self.assertEqual((0.15, 0.0, 0.0), restored.joint_position_offset)
+        self.assertEqual("source", restored.source_bind_matrix_source)
+        self.assertEqual("source", restored.joint_offset_source)
+        self.assertEqual({"bones": 1, "source_rest": 1, "source_bind": 1,
+                          "source_inverse_bind": 1, "reference_transforms": 1,
+                          "source_joint_offsets": 1, "unknown_bind_or_offset": 0},
+                         transform_provenance_summary(saved))
+        scene = Scene()
+        scene.skeletons[rig.id] = rig
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "distinct-transforms.nexus"
+            save_scene_project(path, name="Transform provenance", scene=scene,
+                               assets={"source": b"original rig source"})
+            reopened = load_scene_project(path)
+            self.assertEqual(b"original rig source", reopened.metadata.read_asset("source"))
+        round_trip = reopened.scene.skeletons[rig.id].bones[0]
+        self.assertEqual(bind, round_trip.source_bind_matrix)
+        self.assertEqual(reference, round_trip.standard_reference_matrix)
+        self.assertEqual((0.15, 0.0, 0.0), round_trip.joint_position_offset)
+
+    def test_transform_provenance_rejects_missing_or_singular_authored_data(self):
+        import uuid
+        args = (str(uuid.uuid4()), "Bone", None, (0, 0, 0), (0, 0, 1))
+        with self.assertRaisesRegex(RiggingError, "source bind transform provenance requires"):
+            Bone(*args, source_bind_matrix_source="source").validate()
+        with self.assertRaisesRegex(RiggingError, "must be invertible"):
+            Bone(*args, source_bind_matrix=((1, 0, 0, 0), (0, 0, 0, 0),
+                                            (0, 0, 1, 0), (0, 0, 0, 1)),
+                 source_bind_matrix_source="source").validate()
+        with self.assertRaisesRegex(RiggingError, "without provenance cannot contain a value"):
+            Bone(*args, joint_position_offset=(0.1, 0, 0)).validate()
+
+    def test_old_project_transform_fields_remain_unknown_not_authored(self):
+        import uuid
+        original = Bone(str(uuid.uuid4()), "Root", None, (0, 0, 0), (0, 0, 1),
+                        rest_matrix=((1, 0, 0, 0), (0, 1, 0, 0),
+                                     (0, 0, 1, 0), (0, 0, 0, 1)))
+        old_record = original.to_dict()
+        for key in ("rest_transform_source", "source_bind_matrix", "source_bind_matrix_source",
+                    "standard_reference_matrix", "reference_transform_source",
+                    "joint_position_offset", "joint_offset_source"):
+            old_record.pop(key, None)
+        loaded = Bone.from_dict(old_record)
+        self.assertEqual("unknown", loaded.rest_transform_source)
+        self.assertIsNone(loaded.source_bind_matrix)
+        self.assertEqual("not_provided", loaded.source_bind_matrix_source)
+        self.assertIsNone(loaded.joint_position_offset)
+
+    def test_real_blend_rest_transform_does_not_become_an_authored_bind_or_joint_offset(self):
+        fixture = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
+        if not fixture.is_file():
+            self.skipTest("repository Aurora_Rig_03 fixture is unavailable")
+        imported = import_skeleton_file(fixture)
+        counts = transform_provenance_summary(imported.skeleton)
+        self.assertGreater(counts["source_rest"], 0)
+        self.assertEqual(0, counts["source_bind"])
+        self.assertEqual(0, counts["source_inverse_bind"])
+        self.assertEqual(0, counts["source_joint_offsets"])
+        self.assertTrue(any("does not operationally extract a separate Avastar bind pose" in warning
+                            for warning in imported.warnings))
 
     def test_shared_avatar_skeleton_deforms_multiple_meshes_and_round_trips_undoably(self):
         scene = Scene()

@@ -170,7 +170,8 @@ def _make_skeleton(name: str, entries, source: str) -> Skeleton:
                           rest_matrix=matrix, inverse_bind_matrix=_inv_affine(matrix),
                           use_deform=entry.get("use_deform", True),
                           is_control=not entry.get("use_deform", True),
-                          inverse_bind_source="derived_rest"))
+                          inverse_bind_source="derived_rest",
+                          rest_transform_source=entry.get("rest_transform_source", "source")))
     skeleton = Skeleton(str(uuid.uuid4()), name, bones=bones,
                         profile_id=f"imported_{source}_hierarchy")
     try:
@@ -534,6 +535,8 @@ def _import_blend(source: Path) -> SkeletonImportResult:
         return SkeletonImportResult(
             _make_skeleton(source.stem, entries, "blend"), "blend",
             ("Blender armature hierarchy and rest matrices were imported without launching Blender. "
+             "The current reader does not operationally extract a separate Avastar bind pose or custom joint offsets; "
+             "it does not infer those values from Blender rest matrices. The original .blend source is preserved. "
              "Mesh skin weights, animation actions, constraints, and helper controls are not imported by this skeleton-only workflow.",),
         )
     except SkeletonImportError:
@@ -970,7 +973,7 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         "This rigged import separately translates supported armature weights and bone-transform Action curves.",
     ) for warning in mesh_result.warnings]
     warnings.extend((
-        "Avastar armature rest hierarchy and mesh vertex-group weights were imported where group ownership could be resolved. Nexus derives inverse-bind transforms from the imported rest matrices; non-unit weights are normalized.",
+        "Blender armature rest hierarchy and mesh vertex-group weights were imported where group ownership could be resolved. Nexus derives missing inverse-bind transforms from the imported rest matrices; non-unit weights are normalized. This reader does not extract a separate Avastar bind pose or custom joint offsets and does not infer them from rest data; the original .blend source remains attached.",
         "Shape keys, constraints, complex shader-node processing, image color-space/placement settings, and non-armature modifier evaluation are not imported; direct supported image maps, material colors, and face assignments are retained.",
         "Mesh object transforms were baked into rigged vertices to align them with the armature rest space.",
         "Blender collections, workspace state, and non-mesh scene objects are not represented; relationships to unimported parent objects are omitted.",
