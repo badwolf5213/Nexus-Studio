@@ -31,11 +31,16 @@ class ClothingClearanceReport:
     intersecting_garment_vertices: tuple[int, ...] = ()
     crossing_garment_faces: tuple[int, ...] = ()
     coplanar_contact_garment_faces: tuple[int, ...] = ()
+    body_qualification: "BodySurfaceQualification | None" = None
 
     def summary(self) -> dict:
         return {
             "body_id": self.body_id, "garment_id": self.garment_id,
             "threshold": self.threshold, "body_closed_edge_manifold": self.body_closed,
+            "body_solid_qualification": (self.body_qualification.status
+                                           if self.body_qualification else "not_checked"),
+            "body_qualification_reasons": (list(self.body_qualification.reasons)
+                                            if self.body_qualification else []),
             "sampled_vertices": self.sampled_vertices,
             "inside_by_parity_candidates": len(self.inside_candidate_vertices),
             "insufficient_clearance_vertices": len(self.insufficient_clearance_vertices),
@@ -43,8 +48,10 @@ class ClothingClearanceReport:
             "minimum_surface_distance": self.minimum_distance,
             "mean_surface_distance": self.mean_distance,
             "maximum_surface_distance": self.maximum_distance,
-            "ray_parity_used": self.body_closed,
-            "self_intersections_checked": False,
+            "ray_parity_used": bool(self.body_qualification
+                                     and self.body_qualification.status == "suitable"),
+            "self_intersections_checked": bool(self.body_qualification
+                                                and self.body_qualification.status != "incomplete"),
             "triangle_triangle_intersections_tested": True,
             "confirmed_surface_crossing_triangles": len(self.crossing_garment_triangles),
             "coplanar_contact_or_overlap_triangles": len(self.coplanar_contact_garment_triangles),
@@ -202,6 +209,130 @@ def _watertight(mesh) -> bool:
     return bool(edge_use) and all(count == 2 for count in edge_use.values())
 
 
+@dataclass(frozen=True)
+class BodySurfaceQualification:
+    status: str
+    reasons: tuple[str, ...]
+    boundary_edges: int
+    nonmanifold_edges: int
+    inconsistent_edges: int
+    degenerate_triangles: int
+    duplicate_faces: int
+    self_intersection_pairs: int
+    coplanar_overlap_pairs: int
+    disconnected_shells: int
+    triangles_checked: int
+    candidate_pairs_checked: int
+
+
+def qualify_body_surface(points, faces, *, cancel_event=None, progress=None,
+                         triangle_limit=250_000, candidate_limit=5_000_000):
+    """Conservatively qualify a triangle mesh before trusting parity results."""
+    triangle_count = sum(max(0, len(face) - 2) for face in faces)
+    if triangle_count > triangle_limit:
+        return BodySurfaceQualification(
+            "incomplete", (f"self-intersection qualification is bounded to {triangle_limit:,} triangles",),
+            0, 0, 0, 0, 0, 0, 0, 0, triangle_count, 0,
+        )
+    edge_uses: dict[tuple[int, int], list[tuple[int, int]]] = {}
+    face_neighbors = [set() for _ in faces]
+    duplicate_keys = set()
+    duplicate_faces = 0
+    for face_index, face in enumerate(faces):
+        _check_cancel(cancel_event)
+        key = tuple(sorted(face))
+        if key in duplicate_keys:
+            duplicate_faces += 1
+        duplicate_keys.add(key)
+        for first, second in zip(face, face[1:] + face[:1]):
+            edge = (min(first, second), max(first, second))
+            direction = 1 if first < second else -1
+            edge_uses.setdefault(edge, []).append((face_index, direction))
+    boundary_edges = sum(len(uses) == 1 for uses in edge_uses.values())
+    nonmanifold_edges = sum(len(uses) > 2 for uses in edge_uses.values())
+    inconsistent_edges = 0
+    for uses in edge_uses.values():
+        if len(uses) == 2:
+            inconsistent_edges += uses[0][1] == uses[1][1]
+            face_neighbors[uses[0][0]].add(uses[1][0])
+            face_neighbors[uses[1][0]].add(uses[0][0])
+    components = 0
+    visited = set()
+    for face_index in range(len(faces)):
+        if face_index in visited:
+            continue
+        components += 1
+        stack = [face_index]
+        visited.add(face_index)
+        while stack:
+            current = stack.pop()
+            for neighbor in face_neighbors[current]:
+                if neighbor not in visited:
+                    visited.add(neighbor)
+                    stack.append(neighbor)
+
+    tree = _TriangleTree(points, faces, cancel_event=cancel_event)
+    degenerate = 0
+    for indices in tree.triangles:
+        a, b, c = (points[index] for index in indices)
+        normal = _cross(_sub(b, a), _sub(c, a))
+        degenerate += _dot(normal, normal) <= 1e-24
+    self_intersections = 0
+    coplanar_overlaps = 0
+    candidate_pairs = 0
+    for triangle_id, indices in enumerate(tree.triangles):
+        if triangle_id % 64 == 0:
+            _check_cancel(cancel_event)
+            if progress is not None:
+                progress(triangle_id, max(1, len(tree.triangles)), "Qualifying body self-intersections")
+        triangle = tuple(points[index] for index in indices)
+        low, high = _triangle_bounds(triangle)
+        for other_id in tree.overlapping_triangles(low, high, 1e-9, cancel_event):
+            if other_id <= triangle_id:
+                continue
+            other_indices = tree.triangles[other_id]
+            if set(indices).intersection(other_indices):
+                continue  # normal face adjacency / shared edge contact
+            candidate_pairs += 1
+            if candidate_pairs > candidate_limit:
+                return BodySurfaceQualification(
+                    "incomplete", (f"self-intersection pass exceeded {candidate_limit:,} candidate pairs",),
+                    boundary_edges, nonmanifold_edges, inconsistent_edges, degenerate,
+                    duplicate_faces, self_intersections, coplanar_overlaps, components,
+                    len(tree.triangles), candidate_pairs,
+                )
+            relation = _triangles_relation(triangle, tuple(points[index] for index in other_indices), 1e-9)
+            if relation in {"crossing", "contact"}:
+                self_intersections += 1
+            elif relation == "coplanar":
+                coplanar_overlaps += 1
+    reasons = []
+    if boundary_edges:
+        reasons.append(f"{boundary_edges} open boundary edges")
+    if nonmanifold_edges:
+        reasons.append(f"{nonmanifold_edges} nonmanifold edges")
+    if inconsistent_edges:
+        reasons.append(f"{inconsistent_edges} inconsistently oriented shared edges")
+    if degenerate:
+        reasons.append(f"{degenerate} degenerate triangles")
+    if duplicate_faces:
+        reasons.append(f"{duplicate_faces} duplicate faces")
+    if self_intersections:
+        reasons.append(f"{self_intersections} nonadjacent triangle crossings or contacts")
+    if coplanar_overlaps:
+        reasons.append(f"{coplanar_overlaps} nonadjacent coplanar overlaps")
+    if components != 1:
+        reasons.append(f"{components} disconnected shells; nested-shell behavior is ambiguous")
+    status = "suitable" if not reasons else "unsuitable"
+    if progress is not None:
+        progress(len(tree.triangles), max(1, len(tree.triangles)), "Body qualification complete")
+    return BodySurfaceQualification(
+        status, tuple(reasons), boundary_edges, nonmanifold_edges, inconsistent_edges,
+        degenerate, duplicate_faces, self_intersections, coplanar_overlaps, components,
+        len(tree.triangles), candidate_pairs,
+    )
+
+
 def _ray_hits(tree: _TriangleTree, origin, direction, cancel_event=None) -> int:
     """Count unique positive ray/triangle hits through the tree's AABB hierarchy."""
     hits: list[float] = []
@@ -301,6 +432,11 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
     if tree.root is None:
         raise SceneError("Body mesh has no usable triangles")
     body_closed = _watertight(body.mesh)
+    qualification = qualify_body_surface(
+        body_points, body.mesh.faces, cancel_event=cancel_event,
+        progress=(lambda done, total, phase: progress(done, total, phase)
+                  if progress is not None else None),
+    )
     direction_length = math.sqrt(1.0 + 0.61803398875 ** 2 + 0.41421356237 ** 2)
     direction = (1.0 / direction_length, 0.61803398875 / direction_length,
                  0.41421356237 / direction_length)
@@ -316,8 +452,8 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
         if not math.isfinite(distance):
             raise SceneError(f"Could not measure garment vertex {index}")
         distances.append(distance)
-        inside = body_closed and (_ray_hits(tree, point, direction, cancel_event) % 2 == 1)
-        signed.append(-distance if inside else distance if body_closed else None)
+        inside = qualification.status == "suitable" and (_ray_hits(tree, point, direction, cancel_event) % 2 == 1)
+        signed.append(-distance if inside else distance if qualification.status == "suitable" else None)
         if inside:
             penetrating.append(index)
         elif distance < threshold:
@@ -379,4 +515,5 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
         min(distances), sum(distances) / total, max(distances),
         tuple(sorted(crossing_triangles)), tuple(sorted(coplanar_triangles)),
         tuple(sorted(crossing_vertices)), tuple(sorted(crossing_faces)), tuple(sorted(coplanar_faces)),
+        qualification,
     )

@@ -7,8 +7,9 @@ import copy
 import threading
 import unittest
 
-from aurora_standalone.clothing_fit import analyze_clothing_clearance
-from aurora_standalone.clothing_fit import analyze_clothing_fit_animation
+from aurora_standalone.clothing_fit import (
+    analyze_clothing_clearance, analyze_clothing_fit_animation, qualify_body_surface,
+)
 from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationKeyframe
 from aurora_standalone.scene import MeshData, Scene, SceneError
 
@@ -30,6 +31,9 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
         self.assertTrue(all(value is not None and value < 0 for value in report.signed_clearances))
         self.assertTrue(summary["triangle_triangle_intersections_tested"])
         self.assertEqual(before, self.scene.to_dict())
+        self.assertEqual("suitable", summary["body_solid_qualification"])
+        self.assertTrue(summary["ray_parity_used"])
+        self.assertTrue(summary["self_intersections_checked"])
 
     def test_open_body_does_not_claim_inside_outside(self):
         self.body.mesh.faces.pop()
@@ -37,6 +41,31 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
         self.assertFalse(report.body_closed)
         self.assertEqual(0, report.summary()["inside_by_parity_candidates"])
         self.assertTrue(all(value is None for value in report.signed_clearances))
+        self.assertEqual("unsuitable", report.summary()["body_solid_qualification"])
+        self.assertFalse(report.summary()["ray_parity_used"])
+
+    def test_body_qualification_detects_orientation_duplicates_and_degeneracy(self):
+        body = self.scene.objects[self.body.id].mesh
+        inconsistent = list(body.faces)
+        inconsistent[0] = tuple(reversed(inconsistent[0]))
+        result = qualify_body_surface(body.vertices, inconsistent)
+        self.assertEqual("unsuitable", result.status)
+        self.assertGreater(result.inconsistent_edges, 0)
+
+        faces = list(body.faces) + [body.faces[0], (0, 0, 1)]
+        result = qualify_body_surface(body.vertices, faces)
+        self.assertGreater(result.duplicate_faces, 0)
+        self.assertGreater(result.degenerate_triangles, 0)
+
+    def test_body_qualification_detects_nonadjacent_self_intersection_and_limits(self):
+        points = [(-1, -1, 0), (1, -1, 0), (0, 1, 0),
+                  (0, -1, -1), (0, 1, -1), (0, 0, 1)]
+        result = qualify_body_surface(points, [(0, 1, 2), (3, 4, 5)])
+        self.assertGreater(result.self_intersection_pairs, 0)
+        self.assertEqual("unsuitable", result.status)
+        limited = qualify_body_surface(points, [(0, 1, 2)], triangle_limit=0)
+        self.assertEqual("incomplete", limited.status)
+        self.assertIn("bounded", limited.reasons[0])
 
     def test_triangle_crossings_detected_when_garment_vertices_are_outside(self):
         self.garment.mesh = MeshData(

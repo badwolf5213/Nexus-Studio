@@ -4959,22 +4959,27 @@ class AuroraMainWindow(QMainWindow):
         self._clothing_fit_report_data = report
         self._fit_report_generation = self._scene_generation
         summary = report.summary()
-        if report.body_closed:
+        qualification = report.body_qualification
+        if qualification is not None and qualification.status == "suitable":
             status = (f"{summary['inside_by_parity_candidates']:,} ray-parity inside candidates on a closed-edge body; "
                       f"{summary['insufficient_clearance_vertices']:,} additional vertices below threshold; "
                       f"{summary['clear_vertices']:,} meet threshold.")
         else:
-            status = (f"Body is open/nonmanifold; inside/outside is unknown. "
+            reason = "; ".join(qualification.reasons[:3]) if qualification else "qualification unavailable"
+            status = (f"Body is not qualified as a reliable solid ({reason}); inside/outside is unknown. "
                       f"{summary['insufficient_clearance_vertices']:,} vertices are below threshold; "
                       f"{summary['clear_vertices']:,} meet sampled distance threshold.")
+        qualification_status = (
+            f"Solid qualification: {qualification.status}; {len(qualification.reasons)} reason(s). "
+            if qualification is not None else "Inside/outside is unqualified. "
+        )
         self.clothing_fit_report.setText(
             f"{report.sampled_vertices:,} garment vertices sampled. {status} "
             f"Unsigned surface distance min/mean/max: {report.minimum_distance:.6g} / "
             f"{report.mean_distance:.6g} / {report.maximum_distance:.6g} m. "
             f"Triangle-triangle crossings: {len(report.crossing_garment_faces):,} confirmed faces; "
             f"{len(report.coplanar_contact_garment_faces):,} coplanar contact/overlap faces. "
-            "Inside candidates use provisional ray parity: body self-intersections are not checked. "
-            "Only the current evaluated pose is sampled."
+            f"{qualification_status}Only the current evaluated pose is sampled."
         )
         self.clothing_fit_select_button.setEnabled(bool(
             report.inside_candidate_vertices or report.insufficient_clearance_vertices

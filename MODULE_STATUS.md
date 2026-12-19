@@ -14,6 +14,8 @@ An unrigged garment can receive a detached nearest-surface or nearest-vertex wei
 
 Clothing Fit Diagnostics now combines vertex clearance with BVH/SAT triangle crossing and coplanar-contact tests. A display-only viewport overlay supports flagged vertex/face selection and is invalidated after scene edits. Ray-parity inside candidates remain provisional for closed edge-manifold bodies; body self-intersection/orientation qualification is absent. Open/nonmanifold bodies remain unsigned and unclassified. Only current pose/geometry is checked; this does not establish continuous or viewer-equivalent garment fit.
 
+Current diagnostics now qualify closedness, manifold edge use, face orientation, degenerate and duplicate faces, disconnected shells, and bounded nonadjacent triangle intersections before enabling parity. Incomplete or unsuitable bodies retain unsigned distance/crossing results and display qualification reasons. The self-intersection pass is bounded at 250,000 triangles and 5,000,000 candidate pairs.
+
 The current fit panel also supports cancellable, progress-reporting samples across up to 256 discrete frames of a selected animation clip, analyzed on a detached scene snapshot. Flagged elements can be selected from the worst minimum-clearance sample. Shape-preset batches are not exposed, and the sampler does not test between frames. Rest-space geometry corrections, shape/animation combined fit reporting, and occlusion-aware painting remain open.
 
 Transfer previews can now color proposed selected-bone weights on a target in the viewport, including an unbound garment; this remains a weight heat map rather than a detached proposed-deformation mesh. See the focused report in `TEST_RESULTS.md`.
