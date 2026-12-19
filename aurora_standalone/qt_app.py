@@ -4695,6 +4695,13 @@ class AuroraMainWindow(QMainWindow):
         self.rig_transform_provenance.setObjectName("rigTransformProvenance")
         create_form.addRow("Transform source", self.rig_transform_provenance)
         self.rig_skeleton_combo.currentIndexChanged.connect(self._refresh_rig_transform_provenance)
+        self.rig_skeleton_combo.currentIndexChanged.connect(self._refresh_avatar_skeleton_compatibility)
+        self.avatar_skeleton_compatibility_summary = QLabel("Select a skeleton to compare with pinned Viewer references.")
+        self.avatar_skeleton_compatibility_summary.setWordWrap(True)
+        create_form.addRow("Second Life compatibility", self.avatar_skeleton_compatibility_summary)
+        self.avatar_skeleton_compatibility_button = QPushButton("Review Skeleton Compatibility…")
+        self.avatar_skeleton_compatibility_button.clicked.connect(self.review_avatar_skeleton_compatibility)
+        create_form.addRow(self.avatar_skeleton_compatibility_button)
         self.rig_hierarchy_tree = QTreeWidget()
         self.rig_hierarchy_tree.setHeaderLabels(["Joint", "Parent", "Rest head (m)", "Role"])
         self.rig_hierarchy_tree.setMinimumHeight(150)
@@ -4784,6 +4791,7 @@ class AuroraMainWindow(QMainWindow):
         shape_form.addRow(self.approve_collision_baseline_button)
         layout.addWidget(shape_group)
         self._avatar_shape_refreshing = False
+        self._refresh_avatar_skeleton_compatibility()
 
         unresolved_group = QGroupBox("Resolve Imported Skin")
         unresolved_form = QFormLayout(unresolved_group)
@@ -5186,6 +5194,57 @@ class AuroraMainWindow(QMainWindow):
         if not hasattr(self, "rig_skeleton_combo"):
             return None
         return self.scene.skeletons.get(self.rig_skeleton_combo.currentData())
+
+    def _refresh_avatar_skeleton_compatibility(self, *_args):
+        if not hasattr(self, "avatar_skeleton_compatibility_summary"):
+            return
+        rig = self._active_shape_rig()
+        if rig is None:
+            self.avatar_skeleton_compatibility_summary.setText(
+                "Select a skeleton to compare Classic, Bento, and Fitted Mesh references.")
+            self.avatar_skeleton_compatibility_button.setEnabled(False)
+            return
+        try:
+            from .skeleton_compatibility import skeleton_compatibility_report
+            report = skeleton_compatibility_report(rig)
+            summaries = []
+            for family, label in (("classic", "Classic"), ("bento", "Bento"),
+                                  ("fitted_mesh", "Fitted Mesh")):
+                item = report["families"][family]
+                summaries.append(f"{label}: {item['matched_names']}/{item['expected_bones']} names, "
+                                 f"{len(item['missing_bones'])} missing, "
+                                 f"{len(item['parent_mismatches'])} parent differences")
+            collision = report["collision_volume_baseline"]
+            self.avatar_skeleton_compatibility_summary.setText(
+                "; ".join(summaries) + f". Collision transforms: {collision['matched']}/"
+                f"{collision['expected']}. Diagnostic only; name matches do not verify bind data or ownership.")
+            self.avatar_skeleton_compatibility_button.setEnabled(True)
+        except Exception as exc:
+            self.avatar_skeleton_compatibility_summary.setText(
+                f"Pinned Viewer skeleton comparison unavailable: {exc}")
+            self.avatar_skeleton_compatibility_button.setEnabled(False)
+
+    def review_avatar_skeleton_compatibility(self):
+        rig = self._active_shape_rig()
+        if rig is None:
+            return
+        from .skeleton_compatibility import (
+            format_skeleton_compatibility_report, skeleton_compatibility_report,
+        )
+        report = skeleton_compatibility_report(rig)
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Second Life Skeleton Compatibility")
+        dialog.resize(760, 600)
+        layout = QVBoxLayout(dialog)
+        details = QPlainTextEdit()
+        details.setReadOnly(True)
+        details.setPlainText(format_skeleton_compatibility_report(report))
+        layout.addWidget(details, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(dialog.reject)
+        buttons.accepted.connect(dialog.accept)
+        layout.addWidget(buttons)
+        dialog.exec()
 
     def _refresh_avatar_shape_controls(self, *_args):
         if not hasattr(self, "avatar_shape_category"):

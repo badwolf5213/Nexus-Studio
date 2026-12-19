@@ -389,6 +389,23 @@ class Ruth2BindingDiagnosticsTests(unittest.TestCase):
         from aurora_standalone.viewer_collision_baselines import collision_baseline_status
         self.assertEqual(0, collision_baseline_status(rig)["matched"])
         self.assertEqual(24, collision_baseline_status(rig)["expected"])
+        from aurora_standalone.skeleton_compatibility import skeleton_compatibility_report
+        compatibility = skeleton_compatibility_report(rig)
+        self.assertEqual((26, 26, 0), (
+            compatibility["families"]["classic"]["matched_names"],
+            compatibility["families"]["classic"]["expected_bones"],
+            len(compatibility["families"]["classic"]["parent_mismatches"]),
+        ))
+        self.assertEqual((102, 133, 31, 2, 3, 97), (
+            compatibility["families"]["bento"]["matched_names"],
+            compatibility["families"]["bento"]["expected_bones"],
+            len(compatibility["families"]["bento"]["missing_bones"]),
+            len(compatibility["families"]["bento"]["parent_mismatches"]),
+            compatibility["families"]["bento"]["transform_matches"],
+            len(compatibility["families"]["bento"]["transform_differences"]),
+        ))
+        self.assertEqual((0, 26), (compatibility["collision_volume_baseline"]["matched"],
+                                    compatibility["collision_volume_baseline"]["expected"]))
         self.assertTrue(all(bone.source_bind_matrix is None for bone in rig.bones))
         self.assertTrue(all(bone.joint_position_offset is None for bone in rig.bones))
 
@@ -408,6 +425,108 @@ class Ruth2BindingDiagnosticsTests(unittest.TestCase):
                           for item in result.object_ids])
         with self.assertRaisesRegex(ColladaExportError, "mesh is not bound"):
             rigged_collada_preflight(reopened.scene, reopened.scene.objects[rows[0].id], "sl_fitted")
+
+    def test_ruth2_related_dae_geometry_does_not_resolve_weight_map_ownership(self):
+        import xml.etree.ElementTree as ET
+        import collada
+        import numpy as np
+
+        files = Path(__file__).resolve().parents[2] / "Test Files"
+        full_dae_path = files / "Ruth2v4.dae"
+        dae_path = files / "Ruth2v4Body.dae"
+        dev_blend_path = files / "Ruth2v4Dev.blend"
+        partial_blend_path = files / "Ruth2v4Dev_PartialLindenSkeleton (1).blend"
+        if not all(path.is_file() for path in (full_dae_path, dae_path,
+                                               dev_blend_path, partial_blend_path)):
+            self.skipTest("one or more Ruth2 comparison fixtures are unavailable")
+
+        full_dae = collada.Collada(str(full_dae_path))
+        self.assertEqual(0, len(full_dae.errors))
+        full_geometry = next(iter(full_dae.geometries))
+        full_positions = next(source for key, source in full_geometry.sourceById.items()
+                              if key.endswith("-positions"))
+        full_vertices = np.asarray(full_positions.data, dtype=float).reshape(-1, 3)
+        full_controller = next(iter(full_dae.controllers))
+        self.assertEqual((10708, 3), full_vertices.shape)
+        self.assertEqual(103, len(full_controller.weight_joints))
+        self.assertEqual(10708, len(full_controller.vcounts))
+        self.assertEqual(23646, len(full_controller.weights))
+        dev_scene = Scene()
+        dev_result = import_asset(dev_blend_path, dev_scene)
+        self.assertEqual(25, sum(hasattr(dev_scene.objects[item].mesh, "vertices")
+                                 for item in dev_result.object_ids
+                                 if item in dev_scene.objects))
+        self.assertEqual(0, len(dev_scene.skeletons))
+        main_mesh = next(obj for obj in dev_scene.objects.values() if obj.name == "Ruth2v4")
+        main_difference = np.abs(np.asarray([(y, -x, z) for x, y, z in full_vertices])
+                                 - np.asarray(main_mesh.mesh.vertices))
+        self.assertEqual((10708, 3), main_difference.shape)
+        self.assertLess(float(main_difference.max()), 0.00001)
+
+        dae = collada.Collada(str(dae_path))
+        self.assertEqual(0, len(dae.errors))
+        geometry = next(iter(dae.geometries))
+        position_source = next(source for key, source in geometry.sourceById.items()
+                               if key.endswith("-positions"))
+        dae_vertices = np.asarray(position_source.data, dtype=float).reshape(-1, 3)
+        self.assertEqual((6227, 3), dae_vertices.shape)
+        controller = next(iter(dae.controllers))
+        self.assertEqual(103, len(controller.weight_joints))
+        self.assertEqual(6227, len(controller.vcounts))
+        self.assertEqual(12653, len(controller.weights))
+
+        partial_scene = Scene()
+        partial_result = import_asset(partial_blend_path, partial_scene)
+        body = next(partial_scene.objects[item] for item in partial_result.object_ids
+                    if item in partial_scene.objects
+                    and partial_scene.objects[item].name == "Ruth2v4Body")
+        converted = np.asarray([(y, -x, z) for x, y, z in dae_vertices])
+        difference = np.abs(converted - np.asarray(body.mesh.vertices))
+        self.assertEqual((6227, 3), difference.shape)
+        self.assertLess(float(difference.max()), 0.00001)
+        self.assertIsNotNone(body.unresolved_skin)
+        self.assertIsNone(body.skin_binding)
+
+        # Same ordered joint palette and geometry indices are evidence of a
+        # related body mesh, but numeric weight records differ; the DAE is not
+        # authoritative ownership evidence for either detached candidate map.
+        root = ET.parse(dae_path).getroot()
+        ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        skin = root.find(".//c:controller/c:skin", ns)
+        vertex_weights = skin.find("c:vertex_weights", ns)
+        inputs = {item.get("semantic"): item for item in vertex_weights.findall("c:input", ns)}
+        offsets = {semantic: int(item.get("offset")) for semantic, item in inputs.items()}
+        sources = {item.get("id"): item for item in skin.findall("c:source", ns)}
+        joint_source_id = inputs["JOINT"].get("source")[1:]
+        weight_source_id = inputs["WEIGHT"].get("source")[1:]
+        joint_names = sources[joint_source_id].find("c:Name_array", ns).text.split()
+        weight_values = [float(value) for value in
+                         sources[weight_source_id].find("c:float_array", ns).text.split()]
+        counts = [int(value) for value in vertex_weights.find("c:vcount", ns).text.split()]
+        indices = [int(value) for value in vertex_weights.find("c:v", ns).text.split()]
+        dae_rows = []
+        cursor = 0
+        for count in counts:
+            row = {}
+            for _ in range(count):
+                joint_index = indices[cursor + offsets["JOINT"]]
+                weight_index = indices[cursor + offsets["WEIGHT"]]
+                cursor += len(offsets)
+                name = joint_names[joint_index]
+                row[name] = row.get(name, 0.0) + weight_values[weight_index]
+            dae_rows.append(row)
+        self.assertEqual(tuple(joint_names), tuple(body.unresolved_skin.group_maps[0]))
+        mismatching_rows = 0
+        for source_row, dae_row in zip(body.unresolved_skin.indexed_weights, dae_rows):
+            source_by_name = {joint_names[index]: value for index, value in source_row.items()}
+            if source_by_name.keys() != dae_row.keys() or any(
+                    abs(source_by_name[name] - dae_row[name]) > 2e-6 for name in source_by_name):
+                mismatching_rows += 1
+        self.assertEqual(775, mismatching_rows)
+        self.assertEqual(18, len(body.unresolved_skin.group_maps))
+        self.assertEqual(18, len(partial_scene.objects))
+        self.assertTrue(all(obj.unresolved_skin is not None and obj.skin_binding is None
+                            for obj in partial_scene.objects.values()))
 
 
 if __name__ == "__main__":

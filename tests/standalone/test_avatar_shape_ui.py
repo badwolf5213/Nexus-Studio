@@ -97,6 +97,14 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual("ambiguous", collision_baseline_status(
             self.window.scene.skeletons[self.rig_id])["status"])
 
+    def test_skeleton_compatibility_review_is_visible_and_read_only(self):
+        before = self.window.scene.to_dict()
+        self.window._refresh_avatar_skeleton_compatibility()
+        self.assertTrue(self.window.avatar_skeleton_compatibility_button.isEnabled())
+        self.assertIn("Classic:", self.window.avatar_skeleton_compatibility_summary.text())
+        self.assertIn("Collision transforms:", self.window.avatar_skeleton_compatibility_summary.text())
+        self.assertEqual(before, self.window.scene.to_dict())
+
     def test_shape_xml_import_original_export_current_export_and_undo(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox

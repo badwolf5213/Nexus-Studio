@@ -1,0 +1,295 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Read-only comparison against a pinned Second Life Viewer skeleton."""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+from functools import lru_cache
+from importlib.resources import files
+from typing import Any
+
+from .rigging import RiggingError, Skeleton, transform_provenance_summary
+
+
+@lru_cache(maxsize=1)
+def _reference() -> dict[str, Any]:
+    path = files("aurora_standalone").joinpath("data/viewer_skeleton_compatibility.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RiggingError("Pinned Viewer skeleton compatibility reference is unavailable") from exc
+    bones = data.get("bones")
+    volumes = data.get("collision_volumes")
+    if (data.get("schema_version") != 1
+            or data.get("viewer_revision") != "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7"
+            or not isinstance(bones, list) or len(bones) != 133
+            or not isinstance(volumes, list) or len(volumes) != 26
+            or len({item.get("name") for item in bones}) != len(bones)
+            or len({item.get("name") for item in volumes}) != len(volumes)):
+        raise RiggingError("Pinned Viewer skeleton compatibility reference failed validation")
+    for item in [*bones, *volumes]:
+        for key in ("position", "rotation_degrees", "scale"):
+            vector = item.get(key)
+            if (not isinstance(vector, list) or len(vector) != 3
+                    or any(type(value) not in (int, float) or not math.isfinite(value)
+                           for value in vector)):
+                raise RiggingError("Pinned Viewer skeleton transform is invalid")
+        if any(value == 0 for value in item["scale"]):
+            raise RiggingError("Pinned Viewer skeleton scale is singular")
+    return data
+
+
+def viewer_skeleton_reference() -> dict[str, Any]:
+    """Detached read-only copy of the attributed Viewer reference catalog."""
+    return copy.deepcopy(_reference())
+
+
+def _multiply(a, b):
+    return tuple(tuple(sum(a[row][k] * b[k][column] for k in range(4))
+                       for column in range(4)) for row in range(4))
+
+
+def _inverse(matrix):
+    rows = [list(matrix[row][:3]) + [1.0 if row == column else 0.0 for column in range(3)]
+            for row in range(3)]
+    for column in range(3):
+        pivot = max(range(column, 3), key=lambda row: abs(rows[row][column]))
+        if abs(rows[pivot][column]) <= 1e-12:
+            return None
+        rows[pivot], rows[column] = rows[column], rows[pivot]
+        divisor = rows[column][column]
+        rows[column] = [value / divisor for value in rows[column]]
+        for row in range(3):
+            if row != column:
+                factor = rows[row][column]
+                rows[row] = [rows[row][i] - factor * rows[column][i] for i in range(6)]
+    linear = [row[3:] for row in rows]
+    offset = [-sum(linear[row][column] * matrix[column][3] for column in range(3))
+              for row in range(3)]
+    return tuple(tuple(linear[row][column] for column in range(3)) + (offset[row],)
+                 for row in range(3)) + ((0.0, 0.0, 0.0, 1.0),)
+
+
+def _reference_matrix(position, rotation_degrees, scale):
+    x, y, z = (math.radians(value) for value in rotation_degrees)
+    cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+    rotation = ((cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx),
+                (sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx),
+                (-sy, cy * sx, cy * cx))
+    return tuple(tuple(rotation[row][column] * scale[column] for column in range(3))
+                 + (position[row],) for row in range(3)) + ((0.0, 0.0, 0.0, 1.0),)
+
+
+def _expected_bones(family: str) -> list[dict[str, Any]]:
+    source = _reference()["bones"]
+    if family not in {"classic", "bento", "fitted_mesh"}:
+        raise RiggingError(f"Unknown Second Life skeleton family: {family}")
+    selected = ([item for item in source if item["support"] == "base"]
+                if family == "classic" else source)
+    by_name = {item["name"]: item for item in source}
+    selected_names = {item["name"] for item in selected}
+    globals_by_name: dict[str, Any] = {}
+
+    def global_matrix(name):
+        if name in globals_by_name:
+            return globals_by_name[name]
+        item = by_name[name]
+        local = _reference_matrix(item["position"], item["rotation_degrees"], item["scale"])
+        parent = item["parent"]
+        result = _multiply(global_matrix(parent), local) if parent else local
+        globals_by_name[name] = result
+        return result
+
+    result = []
+    for item in selected:
+        parent_name = item["parent"]
+        while parent_name is not None and parent_name not in selected_names:
+            parent_name = by_name[parent_name]["parent"]
+        global_child = global_matrix(item["name"])
+        if parent_name is None:
+            expected_local = global_child
+        else:
+            expected_local = _multiply(_inverse(global_matrix(parent_name)), global_child)
+        result.append({**item, "profile_parent": parent_name,
+                       "expected_local_matrix": expected_local})
+    return result
+
+
+def _compare_bones(skeleton: Skeleton, family: str, position_tolerance=0.001,
+                   basis_tolerance=0.002) -> dict[str, Any]:
+    expected = _expected_bones(family)
+    actual_by_name = {bone.name: bone for bone in skeleton.bones}
+    actual_by_id = {bone.id: bone for bone in skeleton.bones}
+    expected_by_name = {item["name"]: item for item in expected}
+    collision_names = {item["name"] for item in _reference()["collision_volumes"]}
+    missing = sorted(set(expected_by_name) - set(actual_by_name))
+    extras = sorted(set(actual_by_name) - set(expected_by_name) - collision_names)
+    parent_mismatches = []
+    transform_differences = []
+    transform_unknown = []
+    matched_names = set(expected_by_name) & set(actual_by_name)
+    parent_matches = 0
+    transform_matches = 0
+    for name in sorted(matched_names):
+        reference = expected_by_name[name]
+        bone = actual_by_name[name]
+        actual_parent = actual_by_id.get(bone.parent_id) if bone.parent_id else None
+        actual_parent_name = actual_parent.name if actual_parent else None
+        if actual_parent_name != reference["profile_parent"]:
+            parent_mismatches.append({"bone": name, "expected": reference["profile_parent"],
+                                      "actual": actual_parent_name, "status": "verified_mismatch"})
+            continue
+        parent_matches += 1
+        if bone.rest_matrix is None or bone.rest_transform_source != "source":
+            transform_unknown.append({"bone": name, "status": "unknown",
+                                      "reason": "Imported source rest transform is unavailable or not marked source-authored."})
+            continue
+        if reference["profile_parent"] is None:
+            actual_local = bone.rest_matrix
+        else:
+            if actual_parent is None or actual_parent.rest_matrix is None \
+                    or actual_parent.rest_transform_source != "source":
+                transform_unknown.append({"bone": name, "status": "unknown",
+                                          "reason": "Parent source rest transform is unavailable."})
+                continue
+            inverse_parent = _inverse(actual_parent.rest_matrix)
+            if inverse_parent is None:
+                transform_unknown.append({"bone": name, "status": "ambiguous",
+                                          "reason": "Parent rest transform is singular."})
+                continue
+            actual_local = _multiply(inverse_parent, bone.rest_matrix)
+        expected_local = reference["expected_local_matrix"]
+        position_error = max(abs(actual_local[row][3] - expected_local[row][3]) for row in range(3))
+        basis_error = max(abs(actual_local[row][column] - expected_local[row][column])
+                          for row in range(3) for column in range(3))
+        if position_error <= position_tolerance and basis_error <= basis_tolerance:
+            transform_matches += 1
+        else:
+            transform_differences.append({"bone": name, "status": "verified_difference",
+                                          "position_error_m": position_error,
+                                          "basis_max_error": basis_error})
+    complete_structure = not missing and not parent_mismatches and not extras
+    status = ("verified_match" if complete_structure and not transform_unknown
+              and not transform_differences and transform_matches == len(expected) else
+              "structure_match_transforms_unknown" if complete_structure and not transform_differences
+              and transform_unknown else "partial" if matched_names else "no_match")
+    return {"family": family, "expected_bones": len(expected), "matched_names": len(matched_names),
+            "missing_bones": missing, "extra_bones": extras,
+            "parent_matches": parent_matches, "parent_mismatches": parent_mismatches,
+            "transform_matches": transform_matches,
+            "transform_differences": transform_differences,
+            "transform_unknown_or_ambiguous": transform_unknown,
+            "status": status,
+            "note": "Name matches alone do not establish skeleton identity or binding ownership."}
+
+
+def _collision_report(skeleton: Skeleton, position_tolerance=0.001,
+                      basis_tolerance=0.002) -> dict[str, Any]:
+    expected = {item["name"]: item for item in _reference()["collision_volumes"]}
+    by_name = {bone.name: bone for bone in skeleton.bones}
+    by_id = {bone.id: bone for bone in skeleton.bones}
+    results = []
+    matched = 0
+    for name, reference in sorted(expected.items()):
+        bone = by_name.get(name)
+        if bone is None:
+            results.append({"name": name, "status": "verified_missing"})
+            continue
+        parent = by_id.get(bone.parent_id) if bone.parent_id else None
+        if parent is None or parent.name != reference["parent"]:
+            results.append({"name": name, "status": "verified_parent_mismatch",
+                            "expected_parent": reference["parent"],
+                            "actual_parent": parent.name if parent else None})
+            continue
+        if bone.rest_matrix is None or bone.rest_transform_source != "source" \
+                or parent.rest_matrix is None or parent.rest_transform_source != "source":
+            results.append({"name": name, "status": "unknown_transform"})
+            continue
+        inverse_parent = _inverse(parent.rest_matrix)
+        if inverse_parent is None:
+            results.append({"name": name, "status": "ambiguous_parent_transform"})
+            continue
+        actual_local = _multiply(inverse_parent, bone.rest_matrix)
+        expected_local = _reference_matrix(reference["position"],
+                                           reference["rotation_degrees"], reference["scale"])
+        position_error = max(abs(actual_local[row][3] - expected_local[row][3]) for row in range(3))
+        basis_error = max(abs(actual_local[row][column] - expected_local[row][column])
+                          for row in range(3) for column in range(3))
+        if position_error <= position_tolerance and basis_error <= basis_tolerance:
+            matched += 1
+            results.append({"name": name, "status": "verified_match",
+                            "position_error_m": position_error, "basis_max_error": basis_error})
+        else:
+            results.append({"name": name, "status": "verified_difference",
+                            "position_error_m": position_error, "basis_max_error": basis_error})
+    return {"matched": matched, "expected": len(expected), "volumes": results,
+            "note": "Collision-volume transforms are reported separately; a partial match does not verify the full skeleton."}
+
+
+def skeleton_compatibility_report(skeleton: Skeleton) -> dict[str, Any]:
+    """Compare imported structure to pinned SL families without mutating it."""
+    if not isinstance(skeleton, Skeleton):
+        raise RiggingError("Skeleton compatibility comparison requires a Skeleton")
+    reference = _reference()
+    from .viewer_collision_baselines import collision_baseline_status
+    # Existing validation helpers normalize list-backed matrices in place.
+    # Validate a detached copy so a diagnostic cannot change imported source data.
+    provenance = transform_provenance_summary(copy.deepcopy(skeleton))
+    return {"reference_id": reference["reference_id"], "source_url": reference["source_url"],
+            "viewer_revision": reference["viewer_revision"],
+            "tolerances": {"position_m": 0.001, "basis_max": 0.002},
+            "families": {family: _compare_bones(skeleton, family)
+                         for family in ("classic", "bento", "fitted_mesh")},
+            "collision_volume_baseline": _collision_report(skeleton),
+            "supported_shape_baseline_approval": collision_baseline_status(skeleton),
+            "transform_provenance": provenance,
+            "preservation_note": "Imported rest, bind, inverse-bind, joint-offset, Viewer-reference, and creator-approved data are evaluated independently. Missing source values remain unknown; this diagnostic changes no scene data."}
+
+
+def format_skeleton_compatibility_report(report: dict[str, Any]) -> str:
+    """Human-readable report text suitable for Avatar review UI."""
+    lines = [f"Second Life Viewer skeleton reference: {report['viewer_revision']}",
+             f"Source: {report['source_url']}",
+             "Classic compares the 26 base joints with Bento spine intermediates folded out. "
+             "Bento compares all 133 Viewer joints. Fitted Mesh uses that same joint reference; "
+             "its 26 collision-volume transforms are listed separately.",
+             "Family comparisons (reference data comparison, not Viewer runtime validation):"]
+    for family, label in (("classic", "Classic"), ("bento", "Bento"), ("fitted_mesh", "Fitted Mesh")):
+        item = report["families"][family]
+        lines.append(f"\n{label}: {item['status']}; names {item['matched_names']}/{item['expected_bones']}, "
+                     f"parents {item['parent_matches']}, transforms {item['transform_matches']}.")
+        if item["missing_bones"]:
+            lines.append("  Missing bones: " + ", ".join(item["missing_bones"]))
+        if item["extra_bones"]:
+            lines.append("  Extra bones: " + ", ".join(item["extra_bones"]))
+        if item["parent_mismatches"]:
+            lines.append("  Parent mismatches: " + "; ".join(
+                f"{entry['bone']} expected {entry['expected']}, got {entry['actual']}"
+                for entry in item["parent_mismatches"]))
+        if item["transform_differences"]:
+            lines.append("  Rest/local transform differences: " + "; ".join(
+                f"{entry['bone']} position {entry['position_error_m']:.6g} m, "
+                f"basis {entry['basis_max_error']:.6g}"
+                for entry in item["transform_differences"]))
+        if item["transform_unknown_or_ambiguous"]:
+            lines.append(f"  Unknown/ambiguous local rest transforms: {len(item['transform_unknown_or_ambiguous'])}")
+    collision = report["collision_volume_baseline"]
+    lines.append(f"\nCollision-volume baseline: {collision['matched']}/{collision['expected']} exact transform matches.")
+    for volume in collision["volumes"]:
+        if volume["status"] != "verified_match":
+            lines.append(f"  {volume['name']}: {volume['status']}")
+    approved = report["supported_shape_baseline_approval"]
+    lines.append(f"Supported shape baseline decision: {approved['status']} ({approved['matched']}/"
+                 f"{approved['expected']} effect-subset transforms); {approved['message']}")
+    provenance = report["transform_provenance"]
+    lines.append("\nTransform provenance counts: " + ", ".join(
+        f"{key.replace('_', ' ')}={value}" for key, value in provenance.items()
+        if key in {"bones", "source_rest", "source_bind", "source_inverse_bind",
+                   "reference_transforms", "source_joint_offsets", "unknown_bind_or_offset",
+                   "source_rig_properties_detected", "source_rig_properties_preserved",
+                   "source_rig_properties_unsupported"}))
+    lines.extend(["", report["preservation_note"],
+                  "Bone-name or hierarchy similarity does not prove mesh-weight ownership, bind compatibility, or in-world behavior."])
+    return "\n".join(lines)

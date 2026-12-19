@@ -15,9 +15,27 @@ authoring is:
 - Second Life Viewer source: <https://github.com/secondlife/viewer>
 - Public rigging reference: <https://wiki.secondlife.com/wiki/Mesh/Troubleshooting>
 
-Aurora Nexus retains this attribution for the derived profile data. This file
-does not include the original XML, avatar mesh artwork, collision-volume
-transforms, or a fitted-mesh rig. The rigged DAE exporter uses the published
-standard joint/collision-volume labels to validate selected target profiles;
-it does not ship the viewer XML or replace user skeleton data. It does not
-imply endorsement by Linden Research, Inc.
+Aurora Nexus retains this attribution for the derived profile data. The
+repository does not include the original XML, avatar mesh artwork, or a
+fitted-mesh rig. The rigged DAE exporter uses the published standard
+joint/collision-volume labels to validate selected target profiles; the
+compatibility catalog documented below is reference metadata and never
+replaces user skeleton data. It does not imply endorsement by Linden Research,
+Inc.
+
+## Pinned compatibility reference
+
+Aurora Nexus also ships a derived, read-only compatibility catalog at
+`aurora_standalone/data/viewer_skeleton_compatibility.json`. It records the
+133 Viewer bone names, parents, support classes, and local position/rotation/
+scale values, plus the 26 collision-volume names, parents, and local transforms.
+The catalog is derived from the pinned Second Life Viewer revision
+`6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`:
+
+- <https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_skeleton.xml>
+
+Classic is compared against the 26 `support="base"` joints with extended
+spine intermediates folded out. Bento and Fitted Mesh compare to the full
+133-joint reference; Fitted Mesh collision-volume transforms are reported
+separately. This derived catalog contains no avatar mesh artwork and does not
+rewrite or stand in for an imported skeleton.

@@ -1,0 +1,3171 @@
+{
+  "schema_version": 1,
+  "reference_id": "secondlife-avatar_skeleton-6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7",
+  "source_url": "https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_skeleton.xml",
+  "viewer_revision": "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7",
+  "license": "LGPL-2.1-derived-reference-data",
+  "source_version": "2.0",
+  "classic_support": "base",
+  "bento_supports": [
+    "base",
+    "extended"
+  ],
+  "bones": [
+    {
+      "name": "mPelvis",
+      "parent": null,
+      "support": "base",
+      "position": [
+        0.0,
+        0.0,
+        1.067
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mSpine1",
+      "parent": "mPelvis",
+      "support": "extended",
+      "position": [
+        0.0,
+        0.0,
+        0.084
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mSpine2",
+      "parent": "mSpine1",
+      "support": "extended",
+      "position": [
+        0.0,
+        0.0,
+        -0.084
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mTorso",
+      "parent": "mSpine2",
+      "support": "base",
+      "position": [
+        0.0,
+        0.0,
+        0.084
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mSpine3",
+      "parent": "mTorso",
+      "support": "extended",
+      "position": [
+        -0.015,
+        0.0,
+        0.205
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mSpine4",
+      "parent": "mSpine3",
+      "support": "extended",
+      "position": [
+        0.015,
+        0.0,
+        -0.205
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mChest",
+      "parent": "mSpine4",
+      "support": "base",
+      "position": [
+        -0.015,
+        0.0,
+        0.205
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mNeck",
+      "parent": "mChest",
+      "support": "base",
+      "position": [
+        -0.01,
+        0.0,
+        0.251
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHead",
+      "parent": "mNeck",
+      "support": "base",
+      "position": [
+        0.0,
+        -0.0,
+        0.076
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mSkull",
+      "parent": "mHead",
+      "support": "base",
+      "position": [
+        0.0,
+        0.0,
+        0.079
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mEyeRight",
+      "parent": "mHead",
+      "support": "base",
+      "position": [
+        0.098,
+        -0.036,
+        0.079
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mEyeLeft",
+      "parent": "mHead",
+      "support": "base",
+      "position": [
+        0.098,
+        0.036,
+        0.079
+      ],
+      "rotation_degrees": [
+        0.0,
+        -0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceRoot",
+      "parent": "mHead",
+      "support": "extended",
+      "position": [
+        0.025,
+        0.0,
+        0.045
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyeAltRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.073,
+        -0.036,
+        0.034
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyeAltLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.073,
+        0.036,
+        0.034
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceForeheadLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.061,
+        0.035,
+        0.083
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceForeheadRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.061,
+        -0.035,
+        0.083
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyebrowOuterLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.064,
+        0.051,
+        0.048
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyebrowCenterLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.07,
+        0.043,
+        0.056
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyebrowInnerLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.075,
+        0.022,
+        0.051
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyebrowOuterRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.064,
+        -0.051,
+        0.048
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyebrowCenterRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.07,
+        -0.043,
+        0.056
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyebrowInnerRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.075,
+        -0.022,
+        0.051
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyeLidUpperLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.073,
+        0.036,
+        0.034
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyeLidLowerLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.073,
+        0.036,
+        0.034
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyeLidUpperRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.073,
+        -0.036,
+        0.034
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyeLidLowerRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.073,
+        -0.036,
+        0.034
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEar1Left",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.0,
+        0.08,
+        0.002
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEar2Left",
+      "parent": "mFaceEar1Left",
+      "support": "extended",
+      "position": [
+        -0.019,
+        0.018,
+        0.025
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEar1Right",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.0,
+        -0.08,
+        0.002
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEar2Right",
+      "parent": "mFaceEar1Right",
+      "support": "extended",
+      "position": [
+        -0.019,
+        -0.018,
+        0.025
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceNoseLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.086,
+        0.015,
+        -0.004
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceNoseCenter",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.102,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceNoseRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.086,
+        -0.015,
+        -0.004
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceCheekLowerLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.05,
+        0.034,
+        -0.031
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceCheekUpperLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.07,
+        0.034,
+        -0.005
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceCheekLowerRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.05,
+        -0.034,
+        -0.031
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceCheekUpperRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.07,
+        -0.034,
+        -0.005
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceJaw",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        -0.001,
+        0.0,
+        -0.015
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceChin",
+      "parent": "mFaceJaw",
+      "support": "extended",
+      "position": [
+        0.074,
+        0.0,
+        -0.054
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceTeethLower",
+      "parent": "mFaceJaw",
+      "support": "extended",
+      "position": [
+        0.021,
+        0.0,
+        -0.039
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceLipLowerLeft",
+      "parent": "mFaceTeethLower",
+      "support": "extended",
+      "position": [
+        0.045,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceLipLowerRight",
+      "parent": "mFaceTeethLower",
+      "support": "extended",
+      "position": [
+        0.045,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceLipLowerCenter",
+      "parent": "mFaceTeethLower",
+      "support": "extended",
+      "position": [
+        0.045,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceTongueBase",
+      "parent": "mFaceTeethLower",
+      "support": "extended",
+      "position": [
+        0.039,
+        0.0,
+        0.005
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceTongueTip",
+      "parent": "mFaceTongueBase",
+      "support": "extended",
+      "position": [
+        0.022,
+        0.0,
+        0.007
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceJawShaper",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceForeheadCenter",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.069,
+        0.0,
+        0.065
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceNoseBase",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.094,
+        0.0,
+        -0.016
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceTeethUpper",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.02,
+        0.0,
+        -0.03
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceLipUpperLeft",
+      "parent": "mFaceTeethUpper",
+      "support": "extended",
+      "position": [
+        0.045,
+        0.0,
+        -0.003
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceLipUpperRight",
+      "parent": "mFaceTeethUpper",
+      "support": "extended",
+      "position": [
+        0.045,
+        0.0,
+        -0.003
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceLipCornerLeft",
+      "parent": "mFaceTeethUpper",
+      "support": "extended",
+      "position": [
+        0.028,
+        -0.019,
+        -0.01
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceLipCornerRight",
+      "parent": "mFaceTeethUpper",
+      "support": "extended",
+      "position": [
+        0.028,
+        0.019,
+        -0.01
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceLipUpperCenter",
+      "parent": "mFaceTeethUpper",
+      "support": "extended",
+      "position": [
+        0.045,
+        0.0,
+        -0.003
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyecornerInnerLeft",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.075,
+        0.017,
+        0.032
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceEyecornerInnerRight",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.075,
+        -0.017,
+        0.032
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFaceNoseBridge",
+      "parent": "mFaceRoot",
+      "support": "extended",
+      "position": [
+        0.091,
+        0.0,
+        0.02
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mCollarLeft",
+      "parent": "mChest",
+      "support": "base",
+      "position": [
+        -0.021,
+        0.085,
+        0.165
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mShoulderLeft",
+      "parent": "mCollarLeft",
+      "support": "base",
+      "position": [
+        0.0,
+        0.079,
+        -0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mElbowLeft",
+      "parent": "mShoulderLeft",
+      "support": "base",
+      "position": [
+        0.0,
+        0.248,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWristLeft",
+      "parent": "mElbowLeft",
+      "support": "base",
+      "position": [
+        -0.0,
+        0.205,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandMiddle1Left",
+      "parent": "mWristLeft",
+      "support": "extended",
+      "position": [
+        0.013,
+        0.101,
+        0.015
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandMiddle2Left",
+      "parent": "mHandMiddle1Left",
+      "support": "extended",
+      "position": [
+        -0.001,
+        0.04,
+        -0.006
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandMiddle3Left",
+      "parent": "mHandMiddle2Left",
+      "support": "extended",
+      "position": [
+        -0.001,
+        0.049,
+        -0.008
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandIndex1Left",
+      "parent": "mWristLeft",
+      "support": "extended",
+      "position": [
+        0.038,
+        0.097,
+        0.015
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandIndex2Left",
+      "parent": "mHandIndex1Left",
+      "support": "extended",
+      "position": [
+        0.017,
+        0.036,
+        -0.006
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandIndex3Left",
+      "parent": "mHandIndex2Left",
+      "support": "extended",
+      "position": [
+        0.014,
+        0.032,
+        -0.006
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandRing1Left",
+      "parent": "mWristLeft",
+      "support": "extended",
+      "position": [
+        -0.01,
+        0.099,
+        0.009
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandRing2Left",
+      "parent": "mHandRing1Left",
+      "support": "extended",
+      "position": [
+        -0.013,
+        0.038,
+        -0.008
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandRing3Left",
+      "parent": "mHandRing2Left",
+      "support": "extended",
+      "position": [
+        -0.013,
+        0.04,
+        -0.009
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandPinky1Left",
+      "parent": "mWristLeft",
+      "support": "extended",
+      "position": [
+        -0.031,
+        0.095,
+        0.003
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandPinky2Left",
+      "parent": "mHandPinky1Left",
+      "support": "extended",
+      "position": [
+        -0.024,
+        0.025,
+        -0.006
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandPinky3Left",
+      "parent": "mHandPinky2Left",
+      "support": "extended",
+      "position": [
+        -0.015,
+        0.018,
+        -0.004
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandThumb1Left",
+      "parent": "mWristLeft",
+      "support": "extended",
+      "position": [
+        0.031,
+        0.026,
+        0.004
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandThumb2Left",
+      "parent": "mHandThumb1Left",
+      "support": "extended",
+      "position": [
+        0.028,
+        0.032,
+        -0.001
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandThumb3Left",
+      "parent": "mHandThumb2Left",
+      "support": "extended",
+      "position": [
+        0.023,
+        0.031,
+        -0.001
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mCollarRight",
+      "parent": "mChest",
+      "support": "base",
+      "position": [
+        -0.021,
+        -0.085,
+        0.165
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mShoulderRight",
+      "parent": "mCollarRight",
+      "support": "base",
+      "position": [
+        0.0,
+        -0.079,
+        -0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mElbowRight",
+      "parent": "mShoulderRight",
+      "support": "base",
+      "position": [
+        0.0,
+        -0.248,
+        -0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWristRight",
+      "parent": "mElbowRight",
+      "support": "base",
+      "position": [
+        0.0,
+        -0.205,
+        -0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandMiddle1Right",
+      "parent": "mWristRight",
+      "support": "extended",
+      "position": [
+        0.013,
+        -0.101,
+        0.015
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandMiddle2Right",
+      "parent": "mHandMiddle1Right",
+      "support": "extended",
+      "position": [
+        -0.001,
+        -0.04,
+        -0.006
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandMiddle3Right",
+      "parent": "mHandMiddle2Right",
+      "support": "extended",
+      "position": [
+        -0.001,
+        -0.049,
+        -0.008
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandIndex1Right",
+      "parent": "mWristRight",
+      "support": "extended",
+      "position": [
+        0.038,
+        -0.097,
+        0.015
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandIndex2Right",
+      "parent": "mHandIndex1Right",
+      "support": "extended",
+      "position": [
+        0.017,
+        -0.036,
+        -0.006
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandIndex3Right",
+      "parent": "mHandIndex2Right",
+      "support": "extended",
+      "position": [
+        0.014,
+        -0.032,
+        -0.006
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandRing1Right",
+      "parent": "mWristRight",
+      "support": "extended",
+      "position": [
+        -0.01,
+        -0.099,
+        0.009
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandRing2Right",
+      "parent": "mHandRing1Right",
+      "support": "extended",
+      "position": [
+        -0.013,
+        -0.038,
+        -0.008
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandRing3Right",
+      "parent": "mHandRing2Right",
+      "support": "extended",
+      "position": [
+        -0.013,
+        -0.04,
+        -0.009
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandPinky1Right",
+      "parent": "mWristRight",
+      "support": "extended",
+      "position": [
+        -0.031,
+        -0.095,
+        0.003
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandPinky2Right",
+      "parent": "mHandPinky1Right",
+      "support": "extended",
+      "position": [
+        -0.024,
+        -0.025,
+        -0.006
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandPinky3Right",
+      "parent": "mHandPinky2Right",
+      "support": "extended",
+      "position": [
+        -0.015,
+        -0.018,
+        -0.004
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandThumb1Right",
+      "parent": "mWristRight",
+      "support": "extended",
+      "position": [
+        0.031,
+        -0.026,
+        0.004
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandThumb2Right",
+      "parent": "mHandThumb1Right",
+      "support": "extended",
+      "position": [
+        0.028,
+        -0.032,
+        -0.001
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHandThumb3Right",
+      "parent": "mHandThumb2Right",
+      "support": "extended",
+      "position": [
+        0.023,
+        -0.031,
+        -0.001
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWingsRoot",
+      "parent": "mChest",
+      "support": "extended",
+      "position": [
+        -0.014,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing1Left",
+      "parent": "mWingsRoot",
+      "support": "extended",
+      "position": [
+        -0.099,
+        0.105,
+        0.181
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing2Left",
+      "parent": "mWing1Left",
+      "support": "extended",
+      "position": [
+        -0.168,
+        0.169,
+        0.067
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing3Left",
+      "parent": "mWing2Left",
+      "support": "extended",
+      "position": [
+        -0.181,
+        0.183,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing4Left",
+      "parent": "mWing3Left",
+      "support": "extended",
+      "position": [
+        -0.171,
+        0.173,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing4FanLeft",
+      "parent": "mWing3Left",
+      "support": "extended",
+      "position": [
+        -0.171,
+        0.173,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing1Right",
+      "parent": "mWingsRoot",
+      "support": "extended",
+      "position": [
+        -0.099,
+        -0.105,
+        0.181
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing2Right",
+      "parent": "mWing1Right",
+      "support": "extended",
+      "position": [
+        -0.168,
+        -0.169,
+        0.067
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing3Right",
+      "parent": "mWing2Right",
+      "support": "extended",
+      "position": [
+        -0.181,
+        -0.183,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing4Right",
+      "parent": "mWing3Right",
+      "support": "extended",
+      "position": [
+        -0.171,
+        -0.173,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mWing4FanRight",
+      "parent": "mWing3Right",
+      "support": "extended",
+      "position": [
+        -0.171,
+        -0.173,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHipRight",
+      "parent": "mPelvis",
+      "support": "base",
+      "position": [
+        0.034,
+        -0.129,
+        -0.041
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mKneeRight",
+      "parent": "mHipRight",
+      "support": "base",
+      "position": [
+        -0.001,
+        0.049,
+        -0.491
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mAnkleRight",
+      "parent": "mKneeRight",
+      "support": "base",
+      "position": [
+        -0.029,
+        0.0,
+        -0.468
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFootRight",
+      "parent": "mAnkleRight",
+      "support": "base",
+      "position": [
+        0.112,
+        -0.0,
+        -0.061
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mToeRight",
+      "parent": "mFootRight",
+      "support": "base",
+      "position": [
+        0.109,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHipLeft",
+      "parent": "mPelvis",
+      "support": "base",
+      "position": [
+        0.034,
+        0.127,
+        -0.041
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mKneeLeft",
+      "parent": "mHipLeft",
+      "support": "base",
+      "position": [
+        -0.001,
+        -0.046,
+        -0.491
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mAnkleLeft",
+      "parent": "mKneeLeft",
+      "support": "base",
+      "position": [
+        -0.029,
+        0.001,
+        -0.468
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mFootLeft",
+      "parent": "mAnkleLeft",
+      "support": "base",
+      "position": [
+        0.112,
+        -0.0,
+        -0.061
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mToeLeft",
+      "parent": "mFootLeft",
+      "support": "base",
+      "position": [
+        0.109,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mTail1",
+      "parent": "mPelvis",
+      "support": "extended",
+      "position": [
+        -0.116,
+        0.0,
+        0.047
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mTail2",
+      "parent": "mTail1",
+      "support": "extended",
+      "position": [
+        -0.197,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mTail3",
+      "parent": "mTail2",
+      "support": "extended",
+      "position": [
+        -0.168,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mTail4",
+      "parent": "mTail3",
+      "support": "extended",
+      "position": [
+        -0.142,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mTail5",
+      "parent": "mTail4",
+      "support": "extended",
+      "position": [
+        -0.112,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mTail6",
+      "parent": "mTail5",
+      "support": "extended",
+      "position": [
+        -0.094,
+        0.0,
+        0.0
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mGroin",
+      "parent": "mPelvis",
+      "support": "extended",
+      "position": [
+        0.064,
+        0.0,
+        -0.097
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHindLimbsRoot",
+      "parent": "mPelvis",
+      "support": "extended",
+      "position": [
+        -0.2,
+        0.0,
+        0.084
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHindLimb1Left",
+      "parent": "mHindLimbsRoot",
+      "support": "extended",
+      "position": [
+        -0.204,
+        0.129,
+        -0.125
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHindLimb2Left",
+      "parent": "mHindLimb1Left",
+      "support": "extended",
+      "position": [
+        0.002,
+        -0.046,
+        -0.491
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHindLimb3Left",
+      "parent": "mHindLimb2Left",
+      "support": "extended",
+      "position": [
+        -0.03,
+        -0.003,
+        -0.468
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHindLimb4Left",
+      "parent": "mHindLimb3Left",
+      "support": "extended",
+      "position": [
+        0.112,
+        0.0,
+        -0.061
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHindLimb1Right",
+      "parent": "mHindLimbsRoot",
+      "support": "extended",
+      "position": [
+        -0.204,
+        -0.129,
+        -0.125
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHindLimb2Right",
+      "parent": "mHindLimb1Right",
+      "support": "extended",
+      "position": [
+        0.002,
+        0.046,
+        -0.491
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHindLimb3Right",
+      "parent": "mHindLimb2Right",
+      "support": "extended",
+      "position": [
+        -0.03,
+        0.003,
+        -0.468
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    },
+    {
+      "name": "mHindLimb4Right",
+      "parent": "mHindLimb3Right",
+      "support": "extended",
+      "position": [
+        0.112,
+        0.0,
+        -0.061
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ]
+    }
+  ],
+  "collision_volumes": [
+    {
+      "name": "PELVIS",
+      "parent": "mPelvis",
+      "position": [
+        -0.01,
+        0.0,
+        -0.02
+      ],
+      "rotation_degrees": [
+        0.0,
+        8.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        0.16,
+        0.17
+      ]
+    },
+    {
+      "name": "BUTT",
+      "parent": "mPelvis",
+      "position": [
+        -0.06,
+        0.0,
+        -0.1
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.1,
+        0.1,
+        0.1
+      ]
+    },
+    {
+      "name": "BELLY",
+      "parent": "mTorso",
+      "position": [
+        0.028,
+        0.0,
+        0.04
+      ],
+      "rotation_degrees": [
+        0.0,
+        8.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.13,
+        0.15
+      ]
+    },
+    {
+      "name": "LEFT_HANDLE",
+      "parent": "mTorso",
+      "position": [
+        0.0,
+        0.1,
+        0.058
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "RIGHT_HANDLE",
+      "parent": "mTorso",
+      "position": [
+        0.0,
+        -0.1,
+        0.058
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "LOWER_BACK",
+      "parent": "mTorso",
+      "position": [
+        0.0,
+        0.0,
+        0.023
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.13,
+        0.15
+      ]
+    },
+    {
+      "name": "CHEST",
+      "parent": "mChest",
+      "position": [
+        0.028,
+        0.0,
+        0.07
+      ],
+      "rotation_degrees": [
+        0.0,
+        -10.0,
+        0.0
+      ],
+      "scale": [
+        0.11,
+        0.15,
+        0.2
+      ]
+    },
+    {
+      "name": "LEFT_PEC",
+      "parent": "mChest",
+      "position": [
+        0.119,
+        0.082,
+        0.042
+      ],
+      "rotation_degrees": [
+        0.0,
+        4.29,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "RIGHT_PEC",
+      "parent": "mChest",
+      "position": [
+        0.119,
+        -0.082,
+        0.042
+      ],
+      "rotation_degrees": [
+        0.0,
+        4.29,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "UPPER_BACK",
+      "parent": "mChest",
+      "position": [
+        0.0,
+        0.0,
+        0.017
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.13,
+        0.15
+      ]
+    },
+    {
+      "name": "NECK",
+      "parent": "mNeck",
+      "position": [
+        0.0,
+        0.0,
+        0.02
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.06,
+        0.08
+      ]
+    },
+    {
+      "name": "HEAD",
+      "parent": "mHead",
+      "position": [
+        0.02,
+        0.0,
+        0.07
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.11,
+        0.09,
+        0.12
+      ]
+    },
+    {
+      "name": "L_CLAVICLE",
+      "parent": "mCollarLeft",
+      "position": [
+        0.02,
+        0.0,
+        0.02
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.07,
+        0.14,
+        0.05
+      ]
+    },
+    {
+      "name": "L_UPPER_ARM",
+      "parent": "mShoulderLeft",
+      "position": [
+        0.0,
+        0.12,
+        0.01
+      ],
+      "rotation_degrees": [
+        -5.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.17,
+        0.05
+      ]
+    },
+    {
+      "name": "L_LOWER_ARM",
+      "parent": "mElbowLeft",
+      "position": [
+        0.0,
+        0.1,
+        0.0
+      ],
+      "rotation_degrees": [
+        -3.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.04,
+        0.14,
+        0.04
+      ]
+    },
+    {
+      "name": "L_HAND",
+      "parent": "mWristLeft",
+      "position": [
+        0.01,
+        0.05,
+        0.0
+      ],
+      "rotation_degrees": [
+        -3.0,
+        0.0,
+        -10.0
+      ],
+      "scale": [
+        0.05,
+        0.08,
+        0.03
+      ]
+    },
+    {
+      "name": "R_CLAVICLE",
+      "parent": "mCollarRight",
+      "position": [
+        0.02,
+        0.0,
+        0.02
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.07,
+        0.14,
+        0.05
+      ]
+    },
+    {
+      "name": "R_UPPER_ARM",
+      "parent": "mShoulderRight",
+      "position": [
+        0.0,
+        -0.12,
+        0.01
+      ],
+      "rotation_degrees": [
+        5.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.17,
+        0.05
+      ]
+    },
+    {
+      "name": "R_LOWER_ARM",
+      "parent": "mElbowRight",
+      "position": [
+        0.0,
+        -0.1,
+        0.0
+      ],
+      "rotation_degrees": [
+        3.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.04,
+        0.14,
+        0.04
+      ]
+    },
+    {
+      "name": "R_HAND",
+      "parent": "mWristRight",
+      "position": [
+        0.01,
+        -0.05,
+        0.0
+      ],
+      "rotation_degrees": [
+        3.0,
+        0.0,
+        10.0
+      ],
+      "scale": [
+        0.05,
+        0.08,
+        0.03
+      ]
+    },
+    {
+      "name": "R_UPPER_LEG",
+      "parent": "mHipRight",
+      "position": [
+        -0.02,
+        0.05,
+        -0.22
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.09,
+        0.32
+      ]
+    },
+    {
+      "name": "R_LOWER_LEG",
+      "parent": "mKneeRight",
+      "position": [
+        -0.02,
+        0.0,
+        -0.2
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.06,
+        0.06,
+        0.25
+      ]
+    },
+    {
+      "name": "R_FOOT",
+      "parent": "mAnkleRight",
+      "position": [
+        0.077,
+        0.0,
+        -0.041
+      ],
+      "rotation_degrees": [
+        0.0,
+        10.0,
+        0.0
+      ],
+      "scale": [
+        0.13,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "L_UPPER_LEG",
+      "parent": "mHipLeft",
+      "position": [
+        -0.02,
+        -0.05,
+        -0.22
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.09,
+        0.32
+      ]
+    },
+    {
+      "name": "L_LOWER_LEG",
+      "parent": "mKneeLeft",
+      "position": [
+        -0.02,
+        0.0,
+        -0.2
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.06,
+        0.06,
+        0.25
+      ]
+    },
+    {
+      "name": "L_FOOT",
+      "parent": "mAnkleLeft",
+      "position": [
+        0.077,
+        0.0,
+        -0.041
+      ],
+      "rotation_degrees": [
+        0.0,
+        10.0,
+        0.0
+      ],
+      "scale": [
+        0.13,
+        0.05,
+        0.05
+      ]
+    }
+  ]
+}
