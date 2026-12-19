@@ -53,6 +53,89 @@ class ClothingClearanceReport:
         }
 
 
+@dataclass(frozen=True)
+class ClothingFitSample:
+    frame: float
+    minimum_clearance: float
+    mean_clearance: float
+    below_threshold_vertices: int
+    provisional_inside_vertices: int
+    crossing_faces: int
+    coplanar_contact_faces: int
+
+
+@dataclass(frozen=True)
+class ClothingFitBatchReport:
+    body_id: str
+    garment_id: str
+    clip_id: str
+    threshold: float
+    samples: tuple[ClothingFitSample, ...]
+    worst_report: ClothingClearanceReport
+
+    def summary(self):
+        worst = min(self.samples, key=lambda sample: sample.minimum_clearance)
+        return {
+            "body_id": self.body_id, "garment_id": self.garment_id, "clip_id": self.clip_id,
+            "threshold": self.threshold, "sample_count": len(self.samples),
+            "worst_frame": worst.frame, "minimum_clearance": worst.minimum_clearance,
+            "total_below_threshold_samples": sum(item.below_threshold_vertices for item in self.samples),
+            "total_provisional_inside_samples": sum(item.provisional_inside_vertices for item in self.samples),
+            "total_crossing_face_samples": sum(item.crossing_faces for item in self.samples),
+            "discrete_samples_only": True,
+        }
+
+
+def analyze_clothing_fit_animation(scene: Scene, body_id: str, garment_id: str, clip_id: str,
+                                   frames, *, threshold: float = 0.005,
+                                   cancel_event=None, progress=None) -> ClothingFitBatchReport:
+    """Sample a bounded list of animation frames on a detached scene copy.
+
+    The input project is never mutated. Shape parameters already stored on the
+    selected skeleton are applied by the native animation deformation path.
+    """
+    clip = scene.animation_clips.get(clip_id)
+    if clip is None:
+        raise SceneError("Choose an existing animation clip for fit sampling")
+    if not isinstance(frames, (list, tuple)) or not 1 <= len(frames) <= 256:
+        raise SceneError("Animation fit sampling requires 1 to 256 explicit frame samples")
+    if any(isinstance(frame, bool) or not isinstance(frame, (int, float)) or not math.isfinite(frame)
+           or not clip.frame_start <= frame <= clip.frame_end for frame in frames):
+        raise SceneError("Sample frames must be finite values inside the selected clip's frame range")
+    if len(set(float(frame) for frame in frames)) != len(frames):
+        raise SceneError("Animation fit sample frames must be unique")
+    sample_scene = Scene.from_dict(scene.to_dict())
+    samples = []
+    worst = None
+    for index, frame in enumerate(frames):
+        _check_cancel(cancel_event)
+        sample_scene.evaluate_animation_frame(clip_id, float(frame))
+
+        def frame_progress(done, total, phase, sample_index=index):
+            if progress is None:
+                return
+            fraction = done / total if total else 0.0
+            progress(sample_index + fraction, len(frames),
+                     f"Frame {sample_index + 1}/{len(frames)}: {phase}")
+
+        report = analyze_clothing_clearance(
+            sample_scene, body_id, garment_id, threshold=threshold,
+            cancel_event=cancel_event, progress=frame_progress,
+        )
+        samples.append(ClothingFitSample(
+            float(frame), report.minimum_distance, report.mean_distance,
+            len(report.insufficient_clearance_vertices), len(report.inside_candidate_vertices),
+            len(report.crossing_garment_faces), len(report.coplanar_contact_garment_faces),
+        ))
+        if worst is None or report.minimum_distance < worst.minimum_distance:
+            worst = report
+        if progress is not None:
+            progress(index + 1, len(frames), "Sampling animation frames")
+    _check_cancel(cancel_event)
+    return ClothingFitBatchReport(body_id, garment_id, clip_id, float(threshold),
+                                  tuple(samples), worst)
+
+
 def _sub(a, b):
     return tuple(a[axis] - b[axis] for axis in range(3))
 

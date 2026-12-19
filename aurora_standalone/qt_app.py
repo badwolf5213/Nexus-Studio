@@ -80,7 +80,7 @@ from .skin_transfer import (
     preview_clothing_binding_transfer as build_clothing_binding_preview,
     preview_weight_transfer as build_weight_transfer_preview,
 )
-from .clothing_fit import analyze_clothing_clearance
+from .clothing_fit import ClothingFitBatchReport, analyze_clothing_clearance, analyze_clothing_fit_animation
 from .skin_mirror import match_mirrored_vertices
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
@@ -505,12 +505,15 @@ class _ClothingFitSignals(QObject):
 class _ClothingFitWorker(QRunnable):
     """Analyze a detached scene snapshot without blocking or mutating the project."""
 
-    def __init__(self, scene_data, body_id, garment_id, threshold, receiver, progress_receiver):
+    def __init__(self, scene_data, body_id, garment_id, threshold, receiver, progress_receiver,
+                 *, clip_id=None, frames=None):
         super().__init__()
         self.scene_data = scene_data
         self.body_id = body_id
         self.garment_id = garment_id
         self.threshold = threshold
+        self.clip_id = clip_id
+        self.frames = frames
         self.cancel_event = threading.Event()
         self.scene_fingerprint = None
         self.signals = _ClothingFitSignals()
@@ -521,11 +524,17 @@ class _ClothingFitWorker(QRunnable):
     def run(self):
         try:
             scene = Scene.from_dict(self.scene_data)
-            report = analyze_clothing_clearance(
-                scene, self.body_id, self.garment_id, threshold=self.threshold,
-                cancel_event=self.cancel_event,
-                progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
-            )
+            progress = lambda done, total, phase: self.signals.progress.emit(self, done, total, phase)
+            if self.frames is not None:
+                report = analyze_clothing_fit_animation(
+                    scene, self.body_id, self.garment_id, self.clip_id, self.frames,
+                    threshold=self.threshold, cancel_event=self.cancel_event, progress=progress,
+                )
+            else:
+                report = analyze_clothing_clearance(
+                    scene, self.body_id, self.garment_id, threshold=self.threshold,
+                    cancel_event=self.cancel_event, progress=progress,
+                )
             self.signals.completed.emit(self, report, None, False)
         except Exception as exc:
             self.signals.completed.emit(
@@ -4292,9 +4301,18 @@ class AuroraMainWindow(QMainWindow):
         self.clothing_fit_threshold.setDecimals(5)
         self.clothing_fit_threshold.setSuffix(" m")
         fit_form.addRow("Minimum surface clearance", self.clothing_fit_threshold)
+        self.clothing_fit_clip = QComboBox()
+        fit_form.addRow("Animation clip", self.clothing_fit_clip)
+        self.clothing_fit_sample_interval = QSpinBox()
+        self.clothing_fit_sample_interval.setRange(1, 1000)
+        self.clothing_fit_sample_interval.setValue(5)
+        self.clothing_fit_sample_interval.setSuffix(" frames")
+        fit_form.addRow("Batch sample interval", self.clothing_fit_sample_interval)
         fit_actions = QHBoxLayout()
         self.clothing_fit_analyze_button = QPushButton("Analyze Current Pose")
         self.clothing_fit_analyze_button.clicked.connect(self.analyze_clothing_fit)
+        self.clothing_fit_batch_button = QPushButton("Sample Animation")
+        self.clothing_fit_batch_button.clicked.connect(lambda: self.analyze_clothing_fit(batch=True))
         self.clothing_fit_cancel_button = QPushButton("Cancel")
         self.clothing_fit_cancel_button.setEnabled(False)
         self.clothing_fit_cancel_button.clicked.connect(self.cancel_clothing_fit)
@@ -4305,8 +4323,10 @@ class AuroraMainWindow(QMainWindow):
         self.clothing_fit_select_faces_button.setEnabled(False)
         self.clothing_fit_select_faces_button.clicked.connect(self.select_clothing_fit_faces)
         fit_actions.addWidget(self.clothing_fit_analyze_button)
+        fit_actions.addWidget(self.clothing_fit_batch_button)
         fit_actions.addWidget(self.clothing_fit_cancel_button)
         fit_actions.addWidget(self.clothing_fit_select_button)
+        fit_actions.addWidget(self.clothing_fit_select_faces_button)
         fit_form.addRow(fit_actions)
         self.clothing_fit_overlay_toggle = QCheckBox("Show clearance overlay on garment")
         self.clothing_fit_overlay_toggle.toggled.connect(self._set_fit_visualization)
@@ -4325,6 +4345,7 @@ class AuroraMainWindow(QMainWindow):
         self._clothing_fit_worker = None
         self._clothing_fit_progress_dialog = None
         self._clothing_fit_report_data = None
+        self._clothing_fit_batch_report_data = None
         self._fit_report_generation = None
 
         pose_group = QGroupBox("Bone Pose Preview")
@@ -4719,28 +4740,59 @@ class AuroraMainWindow(QMainWindow):
             if index >= 0:
                 combo.setCurrentIndex(index)
             del blocker
+        previous_clip = self.clothing_fit_clip.currentData()
+        blocker = QSignalBlocker(self.clothing_fit_clip)
+        self.clothing_fit_clip.clear()
+        for clip in sorted(self.scene.animation_clips.values(), key=lambda item: item.name.casefold()):
+            self.clothing_fit_clip.addItem(clip.name, clip.id)
+        clip_index = self.clothing_fit_clip.findData(previous_clip)
+        self.clothing_fit_clip.setCurrentIndex(clip_index if clip_index >= 0 else 0)
+        del blocker
+        self.clothing_fit_batch_button.setEnabled(bool(self.scene.animation_clips))
         self._clothing_fit_report_data = None
+        self._clothing_fit_batch_report_data = None
         self.clothing_fit_select_button.setEnabled(False)
 
-    def analyze_clothing_fit(self):
+    def analyze_clothing_fit(self, batch=False):
         body_id = self.clothing_fit_body.currentData()
         garment_id = self.clothing_fit_garment.currentData()
         if not body_id or not garment_id or body_id == garment_id:
             self.report_error("Choose two different mesh objects for fit analysis.")
             return
         try:
+            clip_id, frames = None, None
+            if batch:
+                clip_id = self.clothing_fit_clip.currentData()
+                clip = self.scene.animation_clips.get(clip_id) if clip_id else None
+                if clip is None:
+                    self.report_error("Choose an animation clip before batch fit testing.")
+                    return
+                interval = self.clothing_fit_sample_interval.value()
+                frames = []
+                frame = float(clip.frame_start)
+                while frame < clip.frame_end:
+                    frames.append(frame)
+                    frame += interval
+                frames.append(float(clip.frame_end))
+                if len(frames) > 256:
+                    self.report_error("This interval would create more than 256 frame samples; increase the interval.")
+                    return
             scene_data = self.scene.to_dict()
             worker = _ClothingFitWorker(
                 scene_data, body_id, garment_id, self.clothing_fit_threshold.value(),
                 self._clothing_fit_completed, self._clothing_fit_progress,
+                clip_id=clip_id, frames=frames,
             )
             worker.scene_fingerprint = self._scene_export_fingerprint(scene_data)
         except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
             self.clothing_fit_report.setText(f"Fit analysis was not started: {exc}")
             return
         self._clothing_fit_report_data = None
+        self._clothing_fit_batch_report_data = None
         self._clothing_fit_worker = worker
-        dialog = QProgressDialog("Analyzing current body and garment geometry…", "Cancel", 0, 0, self)
+        message = "Sampling animation frames for clothing fit…" if batch else \
+            "Analyzing current body and garment geometry…"
+        dialog = QProgressDialog(message, "Cancel", 0, 0, self)
         dialog.setWindowTitle("Clothing Fit Diagnostics")
         dialog.setWindowModality(Qt.WindowModality.NonModal)
         dialog.setMinimumDuration(0)
@@ -4750,6 +4802,7 @@ class AuroraMainWindow(QMainWindow):
         dialog.show()
         self._clothing_fit_progress_dialog = dialog
         self.clothing_fit_analyze_button.setEnabled(False)
+        self.clothing_fit_batch_button.setEnabled(False)
         self.clothing_fit_cancel_button.setEnabled(True)
         self.clothing_fit_select_button.setEnabled(False)
         self.clothing_fit_report.setText("Analyzing sampled garment vertices; project geometry is unchanged…")
@@ -4778,6 +4831,7 @@ class AuroraMainWindow(QMainWindow):
         if dialog is not None:
             dialog.close()
         self.clothing_fit_analyze_button.setEnabled(True)
+        self.clothing_fit_batch_button.setEnabled(bool(self.scene.animation_clips))
         self.clothing_fit_cancel_button.setEnabled(False)
         if cancelled:
             self.clothing_fit_report.setText("Fit analysis cancelled; the scene was not changed.")
@@ -4792,6 +4846,30 @@ class AuroraMainWindow(QMainWindow):
         if current != worker.scene_fingerprint:
             self.clothing_fit_report.setText("Fit report discarded because the project changed during analysis.")
             return
+        if isinstance(report, ClothingFitBatchReport):
+            self._clothing_fit_report_data = None
+            self._clothing_fit_batch_report_data = report
+            self._fit_report_generation = None
+            summary = report.summary()
+            self.clothing_fit_report.setText(
+                f"Sampled {summary['sample_count']} discrete frames from {report.clip_id}; "
+                f"worst sampled frame {summary['worst_frame']:.3g} had minimum surface distance "
+                f"{summary['minimum_clearance']:.6g} m. Across sampled frames: "
+                f"{summary['total_crossing_face_samples']} crossing-face samples, "
+                f"{summary['total_below_threshold_samples']} below-threshold vertex samples, and "
+                f"{summary['total_provisional_inside_samples']} provisional inside samples. "
+                "Current stored avatar shape settings were used; continuous animation between samples was not tested."
+            )
+            worst = report.worst_report
+            self.clothing_fit_select_button.setEnabled(bool(
+                worst.inside_candidate_vertices or worst.insufficient_clearance_vertices
+                or worst.intersecting_garment_vertices
+            ))
+            self.clothing_fit_select_faces_button.setEnabled(bool(
+                worst.crossing_garment_faces or worst.coplanar_contact_garment_faces
+            ))
+            return
+        self._clothing_fit_batch_report_data = None
         self._clothing_fit_report_data = report
         self._fit_report_generation = self._scene_generation
         summary = report.summary()
@@ -4833,11 +4911,14 @@ class AuroraMainWindow(QMainWindow):
             dialog.close()
         if hasattr(self, "clothing_fit_analyze_button"):
             self.clothing_fit_analyze_button.setEnabled(True)
+            self.clothing_fit_batch_button.setEnabled(bool(self.scene.animation_clips))
             self.clothing_fit_cancel_button.setEnabled(False)
             self.clothing_fit_report.setText("Fit analysis cancelled; the scene was not changed.")
 
     def select_clothing_fit_vertices(self):
-        report = self._clothing_fit_report_data
+        report = (self._clothing_fit_report_data
+                  or (self._clothing_fit_batch_report_data.worst_report
+                      if self._clothing_fit_batch_report_data else None))
         if report is None:
             return
         indices = sorted(set(report.inside_candidate_vertices) | set(report.insufficient_clearance_vertices)
@@ -4849,7 +4930,9 @@ class AuroraMainWindow(QMainWindow):
         self.refresh_scene()
 
     def select_clothing_fit_faces(self):
-        report = self._clothing_fit_report_data
+        report = (self._clothing_fit_report_data
+                  or (self._clothing_fit_batch_report_data.worst_report
+                      if self._clothing_fit_batch_report_data else None))
         if report is None:
             return
         indices = sorted(set(report.crossing_garment_faces)

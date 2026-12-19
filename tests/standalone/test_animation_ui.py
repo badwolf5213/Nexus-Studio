@@ -90,6 +90,15 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertFalse(self.window._animation_timer.isActive())
         self.assertIn("one pose only", self.window.animation_status.text())
 
+    def test_clothing_fit_exposes_animation_sampling_and_flag_selectors(self):
+        garment = self.window.scene.add_box("Test garment", (0.2, 0.2, 0.2))
+        self.window._refresh_clothing_fit_controls()
+        self.assertEqual(self.clip.id, self.window.clothing_fit_clip.currentData())
+        self.assertTrue(self.window.clothing_fit_batch_button.isEnabled())
+        self.assertEqual(5, self.window.clothing_fit_sample_interval.value())
+        self.assertEqual("Select Crossing Faces", self.window.clothing_fit_select_faces_button.text())
+        self.assertGreaterEqual(self.window.clothing_fit_garment.findData(garment.id), 0)
+
     def test_avatar_panel_reports_unknown_bind_and_joint_data_separately(self):
         rig = self.window.scene.skeletons[self.skeleton_id]
         rig.bones[0].rest_matrix = ((1, 0, 0, 0), (0, 1, 0, 0),

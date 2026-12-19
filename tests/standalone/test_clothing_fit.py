@@ -8,6 +8,8 @@ import threading
 import unittest
 
 from aurora_standalone.clothing_fit import analyze_clothing_clearance
+from aurora_standalone.clothing_fit import analyze_clothing_fit_animation
+from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationKeyframe
 from aurora_standalone.scene import MeshData, Scene, SceneError
 
 
@@ -74,6 +76,59 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
             analyze_clothing_clearance(
                 self.scene, self.body.id, self.garment.id, cancel_event=cancelled,
             )
+
+    def test_animation_batch_is_discrete_read_only_and_reports_worst_sample(self):
+        rig = self.scene.create_skeleton("Garment rig")
+        self.scene.bind_mesh(self.garment.id, rig.id)
+        root = rig.bones[0]
+        self.scene.set_vertex_weight(self.garment.id, list(range(len(self.garment.mesh.vertices))),
+                                     root.id, 1.0)
+        clip_id = "f3e0c7a0-6448-4e71-9f47-e1bdcf119701"
+        self.scene.animation_clips[clip_id] = AnimationClip(clip_id, "Move garment", 24.0, [
+            AnimationCurve(rig.id, root.id, "translation", 0, [
+                AnimationKeyframe(1, 0.0), AnimationKeyframe(3, 1.0),
+            ])
+        ], source="test")
+        before = copy.deepcopy(self.scene.to_dict())
+        progress = []
+        report = analyze_clothing_fit_animation(
+            self.scene, self.body.id, self.garment.id, clip_id, [1, 2, 3],
+            threshold=0.01, progress=lambda done, total, phase: progress.append((done, total, phase)),
+        )
+        self.assertEqual(before, self.scene.to_dict())
+        self.assertEqual([1.0, 2.0, 3.0], [sample.frame for sample in report.samples])
+        self.assertEqual(3, report.summary()["sample_count"])
+        self.assertTrue(report.summary()["discrete_samples_only"])
+        self.assertGreater(report.samples[0].minimum_clearance, report.samples[-1].minimum_clearance)
+        self.assertIn(report.summary()["worst_frame"], {2.0, 3.0})
+        self.assertTrue(progress)
+        self.assertEqual(3, progress[-1][0])
+        self.assertEqual(3, progress[-1][1])
+
+    def test_animation_batch_rejects_bad_ranges_and_cancels_without_mutation(self):
+        clip_id = "3fb2ca7f-767f-4baa-88c8-b48d8bb3e618"
+        rig = self.scene.create_skeleton("Garment rig")
+        self.scene.bind_mesh(self.garment.id, rig.id)
+        root = rig.bones[0]
+        self.scene.set_vertex_weight(self.garment.id, list(range(len(self.garment.mesh.vertices))),
+                                     root.id, 1.0)
+        self.scene.animation_clips[clip_id] = AnimationClip(clip_id, "Static", 24.0, [
+            AnimationCurve(rig.id, root.id, "translation", 0, [
+                AnimationKeyframe(1, 0.0), AnimationKeyframe(2, 0.0),
+            ])
+        ], source="test")
+        before = copy.deepcopy(self.scene.to_dict())
+        with self.assertRaisesRegex(SceneError, "frame range"):
+            analyze_clothing_fit_animation(
+                self.scene, self.body.id, self.garment.id, clip_id, [0],
+            )
+        cancelled = threading.Event()
+        cancelled.set()
+        with self.assertRaisesRegex(SceneError, "cancelled"):
+            analyze_clothing_fit_animation(
+                self.scene, self.body.id, self.garment.id, clip_id, [1, 2], cancel_event=cancelled,
+            )
+        self.assertEqual(before, self.scene.to_dict())
 
 
 if __name__ == "__main__":

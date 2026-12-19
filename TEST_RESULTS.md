@@ -1,5 +1,11 @@
 # Test results
 
+## Cancellable animation-sampled clothing diagnostics - 2026-12-18
+
+- Avatar > Clothing Fit now samples a selected animation clip at a user-configured frame interval. Sampling is capped at 256 explicit frames, includes the clip end, reports discrete sample counts and the minimum-distance sample, and exposes flagged vertices/faces from that worst sample. It reports that samples are discrete and uses the current stored shape configuration; continuous motion and shape-preset batches are not tested. Work runs against a detached scene copy, reports progress, checks cancellation through geometry traversal, and leaves the project unchanged. The fit-face selection button is now present in the panel.
+- Synthetic regressions verify a weighted garment moving across three frames, read-only scene state, progress, cancellation, invalid frame bounds, and offscreen panel controls. Focused fit/UI tests: **22 passed, 0 failed, 0 skipped**. Full isolated standalone suite: **384 run, 382 passed, 0 failed, 2 skipped**; both skips require the unavailable user-provided Ruth2 fixture. `compileall` and `git diff --check` passed. The suite printed its expected injected OpenGL initialization failure from CPU fallback coverage.
+- No authentic clothing fixture was available. This is discrete synthetic animation diagnostics, not continuous collision detection, body self-intersection qualification, or viewer/grid validation. Desktop visual review was not performed.
+
 ## Explicit mirrored skin painting - 2026-12-18
 
 - Weight Painting now offers an explicit source-bone/mirror-bone pair, symmetry axis and plane, positive-to-negative or reverse direction, and matching tolerance. Mutual nearest geometric correspondence is built in mesh-local space using a spatial hash; ambiguous, unmatched, and center-plane vertices are reported and skipped. A stroke edits the selected-side bone and paired-side bone through one validated operation, preserving one-step undo and the original weight baseline. The UI never infers bone pairs from L/R name patterns. Mirroring is based on explicit creator mapping, not an authority claim about a custom skeleton.
