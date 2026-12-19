@@ -81,6 +81,7 @@ from .skin_transfer import (
     preview_weight_transfer as build_weight_transfer_preview,
 )
 from .clothing_fit import analyze_clothing_clearance
+from .skin_mirror import match_mirrored_vertices
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
 
@@ -1778,6 +1779,7 @@ class AuroraMainWindow(QMainWindow):
         self._weight_transfer_progress_dialog = None
         self._weight_locked_bone_ids = set()
         self._weight_clipboard = None
+        self._weight_mirror_bone_pairs = {}
         self._quick_tool_actions = {}
         self.alice_service = AliceService()
         alice_auth_root = Path(QStandardPaths.writableLocation(
@@ -2148,12 +2150,44 @@ class AuroraMainWindow(QMainWindow):
             self.statusBar().showMessage("Select one or more vertices, or turn off Selected vertices only.", 4000)
             return False
         try:
+            mirror_map = None
+            mirror_bone_id = None
+            mirror_source_indices = None
+            if self.weight_mirror_toggle.isChecked():
+                if len(obj.mesh.vertices) > 100_000:
+                    self.statusBar().showMessage(
+                        "Mirrored painting is disabled above 100,000 vertices until correspondence matching is moved off-thread.",
+                        7000,
+                    )
+                    return False
+                mirror_bone_id = self._weight_mirror_bone_pairs.get((binding.skeleton_id, visualization[1]))
+                if mirror_bone_id is None:
+                    self.statusBar().showMessage("Set an explicit source-to-mirror bone pair before painting.", 5000)
+                    return False
+                matched, unmatched, center = match_mirrored_vertices(
+                    obj.mesh.vertices, axis=self.weight_mirror_axis.currentData(),
+                    plane=self.weight_mirror_plane.value(), tolerance=self.weight_mirror_tolerance.value(),
+                )
+                direction = self.weight_mirror_direction.currentData()
+                mirror_map = ({positive: negative for positive, negative in matched}
+                              if direction == "positive_to_negative"
+                              else {negative: positive for positive, negative in matched})
+                mirror_source_indices = set(mirror_map)
+                self.weight_mirror_status.setText(
+                    f"Mutual vertex matches: {len(matched):,}; unmatched: {len(unmatched):,}; "
+                    f"center-plane vertices skipped: {len(center):,}."
+                )
+                if not mirror_map:
+                    self.statusBar().showMessage("No mutual mirrored vertices match this tolerance.", 5000)
+                    return False
             matrices = _world_matrices(self.scene)
             world = [_transform_point(matrices[obj.id], point) for point in obj.mesh.vertices]
             bins: dict[tuple[int, int], list[tuple[int, float, float, float]]] = defaultdict(list)
             cell_size = 12
             for index, point in enumerate(world):
                 if selected is not None and index not in selected:
+                    continue
+                if mirror_source_indices is not None and index not in mirror_source_indices:
                     continue
                 projected = project_world_point(canvas.state, max(1, canvas.width()),
                                                 max(1, canvas.height()), point)
@@ -2177,7 +2211,8 @@ class AuroraMainWindow(QMainWindow):
                 "last_position": (position.x(), position.y()),
                 "bins": bins, "coverage": {}, "preview_values": {},
                 "engine_generation": self.engine.generation, "canvas_id": canvas.state.viewport_id,
-                "adjacency": None,
+                "adjacency": None, "mirror_map": mirror_map,
+                "mirror_bone_id": mirror_bone_id,
             }
             if self._weight_stroke["mode"] == "smooth":
                 adjacency = defaultdict(set)
@@ -2274,17 +2309,26 @@ class AuroraMainWindow(QMainWindow):
             return
         indices = sorted(stroke["coverage"])
         try:
-            result = self.engine.execute("edit_skin_weights", {
+            common = {
                 "object_id": stroke["object_id"], "skeleton_id": stroke["skeleton_id"],
-                "bone_id": stroke["bone_id"], "vertex_indices": indices,
-                "mode": stroke["mode"], "value": stroke["target"], "strength": 1.0,
+                "bone_id": stroke["bone_id"], "mode": stroke["mode"],
+                "value": stroke["target"], "strength": 1.0,
                 "locked_bone_ids": sorted(self._weight_locked_bone_ids),
                 "falloffs": [stroke["coverage"][index] for index in indices],
-            }, expected_generation=stroke["engine_generation"])
+            }
+            if stroke.get("mirror_map") is not None:
+                operation = "edit_mirrored_skin_weights"
+                common["mirror_bone_id"] = stroke["mirror_bone_id"]
+                common["vertex_pairs"] = [[index, stroke["mirror_map"][index]] for index in indices]
+            else:
+                operation = "edit_skin_weights"
+                common["vertex_indices"] = indices
+            result = self.engine.execute(operation, common,
+                                         expected_generation=stroke["engine_generation"])
             self.mark_dirty()
             self.refresh_scene()
             self.statusBar().showMessage(
-                f"Weight stroke complete: {result.details.get('edited_vertices', len(indices)):,} vertices; Undo restores the prior weights.",
+                f"Weight stroke complete: {result.details.get('edited_vertices', result.details.get('mirrored_vertices', len(indices))):,} vertices; Undo restores the prior weights.",
                 5000,
             )
         except (ValueError, KeyError, IndexError) as exc:
@@ -4143,6 +4187,31 @@ class AuroraMainWindow(QMainWindow):
         self.weight_brush_spacing.setValue(20)
         self.weight_brush_spacing.setSuffix("% radius")
         paint_form.addRow("Stroke spacing", self.weight_brush_spacing)
+        self.weight_mirror_toggle = QCheckBox("Mirror selected-bone painting")
+        paint_form.addRow(self.weight_mirror_toggle)
+        mirror_row = QHBoxLayout()
+        self.weight_mirror_axis = QComboBox()
+        for axis in "XYZ":
+            self.weight_mirror_axis.addItem(axis, axis)
+        mirror_row.addWidget(QLabel("Plane"))
+        mirror_row.addWidget(self.weight_mirror_axis)
+        self.weight_mirror_plane = self._number(0.0, -100000.0, 100000.0)
+        mirror_row.addWidget(self.weight_mirror_plane)
+        self.weight_mirror_tolerance = self._number(0.001, 0.000001, 1000.0)
+        self.weight_mirror_tolerance.setDecimals(6)
+        mirror_row.addWidget(QLabel("Match tolerance (m)"))
+        mirror_row.addWidget(self.weight_mirror_tolerance)
+        paint_form.addRow(mirror_row)
+        self.weight_mirror_direction = QComboBox()
+        self.weight_mirror_direction.addItem("Positive to negative", "positive_to_negative")
+        self.weight_mirror_direction.addItem("Negative to positive", "negative_to_positive")
+        paint_form.addRow("Mirror direction", self.weight_mirror_direction)
+        self.weight_mirror_pair_button = QPushButton("Set Explicit Bone Pair…")
+        self.weight_mirror_pair_button.clicked.connect(self.configure_weight_mirror_pair)
+        paint_form.addRow(self.weight_mirror_pair_button)
+        self.weight_mirror_status = QLabel("Mirroring is off; no bone pair is assumed.")
+        self.weight_mirror_status.setWordWrap(True)
+        paint_form.addRow(self.weight_mirror_status)
         self.weight_selected_only = QCheckBox("Selected vertices only")
         self.weight_selected_only.setToolTip("Restrict the brush to the mesh vertices currently selected in Vertex mode.")
         paint_form.addRow(self.weight_selected_only)
@@ -5251,6 +5320,35 @@ class AuroraMainWindow(QMainWindow):
             "value": self.rig_weight.value(), "strength": 1.0,
             "locked_bone_ids": sorted(self._weight_locked_bone_ids),
         })
+
+    def configure_weight_mirror_pair(self):
+        skeleton_id = self.rig_skeleton_combo.currentData()
+        rig = self.scene.skeletons.get(skeleton_id) if skeleton_id else None
+        if rig is None or len(rig.bones) < 2:
+            self.report_error("Select a skeleton with at least two bones before defining a mirror pair.")
+            return
+        names = [bone.name for bone in rig.bones]
+        selected = self.rig_bone_combo.currentData()
+        selected_name = next((bone.name for bone in rig.bones if bone.id == selected), names[0])
+        source_name, accepted = QInputDialog.getItem(
+            self, "Set Mirror Bone Pair", "Source-side bone:", names, names.index(selected_name), False,
+        )
+        if not accepted:
+            return
+        target_name, accepted = QInputDialog.getItem(
+            self, "Set Mirror Bone Pair", "Mirrored bone:", names, 0, False,
+        )
+        if not accepted:
+            return
+        source = next(bone for bone in rig.bones if bone.name == source_name)
+        target = next(bone for bone in rig.bones if bone.name == target_name)
+        if source.id == target.id:
+            self.report_error("Choose two different bones for the explicit mirror pair.")
+            return
+        self._weight_mirror_bone_pairs[(skeleton_id, source.id)] = target.id
+        self.weight_mirror_status.setText(
+            f"Explicit pair: {source.name} → {target.name}; geometric vertex matches are still required."
+        )
 
     def _copy_selected_skin_weights(self):
         object_id = self.scene.active_object_id

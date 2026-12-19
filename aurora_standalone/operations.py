@@ -1156,6 +1156,34 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "bone_id": args["bone_id"],
                         "mode": args["mode"], "edited_vertices": count}
 
+        def edit_mirrored_skin_weights(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Mirrored painting requires an established binding to the selected skeleton")
+            pairs = args["vertex_pairs"]
+            if (not isinstance(pairs, list) or not pairs
+                    or any(not isinstance(pair, list) or len(pair) != 2
+                           or any(type(index) is not int for index in pair) for pair in pairs)):
+                raise OperationError("Mirrored painting requires explicit matched vertex pairs")
+            source, target = [pair[0] for pair in pairs], [pair[1] for pair in pairs]
+            if (len(set(source)) != len(source) or len(set(target)) != len(target)
+                    or set(source) & set(target) or any(a == b for a, b in pairs)):
+                raise OperationError("Mirrored vertex matches must be unique, distinct and one-to-one")
+            falloffs = args["falloffs"]
+            if not isinstance(falloffs, list) or len(falloffs) != len(pairs):
+                raise OperationError("Mirrored stroke falloffs must match the selected vertex pairs")
+            options = {
+                "mode": args["mode"], "value": args["value"], "strength": args["strength"],
+                "locked_bone_ids": args.get("locked_bone_ids", []),
+            }
+            first = scene.edit_skin_weights(args["object_id"], source, args["bone_id"],
+                                            falloffs=falloffs, **options)
+            second = scene.edit_skin_weights(args["object_id"], target, args["mirror_bone_id"],
+                                             falloffs=falloffs, **options)
+            return (), {"object_id": args["object_id"], "source_vertices": first,
+                        "mirrored_vertices": second, "bone_id": args["bone_id"],
+                        "mirror_bone_id": args["mirror_bone_id"]}
+
         def restore_original_skin_weights(scene: Scene, args: Mapping[str, Any]):
             binding = scene._object(args["object_id"]).skin_binding
             if binding is None or binding.skeleton_id != args["skeleton_id"]:
@@ -1627,6 +1655,10 @@ class OperationEngine:
              set(), set_vertex_weight, ("object_id", "skeleton_id")),
             ("edit_skin_weights", {"object_id", "skeleton_id", "bone_id", "vertex_indices", "mode",
                                     "value", "strength"}, {"locked_bone_ids", "falloffs"}, edit_skin_weights,
+             ("object_id", "skeleton_id")),
+            ("edit_mirrored_skin_weights",
+             {"object_id", "skeleton_id", "bone_id", "mirror_bone_id", "vertex_pairs", "falloffs",
+              "mode", "value", "strength"}, {"locked_bone_ids"}, edit_mirrored_skin_weights,
              ("object_id", "skeleton_id")),
             ("restore_original_skin_weights", {"object_id", "skeleton_id"}, set(),
              restore_original_skin_weights, ("object_id", "skeleton_id")),

@@ -165,6 +165,19 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual({self.bone_id: 1.0}, obj.skin_binding.weights[2])
         self.assertTrue(self.window.engine.undo())
 
+    def test_mirror_weight_ui_requires_explicit_bone_pair(self):
+        from unittest.mock import patch
+        root = self.window.scene.skeletons[self.skeleton_id].bones[0]
+        mirror = self.window.scene.add_bone(
+            self.skeleton_id, "Mirror", (-1, 0, 0), (-1, 0, 1), root.id,
+        )
+        self.window._refresh_rig_controls()
+        with patch("aurora_standalone.qt_app.QInputDialog.getItem",
+                   side_effect=[(root.name, True), (mirror.name, True)]):
+            self.window.configure_weight_mirror_pair()
+        self.assertEqual(mirror.id, self.window._weight_mirror_bone_pairs[(self.skeleton_id, root.id)])
+        self.assertIn("Explicit pair", self.window.weight_mirror_status.text())
+
     def test_viewport_weight_paint_preview_cancel_commit_and_undo(self):
         from PySide6.QtCore import QPointF
         from aurora_standalone.viewport_render import project_world_point
