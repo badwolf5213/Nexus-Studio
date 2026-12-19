@@ -2190,6 +2190,66 @@ class Scene:
             raise
         return report
 
+    def resolve_unresolved_skin_batch(self, skeleton_id: str,
+                                      assignments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Apply a creator-confirmed set of previously previewed bindings atomically.
+
+        Fingerprints and detached bindings are all validated against the same
+        pre-commit scene state. The operation engine provides transaction and
+        undo/redo around this method.
+        """
+        rig = self._skeleton(skeleton_id)
+        if (not isinstance(assignments, list) or not assignments or len(assignments) > 100
+                or any(not isinstance(item, dict) for item in assignments)):
+            raise SceneError("Batch binding requires 1-100 explicit mesh/map assignments")
+        object_ids = [item.get("object_id") for item in assignments]
+        if (any(not isinstance(item, str) for item in object_ids)
+                or len(set(object_ids)) != len(object_ids)):
+            raise SceneError("Batch binding assignments must name distinct meshes")
+
+        prepared = []
+        for item in assignments:
+            if set(item) != {"object_id", "group_map_index", "bone_ids", "expected_fingerprint"}:
+                raise SceneError("Batch binding assignment is malformed")
+            obj = self._object(item["object_id"])
+            if obj.skin_binding is not None or obj.id in rig.bound_object_ids():
+                raise SceneError(f"{obj.name}: mesh is no longer unresolved")
+            current = self.unresolved_skin_fingerprint(
+                obj.id, skeleton_id, item["group_map_index"], item["bone_ids"]
+            )
+            if not isinstance(item["expected_fingerprint"], str) or current != item["expected_fingerprint"]:
+                raise SceneError(f"{obj.name}: candidate changed after preview; review it again")
+            binding, report = self.unresolved_skin_candidate(
+                obj.id, skeleton_id, item["group_map_index"], item["bone_ids"]
+            )
+            prepared.append((obj, binding, report, current))
+
+        # All candidates and fingerprints are valid before mutating any mesh.
+        old_mesh_ids, old_alias = list(rig.mesh_object_ids), rig.mesh_object_id
+        old_states = [(obj, obj.skin_binding, obj.mesh.vertices,
+                       list(obj.unresolved_skin.review_decisions)) for obj, *_ in prepared]
+        try:
+            for obj, binding, report, fingerprint in prepared:
+                if rig.mesh_object_id is None:
+                    rig.mesh_object_id = obj.id
+                rig.mesh_object_ids.append(obj.id)
+                obj.skin_binding = binding
+                obj.mesh.vertices = deformed_vertices(rig, binding)
+                obj.unresolved_skin.review_decisions.append({
+                    "candidate_id": report["candidate_id"], "decision": "approved",
+                    "skeleton_id": skeleton_id, "fingerprint": fingerprint,
+                    "evidence": report["evidence"], "assignment_scope": "creator_confirmed_batch",
+                })
+            self.validate()
+        except Exception:
+            rig.mesh_object_ids, rig.mesh_object_id = old_mesh_ids, old_alias
+            for obj, binding, vertices, decisions in old_states:
+                obj.skin_binding, obj.mesh.vertices = binding, vertices
+                obj.unresolved_skin.review_decisions = decisions
+            raise
+        return [{**report, "object_id": obj.id, "skeleton_id": skeleton_id}
+                for obj, _binding, report, _fingerprint in prepared]
+
     def reject_unresolved_skin_candidate(self, object_id: str, skeleton_id: str,
                                          group_map_index: int, bone_ids: list[str | None],
                                          expected_fingerprint: str) -> dict[str, Any]:

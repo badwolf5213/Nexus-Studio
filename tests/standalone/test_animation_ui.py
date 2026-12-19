@@ -757,6 +757,72 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertIsNotNone(restored.unresolved_skin)
         self.assertEqual(initial, restored.mesh.vertices)
 
+    def test_creator_selected_multi_mesh_skin_preview_cancel_and_approval(self):
+        from unittest.mock import patch
+        from PySide6.QtCore import QItemSelectionModel, Qt
+        from PySide6.QtWidgets import QMessageBox
+        from aurora_standalone.rigging import UnresolvedSkinData
+
+        rig = self.window.scene.skeletons[self.skeleton_id]
+        source_map = [rig.bones[0].name]
+        meshes = []
+        for index in range(2):
+            mesh = self.window.scene.add_box(f"Creator-selected mesh {index + 1}", (1, 1, 1))
+            mesh.unresolved_skin = UnresolvedSkinData(
+                [list(source_map), list(source_map)],
+                [{0: 1.0} for _ in mesh.mesh.vertices],
+                "Synthetic test maps have detached owner links.", "Test rig", "Shared map data",
+                "armature_modifier", group_map_record_ids=["detached-map:one", "detached-map:two"],
+                source_object_record_id=f"source-object:{index}",
+                source_mesh_record_id=f"source-mesh:{index}",
+                source_armature_record_id="source-armature:shared",
+            )
+            meshes.append(mesh)
+        self.window.scene.validate()
+        self.window._refresh_rig_controls()
+        table = self.window.unresolved_review_table
+        self.assertEqual(4, table.rowCount())
+        first_candidate_rows = [row for row in range(table.rowCount())
+                                if table.item(row, 0).data(Qt.ItemDataRole.UserRole) in {mesh.id for mesh in meshes}
+                                and table.item(row, 0).data(Qt.ItemDataRole.UserRole + 1) == 0]
+        self.assertEqual(2, len(first_candidate_rows))
+        self.assertTrue(all(table.item(row, 2).text() == "UNRESOLVED"
+                            for row in first_candidate_rows))
+        table.clearSelection()
+        table.setCurrentCell(first_candidate_rows[0], 0)
+        for row in first_candidate_rows:
+            table.selectionModel().select(
+                table.model().index(row, 0),
+                QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows,
+            )
+        self.assertEqual(2, len(self.window._selected_unresolved_review_rows()))
+        before_preview = self.window.scene.to_dict()
+        self.window.rig_pose_translation[0].setValue(0.25)
+        self.assertIn("map owner missing", table.item(first_candidate_rows[0], 3).text())
+        with patch("aurora_standalone.qt_app.QMessageBox.information"):
+            self.window.preview_selected_unresolved_pairs()
+        self.assertIsNotNone(self.window._unresolved_batch_preview)
+        self.assertTrue(all("max 0.25 m" in item
+                            for item in self.window._unresolved_batch_preview["summary"]))
+        self.assertEqual(before_preview, self.window.scene.to_dict())
+        self.assertTrue(self.window.unresolved_batch_approve_button.isEnabled())
+        self.window.cancel_selected_unresolved_preview()
+        self.assertEqual(before_preview, self.window.scene.to_dict())
+        self.assertFalse(self.window.unresolved_batch_approve_button.isEnabled())
+
+        with patch("aurora_standalone.qt_app.QMessageBox.information"), \
+             patch("aurora_standalone.qt_app.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.Yes):
+            self.window.preview_selected_unresolved_pairs()
+            self.window.approve_selected_unresolved_pairs()
+        self.assertTrue(all(mesh.id in self.window.scene.objects
+                            and self.window.scene.objects[mesh.id].skin_binding is not None
+                            for mesh in meshes))
+        self.assertTrue(all(self.window.scene.objects[mesh.id].unresolved_skin.review_decisions[-1][
+                                "assignment_scope"] == "creator_confirmed_batch" for mesh in meshes))
+        self.assertTrue(self.window.engine.undo())
+        self.assertTrue(all(self.window.scene.objects[mesh.id].skin_binding is None for mesh in meshes))
+
 
 if __name__ == "__main__":
     unittest.main()

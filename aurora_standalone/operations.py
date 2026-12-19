@@ -1125,6 +1125,21 @@ class OperationEngine:
             )
             return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"], **report}
 
+        def resolve_imported_skin_batch(scene: Scene, args: Mapping[str, Any]):
+            if args["confirmed"] is not True:
+                raise OperationError("Batch skin binding requires explicit creator confirmation")
+            if not isinstance(args["assignments"], list):
+                raise OperationError("Batch binding assignments must be a list")
+            assignment_ids = [item.get("object_id") for item in args["assignments"]
+                              if isinstance(item, dict)]
+            if (not isinstance(args["object_ids"], list)
+                    or args["object_ids"] != assignment_ids
+                    or len(assignment_ids) != len(args["assignments"])):
+                raise OperationError("Batch binding object IDs must exactly match its assignment list")
+            reports = scene.resolve_unresolved_skin_batch(args["skeleton_id"], args["assignments"])
+            return (), {"skeleton_id": args["skeleton_id"], "approved_mesh_count": len(reports),
+                        "assignments": reports, "decision_scope": "creator_confirmed_batch"}
+
         def reject_imported_skin_candidate(scene: Scene, args: Mapping[str, Any]):
             report = scene.reject_unresolved_skin_candidate(
                 args["object_id"], args["skeleton_id"], args["group_map_index"], args["bone_ids"],
@@ -1663,6 +1678,8 @@ class OperationEngine:
             ("resolve_imported_skin", {"object_id", "skeleton_id", "group_map_index", "bone_ids",
                                         "expected_fingerprint"},
              set(), resolve_imported_skin, ("object_id", "skeleton_id")),
+            ("resolve_imported_skin_batch", {"skeleton_id", "assignments", "object_ids", "confirmed"},
+             set(), resolve_imported_skin_batch, ("skeleton_id", "object_ids")),
             ("reject_imported_skin_candidate", {"object_id", "skeleton_id", "group_map_index",
                                                  "bone_ids", "expected_fingerprint"},
              set(), reject_imported_skin_candidate, ("object_id", "skeleton_id")),

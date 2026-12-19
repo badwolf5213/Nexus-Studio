@@ -648,12 +648,16 @@ class UnresolvedSkinData:
             raise RiggingError("Unresolved skin review history is invalid or excessive")
         for item in self.review_decisions:
             if (not isinstance(item, dict)
-                    or set(item) != {"candidate_id", "decision", "skeleton_id", "fingerprint", "evidence"}
+                    or not {"candidate_id", "decision", "skeleton_id", "fingerprint", "evidence"}.issubset(item)
+                    or set(item) - {"candidate_id", "decision", "skeleton_id", "fingerprint", "evidence",
+                                    "assignment_scope"}
                     or not isinstance(item["candidate_id"], str) or len(item["candidate_id"]) > 128
                     or item["decision"] not in {"approved", "rejected", "returned_to_unresolved"}
                     or (item["skeleton_id"] is not None and not isinstance(item["skeleton_id"], str))
                     or not isinstance(item["fingerprint"], str) or len(item["fingerprint"]) != 64
-                    or not isinstance(item["evidence"], dict)):
+                    or not isinstance(item["evidence"], dict)
+                    or ("assignment_scope" in item
+                        and item["assignment_scope"] != "creator_confirmed_batch")):
                 raise RiggingError("Unresolved skin review history contains an invalid decision")
 
     def to_dict(self) -> dict[str, Any]:

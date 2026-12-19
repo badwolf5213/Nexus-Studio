@@ -56,6 +56,14 @@ Every candidate group name maps exactly to an imported bone name, including all 
 
 The real-asset regression now asserts the exact link counts and shared armature record ID, distinct object/data IDs, identical candidate-record sets, 13 unique map contents, exact-name correspondence without ownership, missing owner evidence on all 324 candidates, unchanged raw records and embedded source bytes after `.nexus` save/reopen, 0/24 baseline status, absent source bind/offset records, and rigged DAE preflight rejection while unresolved. Avatar > Resolve Imported Skin now reports when the same detached candidate-record set appears on multiple unresolved meshes, while explicitly stating that repetition is not ownership evidence. Synthetic tests continue to cover explicit user approval, stale fingerprints, malformed weights, undo/redo and review-state persistence. These checks establish safe reporting and preservation; no original Ruth2 map ownership is proven.
 
+## Creator-directed review and batch approval - 2026-12-19
+
+The Avatar review UI now lists each unresolved mesh/candidate-map pair, current review status, and evidence summary. A creator may select a single row or explicitly select several rows for one shared assignment. Detached preview computes proposed per-mesh deformation and reports affected pairs and displacement metrics without applying geometry, weights, or bindings. Multi-mesh preview is accepted only when the selected meshes use the same ordered map and complete bone mapping. A separate confirmation is required to apply; the batch validates all candidate fingerprints before changing any mesh and is committed as one undoable operation. Decision records carry `creator_confirmed_batch`, preserving the distinction from source evidence. Cancel leaves the scene unchanged; changed geometry, maps, skeleton, mapping, or scene generation invalidates approval. Any still-unresolved mesh remains blocked from rigged DAE export.
+
+The actual Ruth2 fixture remains completely unresolved; the synthetic offscreen workflow fixture exercises explicit single/shared assignments, preview isolation, cancellation, approval, undo/redo, save/reopen, stale rejection and malformed requests. No synthetic map is claimed to be Ruth2's original mapping.
+
+Focused tests: `test_ruth2_binding_diagnostics` **10 passed** and the new offscreen multi-mesh UI test **1 passed**. Full standalone suite: **427 passed, 0 failed, 0 skipped**. No real Ruth2 COLLADA export/parser check, interactive desktop review, or Viewer/grid test occurred.
+
 ## Evidence classification
 
 | Evidence | Classification | What it establishes |

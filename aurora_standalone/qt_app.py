@@ -4787,6 +4787,18 @@ class AuroraMainWindow(QMainWindow):
 
         unresolved_group = QGroupBox("Resolve Imported Skin")
         unresolved_form = QFormLayout(unresolved_group)
+        self.unresolved_review_table = QTableWidget(0, 4)
+        self.unresolved_review_table.setHorizontalHeaderLabels(
+            ["Mesh", "Candidate map", "Status", "Evidence"]
+        )
+        self.unresolved_review_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.unresolved_review_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.unresolved_review_table.setAlternatingRowColors(True)
+        self.unresolved_review_table.setMinimumHeight(150)
+        self.unresolved_review_table.itemSelectionChanged.connect(self._cancel_batch_preview_on_selection_change)
+        self.unresolved_review_table.currentCellChanged.connect(self._select_unresolved_review_pair)
+        unresolved_form.addRow("Mesh / map review (select rows for shared assignment)",
+                               self.unresolved_review_table)
         self.unresolved_mesh_combo = QComboBox()
         self.unresolved_mesh_combo.currentIndexChanged.connect(self._refresh_unresolved_skin_map)
         unresolved_form.addRow("Unbound weighted mesh", self.unresolved_mesh_combo)
@@ -4814,14 +4826,26 @@ class AuroraMainWindow(QMainWindow):
         self.unresolved_reject_button.clicked.connect(self.reject_unresolved_skin_candidate)
         self.unresolved_return_button = QPushButton("Return to Unresolved")
         self.unresolved_return_button.clicked.connect(self.return_imported_skin_to_unresolved)
+        self.unresolved_batch_preview_button = QPushButton("Preview Selected Pair(s)")
+        self.unresolved_batch_preview_button.clicked.connect(self.preview_selected_unresolved_pairs)
+        self.unresolved_batch_approve_button = QPushButton("Approve Previewed Pair(s)")
+        self.unresolved_batch_approve_button.clicked.connect(self.approve_selected_unresolved_pairs)
+        self.unresolved_batch_cancel_button = QPushButton("Cancel Pair Preview")
+        self.unresolved_batch_cancel_button.clicked.connect(self.cancel_selected_unresolved_preview)
+        self.unresolved_batch_approve_button.setEnabled(False)
+        self.unresolved_batch_cancel_button.setEnabled(False)
         unresolved_buttons.addWidget(self.unresolved_preview_button)
         unresolved_buttons.addWidget(self.unresolved_cancel_preview_button)
         unresolved_buttons.addWidget(self.unresolved_bind_button)
         unresolved_buttons.addWidget(self.unresolved_reject_button)
         unresolved_buttons.addWidget(self.unresolved_return_button)
+        unresolved_form.addRow(self.unresolved_batch_preview_button,
+                               self.unresolved_batch_approve_button)
+        unresolved_form.addRow(self.unresolved_batch_cancel_button)
         unresolved_form.addRow(unresolved_buttons)
         self._unresolved_skin_preview_state = None
         self._unresolved_skin_preview_fingerprint = None
+        self._unresolved_batch_preview = None
         self._refresh_unresolved_skin_controls()
         layout.addWidget(unresolved_group)
 
@@ -6084,6 +6108,7 @@ class AuroraMainWindow(QMainWindow):
     def _refresh_unresolved_skin_controls(self, *_args):
         if not hasattr(self, "unresolved_mesh_combo"):
             return
+        self._refresh_unresolved_binding_review()
         previous = self.unresolved_mesh_combo.currentData()
         blocker = QSignalBlocker(self.unresolved_mesh_combo)
         self.unresolved_mesh_combo.clear()
@@ -6103,6 +6128,224 @@ class AuroraMainWindow(QMainWindow):
         self.unresolved_mesh_combo.setCurrentIndex(index if index >= 0 else (0 if candidates else -1))
         del blocker
         self._refresh_unresolved_skin_map()
+
+    def _refresh_unresolved_binding_review(self):
+        table = getattr(self, "unresolved_review_table", None)
+        if table is None:
+            return
+        blocker = QSignalBlocker(table)
+        table.clearContents()
+        table.setRowCount(0)
+        skeleton_id = self.rig_skeleton_combo.currentData()
+        rows = []
+        if skeleton_id in self.scene.skeletons:
+            for obj in self.scene.objects.values():
+                if obj.unresolved_skin is None:
+                    continue
+                try:
+                    diagnostics = self.scene.unresolved_skin_diagnostics(obj.id, skeleton_id)
+                except (KeyError, ValueError, TypeError):
+                    continue
+                for index, candidate in enumerate(diagnostics["candidates"]):
+                    status = candidate["review_status"]
+                    if obj.skin_binding is not None and status == "approved":
+                        status = "creator approved"
+                    elif status in {"plausible_unconfirmed", "unresolved"}:
+                        status = "UNRESOLVED"
+                    exact = candidate["exact_bone_name_matches"]
+                    total = len(obj.unresolved_skin.group_maps[index])
+                    evidence = (f"map owner missing; {exact}/{total} bone names match; "
+                                f"{obj.unresolved_skin.source_linkage.replace('_', ' ')} links armature only")
+                    rows.append((obj, index, candidate, status, evidence))
+        table.setRowCount(len(rows))
+        for row, (obj, map_index, candidate, status, evidence) in enumerate(rows):
+            values = (
+                f"{obj.name} ({len(obj.mesh.vertices):,} vertices)",
+                f"Candidate {map_index + 1} · {candidate['source_weight_map_id']}",
+                status,
+                evidence,
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                item.setData(Qt.ItemDataRole.UserRole, obj.id)
+                item.setData(Qt.ItemDataRole.UserRole + 1, map_index)
+                item.setToolTip(evidence if column == 3 else value)
+                table.setItem(row, column, item)
+        table.resizeColumnsToContents()
+        del blocker
+
+    def _select_unresolved_review_pair(self, row, _column, _previous_row, _previous_column):
+        table = getattr(self, "unresolved_review_table", None)
+        if table is None or row < 0 or table.item(row, 0) is None:
+            return
+        item = table.item(row, 0)
+        object_id = item.data(Qt.ItemDataRole.UserRole)
+        map_index = item.data(Qt.ItemDataRole.UserRole + 1)
+        mesh_index = self.unresolved_mesh_combo.findData(object_id)
+        if mesh_index < 0:
+            return
+        self.unresolved_mesh_combo.setCurrentIndex(mesh_index)
+        candidate_index = self.unresolved_map_combo.findData(map_index)
+        if candidate_index >= 0:
+            self.unresolved_map_combo.setCurrentIndex(candidate_index)
+
+    def _selected_unresolved_review_rows(self):
+        table = getattr(self, "unresolved_review_table", None)
+        if table is None:
+            return []
+        return sorted({index.row() for index in table.selectionModel().selectedRows()})
+
+    def _cancel_batch_preview_on_selection_change(self):
+        if getattr(self, "_unresolved_batch_preview", None) is not None:
+            self.cancel_selected_unresolved_preview()
+
+    def preview_selected_unresolved_pairs(self):
+        """Preview selected mesh/map bindings using detached skinning data only."""
+        self.cancel_selected_unresolved_preview()
+        self._cancel_unresolved_skin_preview()
+        try:
+            selected_rows = self._selected_unresolved_review_rows()
+            if not selected_rows:
+                raise ValueError("Select one or more mesh/map rows in the review list first.")
+            if len(selected_rows) > 32:
+                raise ValueError("Select no more than 32 pairs per preview.")
+            rows = []
+            for row in selected_rows:
+                item = self.unresolved_review_table.item(row, 0)
+                rows.append((item.data(Qt.ItemDataRole.UserRole),
+                             item.data(Qt.ItemDataRole.UserRole + 1)))
+            skeleton_id = self.rig_skeleton_combo.currentData()
+            rig = self.scene.skeletons.get(skeleton_id)
+            if rig is None:
+                raise ValueError("Select the source skeleton for the candidate maps.")
+            if len({map_index for _, map_index in rows}) != 1:
+                raise ValueError("For a shared assignment, select rows for the same candidate-map number.")
+            map_index = rows[0][1]
+            group_maps = []
+            for object_id, selected_map in rows:
+                obj = self.scene.objects.get(object_id)
+                if (obj is None or obj.skin_binding is not None or obj.unresolved_skin is None
+                        or selected_map != map_index or map_index >= len(obj.unresolved_skin.group_maps)):
+                    raise ValueError("A selected mesh/map pair is no longer unresolved.")
+                group_maps.append(obj.unresolved_skin.group_maps[map_index])
+            if any(names != group_maps[0] for names in group_maps[1:]):
+                raise ValueError("Selected meshes do not share the same ordered source map; preview them separately.")
+            total_vertices = sum(len(self.scene.objects[object_id].mesh.vertices) for object_id, _ in rows)
+            if total_vertices > 250_000:
+                raise ValueError("Selected pairs exceed the 250,000-vertex preview safety limit.")
+
+            # Reuse the creator-visible per-group mapping for the current row.
+            current_object_id = self.unresolved_mesh_combo.currentData()
+            if current_object_id in {object_id for object_id, _ in rows} and self.unresolved_map_combo.currentData() == map_index:
+                object_id, current_skeleton_id, current_map, bone_ids = self._unresolved_skin_choices()
+                if current_skeleton_id != skeleton_id or current_map != map_index:
+                    raise ValueError("The selected group mapping no longer matches the review row.")
+            else:
+                bone_ids = []
+                bone_by_name = {bone.name.casefold(): bone.id for bone in rig.bones}
+                for source_name in group_maps[0]:
+                    bone_id = bone_by_name.get(source_name.casefold())
+                    if bone_id is None:
+                        raise ValueError("Shared preview requires a complete explicit group-to-bone mapping.")
+                    bone_ids.append(bone_id)
+            if len(bone_ids) != len(group_maps[0]) or any(bone_id is None for bone_id in bone_ids):
+                raise ValueError("Map every weighted source group to a target bone before preview.")
+
+            assignments, summaries = [], []
+            for object_id, _ in rows:
+                obj = self.scene.objects[object_id]
+                binding, report = self.scene.unresolved_skin_candidate(
+                    object_id, skeleton_id, map_index, list(bone_ids)
+                )
+                preview_rig = copy.deepcopy(rig)
+                pose_bone_id = self.rig_bone_combo.currentData()
+                pose_bone = next((bone for bone in preview_rig.bones if bone.id == pose_bone_id), None)
+                if pose_bone is not None:
+                    unit_factor = self._unit_to_meters(self.display_unit)
+                    pose_bone.pose_translation = tuple(
+                        field.value() * unit_factor for field in self.rig_pose_translation
+                    )
+                    pose_bone.pose_rotation_degrees = tuple(
+                        field.value() for field in self.rig_pose_rotation
+                    )
+                preview_vertices = deformed_vertices(preview_rig, binding)
+                deltas = [math.dist(before, after)
+                          for before, after in zip(obj.mesh.vertices, preview_vertices)]
+                changed = sum(value > 1e-9 for value in deltas)
+                maximum = max(deltas, default=0.0)
+                mean = sum(deltas) / len(deltas) if deltas else 0.0
+                rms = math.sqrt(sum(value * value for value in deltas) / len(deltas)) if deltas else 0.0
+                assignments.append({
+                    "object_id": object_id, "group_map_index": map_index,
+                    "bone_ids": list(bone_ids), "expected_fingerprint": report["fingerprint"],
+                })
+                summaries.append(
+                    f"{obj.name} ← candidate {map_index + 1}: {changed:,}/{len(deltas):,} vertices moved; "
+                    f"max {maximum:.6g} m, mean {mean:.6g} m, RMS {rms:.6g} m; "
+                    f"{report['mapped_groups']}/{report['source_groups']} groups mapped"
+                )
+            self._unresolved_batch_preview = {
+                "scene": self.scene, "generation": self.engine.generation,
+                "skeleton_id": skeleton_id, "assignments": assignments,
+                "summary": summaries,
+            }
+            self.unresolved_batch_approve_button.setEnabled(True)
+            self.unresolved_batch_cancel_button.setEnabled(True)
+            message = ("DETACHED PROVISIONAL DEFORMATION PREVIEW — the active scene, raw source weights, and bindings "
+                       "were not changed. A plausible deformation does not establish original map ownership.\n\n"
+                       + "\n".join(summaries))
+            self.unresolved_skin_status.setText(message)
+            QMessageBox.information(self, "Detached Binding Preview", message)
+        except (KeyError, ValueError, TypeError) as exc:
+            self.report_error(f"Could not preview selected mesh/map pairs: {exc}")
+
+    def cancel_selected_unresolved_preview(self):
+        self._unresolved_batch_preview = None
+        if hasattr(self, "unresolved_batch_approve_button"):
+            self.unresolved_batch_approve_button.setEnabled(False)
+            self.unresolved_batch_cancel_button.setEnabled(False)
+
+    def approve_selected_unresolved_pairs(self):
+        preview = self._unresolved_batch_preview
+        if preview is None:
+            self.report_error("Preview the selected mesh/map pairs before approval.")
+            return
+        if preview["scene"] is not self.scene or preview["generation"] != self.engine.generation:
+            self.cancel_selected_unresolved_preview()
+            self.report_error("The scene changed after preview; review and preview the assignments again.")
+            return
+        names = [self.scene.objects[item["object_id"]].name for item in preview["assignments"]
+                 if item["object_id"] in self.scene.objects]
+        if len(names) != len(preview["assignments"]):
+            self.cancel_selected_unresolved_preview()
+            self.report_error("A selected mesh disappeared after preview; review the candidate list again.")
+            return
+        confirmation = QMessageBox.question(
+            self, "Approve Creator-Selected Skin Maps",
+            "Approve this exact candidate map for the selected meshes?\n\n"
+            + "\n".join(f"• {name}" for name in names)
+            + "\n\nThis records a creator-confirmed assignment. It does not claim the mapping is the original Ruth2 ownership. "
+              "Each mesh will receive the same explicitly selected ordered map and bone assignment. The operation is undoable.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if confirmation != QMessageBox.StandardButton.Yes:
+            self.cancel_selected_unresolved_preview()
+            return
+        result = self._run("resolve_imported_skin_batch", {
+            "skeleton_id": preview["skeleton_id"],
+            "assignments": preview["assignments"],
+            "object_ids": [item["object_id"] for item in preview["assignments"]],
+            "confirmed": True,
+        })
+        self.cancel_selected_unresolved_preview()
+        if result:
+            self.unresolved_skin_status.setText(
+                f"Creator approved {len(names)} mesh/map assignment(s). Source ownership is still not authoritatively proven. "
+                "Use Undo to revert the complete batch."
+            )
+            self._refresh_unresolved_skin_controls()
 
     def _refresh_unresolved_skin_map(self, *_args):
         if not hasattr(self, "unresolved_group_table"):

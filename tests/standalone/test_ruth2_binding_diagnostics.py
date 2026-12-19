@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,6 +29,20 @@ class Ruth2BindingDiagnosticsTests(unittest.TestCase):
         )
         scene.validate()
         return scene, mesh, rig
+
+    def _batch_scene(self):
+        scene, first, rig = self._scene()
+        first.unresolved_skin.source_object_record_id = "source-object:first"
+        first.unresolved_skin.source_mesh_record_id = "source-mesh:first"
+        first.unresolved_skin.source_armature_record_id = "source-armature:shared"
+        first.unresolved_skin.group_map_record_ids = ["source-map:shared", "source-map:duplicate"]
+        first.unresolved_skin.group_maps[1] = list(first.unresolved_skin.group_maps[0])
+        second = scene.add_box("Second mesh", (1.0, 1.0, 1.0))
+        second.unresolved_skin = copy.deepcopy(first.unresolved_skin)
+        second.unresolved_skin.source_object_record_id = "source-object:second"
+        second.unresolved_skin.source_mesh_record_id = "source-mesh:second"
+        scene.validate()
+        return scene, [first, second], rig
 
     def _choices(self, mesh, rig, map_index=0):
         names = mesh.unresolved_skin.group_maps[map_index]
@@ -124,6 +139,129 @@ class Ruth2BindingDiagnosticsTests(unittest.TestCase):
         self.assertIsNotNone(scene.objects[mesh.id].skin_binding)
         self.assertTrue(engine.redo())
         self.assertEqual(returned, scene.to_dict())
+
+    def test_creator_confirmed_multi_mesh_assignment_is_detached_atomic_and_undoable(self):
+        scene, meshes, rig = self._batch_scene()
+        remaining = scene.add_box("Still unresolved mesh", (1.0, 1.0, 1.0))
+        remaining.unresolved_skin = copy.deepcopy(meshes[0].unresolved_skin)
+        remaining.unresolved_skin.source_object_record_id = "source-object:remaining"
+        remaining.unresolved_skin.source_mesh_record_id = "source-mesh:remaining"
+        remaining_id = remaining.id
+        scene.validate()
+        engine = OperationEngine(scene)
+        mesh_ids = [mesh.id for mesh in meshes]
+        assignments = []
+        source_snapshots = []
+        for mesh in meshes:
+            unresolved = mesh.unresolved_skin
+            source_snapshots.append(unresolved.to_dict())
+            bone_ids = self._choices(mesh, rig, 0)
+            _binding, report = scene.unresolved_skin_candidate(mesh.id, rig.id, 0, bone_ids)
+            assignments.append({
+                "object_id": mesh.id, "group_map_index": 0, "bone_ids": bone_ids,
+                "expected_fingerprint": report["fingerprint"],
+            })
+        preview_scene = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "explicit creator confirmation"):
+            engine.execute("resolve_imported_skin_batch", {
+                "skeleton_id": rig.id, "assignments": assignments, "object_ids": mesh_ids,
+                "confirmed": False,
+            })
+        self.assertEqual(preview_scene, scene.to_dict())
+        meshes = [scene.objects[mesh_id] for mesh_id in mesh_ids]
+        remaining = scene.objects[remaining_id]
+        rig = scene.skeletons[rig.id]
+
+        result = engine.execute("resolve_imported_skin_batch", {
+            "skeleton_id": rig.id, "assignments": assignments, "object_ids": mesh_ids,
+            "confirmed": True,
+        })
+        self.assertEqual(2, result.details["approved_mesh_count"])
+        self.assertTrue(all(mesh.skin_binding is not None for mesh in meshes))
+        self.assertIsNone(remaining.skin_binding)
+        for mesh, source in zip(meshes, source_snapshots):
+            approved_source = mesh.unresolved_skin.to_dict()
+            self.assertEqual(source["group_maps"], approved_source["group_maps"])
+            self.assertEqual(source["indexed_weights"], approved_source["indexed_weights"])
+            self.assertEqual(source.get("raw_weight_records"), approved_source.get("raw_weight_records"))
+            self.assertEqual("creator_confirmed_batch",
+                             mesh.unresolved_skin.review_decisions[-1]["assignment_scope"])
+            self.assertEqual("approved", mesh.unresolved_skin.review_decisions[-1]["decision"])
+        approved = scene.to_dict()
+        with self.assertRaisesRegex(ColladaExportError, "mesh is not bound"):
+            rigged_collada_preflight(scene, remaining, "sl_fitted")
+        self.assertTrue(engine.undo())
+        self.assertEqual(preview_scene, scene.to_dict())
+        self.assertTrue(all(scene.objects[mesh.id].skin_binding is None for mesh in meshes))
+        self.assertTrue(engine.redo())
+        self.assertEqual(approved, scene.to_dict())
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "creator-approved-batch.nexus"
+            save_scene_project(path, name="Creator approved batch", scene=scene)
+            reopened = load_scene_project(path).scene
+        for mesh in meshes:
+            saved = reopened.objects[mesh.id]
+            self.assertEqual(mesh.unresolved_skin.to_dict(), saved.unresolved_skin.to_dict())
+            self.assertEqual(mesh.skin_binding.to_dict(), saved.skin_binding.to_dict())
+        self.assertIsNone(reopened.objects[remaining.id].skin_binding)
+
+    def test_creator_batch_rejects_stale_and_duplicate_mesh_assignments_atomically(self):
+        scene, meshes, rig = self._batch_scene()
+        assignments = []
+        for mesh in meshes:
+            bone_ids = self._choices(mesh, rig, 0)
+            _binding, report = scene.unresolved_skin_candidate(mesh.id, rig.id, 0, bone_ids)
+            assignments.append({
+                "object_id": mesh.id, "group_map_index": 0, "bone_ids": bone_ids,
+                "expected_fingerprint": report["fingerprint"],
+            })
+        engine = OperationEngine(scene)
+        stale_duplicate = [dict(assignments[0]), dict(assignments[1])]
+        stale_duplicate[1]["object_id"] = stale_duplicate[0]["object_id"]
+        before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "distinct meshes"):
+            engine.execute("resolve_imported_skin_batch", {
+                "skeleton_id": rig.id, "assignments": stale_duplicate,
+                "object_ids": [item["object_id"] for item in stale_duplicate], "confirmed": True,
+            })
+        self.assertEqual(before, scene.to_dict())
+        meshes = [scene.objects[mesh.id] for mesh in meshes]
+        rig = scene.skeletons[rig.id]
+
+        engine.protect(meshes[0].id, "review-protected mesh")
+        protected_before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "protected component"):
+            engine.execute("resolve_imported_skin_batch", {
+                "skeleton_id": rig.id, "assignments": assignments,
+                "object_ids": [item["object_id"] for item in assignments], "confirmed": True,
+            })
+        self.assertEqual(protected_before, scene.to_dict())
+        meshes = [scene.objects[mesh.id] for mesh in meshes]
+        rig = scene.skeletons[rig.id]
+        engine.unprotect(meshes[0].id)
+        self.assertEqual(before, scene.to_dict())
+
+        malformed = [dict(assignments[0]), dict(assignments[1])]
+        malformed[1]["group_map_index"] = 99
+        with self.assertRaisesRegex(OperationError, "candidate no longer exists"):
+            engine.execute("resolve_imported_skin_batch", {
+                "skeleton_id": rig.id, "assignments": malformed,
+                "object_ids": [item["object_id"] for item in malformed], "confirmed": True,
+            })
+        self.assertEqual(before, scene.to_dict())
+        meshes = [scene.objects[mesh.id] for mesh in meshes]
+
+        meshes[1].mesh.vertices[0] = (meshes[1].mesh.vertices[0][0] + 0.01,
+                                      *meshes[1].mesh.vertices[0][1:])
+        changed_before = scene.to_dict()
+        with self.assertRaisesRegex(OperationError, "changed after preview"):
+            engine.execute("resolve_imported_skin_batch", {
+                "skeleton_id": rig.id, "assignments": assignments,
+                "object_ids": [item["object_id"] for item in assignments], "confirmed": True,
+            })
+        self.assertEqual(changed_before, scene.to_dict())
+        self.assertTrue(all(mesh.skin_binding is None for mesh in meshes))
 
     def test_candidate_validation_reports_invalid_indices_and_nonfinite_weights(self):
         scene, mesh, rig = self._scene()
