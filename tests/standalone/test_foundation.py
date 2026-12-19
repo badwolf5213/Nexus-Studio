@@ -2840,8 +2840,105 @@ class StandaloneRiggingTests(unittest.TestCase):
         scene.validate()
         report = rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_fitted")
         self.assertEqual(["BELLY"], report["collision_volume_joint_names"])
+        fitted = report["fitted_mesh_compatibility"]
+        self.assertEqual(["BELLY"], fitted["weighted_collision_volume_joint_names"])
+        self.assertFalse(fitted["legacy_surface_morphs_evaluated"])
+        self.assertFalse(fitted["viewer_shape_parity_verified"])
+        self.assertTrue(fitted["collision_bones_optional_per_mesh"])
+        self.assertGreater(fitted["supported_collision_effect_parameter_count"], 0)
+        self.assertGreater(fitted["collision_effects_reaching_mesh_count"], 0)
+        self.assertTrue(any("do not establish viewer shape parity" in warning for warning in fitted["warnings"]))
         with self.assertRaisesRegex(ColladaExportError, "not in the Second Life Classic/Bento name set"):
             rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_bento")
+
+    def test_fitted_report_identifies_active_shape_effects_not_weighted_by_this_mesh(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+        scene = Scene()
+        mesh = scene.add_box("Fitted belly panel", (0.2, 0.2, 0.2))
+        rig = scene.create_classic_avatar_skeleton("Fitted rig")
+        rig.profile_id = "imported_fitted_mesh"
+        pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        belly = Bone(str(uuid.uuid4()), "BELLY", pelvis.id, (0.0, 0.0, 1.1), (0.0, 0.0, 1.2))
+        rig.bones.append(belly)
+        scene.bind_mesh(mesh.id, rig.id)
+        scene.objects[mesh.id].skin_binding = SkinBinding(
+            rig.id, list(mesh.mesh.vertices), [{belly.id: 1.0} for _ in mesh.mesh.vertices]
+        )
+        scene.set_avatar_shape(rig.id, {"104": 1.0, "999999": 4.0}, "female")
+        report = rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_fitted")
+        fitted = report["fitted_mesh_compatibility"]
+        active = next(item for item in fitted["active_collision_effects"] if item["id"] == "104")
+        self.assertIn("BELLY", active["weighted_collision_volume_effects"])
+        self.assertIn("PELVIS", active["missing_skeleton_collision_volume_effects"])
+        self.assertEqual([{"id": "999999", "labels": [], "value": 4.0,
+                           "reason": "preserved shape value has no supported native rig/collision effect"}],
+                         fitted["unhandled_active_shape_parameters"])
+        self.assertTrue(any("preserved but not evaluated" in warning for warning in report["warnings"]))
+
+    def test_fitted_mesh_does_not_require_unused_collision_bones(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        scene = Scene()
+        mesh = scene.add_box("Fitted sleeve", (0.2, 0.2, 0.2))
+        rig = scene.create_classic_avatar_skeleton("Fitted rig")
+        rig.profile_id = "imported_fitted_mesh"
+        pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        upper_arm = Bone(str(uuid.uuid4()), "L_UPPER_ARM", pelvis.id,
+                         (0.0, 0.0, 1.1), (0.0, 0.0, 1.2))
+        rig.bones.append(upper_arm)
+        scene.bind_mesh(mesh.id, rig.id)
+        scene.objects[mesh.id].skin_binding = SkinBinding(
+            rig.id, list(mesh.mesh.vertices), [{upper_arm.id: 1.0} for _ in mesh.mesh.vertices]
+        )
+        report = rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_fitted")
+        self.assertEqual(["L_UPPER_ARM"], report["collision_volume_joint_names"])
+        self.assertNotIn("missing_collision_bones", report)
+        self.assertTrue(report["fitted_mesh_compatibility"]["collision_bones_optional_per_mesh"])
+        self.assertTrue(report["structural_checks_passed"])
+
+    def test_fitted_report_names_missing_shape_effect_bones_without_inventing_them(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        scene = Scene()
+        mesh = scene.add_box("Fitted top", (0.2, 0.2, 0.2))
+        rig = scene.create_classic_avatar_skeleton("Fitted rig")
+        rig.profile_id = "imported_fitted_mesh"
+        pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        pec = Bone(str(uuid.uuid4()), "LEFT_PEC", pelvis.id,
+                   (0.0, 0.0, 1.1), (0.0, 0.0, 1.2))
+        rig.bones.append(pec)
+        scene.bind_mesh(mesh.id, rig.id)
+        scene.objects[mesh.id].skin_binding = SkinBinding(
+            rig.id, list(mesh.mesh.vertices), [{pec.id: 1.0} for _ in mesh.mesh.vertices]
+        )
+        scene.set_avatar_shape(rig.id, {"634": 1.0}, "female")
+        report = rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_fitted")
+        fitted = report["fitted_mesh_compatibility"]
+        self.assertIn("RIGHT_PEC", fitted["supported_collision_volume_names_absent_from_skeleton"])
+        effect = next(item for item in fitted["active_collision_effects"] if item["id"] == "634")
+        self.assertIn("RIGHT_PEC", effect["missing_skeleton_collision_volume_effects"])
+        self.assertEqual(["LEFT_PEC"], effect["weighted_collision_volume_effects"])
+
+    def test_fitted_preflight_rejects_invalid_collision_weights(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        scene = Scene()
+        mesh = scene.add_box("Invalid fitted mesh", (0.2, 0.2, 0.2))
+        rig = scene.create_classic_avatar_skeleton("Fitted rig")
+        rig.profile_id = "imported_fitted_mesh"
+        pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        belly = Bone(str(uuid.uuid4()), "BELLY", pelvis.id, (0, 0, 1), (0, 0, 1.1))
+        rig.bones.append(belly)
+        scene.bind_mesh(mesh.id, rig.id)
+        binding = SkinBinding(rig.id, list(mesh.mesh.vertices), [{belly.id: 1.0} for _ in mesh.mesh.vertices])
+        binding.weights[0][belly.id] = -0.25
+        scene.objects[mesh.id].skin_binding = binding
+        with self.assertRaisesRegex(ColladaExportError, "invalid skeleton or skin weights"):
+            rigged_collada_preflight(scene, scene.objects[mesh.id], "sl_fitted")
 
     def test_shared_skeleton_exports_distinct_palettes_for_each_mesh(self):
         import uuid
@@ -3417,6 +3514,37 @@ class DesktopShellWiringTests(unittest.TestCase):
                 return 1 + sum(item_count(item.child(index)) for index in range(item.childCount()))
             root_item = window.rig_hierarchy_tree.topLevelItem(0)
             self.assertEqual(26, item_count(root_item))
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_fitted_preflight_ui_exposes_collision_and_shape_limitations(self):
+        import uuid
+        from aurora_standalone.rigging import Bone, SkinBinding
+
+        window = self._new_window()
+        try:
+            mesh = window.scene.add_box("UI fitted mesh", (0.2, 0.2, 0.2))
+            rig = window.scene.create_classic_avatar_skeleton("UI fitted rig")
+            rig.profile_id = "imported_fitted_mesh"
+            pelvis = next(bone for bone in rig.bones if bone.name == "mPelvis")
+            belly = Bone(str(uuid.uuid4()), "BELLY", pelvis.id, (0, 0, 1), (0, 0, 1.1))
+            rig.bones.append(belly)
+            window.scene.bind_mesh(mesh.id, rig.id)
+            window.scene.objects[mesh.id].skin_binding = SkinBinding(
+                rig.id, list(mesh.mesh.vertices), [{belly.id: 1.0} for _ in mesh.mesh.vertices]
+            )
+            window.scene.active_object_id = mesh.id
+            label = "Second Life Fitted Mesh (collision-volume joints)"
+            with patch("aurora_standalone.qt_app.QInputDialog.getItem", return_value=(label, True)):
+                report = window.preflight_active_rig()
+            self.assertIsNotNone(report)
+            tooltip = window.rig_status.toolTip()
+            self.assertIn("Weighted collision-volume joints: BELLY", tooltip)
+            self.assertIn("Legacy avatar surface morphs evaluated: no", tooltip)
+            self.assertIn("Viewer/grid shape parity verified: no", tooltip)
+            self.assertIn("optional unless an active shape effect needs them", tooltip)
         finally:
             window.close()
             window.deleteLater()

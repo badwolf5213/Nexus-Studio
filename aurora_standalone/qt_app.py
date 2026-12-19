@@ -6350,6 +6350,58 @@ class AuroraMainWindow(QMainWindow):
             f"up to {report['maximum_influences']} influences per vertex. "
             "This checks export structure and weights, not fit quality or in-world deformation."
         )
+        fitted = report.get("fitted_mesh_compatibility")
+        if fitted is not None:
+            weighted = fitted["weighted_collision_volume_joint_names"]
+            reached = fitted["collision_effects_reaching_mesh_count"]
+            total = fitted["supported_collision_effect_parameter_count"]
+            message += (
+                f" Fitted Mesh: {len(weighted)} collision-volume joints carry weights; "
+                f"{reached}/{total} supported viewer-derived collision effects reach this mesh. "
+                "This is not viewer shape-parity validation."
+            )
+            details = [
+                f"Pinned shape reference: {fitted['viewer_shape_reference']}",
+                "Weighted collision-volume joints: " + (", ".join(weighted) if weighted else "none"),
+                "Supported collision-volume names absent from this skeleton "
+                "(optional unless an active shape effect needs them): " + (
+                    ", ".join(fitted["supported_collision_volume_names_absent_from_skeleton"])
+                    or "none"
+                ),
+                f"Supported collision-effect parameters reaching this mesh: {reached}/{total}",
+                "Legacy avatar surface morphs evaluated: no",
+                "Viewer/grid shape parity verified: no",
+            ]
+            for effect in fitted["active_collision_effects"]:
+                if effect["missing_skeleton_collision_volume_effects"]:
+                    details.append(
+                        f"Active parameter {effect['id']} ({effect['name']}) references absent skeleton "
+                        "collision volumes: "
+                        + ", ".join(effect["missing_skeleton_collision_volume_effects"])
+                    )
+                if effect["present_but_unweighted_collision_volume_effects"]:
+                    details.append(
+                        f"Active parameter {effect['id']} ({effect['name']}) has present but unweighted "
+                        "collision volumes: "
+                        + ", ".join(effect["present_but_unweighted_collision_volume_effects"])
+                    )
+                if not effect["mesh_uses_effect"]:
+                    details.append(
+                        f"Active parameter {effect['id']} ({effect['name']}) has no weighted "
+                        "collision-volume effect on this mesh."
+                    )
+            if fitted["unhandled_active_shape_parameters"]:
+                ids = ", ".join(item["id"] for item in fitted["unhandled_active_shape_parameters"])
+                details.append("Preserved active shape values not evaluated: " + ids)
+            if fitted["unsupported_driver_targets"]:
+                details.append(
+                    "Unsupported parameter-driver targets: "
+                    + ", ".join(fitted["unsupported_driver_targets"])
+                )
+            details.extend(fitted["warnings"])
+            self.rig_status.setToolTip("\n".join(details))
+        else:
+            self.rig_status.setToolTip("")
         if report["warnings"]:
             message += " " + " ".join(report["warnings"])
         self.rig_status.setText(message)

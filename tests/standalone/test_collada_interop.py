@@ -16,7 +16,7 @@ except ImportError:  # Keep the base standalone suite usable without test extras
     collada = None
     np = None
 
-from aurora_standalone.collada_export import ColladaExportError, export_collada
+from aurora_standalone.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
 from aurora_standalone.rigging import Bone, SkinBinding, deformed_vertices
 from aurora_standalone.scene import Material, Scene
 
@@ -112,6 +112,35 @@ class IndependentColladaExportTests(unittest.TestCase):
                 node = next(item for item in document.scene.nodes
                             if getattr(item, "id", None) == "avatar-skeleton-0")
                 self.assertTrue(node.children)
+
+    def test_real_aurora_rig_03_fitted_body_preserves_collision_weights_in_dae(self):
+        source = Path("Test Files/Aurora_Rig_03.blend")
+        if not source.is_file():
+            self.skipTest("supplied Aurora_Rig_03 fixture is unavailable")
+        from aurora_standalone.scene import Scene
+        from aurora_standalone.universal_import import import_asset
+
+        scene = Scene()
+        import_asset(source, scene)
+        rig = next(iter(scene.skeletons.values()))
+        body = next(obj for obj in scene.objects.values() if obj.name == "Ruth2v4Body")
+        original_weights = [dict(row) for row in body.skin_binding.weights]
+        report = rigged_collada_preflight(scene, body, "sl_fitted")
+        fitted = report["fitted_mesh_compatibility"]
+        self.assertEqual(20, len(fitted["weighted_collision_volume_joint_names"]))
+        self.assertEqual(24, fitted["supported_collision_effect_parameter_count"])
+        self.assertFalse(fitted["viewer_shape_parity_verified"])
+        self.assertEqual(original_weights, body.skin_binding.weights)
+        with tempfile.TemporaryDirectory() as directory:
+            path = export_collada(Path(directory) / "Ruth2v4Body-fitted.dae", scene, (body.id,),
+                                  target_profile="sl_fitted")
+            _document, controllers = self.parse(path)
+            self.assertEqual(1, len(controllers))
+            skin = controllers[0]
+            exported_names = set(skin.sourcebyid[skin.joint_source])
+            self.assertTrue(set(fitted["weighted_collision_volume_joint_names"]) <= exported_names)
+            self.assertEqual(len(body.mesh.vertices), len(skin.vcounts))
+            self.assertEqual(original_weights, body.skin_binding.weights)
 
     def test_unresolved_source_rig_metadata_blocks_dae_without_overwriting(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -160,6 +160,15 @@ class AvatarShapeTests(unittest.TestCase):
                                            for object_id in rig.bound_object_ids()})
         self.assertEqual(original_rest, {object_id: list(scene.objects[object_id].skin_binding.rest_vertices)
                                          for object_id in rig.bound_object_ids()})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fitted-source.nexus"
+            save_scene_project(path, name="Fitted source weights", scene=scene)
+            reopened = load_scene_project(path).scene
+            self.assertEqual(original_weights, {
+                object_id: [dict(row) for row in reopened.objects[object_id].skin_binding.weights]
+                for object_id in rig.bound_object_ids()
+            })
+            self.assertEqual({"634": 1.0}, reopened.skeletons[rig.id].avatar_shape_values)
         scene.set_avatar_shape(rig.id, {}, "female")
         self.assertEqual(baseline, {object_id: list(scene.objects[object_id].mesh.vertices)
                                    for object_id in rig.bound_object_ids()})

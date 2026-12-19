@@ -14,6 +14,8 @@ import tempfile
 from typing import Mapping
 
 from .avatar_rig import CLASSIC_JOINTS, CLASSIC_PROFILE_ID, MAX_CLASSIC_JOINTS
+from .avatar_shape import REFERENCE_ID as AVATAR_SHAPE_REFERENCE_ID
+from .avatar_shape import evaluate_parameter_drivers, parameter_map, parameter_catalog
 from .scene import Scene, SceneError, SceneObject
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
 from .task_control import ProgressCallback, check_cancelled, report_progress
@@ -267,6 +269,109 @@ def _mesh_joint_palette(rig, binding, target_profile: str, object_name: str):
     return palette, palette_index, counts, maximum_influences
 
 
+def _fitted_mesh_report(rig, binding) -> dict[str, object]:
+    """Describe collision-volume weight coverage without implying slider parity.
+
+    Second Life permits a garment to use only the collision volumes useful to
+    that garment. The report therefore describes the exact intersections
+    between the pinned viewer shape subset and this mesh's positive weights;
+    it does not impose a required-joint list.
+    """
+    bones_by_id = {bone.id: bone for bone in rig.bones}
+    weighted_names = {
+        bones_by_id[bone_id].name
+        for row in binding.weights
+        for bone_id, weight in row.items()
+        if weight > 0.0 and bone_id in bones_by_id
+    }
+    weighted_volumes = sorted(weighted_names & _FITTED_COLLISION_JOINTS)
+    skeleton_names = {bone.name for bone in rig.bones}
+    definitions = parameter_map()
+    evaluated, driver_report = evaluate_parameter_drivers(
+        dict(rig.avatar_shape_values), rig.avatar_shape_sex,
+        include_defaults=bool(rig.avatar_shape_xml_source_b64),
+    )
+    coverage = []
+    active = []
+    for parameter_id, record in sorted(definitions.items(), key=lambda item: int(item[0])):
+        effects = sorted({item["name"] for item in record["collision_volumes"]})
+        if not effects:
+            continue
+        present_effects = sorted(set(effects) & skeleton_names)
+        weighted_effects = sorted(set(effects) & weighted_names)
+        entry = {
+            "id": parameter_id,
+            "name": record["name"],
+            "collision_volume_effects": effects,
+            "present_collision_volume_effects": present_effects,
+            "weighted_collision_volume_effects": weighted_effects,
+            "missing_skeleton_collision_volume_effects": sorted(set(effects) - skeleton_names),
+            "present_but_unweighted_collision_volume_effects": sorted(set(present_effects) - weighted_names),
+            "mesh_uses_effect": bool(weighted_effects),
+        }
+        coverage.append(entry)
+        value = evaluated.get(parameter_id, record["default"])
+        if value != record["default"] and record["sex"] in {"all", rig.avatar_shape_sex}:
+            active.append({**entry, "value": value, "default": record["default"]})
+
+    catalog = parameter_catalog()
+    generated = set(driver_report["generated"])
+    unhandled_active = []
+    for parameter_id, value in sorted(rig.avatar_shape_values.items(), key=lambda item: int(item[0])):
+        if parameter_id in definitions or parameter_id in generated:
+            continue
+        variants = catalog.get(parameter_id, ())
+        if variants and all(variant.get("kind") == "param_driver" for variant in variants):
+            continue
+        labels = sorted({variant.get("label") or variant.get("name") or "" for variant in variants if variant})
+        unhandled_active.append({
+            "id": parameter_id, "labels": labels, "value": value,
+            "reason": "preserved shape value has no supported native rig/collision effect",
+        })
+
+    warnings = []
+    if not weighted_volumes:
+        warnings.append(
+            "No Fitted Mesh collision-volume bones carry positive weights on this mesh; "
+            "shape controls that act through collision volumes cannot deform it."
+        )
+    for effect in active:
+        if not effect["mesh_uses_effect"]:
+            warnings.append(
+                f"Active shape parameter {effect['id']} ({effect['name']}) has no collision-volume "
+                "effect weighted by this mesh."
+            )
+    if unhandled_active or driver_report["unsupported_targets"]:
+        warnings.append(
+            "One or more active shape values or driver effects are preserved but not evaluated by "
+            "the supported standalone rig/collision subset."
+        )
+    warnings.append(
+        "Fitted Mesh structural checks do not establish viewer shape parity: only the pinned "
+        "viewer-derived rig/collision subset is previewed; legacy surface morphs and other "
+        "appearance effects are not evaluated."
+    )
+    return {
+        "viewer_shape_reference": AVATAR_SHAPE_REFERENCE_ID,
+        "collision_bones_optional_per_mesh": True,
+        "supported_rig_collision_parameter_count": len(definitions),
+        "supported_collision_effect_parameter_count": len(coverage),
+        "collision_effects_reaching_mesh_count": sum(item["mesh_uses_effect"] for item in coverage),
+        "weighted_collision_volume_joint_names": weighted_volumes,
+        "supported_collision_volume_names_absent_from_skeleton": sorted(
+            {item["name"] for record in definitions.values() for item in record["collision_volumes"]}
+            - skeleton_names
+        ),
+        "supported_collision_effect_coverage": coverage,
+        "active_collision_effects": active,
+        "unhandled_active_shape_parameters": unhandled_active,
+        "unsupported_driver_targets": list(driver_report["unsupported_targets"]),
+        "legacy_surface_morphs_evaluated": False,
+        "viewer_shape_parity_verified": False,
+        "warnings": warnings,
+    }
+
+
 def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str = "sl_classic") -> dict[str, object]:
     """Validate actual per-mesh influences and profile naming before rigged DAE export.
 
@@ -279,6 +384,10 @@ def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str
         raise ColladaExportError(f"{obj.name}: mesh is not bound to a skeleton")
     rig, binding = data
     palette, _indices, counts, maximum_influences = _mesh_joint_palette(rig, binding, target_profile, obj.name)
+    fitted_report = _fitted_mesh_report(rig, binding) if target_profile == "sl_fitted" else None
+    warnings = []
+    if fitted_report is not None:
+        warnings.extend(fitted_report["warnings"])
     return {
         "profile_id": rig.profile_id,
         "target_profile": target_profile,
@@ -290,9 +399,8 @@ def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str
         "joint_names": [bone.name for bone in palette],
         "unused_skeleton_bone_count": len(rig.bones) - len(palette),
         "collision_volume_joint_names": [bone.name for bone in palette if bone.name in _FITTED_COLLISION_JOINTS],
-        "warnings": (["No fitted-mesh collision-volume joints carry weights; shape-slider fitting will not be represented."]
-                     if target_profile == "sl_fitted"
-                     and not any(bone.name in _FITTED_COLLISION_JOINTS for bone in palette) else []),
+        "fitted_mesh_compatibility": fitted_report,
+        "warnings": warnings,
         "source_inverse_bind_count": sum(
             bone.inverse_bind_matrix is not None and bone.inverse_bind_source == "source" for bone in palette
         ),
