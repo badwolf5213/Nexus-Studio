@@ -238,6 +238,140 @@ class AvatarShapeTests(unittest.TestCase):
             self.assertAlmostEqual(expected_z, actual, places=8)
             self.assertAlmostEqual(expected_z, deformed_vertices(rig, binding)[0][2], places=8)
 
+    def test_approved_collision_baseline_deforms_parented_weighted_mesh_end_to_end(self):
+        # Fat_Torso (634) in the pinned Viewer adds BELLY scale
+        # (.09, .08, .07) and position (0, 0, -.05) at value 1.
+        scene = Scene()
+        rig = _verified_collision_rig()
+        by_name = {bone.name: bone for bone in rig.bones}
+        belly = by_name["BELLY"]
+        by_id = {bone.id: bone for bone in rig.bones}
+        self.assertEqual("mTorso", by_id[belly.parent_id].name)
+        # Give the parent a nonidentity transform and compose it into its
+        # children, preserving each child-to-parent Viewer local transform.
+        parent_translation = (0.25, -0.1, 0.3)
+        torso = by_name["mTorso"]
+        torso.rest_matrix = ((1, 0, 0, parent_translation[0]),
+                             (0, 1, 0, parent_translation[1]),
+                             (0, 0, 1, parent_translation[2]),
+                             (0, 0, 0, 1))
+        for child in rig.bones:
+            if child.parent_id == torso.id:
+                child.rest_matrix = tuple(
+                    tuple(row[column] + (parent_translation[index]
+                                         if column == 3 and index < 3 else 0.0)
+                          for column in range(4))
+                    for index, row in enumerate(child.rest_matrix)
+                )
+        # Keep the hierarchy parented, but make a different collision record
+        # diverge so a creator approval, rather than auto-match, is required.
+        other = by_name["BUTT"]
+        other.rest_matrix = tuple(
+            tuple(row[column] + (0.01 if index == 0 and column == 3 else 0.0)
+                  for column in range(4))
+            for index, row in enumerate(other.rest_matrix)
+        )
+        mesh = scene.add_box("Weighted fitted preview", (1.0, 1.0, 1.0))
+        mesh_id = mesh.id
+        scene.skeletons[rig.id] = rig
+        # Place one test vertex at BELLY's reference transform applied to a
+        # local point (0, 0, 1); this gives an independently calculable result.
+        reference = collision_volume_baselines()["BELLY"]
+        matrix = _baseline_matrix(reference)
+        rest_point = tuple(matrix[row][3] + parent_translation[row] + matrix[row][2]
+                           for row in range(3))
+        mesh.mesh.vertices[0] = rest_point
+        scene.bind_mesh(mesh.id, rig.id)
+        scene.set_vertex_weight(mesh.id, [0], belly.id, 1.0)
+        engine = OperationEngine(scene)
+        self.assertEqual("ambiguous", collision_baseline_status(rig)["status"])
+
+        original_vertices = list(mesh.mesh.vertices)
+        original_weights = [dict(row) for row in mesh.skin_binding.weights]
+        original_binding_data = mesh.skin_binding.to_dict()
+        original_transforms = {
+            bone.id: (bone.rest_matrix, bone.inverse_bind_matrix, bone.source_bind_matrix,
+                      bone.standard_reference_matrix, bone.joint_position_offset)
+            for bone in rig.bones
+        }
+        engine.execute("approve_viewer_collision_baseline", {
+            "skeleton_id": rig.id, "object_ids": [mesh.id],
+            "confirmation": _BASELINE_CONFIRMATION,
+        })
+        rig = scene.skeletons[rig.id]
+        mesh = scene.objects[mesh_id]
+        self.assertEqual("creator_approved", collision_baseline_status(rig)["status"])
+
+        args = {"skeleton_id": rig.id, "object_ids": [mesh.id],
+                "values": {"634": 1.0}, "sex": "female"}
+        engine.execute("set_avatar_shape", args)
+        rig = scene.skeletons[rig.id]
+        mesh = scene.objects[mesh_id]
+        full_pose = list(mesh.mesh.vertices)
+        self.assertNotEqual(original_vertices[0], full_pose[0])
+        # Independent expected result: M * diag((.18/.09, .21/.13, .22/.15))
+        # * (0,0,1), then the Viewer-authored -0.05 m local position delta.
+        ratio = (2.0, 0.21 / 0.13, 0.22 / 0.15)
+        expected = tuple(matrix[row][3] + parent_translation[row]
+                         + matrix[row][2] * ratio[2]
+                         + (0.0, 0.0, -0.05)[row] for row in range(3))
+        for actual, wanted in zip(full_pose[0], expected):
+            self.assertAlmostEqual(wanted, actual, places=8)
+        self.assertEqual(full_pose, deformed_vertices(rig, mesh.skin_binding))
+        self.assertEqual(original_weights, mesh.skin_binding.weights)
+        self.assertEqual(original_binding_data, mesh.skin_binding.to_dict())
+        self.assertEqual(original_transforms, {
+            bone.id: (bone.rest_matrix, bone.inverse_bind_matrix, bone.source_bind_matrix,
+                      bone.standard_reference_matrix, bone.joint_position_offset)
+            for bone in rig.bones
+        })
+
+        # The typed shape operation is one undoable change; reset is absolute.
+        self.assertTrue(engine.undo())
+        rig = scene.skeletons[rig.id]
+        mesh = scene.objects[mesh_id]
+        self.assertEqual(original_vertices, mesh.mesh.vertices)
+        self.assertTrue(engine.redo())
+        rig = scene.skeletons[rig.id]
+        mesh = scene.objects[mesh_id]
+        self.assertEqual(full_pose, mesh.mesh.vertices)
+
+        with tempfile.TemporaryDirectory() as directory:
+            project_path = Path(directory) / "approved-shaped-rig.nexus"
+            save_scene_project(project_path, name="Approved fitted shape", scene=scene)
+            scene = load_scene_project(project_path).scene
+        rig = scene.skeletons[rig.id]
+        mesh = scene.objects[mesh_id]
+        self.assertEqual("creator_approved", collision_baseline_status(rig)["status"])
+        self.assertEqual(full_pose, mesh.mesh.vertices)
+        self.assertEqual(original_binding_data, mesh.skin_binding.to_dict())
+
+        scene.set_avatar_shape(rig.id, {"634": 0.5}, "female")
+        direct_half = list(mesh.mesh.vertices)
+        scene.set_avatar_shape(rig.id, {}, "female")
+        scene.set_avatar_shape(rig.id, {"637": 0.5}, "female")  # Body Fat drives Fat Torso.
+        self.assertEqual(direct_half, mesh.mesh.vertices)
+        self.assertEqual(mesh.mesh.vertices, deformed_vertices(rig, mesh.skin_binding))
+        scene.set_avatar_shape(rig.id, {}, "female")
+        self.assertEqual(original_vertices, mesh.mesh.vertices)
+
+        # Approval is tied to the collision transform fingerprint. Once stale,
+        # a collision-only shape value stays stored but no longer deforms.
+        rig = scene.skeletons[rig.id]
+        belly = next(bone for bone in rig.bones if bone.name == "BELLY")
+        belly.rest_matrix = tuple(
+            tuple(row[column] + (0.005 if index == 0 and column == 3 else 0.0)
+                  for column in range(4))
+            for index, row in enumerate(belly.rest_matrix)
+        )
+        self.assertEqual("stale_approval", collision_baseline_status(rig)["status"])
+        scene.set_avatar_shape(rig.id, {}, "female")
+        stale_neutral = list(mesh.mesh.vertices)
+        scene.set_avatar_shape(rig.id, {"634": 1.0}, "female")
+        self.assertTrue(all(abs(a - b) <= 1e-12
+                            for before, after in zip(stale_neutral, mesh.mesh.vertices)
+                            for a, b in zip(before, after)))
+
     def test_shape_preview_refuses_sheared_basis_for_viewer_axis_scale(self):
         bone_id = str(uuid.uuid4())
         bone = Bone(bone_id, "BELLY", None, (0, 0, 0), (0, 0, 1),
