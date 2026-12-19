@@ -54,7 +54,7 @@ from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
-from .rigging import deformed_vertices, transform_provenance_summary
+from .rigging import SkinBinding, Skeleton, deformed_vertices, transform_provenance_summary
 from .avatar_shape import (
     REFERENCE_ID, MAX_SHAPE_XML_BYTES, export_shape_xml, parameter_map, parse_shape_xml,
     shape_parameters, shape_compatibility, evaluate_parameter_drivers,
@@ -81,6 +81,10 @@ from .skin_transfer import (
     _TriangleTree,
     preview_clothing_binding_transfer as build_clothing_binding_preview,
     preview_weight_transfer as build_weight_transfer_preview,
+)
+from .weight_occlusion import (
+    MAX_VISIBLE_SURFACE_TRIANGLES, MAX_VISIBLE_SURFACE_VERTICES,
+    VisibilityTreeCache, prepare_visibility_tree,
 )
 from .clothing_fit import (
     ClothingFitBatchReport, analyze_clothing_clearance, analyze_clothing_fit_animation,
@@ -501,6 +505,149 @@ class _WeightTransferWorker(QRunnable):
             self.signals.completed.emit(
                 self, None, str(exc) or type(exc).__name__, self.cancel_event.is_set()
             )
+
+
+class _WeightOcclusionSignals(QObject):
+    completed = Signal(object, object, object, bool)
+    progress = Signal(object, int, int, str)
+
+
+class _WeightOcclusionWorker(QRunnable):
+    """Prepare world-space skin geometry, projected candidates, and its BVH off-thread."""
+
+    def __init__(self, object_id, vertices_source, faces_source, binding_source, skeleton_source,
+                 world_matrix, canvas_state, width, height, selected, mirror_indices,
+                 cache, generation, engine_generation, receiver, progress_receiver):
+        super().__init__()
+        self.object_id = object_id
+        # These are read-only references captured from the owner thread. The worker
+        # copies only the needed fields in bounded chunks; its result is accepted only
+        # if the scene and operation generations still match.
+        self.vertices_source = vertices_source
+        self.faces_source = faces_source
+        self.binding_source = binding_source
+        self.skeleton_source = skeleton_source
+        self.world_matrix = world_matrix
+        self.canvas_state = copy.deepcopy(canvas_state)
+        self.width, self.height = max(1, width), max(1, height)
+        self.selected = None if selected is None else frozenset(selected)
+        self.mirror_indices = None if mirror_indices is None else frozenset(mirror_indices)
+        self.cache = cache
+        self.generation = generation
+        self.engine_generation = engine_generation
+        self.cancel_event = threading.Event()
+        self.signals = _WeightOcclusionSignals()
+        self.signals.completed.connect(receiver)
+        self.signals.progress.connect(progress_receiver)
+
+    @Slot()
+    def run(self):
+        try:
+            self.signals.progress.emit(self, 1, 100, "Evaluating the current mesh pose")
+            vertex_count = len(self.vertices_source)
+            if vertex_count > MAX_VISIBLE_SURFACE_VERTICES:
+                raise ValueError(
+                    f"Visible-surface painting is bounded to {MAX_VISIBLE_SURFACE_VERTICES:,} vertices"
+                )
+            self.vertices = self._copy_sequence(
+                self.vertices_source, lambda point: tuple(point), "Snapshotting mesh vertices", 3, 16,
+            )
+            self.faces = self._copy_sequence(
+                self.faces_source, lambda face: tuple(face), "Snapshotting mesh faces", 16, 21,
+            )
+            if not self.faces:
+                raise ValueError("Visible-surface painting requires mesh faces")
+            if self.cancel_event.is_set():
+                raise ValueError("Visibility preparation cancelled")
+            binding_source = self.binding_source
+            rest_vertices = self._copy_sequence(
+                binding_source.rest_vertices, lambda point: tuple(point),
+                "Snapshotting bind vertices", 21, 32,
+            )
+            weights = self._copy_sequence(
+                binding_source.weights, lambda row: dict(row), "Snapshotting editable weights", 32, 48,
+            )
+            binding = SkinBinding(
+                binding_source.skeleton_id, list(rest_vertices), list(weights), None,
+                binding_source.binding_origin, binding_source.mesh_to_skeleton_matrix,
+            )
+            rig = copy.deepcopy(self.skeleton_source)
+            if rig.id != binding.skeleton_id:
+                raise ValueError("The active mesh skeleton changed during visibility preparation")
+            if self.cancel_event.is_set():
+                raise ValueError("Visibility preparation cancelled")
+            local_points = deformed_vertices(
+                rig, binding, cancel_event=self.cancel_event,
+                progress=lambda done, total, phase: self.signals.progress.emit(
+                    self, 48 + int(12 * done / max(1, total)), 100, phase,
+                ),
+            )
+            world_points = []
+            for index, point in enumerate(local_points):
+                if index % 512 == 0:
+                    if self.cancel_event.is_set():
+                        raise ValueError("Visibility preparation cancelled")
+                    self.signals.progress.emit(
+                        self, 60 + int(index / max(1, len(local_points))), 100,
+                        "Transforming evaluated vertices to world space",
+                    )
+                world_points.append(_transform_point(self.world_matrix, point))
+            points = tuple(world_points)
+            self.signals.progress.emit(self, 61, 100, "Preparing visibility acceleration")
+            prepared, cache_hit = prepare_visibility_tree(
+                points, self.faces, cache=self.cache, cancel_event=self.cancel_event,
+                progress=lambda value, phase: self.signals.progress.emit(
+                    self, min(94, 61 + int(value * 0.33)), 100, phase
+                ),
+            )
+            triangle_count = prepared.triangle_count
+            camera = _camera(self.canvas_state, self.width, self.height)
+            bins = defaultdict(list)
+            cell_size = 12
+            total_points = len(prepared.points)
+            for index, point in enumerate(prepared.points):
+                if index % 512 == 0:
+                    if self.cancel_event.is_set():
+                        raise ValueError("Visibility preparation cancelled")
+                    self.signals.progress.emit(self, 95 + int(4 * index / max(1, total_points)),
+                                               100, "Projecting paintable vertices")
+                if self.selected is not None and index not in self.selected:
+                    continue
+                if self.mirror_indices is not None and index not in self.mirror_indices:
+                    continue
+                projected = project_world_point(self.canvas_state, self.width, self.height, point)
+                if projected is None:
+                    continue
+                (x, y), depth = projected
+                if -2 <= x <= self.width + 2 and -2 <= y <= self.height + 2:
+                    bins[(math.floor(x / cell_size), math.floor(y / cell_size))].append(
+                        (index, x, y, depth)
+                    )
+            if not bins:
+                raise ValueError("No eligible mesh vertices are visible in this viewport")
+            result = {
+                "points": prepared.points, "tree": prepared.tree, "camera": camera,
+                "bins": bins, "cell_size": cell_size, "triangle_count": triangle_count,
+                "cache_hit": cache_hit, "cached_bytes": prepared.estimated_bytes,
+            }
+            self.signals.progress.emit(self, 100, 100, "Visibility data ready")
+            self.signals.completed.emit(self, result, None, False)
+        except Exception as exc:
+            cancelled = self.cancel_event.is_set()
+            self.signals.completed.emit(self, None, str(exc) or type(exc).__name__, cancelled)
+
+    def _copy_sequence(self, source, convert, phase, start, end):
+        result = []
+        total = len(source)
+        for index, value in enumerate(source):
+            if index % 256 == 0:
+                if self.cancel_event.is_set():
+                    raise ValueError("Visibility preparation cancelled")
+                self.signals.progress.emit(
+                    self, start + int((end - start) * index / max(1, total)), 100, phase,
+                )
+            result.append(convert(value))
+        return tuple(result)
 
 
 class _ClothingFitSignals(QObject):
@@ -1189,6 +1336,19 @@ class ViewportCanvas(QOpenGLWidget):
         event.accept()
 
     def mouseMoveEvent(self, event):  # noqa: N802
+        pending = self.window._weight_occlusion_pending
+        if (self._drag_button == Qt.MouseButton.LeftButton and pending is not None
+                and pending["canvas"] is self):
+            if len(pending["positions"]) >= 4096:
+                self.window._cancel_weight_occlusion_preparation("cancelled")
+                self.window.statusBar().showMessage(
+                    "Visibility preparation cancelled: pointer queue reached its safe limit; no weights changed.",
+                    6500,
+                )
+            else:
+                pending["positions"].append(QPointF(event.position()))
+            event.accept()
+            return
         if (self._drag_button == Qt.MouseButton.LeftButton and self.window._weight_stroke is not None
                 and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
             self.window._sample_weight_stroke(self, event.position())
@@ -1231,6 +1391,12 @@ class ViewportCanvas(QOpenGLWidget):
                 if (self.window._weight_stroke is not None
                         and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
                     self.window._finish_weight_stroke(self)
+                elif (self.window._weight_occlusion_pending is not None
+                      and self.window._weight_occlusion_pending["canvas"] is self):
+                    pending = self.window._weight_occlusion_pending
+                    if len(pending["positions"]) < 4096:
+                        pending["positions"].append(QPointF(event.position()))
+                    pending["released"] = True
                 elif self._press_point is not None:
                     if self._selection_rect is not None:
                         if self.window.selection_mode.currentData() == "object":
@@ -1261,6 +1427,17 @@ class ViewportCanvas(QOpenGLWidget):
             self.window.show_viewport_context_menu(self, event.position().toPoint())
 
     def keyPressEvent(self, event):  # noqa: N802
+        if event.key() == Qt.Key.Key_Escape and self.window._weight_occlusion_pending is not None:
+            pending = self.window._weight_occlusion_pending
+            if pending["canvas"] is self:
+                self.window._cancel_weight_occlusion_preparation("cancelled")
+                self._press_point = None
+                self._selection_rect = None
+                self._drag_button = Qt.MouseButton.NoButton
+                if QWidget.mouseGrabber() is self:
+                    self.releaseMouse()
+                event.accept()
+                return
         if event.key() == Qt.Key.Key_Escape and self.window._weight_stroke is not None:
             self.window._finish_weight_stroke(self, cancel=True)
             self._press_point = None
@@ -1870,6 +2047,12 @@ class AuroraMainWindow(QMainWindow):
         self._weight_locked_bone_ids = set()
         self._weight_clipboard = None
         self._weight_mirror_bone_pairs = {}
+        self._weight_occlusion_cache = VisibilityTreeCache()
+        self._weight_occlusion_pool = QThreadPool(self)
+        self._weight_occlusion_pool.setMaxThreadCount(1)
+        self._weight_occlusion_worker = None
+        self._weight_occlusion_pending = None
+        self._weight_occlusion_progress_dialog = None
         self._quick_tool_actions = {}
         self.alice_service = AliceService()
         alice_auth_root = Path(QStandardPaths.writableLocation(
@@ -2318,29 +2501,21 @@ class AuroraMainWindow(QMainWindow):
                 if not mirror_map:
                     self.statusBar().showMessage("No mutual mirrored vertices match this tolerance.", 5000)
                     return False
-            matrices = _world_matrices(self.scene)
-            world = [_transform_point(matrices[obj.id], point) for point in obj.mesh.vertices]
-            occlusion_tree = None
-            occlusion_camera = None
             if self.weight_visible_surface_only.isChecked():
                 if canvas.state.shading == "wireframe":
                     self.statusBar().showMessage(
-                        "Visible-surface painting is unavailable in wireframe; turn it off or choose through-mesh painting.",
+                        "Visible-surface painting is unavailable in wireframe: wireframe draws hidden edges, "
+                        "so solid-surface occlusion would not match what is visible. Choose another shading mode "
+                        "or explicitly turn off Visible surface only.",
                         6000,
                     )
                     return False
-                if not obj.mesh.faces:
-                    self.statusBar().showMessage("Visible-surface painting requires mesh faces.", 5000)
-                    return False
-                triangle_count = sum(max(0, len(face) - 2) for face in obj.mesh.faces)
-                if triangle_count > 250_000:
-                    self.statusBar().showMessage(
-                        "Visible-surface painting is bounded to 250,000 triangles; turn it off to paint through the mesh.",
-                        6500,
-                    )
-                    return False
-                occlusion_tree = _TriangleTree(world, obj.mesh.faces)
-                occlusion_camera = _camera(canvas.state, max(1, canvas.width()), max(1, canvas.height()))
+                return self._start_weight_occlusion_preparation(
+                    canvas, position, obj, selected, mirror_source_indices, mirror_map,
+                    mirror_bone_id,
+                )
+            matrices = _world_matrices(self.scene)
+            world = [_transform_point(matrices[obj.id], point) for point in obj.mesh.vertices]
             bins: dict[tuple[int, int], list[tuple[int, float, float, float]]] = defaultdict(list)
             cell_size = 12
             for index, point in enumerate(world):
@@ -2372,7 +2547,7 @@ class AuroraMainWindow(QMainWindow):
                 "engine_generation": self.engine.generation, "canvas_id": canvas.state.viewport_id,
                 "adjacency": None, "mirror_map": mirror_map,
                 "mirror_bone_id": mirror_bone_id,
-                "occlusion_tree": occlusion_tree, "occlusion_camera": occlusion_camera,
+                "occlusion_tree": None, "occlusion_camera": None,
                 "world_points": world, "visibility_cache": {},
             }
             if self._weight_stroke["mode"] == "smooth":
@@ -2387,6 +2562,162 @@ class AuroraMainWindow(QMainWindow):
             self._weight_stroke = None
             self.report_error(f"Could not start weight-paint stroke: {exc}")
             return False
+
+    def _start_weight_occlusion_preparation(self, canvas, position, obj, selected,
+                                            mirror_source_indices, mirror_map, mirror_bone_id):
+        if self._weight_occlusion_worker is not None:
+            self.statusBar().showMessage("Visibility preparation is already running; wait or cancel it.", 4000)
+            return False
+        if len(obj.mesh.vertices) > MAX_VISIBLE_SURFACE_VERTICES:
+            self.statusBar().showMessage(
+                f"Visible-surface painting is bounded to {MAX_VISIBLE_SURFACE_VERTICES:,} vertices.", 6500
+            )
+            return False
+        try:
+            # Capture only stable object references and the resolved transform here.
+            # The worker copies the relevant fields in cancellable chunks, avoiding a
+            # large synchronous project snapshot on the UI thread.
+            skeleton = self.scene.skeletons.get(obj.skin_binding.skeleton_id)
+            if skeleton is None:
+                raise ValueError("The active mesh skeleton is unavailable")
+            world_matrix = _world_matrices(self.scene)[obj.id]
+            generation = self._scene_generation
+            engine_generation = self.engine.generation
+            pending = {
+                "scene": self.scene, "object_id": obj.id, "canvas": canvas,
+                "positions": [QPointF(position)], "released": False,
+                "viewport_state": copy.deepcopy(canvas.state),
+                "viewport_size": (canvas.width(), canvas.height()),
+                "generation": generation, "engine_generation": engine_generation,
+                "mirror_map": mirror_map, "mirror_bone_id": mirror_bone_id,
+                "bone_id": self._active_weight_visualization()[1],
+                "mode": self.weight_brush_mode.currentData(), "target": self.rig_weight.value(),
+                "strength": self.weight_brush_strength.value(),
+                "radius": float(self.weight_brush_radius.value()),
+                "falloff_mode": self.weight_brush_falloff.currentData(),
+                "spacing": float(self.weight_brush_spacing.value()) / 100.0,
+            }
+            self._weight_occlusion_pending = pending
+            worker = _WeightOcclusionWorker(
+                obj.id, obj.mesh.vertices, obj.mesh.faces, obj.skin_binding, skeleton, world_matrix,
+                canvas.state, canvas.width(), canvas.height(),
+                selected, mirror_source_indices, self._weight_occlusion_cache,
+                generation, engine_generation, self._weight_occlusion_completed,
+                self._weight_occlusion_progress,
+            )
+            self._weight_occlusion_worker = worker
+            dialog = QProgressDialog(
+                "Preparing visible-surface painting…", "Cancel", 0, 100, self,
+            )
+            dialog.setWindowTitle("Weight Paint Visibility")
+            dialog.setWindowModality(Qt.WindowModality.NonModal)
+            dialog.setMinimumDuration(0)
+            dialog.setAutoClose(False)
+            dialog.setAutoReset(False)
+            dialog.canceled.connect(lambda: self._cancel_weight_occlusion_preparation("cancelled"))
+            self._weight_occlusion_progress_dialog = dialog
+            dialog.show()
+            self._weight_occlusion_pool.start(worker)
+            self.statusBar().showMessage(
+                "Preparing visible-surface visibility data; the scene and weights are unchanged…", 5000
+            )
+            return True
+        except (ValueError, KeyError, ArithmeticError) as exc:
+            self._weight_occlusion_pending = None
+            self.report_error(f"Could not prepare visible-surface painting: {exc}")
+            return False
+
+    @Slot(object, int, int, str)
+    def _weight_occlusion_progress(self, worker, value, maximum, phase):
+        if worker is not self._weight_occlusion_worker:
+            return
+        dialog = self._weight_occlusion_progress_dialog
+        if dialog is not None:
+            dialog.setLabelText(f"{phase}…")
+            dialog.setRange(0, maximum)
+            dialog.setValue(value)
+
+    @Slot(object, object, object, bool)
+    def _weight_occlusion_completed(self, worker, result, error, cancelled):
+        if worker is not self._weight_occlusion_worker:
+            return
+        pending = self._weight_occlusion_pending
+        dialog = self._weight_occlusion_progress_dialog
+        self._weight_occlusion_worker = None
+        self._weight_occlusion_pending = None
+        self._weight_occlusion_progress_dialog = None
+        if dialog is not None:
+            dialog.close()
+            dialog.deleteLater()
+        if pending is None:
+            return
+        if (pending["scene"] is not self.scene
+                or pending["generation"] != self._scene_generation
+                or pending["engine_generation"] != self.engine.generation
+                or pending["canvas"].state != pending["viewport_state"]
+                or (pending["canvas"].width(), pending["canvas"].height()) != pending["viewport_size"]):
+            self.statusBar().showMessage(
+                "Scene or viewport changed during visibility preparation; no weights were changed.", 6000
+            )
+            return
+        if cancelled:
+            self.statusBar().showMessage("Visible-surface preparation cancelled; no weights changed.", 5000)
+            return
+        if error or result is None:
+            self.report_error(f"Visible-surface preparation failed; no weights changed: {error}")
+            return
+        obj = self.scene.objects.get(pending["object_id"])
+        if obj is None or obj.skin_binding is None:
+            self.statusBar().showMessage("Active mesh changed; visibility result discarded.", 5000)
+            return
+        bins = result["bins"]
+        stroke = {
+            "scene": self.scene, "object_id": obj.id,
+            "skeleton_id": obj.skin_binding.skeleton_id,
+            "bone_id": pending["bone_id"], "mode": pending["mode"],
+            "target": pending["target"], "strength": pending["strength"],
+            "radius": pending["radius"], "cell_size": result["cell_size"],
+            "falloff_mode": pending["falloff_mode"], "spacing": pending["spacing"],
+            "last_position": (pending["positions"][0].x(), pending["positions"][0].y()),
+            "bins": bins, "coverage": {}, "preview_values": {},
+            "engine_generation": pending["engine_generation"],
+            "canvas_id": pending["canvas"].state.viewport_id, "adjacency": None,
+            "mirror_map": pending["mirror_map"], "mirror_bone_id": pending["mirror_bone_id"],
+            "occlusion_tree": result["tree"], "occlusion_camera": result["camera"],
+            "world_points": result["points"], "visibility_cache": {},
+        }
+        if stroke["mode"] == "smooth":
+            adjacency = defaultdict(set)
+            for first, second in obj.mesh.edges:
+                adjacency[first].add(second)
+                adjacency[second].add(first)
+            stroke["adjacency"] = adjacency
+        self._weight_stroke = stroke
+        positions = pending["positions"]
+        for sample in positions:
+            self._sample_weight_stroke(pending["canvas"], sample)
+        if pending["released"]:
+            self._finish_weight_stroke(pending["canvas"])
+        else:
+            suffix = " (reused cached acceleration)" if result["cache_hit"] else ""
+            self.statusBar().showMessage(
+                f"Visible-surface painting ready{suffix}; stroke only reaches camera-visible surface.", 5000
+            )
+
+    def _cancel_weight_occlusion_preparation(self, reason="cancelled"):
+        worker = self._weight_occlusion_worker
+        if worker is None:
+            return
+        worker.cancel_event.set()
+        self._weight_occlusion_worker = None
+        self._weight_occlusion_pending = None
+        dialog = self._weight_occlusion_progress_dialog
+        self._weight_occlusion_progress_dialog = None
+        if dialog is not None:
+            dialog.close()
+            dialog.deleteLater()
+        if reason == "cancelled":
+            self.statusBar().showMessage("Visible-surface preparation cancelled; no weights changed.", 5000)
 
     def _sample_weight_stroke(self, canvas: ViewportCanvas, position: QPointF):
         stroke = self._weight_stroke
@@ -4404,9 +4735,11 @@ class AuroraMainWindow(QMainWindow):
         paint_form.addRow(self.weight_selected_only)
         self.weight_visible_surface_only = QCheckBox("Visible surface only")
         self.weight_visible_surface_only.setToolTip(
-            "Ray-test brush targets against the active mesh so its front surface shields the back. "
-            "Turn this off for through-mesh painting. Unavailable in wireframe or above 250,000 mesh triangles; "
-            "painting stops instead of silently falling through."
+            "Prepare a cancellable camera-ray visibility structure off the UI thread, then skip brush targets "
+            "shielded by the active mesh. A one-entry exact-geometry cache is bounded to 96 MiB. "
+            "Wireframe remains unavailable because it visibly draws hidden edges, so solid-surface occlusion "
+            "would not match that display. The mode stops above 250,000 triangles or 500,000 vertices; it "
+            "never silently falls through. Turn this off only for explicit through-mesh painting."
         )
         paint_form.addRow(self.weight_visible_surface_only)
         self.weight_visualization_toggle = QCheckBox("Show selected bone weights in viewport")
@@ -7896,6 +8229,7 @@ class AuroraMainWindow(QMainWindow):
     def refresh_scene(self):
         if self._suspend_refresh:
             return
+        self._cancel_weight_occlusion_preparation("scene changed")
         self._scene_generation += 1
         self._suspend_refresh = True
         blocker = QSignalBlocker(self.explorer)
@@ -10125,6 +10459,7 @@ class AuroraMainWindow(QMainWindow):
     def closeEvent(self, event):  # noqa: N802
         self._cancel_unresolved_skin_preview()
         if self._confirm_discard():
+            self._cancel_weight_occlusion_preparation("scene changed")
             self.stop_animation_playback()
             timer = getattr(self, "_session_save_timer", None)
             if timer is not None:

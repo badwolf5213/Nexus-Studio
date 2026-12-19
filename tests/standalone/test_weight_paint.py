@@ -26,6 +26,9 @@ from aurora_standalone.skin_transfer import (
     _TriangleTree,
     preview_clothing_binding_transfer, preview_weight_transfer,
 )
+from aurora_standalone.weight_occlusion import (
+    MAX_VISIBILITY_CACHE_BYTES, VisibilityTreeCache, prepare_visibility_tree,
+)
 
 
 class WeightPaintModelTests(unittest.TestCase):
@@ -83,6 +86,72 @@ class WeightPaintModelTests(unittest.TestCase):
         expected = (0.5 + average) * 0.5
         self.assertAlmostEqual(expected, self.mesh.skin_binding.weights[0][self.bone_b])
         self.assertAlmostEqual(1.0, sum(self.mesh.skin_binding.weights[0].values()))
+
+    def test_visibility_tree_preparation_reports_progress_and_reuses_exact_geometry(self):
+        cache = VisibilityTreeCache(max_bytes=MAX_VISIBILITY_CACHE_BYTES)
+        points = tuple(self.mesh.mesh.vertices)
+        faces = tuple(tuple(face) for face in self.mesh.mesh.faces)
+        reports = []
+        prepared, cache_hit = prepare_visibility_tree(
+            points, faces, cache=cache, progress=lambda done, phase: reports.append((done, phase)),
+        )
+        self.assertFalse(cache_hit)
+        self.assertTrue(reports)
+        self.assertGreater(prepared.triangle_count, 0)
+        self.assertGreater(prepared.estimated_bytes, 0)
+        reused, cache_hit = prepare_visibility_tree(
+            points, faces, cache=cache,
+        )
+        self.assertTrue(cache_hit)
+        self.assertIs(prepared.tree, reused.tree)
+        changed_points = list(points)
+        changed_points[0] = (changed_points[0][0] + 0.01, *changed_points[0][1:])
+        replaced, cache_hit = prepare_visibility_tree(tuple(changed_points), faces, cache=cache)
+        self.assertFalse(cache_hit)
+        self.assertIsNot(prepared.tree, replaced.tree)
+        cache.max_bytes = 0
+        _, cache_hit = prepare_visibility_tree(points, faces, cache=cache)
+        self.assertFalse(cache_hit)
+        self.assertEqual(0, cache.retained_bytes)
+        changed_faces = list(faces)
+        changed_faces[0] = tuple(reversed(changed_faces[0]))
+        _, cache_hit = prepare_visibility_tree(points, tuple(changed_faces), cache=cache)
+        self.assertFalse(cache_hit)
+
+    def test_visibility_tree_cancellation_and_cache_budget_fail_closed(self):
+        cache = VisibilityTreeCache(max_bytes=0)
+        cancelled = threading.Event()
+        cancelled.set()
+        with self.assertRaisesRegex(SceneError, "cancelled"):
+            prepare_visibility_tree(
+                tuple(self.mesh.mesh.vertices), tuple(tuple(face) for face in self.mesh.mesh.faces),
+                cache=cache, cancel_event=cancelled,
+            )
+        prepared, hit = prepare_visibility_tree(
+            tuple(self.mesh.mesh.vertices), tuple(tuple(face) for face in self.mesh.mesh.faces),
+            cache=cache,
+        )
+        self.assertFalse(hit)
+        self.assertGreater(prepared.estimated_bytes, 0)
+        self.assertEqual(0, cache.retained_bytes)
+
+    def test_visibility_tree_cancels_during_bvh_build_and_keeps_triangle_cap(self):
+        cache = VisibilityTreeCache()
+        points = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0))
+        faces = [(0, 1, 2)] * 4096
+        cancelled = threading.Event()
+
+        def report(_value, phase):
+            if phase == "Building visibility acceleration":
+                cancelled.set()
+
+        with self.assertRaisesRegex(SceneError, "cancelled"):
+            prepare_visibility_tree(points, faces, cache=cache, cancel_event=cancelled,
+                                    progress=report)
+        self.assertEqual(0, cache.retained_bytes)
+        over_limit = [(0, 1, 2)] * 250_001
+        with self.assertRaisesRegex(SceneError, "250,000 triangles"):
+            prepare_visibility_tree(points, over_limit, cache=cache)
 
     def test_locked_influences_reject_infeasible_edit_transactionally(self):
         before = self.scene.to_dict()

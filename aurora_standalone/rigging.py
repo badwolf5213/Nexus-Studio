@@ -659,7 +659,8 @@ def copy_review_weight_records(value):
             if isinstance(row, list) else row for row in value]
 
 
-def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=None) -> list[Vec3]:
+def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=None,
+                      progress=None) -> list[Vec3]:
     """Apply bounded linear blend skinning from immutable bind positions."""
     if all(bone.pose_translation == (0.0, 0.0, 0.0)
            and bone.pose_rotation_degrees == (0.0, 0.0, 0.0) for bone in skeleton.bones) \
@@ -739,6 +740,8 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
     for vertex_index, (rest, weights) in enumerate(zip(binding.rest_vertices, binding.weights)):
         if vertex_index % 1024 == 0:
             check_cancelled(cancel_event)
+            if progress is not None:
+                progress(vertex_index, len(binding.weights), "Evaluating current mesh pose")
         point = [0.0, 0.0, 0.0]
         skeleton_rest = _matrix_point(mesh_to_skeleton, rest)
         total = sum(weight for bone_id, weight in weights.items() if by_id[bone_id].use_deform)

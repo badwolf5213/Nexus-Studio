@@ -171,15 +171,22 @@ def _closest_triangle(point, a, b, c):
 
 
 class _TriangleTree:
-    def __init__(self, points, faces, leaf_size=8, cancel_event=None):
+    def __init__(self, points, faces, leaf_size=8, cancel_event=None, progress=None):
         self.points = points
-        self.triangles = [triangle for face in faces if len(face) >= 3
-                          for triangle in ((face[0], face[index], face[index + 1])
-                                           for index in range(1, len(face) - 1))]
+        self.cancel_event = cancel_event
+        self.progress = progress
+        self.triangles = []
+        for face_index, face in enumerate(faces):
+            if face_index % 256 == 0:
+                _check_cancel(self.cancel_event)
+                if self.progress is not None:
+                    self.progress(min(12, int(12 * face_index / max(1, len(faces)))), "Triangulating mesh")
+            if len(face) >= 3:
+                self.triangles.extend((face[0], face[index], face[index + 1])
+                                      for index in range(1, len(face) - 1))
         if len(self.triangles) > MAX_TRANSFER_TRIANGLES:
             raise SceneError(f"Nearest-surface transfer exceeds {MAX_TRANSFER_TRIANGLES:,} staged triangles")
         self.leaf_size = leaf_size
-        self.cancel_event = cancel_event
         self._visited = 0
         self.root = self._build(list(range(len(self.triangles))))
 
@@ -187,6 +194,10 @@ class _TriangleTree:
         self._visited += 1
         if self._visited % 128 == 0:
             _check_cancel(self.cancel_event)
+            if self.progress is not None:
+                estimated_nodes = max(1, 2 * math.ceil(len(self.triangles) / self.leaf_size))
+                self.progress(min(95, 12 + int(83 * self._visited / estimated_nodes)),
+                              "Building visibility acceleration")
         if not ids:
             return None
         triangles = [self.triangles[index] for index in ids]
@@ -199,6 +210,31 @@ class _TriangleTree:
         ids.sort(key=lambda index: sum(self.points[vertex][axis] for vertex in self.triangles[index]) / 3)
         middle = len(ids) // 2
         return low, high, None, self._build(ids[:middle]), self._build(ids[middle:])
+
+    def estimated_memory_bytes(self, cancel_event=None, progress=None) -> int:
+        """Conservatively count the retained Python object graph for cache limits."""
+        import sys
+
+        total = 0
+        seen: set[int] = set()
+        stack = [self.points, self.triangles, self.root]
+        visited = 0
+        while stack:
+            visited += 1
+            if visited % 1024 == 0:
+                _check_cancel(cancel_event or self.cancel_event)
+                if progress is not None:
+                    progress(min(99, 95 + int(4 * visited / max(1, 2 * len(self.triangles)))),
+                             "Measuring bounded cache size")
+            item = stack.pop()
+            marker = id(item)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            total += sys.getsizeof(item)
+            if isinstance(item, (tuple, list)):
+                stack.extend(item)
+        return total
 
     def nearest(self, point):
         best = (None, float("inf"), None)

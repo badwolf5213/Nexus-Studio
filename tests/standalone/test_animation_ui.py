@@ -195,8 +195,84 @@ class AnimationPanelTests(unittest.TestCase):
 
     def test_weight_paint_exposes_visible_surface_control(self):
         self.assertFalse(self.window.weight_visible_surface_only.isChecked())
-        self.assertIn("wireframe", self.window.weight_visible_surface_only.toolTip())
+        self.assertIn("wireframe", self.window.weight_visible_surface_only.toolTip().lower())
         self.assertIn("through-mesh", self.window.weight_visible_surface_only.toolTip())
+
+    def _prepare_visible_paint(self, shading="solid"):
+        from PySide6.QtCore import QPointF
+        self.window.scene.active_object_id = self.mesh_id
+        self.window.rig_bone_combo.clear()
+        self.window.rig_bone_combo.addItem("Root", self.bone_id)
+        self.window.weight_visualization_toggle.setChecked(True)
+        self.window.weight_paint_toggle.setChecked(True)
+        self.window.weight_visible_surface_only.setChecked(True)
+        canvas = next(iter(self.window._canvases.values()))
+        canvas.resize(640, 480)
+        canvas.state.shading = shading
+        canvas.state.distance = 5.0
+        canvas.state.target = (0.0, 0.0, 0.0)
+        self.assertTrue(self.window._begin_weight_stroke(canvas, QPointF(320, 240)))
+        return canvas
+
+    def _finish_visible_preparation(self, timeout=10.0):
+        import time
+        deadline = time.monotonic() + timeout
+        while self.window._weight_occlusion_worker is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.window._weight_occlusion_pool.waitForDone(5000)
+        self.app.processEvents()
+        self.assertIsNone(self.window._weight_occlusion_worker, "visibility worker did not finish")
+
+    def test_visible_surface_preparation_is_async_detached_and_cancelable(self):
+        before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        canvas = self._prepare_visible_paint()
+        self.assertIsNotNone(self.window._weight_occlusion_progress_dialog)
+        self.assertIsNotNone(self.window._weight_occlusion_pending)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+        self._finish_visible_preparation()
+        self.assertIsNotNone(self.window._weight_stroke)
+        self.assertIsNotNone(self.window._weight_stroke["occlusion_tree"])
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+        self.window._finish_weight_stroke(canvas, cancel=True)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+
+    def test_canceling_visibility_preparation_never_starts_or_edits_a_stroke(self):
+        before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        self._prepare_visible_paint()
+        worker = self.window._weight_occlusion_worker
+        self.assertIsNotNone(worker)
+        self.window._cancel_weight_occlusion_preparation("cancelled")
+        self.window._weight_occlusion_pool.waitForDone(5000)
+        self.app.processEvents()
+        self.assertTrue(worker.cancel_event.is_set())
+        self.assertIsNone(self.window._weight_occlusion_pending)
+        self.assertIsNone(self.window._weight_stroke)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+
+    def test_visible_surface_preparation_rejects_stale_scene_and_wireframe(self):
+        before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        canvas = self._prepare_visible_paint()
+        self.window.refresh_scene()
+        self.assertIsNone(self.window._weight_occlusion_pending)
+        self._finish_visible_preparation()
+        self.assertIsNone(self.window._weight_stroke)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+        self.window.weight_visible_surface_only.setChecked(True)
+        canvas.state.shading = "wireframe"
+        from PySide6.QtCore import QPointF
+        self.assertFalse(self.window._begin_weight_stroke(canvas, QPointF(320, 240)))
+        self.assertIsNone(self.window._weight_occlusion_worker)
+        self.assertIn("wireframe draws hidden edges", self.window.statusBar().currentMessage())
+
+    def test_visible_surface_preparation_discards_changed_viewport_camera(self):
+        before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        canvas = self._prepare_visible_paint()
+        canvas.state.target = (0.25, 0.0, 0.0)
+        self._finish_visible_preparation()
+        self.assertIsNone(self.window._weight_stroke)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+        self.assertIn("viewport changed", self.window.statusBar().currentMessage())
 
     def test_avatar_panel_reports_unknown_bind_and_joint_data_separately(self):
         rig = self.window.scene.skeletons[self.skeleton_id]
