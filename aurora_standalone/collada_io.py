@@ -11,8 +11,10 @@ import os
 from pathlib import Path
 import re
 from urllib.parse import unquote, urlsplit
+import uuid
 import xml.etree.ElementTree as ET
 
+from .rigging import Bone, ColladaSkinControllerData, RiggingError, Skeleton, UnresolvedSkinData
 from .scene import Material, MeshData, Scene, SceneError
 from .task_control import ProgressCallback, TaskCancelled, check_cancelled, report_progress
 
@@ -129,7 +131,7 @@ def _transform_matrix(node):
             ]
         elif kind == "matrix":
             values = _text_numbers(item, 16)
-            operation = [list(values[row::4]) for row in range(4)]
+            operation = [list(values[row * 4:(row + 1) * 4]) for row in range(4)]
         elif kind in {"lookat", "skew"}:
             raise ColladaImportError(f"COLLADA <{kind}> node transforms are not supported")
         else:
@@ -423,10 +425,12 @@ def _geometry_instances(root, geometries):
         controller = controllers.get(controller_id)
         if controller is None:
             raise ColladaImportError("COLLADA scene references a missing controller")
-        skin = next(iter(_children(controller, "skin")), None)
-        morph = next(iter(_children(controller, "morph")), None)
-        if (skin is None) == (morph is None):
+        skins = _children(controller, "skin")
+        morphs = _children(controller, "morph")
+        if len(skins) + len(morphs) != 1:
             raise ColladaImportError("COLLADA controller must contain exactly one supported skin or morph source")
+        skin = skins[0] if skins else None
+        morph = morphs[0] if morphs else None
         source = skin.get("source") if skin is not None else morph.get("source")
         geometry_id = local_reference(source, "controller geometry source")
         geometry = geometries.get(geometry_id)
@@ -466,7 +470,7 @@ def _geometry_instances(root, geometries):
                         if count < 0 or count > MAX_DAE_VERTICES:
                             raise ColladaImportError("COLLADA joint-name count exceeds the supported limit")
                         controller_data["joint_count"] = count
-        return geometry, controller_data
+        return geometry, controller_data, controller
 
     def visit(node, parent_matrix, depth):
         if depth > MAX_XML_DEPTH:
@@ -477,12 +481,12 @@ def _geometry_instances(root, geometries):
             geometry = geometries.get(item.get("url", "").lstrip("#"))
             if geometry is None:
                 raise ColladaImportError("COLLADA scene references a missing geometry")
-            instances.append((geometry, node_name, world, material_bindings(item), None))
+            instances.append((geometry, node_name, world, material_bindings(item), None, None, None))
             if len(instances) > MAX_DAE_INSTANCES:
                 raise ColladaImportError("COLLADA scene exceeds the 100,000-instance limit")
         for item in _children(node, "instance_controller"):
-            geometry, controller_data = controller_instance(item)
-            instances.append((geometry, node_name, world, material_bindings(item), controller_data))
+            geometry, controller_data, controller = controller_instance(item)
+            instances.append((geometry, node_name, world, material_bindings(item), controller_data, item, controller))
             if len(instances) > MAX_DAE_INSTANCES:
                 raise ColladaImportError("COLLADA scene exceeds the 100,000-instance limit")
         for child in _children(node, "node"):
@@ -492,9 +496,362 @@ def _geometry_instances(root, geometries):
         for node in _children(visual, "node"):
             visit(node, _IDENTITY, 1)
     else:
-        instances.extend((geometry, geometry.get("name") or geometry.get("id") or "Object", _IDENTITY, {}, None)
+        instances.extend((geometry, geometry.get("name") or geometry.get("id") or "Object",
+                          _IDENTITY, {}, None, None, None)
                          for geometry in geometries.values())
     return instances
+
+
+def _array_accessor(source, *, strings: bool = False, cancel_event=None):
+    arrays = [child for child in source if _tag(child) in {"float_array", "Name_array", "IDREF_array"}]
+    accessors = [accessor for technique in _children(source, "technique_common")
+                 for accessor in _children(technique, "accessor")]
+    if len(arrays) != 1 or len(accessors) != 1:
+        raise ColladaImportError("COLLADA controller source must have exactly one array and accessor")
+    array, accessor = arrays[0], accessors[0]
+    if strings != (_tag(array) in {"Name_array", "IDREF_array"}):
+        raise ColladaImportError("COLLADA controller array type does not match its use")
+    if not array.get("id"):
+        raise ColladaImportError("COLLADA controller array is missing its ID")
+    local_ref = accessor.get("source")
+    if not local_ref or not local_ref.startswith("#") or local_ref[1:] != array.get("id"):
+        raise ColladaImportError("COLLADA controller accessor references a missing or nonlocal array")
+    count = _int_value(accessor.get("count"), "controller accessor count")
+    stride = _int_value(accessor.get("stride", "1"), "controller accessor stride")
+    offset = _int_value(accessor.get("offset", "0"), "controller accessor offset")
+    array_count = _int_value(array.get("count"), "controller source array count")
+    if count < 0 or count > MAX_DAE_INDICES or stride < 1 or stride > 256 or offset < 0:
+        raise ColladaImportError("COLLADA controller accessor count, stride, or offset is invalid")
+    values = ([match.group(0) for match in re.finditer(r"\S+", array.text or "")]
+              if strings else _text_numbers(array, cancel_event=cancel_event))
+    if len(values) != array_count or array_count > MAX_DAE_FLOATS:
+        raise ColladaImportError("COLLADA controller source array count does not match its data")
+    if count and offset + (count - 1) * stride + stride > len(values):
+        raise ColladaImportError("COLLADA controller accessor exceeds its source array")
+    if strings:
+        records = [values[offset + index * stride: offset + index * stride + stride]
+                   for index in range(count)]
+    else:
+        records = [values[offset + index * stride: offset + index * stride + stride]
+                   for index in range(count)]
+    return records, stride
+
+
+def _collada_matrix(values: list[float]) -> list[float]:
+    """Convert COLLADA matrix records to the row-major matrix convention used by Scene.
+
+    COLLADA's accessor records are consumed in their declared component order;
+    pycollada exposes the same records as a 4x4 row-major array.
+    """
+    if len(values) != 16:
+        raise ColladaImportError("COLLADA controller matrix must contain exactly 16 values")
+    return [float(value) for value in values]
+
+
+def _matrix_is_identity(matrix, tolerance=1e-8) -> bool:
+    return all(abs(matrix[row][column] - _IDENTITY[row][column]) <= tolerance
+               for row in range(4) for column in range(4))
+
+
+def _controller_joint_hierarchy(root, joint_names, inverse_bind_matrices, skeleton_refs,
+                                controller_world, *, unit_scale, up_axis):
+    """Build a source skeleton only when the referenced hierarchy is complete and bind-space is simple."""
+    blockers = []
+    visual_instance = next(iter(_children(next(iter(_children(root, "scene")), None),
+                                         "instance_visual_scene")), None)
+    visual_scenes = {item.get("id"): item for library in _children(root, "library_visual_scenes")
+                     for item in _children(library, "visual_scene")}
+    visual = (visual_scenes.get(visual_instance.get("url", "").lstrip("#"))
+              if visual_instance is not None else None)
+    node_by_id = {}
+    parent_by_id = {}
+    world_by_id = {}
+
+    def visit(node, parent_id, parent_world, depth):
+        if depth > MAX_XML_DEPTH:
+            raise ColladaImportError("COLLADA joint hierarchy exceeds the 256-level limit")
+        node_id = node.get("id")
+        if node_id:
+            if node_id in node_by_id:
+                raise ColladaImportError("COLLADA visual scene contains duplicate node IDs")
+            node_by_id[node_id] = node
+            parent_by_id[node_id] = parent_id
+        world = _multiply(parent_world, _transform_matrix(node))
+        if node_id:
+            world_by_id[node_id] = world
+        for child in _children(node, "node"):
+            visit(child, node_id, world, depth + 1)
+
+    if visual is None:
+        blockers.append("the active visual scene containing skeleton joints is unavailable")
+    else:
+        for node in _children(visual, "node"):
+            visit(node, None, _IDENTITY, 1)
+    refs = [value for value in skeleton_refs if value]
+    if not refs:
+        blockers.append("the controller provides no explicit skeleton root references")
+    if up_axis != "Z_UP" or not math.isclose(unit_scale, 1.0, rel_tol=0.0, abs_tol=1e-9):
+        blockers.append("controller bind-space conversion is only reviewed for Z_UP meter documents")
+    missing_refs = [reference for reference in refs if reference not in node_by_id]
+    if missing_refs:
+        blockers.append(f"{len(missing_refs)} controller skeleton references do not resolve to visual-scene nodes")
+
+    palette_nodes = {}
+    ambiguous = []
+    for name in joint_names:
+        node = node_by_id.get(name)
+        if node is None or node.get("type") != "JOINT":
+            ambiguous.append(name)
+        else:
+            palette_nodes[name] = node
+    if ambiguous:
+        blockers.append(f"{len(ambiguous)} palette joint names do not resolve exactly to unique JOINT node IDs")
+    if len({name.casefold() for name in joint_names}) != len(joint_names):
+        blockers.append("the controller joint palette contains duplicate names")
+
+    covered = set()
+    def cover(node):
+        node_id = node.get("id")
+        if node_id and node.get("type") == "JOINT":
+            covered.add(node_id)
+        for child in _children(node, "node"):
+            cover(child)
+    for reference in refs:
+        node = node_by_id.get(reference)
+        if node is not None:
+            if node.get("type") != "JOINT":
+                blockers.append(f"controller skeleton reference {reference!r} is not a JOINT node")
+            cover(node)
+    if not set(joint_names).issubset(covered):
+        blockers.append("not every weighted palette joint is inside the controller's referenced skeleton roots")
+
+    if not _matrix_is_identity(controller_world):
+        blockers.append("the controller instance has a nonidentity scene transform; bind-space conversion is not yet reviewable")
+    if refs and not missing_refs:
+        ref_parents = {parent_by_id.get(reference) for reference in refs}
+        if len(ref_parents) != 1 or None in ref_parents:
+            blockers.append("controller skeleton references do not share one verifiable hierarchy root")
+        else:
+            wrapper_id = next(iter(ref_parents))
+            if not _matrix_is_identity(world_by_id.get(wrapper_id, _IDENTITY)):
+                blockers.append("the referenced skeleton root has a nonidentity scene transform")
+
+    if blockers:
+        return None, blockers
+
+    bone_ids = {name: str(uuid.uuid4()) for name in joint_names}
+    bones = []
+    inverse_by_name = dict(zip(joint_names, inverse_bind_matrices))
+    for name in joint_names:
+        node = palette_nodes[name]
+        node_id = node.get("id")
+        global_matrix = world_by_id[node_id]
+        head = tuple(global_matrix[row][3] for row in range(3))
+        child = next((child for child in _children(node, "node")
+                      if child.get("type") == "JOINT" and child.get("id") in bone_ids), None)
+        if child is not None:
+            child_head = world_by_id[child.get("id")]
+            tail = tuple(child_head[row][3] for row in range(3))
+        else:
+            direction = tuple(global_matrix[row][1] for row in range(3))
+            length = math.sqrt(sum(value * value for value in direction))
+            if length < 1e-9:
+                direction, length = (0.0, 0.0, 1.0), 1.0
+            tail = tuple(head[axis] + direction[axis] * 0.05 / length for axis in range(3))
+        if math.dist(head, tail) < 1e-8:
+            tail = (head[0], head[1], head[2] + 0.01)
+        parent_node = parent_by_id.get(node_id)
+        parent_id = bone_ids.get(parent_node)
+        bones.append(Bone(
+            bone_ids[name], name, parent_id, head, tail,
+            rest_matrix=tuple(tuple(row) for row in global_matrix),
+            inverse_bind_matrix=tuple(tuple(inverse_by_name[name][row * 4 + column]
+                                             for column in range(4)) for row in range(4)),
+            use_deform=True, inverse_bind_source="source", rest_transform_source="source",
+        ))
+    try:
+        skeleton = Skeleton(str(uuid.uuid4()), "COLLADA " + (visual.get("name") or "Skin"), bones=bones,
+                            profile_id="collada_controller_import")
+        skeleton.validate()
+    except (RiggingError, ValueError) as exc:
+        return None, [f"the referenced joint hierarchy cannot be represented safely: {exc}"]
+    return skeleton, []
+
+
+def _parse_controller_skin(root, controller_element, instance_element, controller_world,
+                           geometry_id, geometry_vertex_count, *, unit_scale=1.0,
+                           up_axis="Z_UP", cancel_event=None):
+    controller_id = controller_element.get("id", "")
+    skin = next(iter(_children(controller_element, "skin")), None)
+    if skin is None:
+        return None, None, None, ["controller does not contain skin data"]
+    sources = {}
+    for source in _children(skin, "source"):
+        source_id = source.get("id")
+        if not source_id or source_id in sources:
+            raise ColladaImportError("COLLADA skin controller has a missing or duplicate source ID")
+        sources[source_id] = source
+
+    def source_records(source_ref, *, strings=False):
+        source_id = source_ref[1:] if source_ref and source_ref.startswith("#") else None
+        source = sources.get(source_id)
+        if source is None:
+            raise ColladaImportError("COLLADA skin controller references a missing or nonlocal source")
+        return _array_accessor(source, strings=strings, cancel_event=cancel_event)[0]
+
+    joint_elements = _children(skin, "joints")
+    if len(joint_elements) != 1:
+        raise ColladaImportError("COLLADA skin controller must contain exactly one joints element")
+    joints = joint_elements[0]
+    joint_inputs = _children(joints, "input") if joints is not None else []
+    joint_sources = {}
+    for entry in joint_inputs:
+        semantic = entry.get("semantic")
+        if semantic not in {"JOINT", "INV_BIND_MATRIX"} or semantic in joint_sources:
+            raise ColladaImportError("COLLADA <joints> has unsupported or duplicate input semantics")
+        joint_sources[semantic] = entry.get("source")
+    if set(joint_sources) != {"JOINT", "INV_BIND_MATRIX"}:
+        raise ColladaImportError("COLLADA skin controller is missing joint names or inverse-bind matrices")
+    joint_rows = source_records(joint_sources["JOINT"], strings=True)
+    matrix_rows = source_records(joint_sources["INV_BIND_MATRIX"])
+    joint_names = [row[0] for row in joint_rows if len(row) == 1]
+    if len(joint_names) != len(joint_rows) or any(not name for name in joint_names):
+        raise ColladaImportError("COLLADA joint-name accessor must have stride one and nonempty names")
+    inverse_bind_matrices = [_collada_matrix(row) for row in matrix_rows if len(row) == 16]
+    if len(inverse_bind_matrices) != len(matrix_rows) or len(inverse_bind_matrices) != len(joint_names):
+        raise ColladaImportError("COLLADA inverse-bind accessor must contain one 4x4 matrix per joint")
+
+    vertex_weight_elements = _children(skin, "vertex_weights")
+    if len(vertex_weight_elements) != 1:
+        raise ColladaImportError("COLLADA skin controller has no vertex_weights records")
+    vertex_weights = vertex_weight_elements[0]
+    declared_vertices = _int_value(vertex_weights.get("count"), "vertex_weights count")
+    if declared_vertices != geometry_vertex_count:
+        raise ColladaImportError("COLLADA vertex_weights count does not match the controller's source geometry vertex order")
+    weight_inputs = _children(vertex_weights, "input")
+    semantics = {}
+    offsets = []
+    for entry in weight_inputs:
+        semantic = entry.get("semantic")
+        if semantic not in {"JOINT", "WEIGHT"} or semantic in semantics:
+            raise ColladaImportError("COLLADA vertex_weights has unsupported or duplicate input semantics")
+        offset = _int_value(entry.get("offset"), "vertex_weights input offset")
+        if offset < 0 or offset > 32:
+            raise ColladaImportError("COLLADA vertex_weights input offset exceeds the supported range")
+        offsets.append(offset)
+        semantics[semantic] = (entry.get("source"), offset)
+    if set(semantics) != {"JOINT", "WEIGHT"}:
+        raise ColladaImportError("COLLADA vertex_weights is missing JOINT or WEIGHT input")
+    if semantics["JOINT"][0] != joint_sources["JOINT"]:
+        raise ColladaImportError("COLLADA vertex_weights joint source does not match the controller joint palette")
+    weight_rows = source_records(semantics["WEIGHT"][0])
+    if any(len(row) != 1 for row in weight_rows):
+        raise ColladaImportError("COLLADA skin weight accessor must have stride one")
+    weight_values = [float(row[0]) for row in weight_rows]
+    if any(not math.isfinite(value) or value < 0.0 or value > 1.0 for value in weight_values):
+        raise ColladaImportError("COLLADA skin weight source contains an invalid value")
+    vcount_elements = _children(vertex_weights, "vcount")
+    v_elements = _children(vertex_weights, "v")
+    if len(vcount_elements) != 1 or len(v_elements) != 1:
+        raise ColladaImportError("COLLADA vertex_weights is missing vcount or v indices")
+    vcount_element, v_element = vcount_elements[0], v_elements[0]
+    vcounts = _text_indices(vcount_element.text, cancel_event=cancel_event)
+    if len(vcounts) != declared_vertices or any(value < 0 or value > 1024 for value in vcounts):
+        raise ColladaImportError("COLLADA vertex_weights row counts are malformed or exceed the influence limit")
+    total_influences = sum(vcounts)
+    tuple_width = max(offsets, default=-1) + 1
+    if total_influences > MAX_DAE_INDICES // max(1, tuple_width):
+        raise ColladaImportError("COLLADA vertex_weights exceeds the total index safety limit")
+    indices = _text_indices(v_element.text, cancel_event=cancel_event)
+    if len(indices) != total_influences * tuple_width:
+        raise ColladaImportError("COLLADA vertex_weights index array length does not match its row counts")
+    joint_offset, weight_offset = semantics["JOINT"][1], semantics["WEIGHT"][1]
+    vertex_pairs = []
+    cursor = 0
+    for row_count in vcounts:
+        row = []
+        for _ in range(row_count):
+            joint_index = indices[cursor + joint_offset]
+            weight_index = indices[cursor + weight_offset]
+            cursor += tuple_width
+            if not 0 <= joint_index < len(joint_names) or not 0 <= weight_index < len(weight_values):
+                raise ColladaImportError("COLLADA vertex_weights references an out-of-range joint or weight")
+            row.append([joint_index, weight_index])
+        vertex_pairs.append(row)
+
+    bind_shape_element = next(iter(_children(skin, "bind_shape_matrix")), None)
+    bind_shape_matrix = None
+    if bind_shape_element is not None:
+        bind_values = _text_numbers(bind_shape_element, 16, cancel_event=cancel_event)
+        bind_shape_matrix = _collada_matrix(bind_values)
+    refs = []
+    for item in _children(instance_element, "skeleton"):
+        reference = (item.text or "").strip()
+        if not reference.startswith("#") or len(reference) < 2 or reference[1:].startswith("#"):
+            raise ColladaImportError("COLLADA controller skeleton references must be local fragments")
+        refs.append(reference[1:])
+    blockers = []
+    if len(joint_names) > 256:
+        blockers.append("the native skeleton review limit is 256 joints")
+    if max(vcounts, default=0) > 256:
+        blockers.append("one or more vertices exceed the native 256-influence review limit")
+    if bind_shape_matrix is None:
+        # COLLADA defines an omitted bind-shape matrix as identity, but this
+        # importer leaves it explicit as missing and does not use that default
+        # to create an operational binding.
+        blockers.append("the source omits bind_shape_matrix; a default was not promoted into bind provenance")
+    elif any(abs(value - expected) > 1e-8 for value, expected in zip(
+            bind_shape_matrix, [1.0, 0.0, 0.0, 0.0,
+                                0.0, 1.0, 0.0, 0.0,
+                                0.0, 0.0, 1.0, 0.0,
+                                0.0, 0.0, 0.0, 1.0])):
+        blockers.append("nonidentity bind_shape_matrix conversion is not yet enabled for creator approval")
+    skeleton, hierarchy_blockers = _controller_joint_hierarchy(
+        root, joint_names, inverse_bind_matrices, refs, controller_world,
+        unit_scale=unit_scale, up_axis=up_axis,
+    )
+    blockers.extend(hierarchy_blockers)
+    data = ColladaSkinControllerData(
+        controller_id, geometry_id, joint_names, inverse_bind_matrices, weight_values,
+        vertex_pairs, bind_shape_matrix, refs, review_status="blocked" if blockers else "ready_for_creator_review",
+        review_blockers=list(dict.fromkeys(blockers)),
+    )
+    try:
+        data.validate(geometry_vertex_count)
+    except RiggingError as exc:
+        raise ColladaImportError(f"Invalid COLLADA controller data: {exc}") from exc
+    if blockers:
+        skeleton = None
+    unresolved = None
+    if skeleton is not None:
+        indexed_weights = []
+        raw_records = []
+        for row in vertex_pairs:
+            aggregate = {}
+            records = []
+            for joint_index, weight_index in row:
+                value = weight_values[weight_index]
+                aggregate[joint_index] = aggregate.get(joint_index, 0.0) + value
+                records.append([joint_index, value])
+            indexed_weights.append(aggregate)
+            raw_records.append(records)
+        unresolved = UnresolvedSkinData(
+            [list(joint_names)], indexed_weights,
+            "COLLADA instance_controller directly associates this ordered skin controller, joint palette, and vertex weights with its source geometry. Review and approve the bind before use.",
+            source_armature_name=skeleton.name,
+            source_mesh_data_name=geometry_id,
+            source_linkage="controller_instance",
+            raw_weight_records=raw_records,
+            group_map_record_ids=[controller_id],
+        )
+        try:
+            unresolved.validate(geometry_vertex_count)
+        except RiggingError as exc:
+            data.review_status = "blocked"
+            data.review_blockers.append(f"controller weights cannot enter the safe review workflow: {exc}")
+            skeleton = None
+            unresolved = None
+    return data, skeleton, unresolved, data.review_blockers
 
 
 def _material_specs(root):
@@ -751,7 +1108,7 @@ def import_collada(
     total_vertices = 0
     total_faces = 0
     instance_counts: dict[str, int] = {}
-    for geometry, _, _, _, _ in instances:
+    for geometry, _, _, _, _, _, _ in instances:
         geometry_id = geometry.get("id", "")
         instance_counts[geometry_id] = instance_counts.get(geometry_id, 0) + 1
     material_specs = _material_specs(root)
@@ -832,7 +1189,9 @@ def import_collada(
     imported_materials: dict[str, Material] = {}
     warned_multi_materials = set()
     controller_warnings = []
-    for instance_index, (geometry, name, matrix, bindings, controller_data) in enumerate(instances):
+    prepared_skeletons = []
+    for instance_index, (geometry, name, matrix, bindings, controller_data, controller_instance_element,
+                         controller_element) in enumerate(instances):
         check_cancelled(cancel_event)
         report_progress(progress, instance_index, max(1, len(instances)), "Preparing COLLADA objects")
         if not name or len(name.encode("utf-8")) > 512 or any(ord(char) < 32 for char in name):
@@ -843,6 +1202,17 @@ def import_collada(
         mesh = meshes.get(geometry_id)
         if mesh is None:
             raise ColladaImportError("COLLADA scene references a geometry without supported mesh data")
+        parsed_controller = None
+        controller_skeleton = None
+        unresolved_skin = None
+        controller_blockers = []
+        if controller_data is not None and controller_data.get("kind") == "skin":
+            parsed_controller, controller_skeleton, unresolved_skin, controller_blockers = _parse_controller_skin(
+                root, controller_element, controller_instance_element, matrix, geometry_id,
+                len(mesh.vertices), unit_scale=unit_scale, up_axis=up_axis, cancel_event=cancel_event,
+            )
+            if controller_skeleton is not None:
+                prepared_skeletons.append(controller_skeleton)
         total_vertices += len(mesh.vertices)
         total_faces += len(mesh.faces)
         if total_vertices > MAX_DAE_VERTICES or total_faces > MAX_DAE_POLYGONS:
@@ -893,32 +1263,41 @@ def import_collada(
             transformed.face_material_ids = []
         source_metadata = None
         if controller_data is not None:
+            controller_data = dict(controller_data)
+            controller_data["status"] = ("parsed_unbound" if parsed_controller is not None
+                                          else "preserved_uninterpreted")
+            if controller_blockers:
+                controller_data["review_blockers"] = controller_blockers
             source_metadata = {
                 "format": "collada",
                 "controller": controller_data,
                 "controller_data_note": (
-                    "The original controller and its raw records are retained in the embedded source document. "
-                    "Nexus imported the referenced geometry only; skin/morph data was not interpreted or bound."
+                    "The unchanged controller source is embedded. Parsed controller arrays are retained separately "
+                    "from an approved rig binding; review and approve a valid source relationship before use."
                 ),
             }
+            if parsed_controller is not None:
+                parsed_controller.source_document_asset_id = None
             if controller_data["kind"] == "skin":
-                details = []
-                if "vertex_weight_vertex_count" in controller_data:
-                    details.append(f"{controller_data['vertex_weight_vertex_count']:,} vertex-weight rows")
-                if "joint_count" in controller_data:
-                    details.append(f"{controller_data['joint_count']:,} joint names")
-                summary = ", ".join(details) if details else "raw skin records"
-                controller_warnings.append(
-                    f"{name}: imported editable source geometry from skin controller "
-                    f"{controller_data['id']} ({summary}); controller weights and skeleton references are "
-                    "preserved in the embedded original DAE but remain uninterpreted and unbound."
-                )
+                if parsed_controller is None:
+                    controller_warnings.append(
+                        f"{name}: source skin controller {controller_data['id']} remains preserved but its "
+                        f"weights are not available for safe review: {'; '.join(controller_blockers)}."
+                    )
+                else:
+                    controller_warnings.append(
+                        f"{name}: parsed {len(parsed_controller.joint_names)} controller joints and "
+                        f"{len(parsed_controller.vertex_weight_indices):,} indexed weight rows from "
+                        f"{controller_data['id']}; the controller is associated only with its source DAE "
+                        f"geometry and remains unbound pending explicit approval"
+                        + (f" ({'; '.join(controller_blockers)})" if controller_blockers else ".")
+                    )
             else:
                 controller_warnings.append(
                     f"{name}: imported editable source geometry from morph controller "
                     f"{controller_data['id']}; morph targets remain preserved but uninterpreted in the embedded DAE."
                 )
-        prepared.append((name, transformed, material_key, source_metadata))
+        prepared.append((name, transformed, material_key, source_metadata, parsed_controller, unresolved_skin))
 
     # The parser and every imported mesh have already been validated. Adding
     # through Scene's normal path preserves selection behavior without cloning
@@ -930,6 +1309,7 @@ def import_collada(
     )
     previous_ids = set(scene.objects)
     previous_material_ids = set(scene.materials)
+    previous_skeleton_ids = set(scene.skeletons)
     created = []
     try:
         check_cancelled(cancel_event)
@@ -937,7 +1317,12 @@ def import_collada(
         for key, material in imported_materials.items():
             check_cancelled(cancel_event)
             material_ids[key] = scene.add_material(material).id
-        for name, mesh, material_key, source_metadata in prepared:
+        for skeleton in prepared_skeletons:
+            check_cancelled(cancel_event)
+            if skeleton.id in scene.skeletons:
+                raise SceneError("Imported COLLADA skeleton identifier conflicts with the project")
+            scene.skeletons[skeleton.id] = skeleton
+        for name, mesh, material_key, source_metadata, parsed_controller, unresolved_skin in prepared:
             check_cancelled(cancel_event)
             if mesh.face_material_ids:
                 mesh.face_material_ids = [
@@ -947,12 +1332,16 @@ def import_collada(
             obj = scene.add_mesh(name, mesh)
             obj.material_id = material_ids.get(material_key)
             obj.source_metadata = source_metadata
+            obj.collada_skin_controller = parsed_controller
+            obj.unresolved_skin = unresolved_skin
             created.append(obj.id)
     except (MemoryError, SceneError, RuntimeError) as exc:
         for object_id in set(scene.objects) - previous_ids:
             scene.objects.pop(object_id, None)
         for material_id in set(scene.materials) - previous_material_ids:
             scene.materials.pop(material_id, None)
+        for skeleton_id in set(scene.skeletons) - previous_skeleton_ids:
+            scene.skeletons.pop(skeleton_id, None)
         (scene.active_object_id, scene.selected_object_ids, scene.selection_mode,
          scene.component_object_id, scene.selected_vertex_indices, scene.selected_edges,
          scene.selected_face_indices) = previous_state

@@ -38,6 +38,123 @@ class RiggingError(ValueError):
     """Invalid skeleton, binding, or skin-weight data."""
 
 
+@dataclass
+class ColladaSkinControllerData:
+    """Parsed COLLADA skin data retained independently from an approved binding."""
+
+    controller_id: str
+    geometry_id: str
+    joint_names: list[str]
+    inverse_bind_matrices: list[list[float]]
+    weight_values: list[float]
+    vertex_weight_indices: list[list[list[int]]]
+    bind_shape_matrix: list[float] | None
+    skeleton_refs: list[str]
+    source_document_asset_id: str | None = None
+    review_status: str = "blocked"
+    review_blockers: list[str] = field(default_factory=list)
+
+    def validate(self, vertex_count: int) -> None:
+        if (not isinstance(self.controller_id, str) or not self.controller_id or len(self.controller_id) > 512
+                or not isinstance(self.geometry_id, str) or not self.geometry_id or len(self.geometry_id) > 512):
+            raise RiggingError("COLLADA skin controller or geometry identifier is invalid")
+        if (not isinstance(self.joint_names, list) or not 1 <= len(self.joint_names) <= 100_000
+                or any(not isinstance(name, str) or not name.strip() or len(name) > 512
+                       for name in self.joint_names)):
+            raise RiggingError("COLLADA controller joint names are missing or oversized")
+        if (not isinstance(self.inverse_bind_matrices, list)
+                or len(self.inverse_bind_matrices) != len(self.joint_names)):
+            raise RiggingError("COLLADA inverse-bind matrices do not match the controller joint palette")
+        for matrix in self.inverse_bind_matrices:
+            if (not isinstance(matrix, list) or len(matrix) != 16
+                    or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(value) for value in matrix)):
+                raise RiggingError("COLLADA inverse-bind matrix is malformed or nonfinite")
+            if any(abs(matrix[index] - expected) > 1e-8
+                   for index, expected in zip((12, 13, 14, 15), (0.0, 0.0, 0.0, 1.0))):
+                raise RiggingError("COLLADA inverse-bind matrix is not affine")
+            affine = tuple(tuple(float(matrix[row * 4 + column]) for column in range(4))
+                           for row in range(4))
+            if abs(_determinant3(affine)) <= 1e-12:
+                raise RiggingError("COLLADA inverse-bind matrix is singular")
+        if self.bind_shape_matrix is not None:
+            matrix = self.bind_shape_matrix
+            if (not isinstance(matrix, list) or len(matrix) != 16
+                    or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(value) for value in matrix)
+                    or any(abs(matrix[index] - expected) > 1e-8
+                           for index, expected in zip((12, 13, 14, 15), (0.0, 0.0, 0.0, 1.0)))):
+                raise RiggingError("COLLADA bind-shape matrix is malformed or nonfinite")
+        if (not isinstance(self.weight_values, list) or len(self.weight_values) > 60_000_000
+                or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                       or not math.isfinite(value) or not 0.0 <= value <= 1.0
+                       for value in self.weight_values)):
+            raise RiggingError("COLLADA weight source is malformed, nonfinite, or out of range")
+        if (not isinstance(self.vertex_weight_indices, list) or len(self.vertex_weight_indices) != vertex_count
+                or vertex_count > 10_000_000):
+            raise RiggingError("COLLADA vertex-weight rows do not match the associated geometry")
+        total_influences = 0
+        for row in self.vertex_weight_indices:
+            if not isinstance(row, list) or len(row) > 1024:
+                raise RiggingError("COLLADA vertex-weight row exceeds the influence safety limit")
+            total_influences += len(row)
+            for pair in row:
+                if (not isinstance(pair, list) or len(pair) != 2
+                        or type(pair[0]) is not int or not 0 <= pair[0] < len(self.joint_names)
+                        or type(pair[1]) is not int or not 0 <= pair[1] < len(self.weight_values)):
+                    raise RiggingError("COLLADA vertex weights reference an invalid joint or weight index")
+        if total_influences > 60_000_000:
+            raise RiggingError("COLLADA controller exceeds the total influence safety limit")
+        if (not isinstance(self.skeleton_refs, list) or len(self.skeleton_refs) > 2048
+                or any(not isinstance(value, str) or not value or len(value) > 512 for value in self.skeleton_refs)):
+            raise RiggingError("COLLADA controller skeleton references are invalid")
+        if self.source_document_asset_id is not None and (
+                not isinstance(self.source_document_asset_id, str)
+                or not self.source_document_asset_id.startswith("source:")
+                or len(self.source_document_asset_id) != 71):
+            raise RiggingError("COLLADA controller source attachment reference is invalid")
+        if self.review_status not in {"ready_for_creator_review", "blocked"}:
+            raise RiggingError("COLLADA controller review state is invalid")
+        if (not isinstance(self.review_blockers, list) or len(self.review_blockers) > 64
+                or any(not isinstance(value, str) or not value or len(value) > 512
+                       for value in self.review_blockers)):
+            raise RiggingError("COLLADA controller review blockers are invalid")
+        if self.review_status == "ready_for_creator_review" and self.review_blockers:
+            raise RiggingError("A review-ready COLLADA controller cannot have blocking issues")
+
+    def to_dict(self) -> dict[str, Any]:
+        self.validate(len(self.vertex_weight_indices))
+        return {
+            "version": 1,
+            "controller_id": self.controller_id,
+            "geometry_id": self.geometry_id,
+            "joint_names": list(self.joint_names),
+            "inverse_bind_matrices": [list(matrix) for matrix in self.inverse_bind_matrices],
+            "weight_values": list(self.weight_values),
+            "vertex_weight_indices": [[list(pair) for pair in row] for row in self.vertex_weight_indices],
+            "bind_shape_matrix": list(self.bind_shape_matrix) if self.bind_shape_matrix is not None else None,
+            "skeleton_refs": list(self.skeleton_refs),
+            "source_document_asset_id": self.source_document_asset_id,
+            "review_status": self.review_status,
+            "review_blockers": list(self.review_blockers),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> "ColladaSkinControllerData":
+        expected = {"version", "controller_id", "geometry_id", "joint_names", "inverse_bind_matrices",
+                    "weight_values", "vertex_weight_indices", "bind_shape_matrix", "skeleton_refs",
+                    "source_document_asset_id", "review_status", "review_blockers"}
+        if not isinstance(data, Mapping) or set(data) != expected or data.get("version") != 1:
+            raise RiggingError("COLLADA controller data has an unsupported or malformed schema")
+        result = cls(data["controller_id"], data["geometry_id"], data["joint_names"],
+                     data["inverse_bind_matrices"], data["weight_values"],
+                     data["vertex_weight_indices"], data["bind_shape_matrix"], data["skeleton_refs"],
+                     data["source_document_asset_id"], data["review_status"], data["review_blockers"])
+        result.validate(len(result.vertex_weight_indices)
+                        if isinstance(result.vertex_weight_indices, list) else -1)
+        return result
+
+
 def _id(value: Any, label: str) -> str:
     try:
         return str(uuid.UUID(value))
@@ -630,7 +747,7 @@ class UnresolvedSkinData:
         if self.source_mesh_data_name is not None and (
                 not isinstance(self.source_mesh_data_name, str) or len(self.source_mesh_data_name) > 256):
             raise RiggingError("Unresolved skin mesh-data label is invalid")
-        if self.source_linkage not in {"missing", "armature_modifier", "armature_parent"}:
+        if self.source_linkage not in {"missing", "armature_modifier", "armature_parent", "controller_instance"}:
             raise RiggingError("Unresolved skin source-linkage classification is invalid")
         for label, value in (("object", self.source_object_record_id),
                              ("mesh", self.source_mesh_record_id),

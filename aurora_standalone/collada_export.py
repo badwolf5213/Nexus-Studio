@@ -372,6 +372,40 @@ def _fitted_mesh_report(rig, binding) -> dict[str, object]:
     }
 
 
+def _collada_controller_review_approved(scene: Scene, obj: SceneObject) -> bool:
+    """Require an explicit, persisted review decision before exporting imported DAE skin data."""
+    metadata = obj.source_metadata or {}
+    controller_meta = metadata.get("controller", {}) if isinstance(metadata, dict) else {}
+    controller = obj.collada_skin_controller
+    binding = obj.skin_binding
+    unresolved = obj.unresolved_skin
+    if (not isinstance(controller_meta, dict) or controller_meta.get("kind") != "skin"
+            or controller_meta.get("status") != "parsed_unbound"):
+        return False
+    if (controller is None or controller.review_status != "ready_for_creator_review"
+            or binding is None or binding.binding_origin != "user_approved_import"
+            or unresolved is None or binding.skeleton_id not in scene.skeletons
+            or len(controller.vertex_weight_indices) != len(obj.mesh.vertices)
+            or controller.geometry_id != controller_meta.get("source_geometry_id")
+            or not isinstance(metadata.get("source_document_asset_id"), str)
+            or not metadata.get("source_document_asset_id", "").startswith("source:")
+            or controller.source_document_asset_id != metadata.get("source_document_asset_id")):
+        return False
+    try:
+        diagnostics = scene.unresolved_skin_diagnostics(obj.id, binding.skeleton_id)
+    except (KeyError, ValueError, TypeError):
+        return False
+    candidates = diagnostics.get("candidates", [])
+    if len(candidates) != 1:
+        return False
+    candidate_id = candidates[0].get("candidate_id")
+    latest = next((item for item in reversed(unresolved.review_decisions)
+                   if item.get("candidate_id") == candidate_id), None)
+    return bool(latest and latest.get("decision") == "approved"
+                and latest.get("skeleton_id") == binding.skeleton_id
+                and candidates[0].get("review_status") == "approved")
+
+
 def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str = "sl_classic") -> dict[str, object]:
     """Validate actual per-mesh influences and profile naming before rigged DAE export.
 
@@ -383,10 +417,10 @@ def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str
     controller_data = source_metadata.get("controller", {}) if isinstance(source_metadata, dict) else {}
     if (source_metadata.get("format") == "collada" and isinstance(controller_data, dict)
             and controller_data.get("kind") == "skin"
-            and controller_data.get("status") == "preserved_uninterpreted"):
+            and not _collada_controller_review_approved(scene, obj)):
         raise ColladaExportError(
-            f"{obj.name}: source COLLADA skin controller data is preserved but not interpreted or bound; "
-            "rigged export is blocked so weights and skeleton relationships cannot be silently omitted"
+            f"{obj.name}: source COLLADA skin controller is unbound or lacks a persisted creator approval; "
+            "review the controller-to-geometry data and approve its joint mapping before rigged export"
         )
     data = _rig_export_data(scene, obj)
     if data is None:
@@ -519,10 +553,10 @@ def export_collada(
         controller_data = source_metadata.get("controller", {}) if isinstance(source_metadata, dict) else {}
         if (source_metadata.get("format") == "collada" and isinstance(controller_data, dict)
                 and controller_data.get("kind") == "skin"
-                and controller_data.get("status") == "preserved_uninterpreted"):
+                and not _collada_controller_review_approved(scene, source_obj)):
             raise ColladaExportError(
-                f"{source_obj.name}: source COLLADA skin controller data is preserved but not interpreted or bound; "
-                "rigged export is blocked so weights and skeleton relationships cannot be silently omitted"
+                f"{source_obj.name}: source COLLADA skin controller is unbound or lacks a persisted creator approval; "
+                "review the controller-to-geometry data and approve its joint mapping before rigged export"
             )
         obj = SceneObject.from_dict(source_obj.to_dict())
         if obj.skin_binding is not None:

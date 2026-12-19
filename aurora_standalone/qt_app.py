@@ -6213,8 +6213,12 @@ class AuroraMainWindow(QMainWindow):
                         status = "UNRESOLVED"
                     exact = candidate["exact_bone_name_matches"]
                     total = len(obj.unresolved_skin.group_maps[index])
-                    evidence = (f"map owner missing; {exact}/{total} bone names match; "
-                                f"{obj.unresolved_skin.source_linkage.replace('_', ' ')} links armature only")
+                    if obj.unresolved_skin.source_linkage == "controller_instance":
+                        evidence = (f"controller directly links its indexed weights to this DAE geometry; "
+                                    f"{exact}/{total} palette names match; binding still requires creator review")
+                    else:
+                        evidence = (f"map owner missing; {exact}/{total} bone names match; "
+                                    f"{obj.unresolved_skin.source_linkage.replace('_', ' ')} links armature only")
                     rows.append((obj, index, candidate, status, evidence))
         table.setRowCount(len(rows))
         for row, (obj, map_index, candidate, status, evidence) in enumerate(rows):
@@ -6436,7 +6440,20 @@ class AuroraMainWindow(QMainWindow):
                     "No unresolved weighted meshes are waiting for a group-map decision."
                 )
             else:
-                self.unresolved_skin_status.setText("No unresolved weighted meshes are waiting for a group-map decision.")
+                blocked_controllers = [item for item in self.scene.objects.values()
+                                       if item.collada_skin_controller is not None
+                                       and item.collada_skin_controller.review_status == "blocked"]
+                if blocked_controllers:
+                    details = []
+                    for item in blocked_controllers[:4]:
+                        reasons = "; ".join(item.collada_skin_controller.review_blockers[:3])
+                        details.append(f"{item.name}: {reasons or 'controller binding requires review'}")
+                    self.unresolved_skin_status.setText(
+                        "COLLADA controller weights are preserved but not available for binding review because "
+                        "their hierarchy or bind-space relationship is incomplete. " + " | ".join(details)
+                    )
+                else:
+                    self.unresolved_skin_status.setText("No unresolved weighted meshes are waiting for a group-map decision.")
             del map_blocker
             return
         rig = self.scene.skeletons.get(self.rig_skeleton_combo.currentData())
@@ -6486,9 +6503,14 @@ class AuroraMainWindow(QMainWindow):
                        if candidate and entry["candidate_id"] == candidate["candidate_id"]), None)
         decision_text = f" Latest review: {latest['decision'].replace('_', ' ')}." if latest else ""
         evidence_text = " ".join(candidate["contradictions"][:2]) if candidate else ""
-        link_text = (f" Source {unresolved.source_linkage.replace('_', ' ')} links the mesh to armature "
-                     f"{unresolved.source_armature_name!r}; this is not weight-map ownership evidence."
-                     if unresolved.source_linkage != "missing" else " No source mesh-to-armature link was retained.")
+        if unresolved.source_linkage == "controller_instance":
+            link_text = (" COLLADA source evidence directly associates this controller's indexed weights with "
+                         "its own source geometry; no Blender mesh or detached Blender map is inferred.")
+        elif unresolved.source_linkage != "missing":
+            link_text = (f" Source {unresolved.source_linkage.replace('_', ' ')} links the mesh to armature "
+                         f"{unresolved.source_armature_name!r}; this is not weight-map ownership evidence.")
+        else:
+            link_text = " No source mesh-to-armature link was retained."
         source_ids = (f" Source records: object {unresolved.source_object_record_id or 'unknown'}, "
                       f"mesh {unresolved.source_mesh_record_id or 'unknown'}, "
                       f"skeleton {unresolved.source_armature_record_id or 'unknown'}. ")
@@ -6498,13 +6520,17 @@ class AuroraMainWindow(QMainWindow):
             "repetition does not establish map ownership."
             if repeated_set_count > 1 else ""
         )
+        if unresolved.source_linkage == "controller_instance":
+            ownership_text = (" Controller-to-geometry linkage is source-confirmed; no operational binding is "
+                              "active until you review the joint mapping and explicitly approve it.")
+        else:
+            ownership_text = (" Ownership evidence: MISSING. Name matches and plausible deformation do not prove "
+                              "which detached map originally belonged to this mesh.")
         self.unresolved_skin_status.setText(
             f"{unresolved.reason}{link_text} Candidate {map_index + 1} ({candidate['source_weight_map_id'] if candidate else 'unknown'}) "
-            f"has {matched}/{len(names)} exact bone-name "
-            f"matches and {len(used_indices)} weighted group indices across {weighted_vertices:,} vertices. "
-            "Ownership evidence: MISSING. Name matches and plausible deformation do not prove which detached map "
-            f"originally belonged to this mesh.{source_ids}{evidence_text}{duplicate_warning}{decision_text}"
-            f"{repeated_set_text}"
+            f"has {matched}/{len(names)} exact bone-name matches and {len(used_indices)} weighted group indices "
+            f"across {weighted_vertices:,} vertices.{ownership_text}{source_ids}{evidence_text}"
+            f"{duplicate_warning}{decision_text}{repeated_set_text}"
         )
 
     def _unresolved_skin_choices(self):
@@ -6538,14 +6564,21 @@ class AuroraMainWindow(QMainWindow):
                 bone.pose_rotation_degrees = tuple(field.value() for field in self.rig_pose_rotation)
             preview = deformed_vertices(rig, binding)
             obj = self.scene.objects[object_id]
+            unresolved = obj.unresolved_skin
+            if unresolved is None:
+                raise ValueError("Imported skin source changed before its preview could be displayed.")
             self._unresolved_skin_preview_state = (self.scene, object_id, list(obj.mesh.vertices),
                                                    list(preview), report["candidate_id"])
             self._unresolved_skin_preview_fingerprint = report["fingerprint"]
             obj.mesh.vertices = preview
             for canvas in self._canvases.values():
                 canvas.update()
+            ownership_note = ("The DAE controller-to-geometry link is source-confirmed, but this preview does not "
+                              "approve the operational binding. "
+                              if unresolved.source_linkage == "controller_instance" else
+                              "Ownership is unresolved and deformation does not establish original map ownership. ")
             self.unresolved_skin_status.setText(
-                f"PROVISIONAL preview only; ownership is unresolved and deformation does not establish original map ownership. "
+                f"PROVISIONAL preview only; {ownership_note}"
                 f"{report['mapped_groups']} groups mapped, "
                 f"{report['unweighted_vertices']:,} unweighted vertices, "
                 f"{report['normalized_rows']:,} rows will be normalized on approval. "

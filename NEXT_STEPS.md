@@ -14,6 +14,8 @@ Weight copy/paste supports one source vertex to selected vertices using Replace 
 
 Source implementation now provides evidence-classified detached map candidates, raw influence-record diagnostics, exact source-block identifiers, provisional previews, explicit approve/reject, stale-preview rejection, undo/redo and `.nexus` decision persistence. Real Ruth2 source remains unresolved: all 18 mesh-to-armature relationships are identifiable, but none of the 18 mesh-to-weight-map ownership links is present. Do not automatically bind or export a map based on name similarity or deformation. The blocker is authoritative mapping evidence from a creator/project source or independently documented Ruth2 association. See `RUTH2_BINDING_DIAGNOSTICS.md` and `TEST_RESULTS.md`.
 
+The two Ruth2 DAE files now preserve their own fully parsed controller arrays and expose an explicit review path for their direct controller-to-DAE-geometry relationship. This does not map either DAE controller to a Blender object or its detached candidates; the body DAE still differs from the geometry-matched Blender candidate on 775/6,227 vertices. Unapproved DAE controllers remain export-blocked. See the controller-import results in `TEST_RESULTS.md`.
+
 The active branch is `Nexus-Development`. Aurora Nexus is being migrated into an Aurora-owned application with a 3ds Max-inspired workflow, `.nexus` projects, one-to-four independent viewports, preserved Aurora features, and Northern Lights Grid Viewer Live Mesh support. The standalone app does not use Blender at runtime.
 
 ## Latest avatar shape increment (2026-12-18; collision-baseline gate updated 2026-12-19)

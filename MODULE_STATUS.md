@@ -8,6 +8,10 @@ The UV Editor supports direct UV-face picking, Shift add/remove, Select All/Clea
 
 # Aurora Nexus Module Status
 
+## COLLADA skin-controller import - source implemented (2026-12-19)
+
+The reader resolves `<instance_controller>` to its skin source geometry and imports geometry, UVs, material assignments and supported transforms. It parses bounded joint names, source inverse-bind matrices, bind-shape matrix, weight values, vertex counts and indexed influences into an optional controller-owned scene record. When local JOINT references, hierarchy coverage and bind-space preconditions are complete, the existing Avatar review UI offers a provisional preview and explicit approval; no source weights are bound automatically. `.nexus` retains the parsed arrays and the unchanged hash-addressed DAE. Rigged export blocks until the persisted creator approval is present. Both current Ruth2 DAEs pass the structural review checks; independent `pycollada` checks verified an approved body DAE export's palette, inverse binds and per-vertex weights. This is not viewer/grid deformation acceptance and does not resolve the detached Blender map ownership question. See `TEST_RESULTS.md` and `RUTH2_BINDING_DIAGNOSTICS.md`.
+
 ## Clothing bind/transfer increment - source implemented (2026-12-18)
 
 An unrigged garment can receive a detached nearest-surface or nearest-vertex weight preview from a confirmed body when both use the creator-selected, exact same skeleton. Explicit approval creates and records a `creator_approved_transfer` binding plus weights as one undoable transaction. An additive mesh-to-skeleton affine matrix now supports parented translation/rotation/nonuniform/mirrored scales when invertible; singular and nonfinite cases reject. New clothing has no fabricated source baseline. Unresolved imported weight maps remain blocked. Synthetic logic and offscreen approval/undo are tested; there is no authentic clothing fixture or viewer/grid fit validation. See `TEST_RESULTS.md`.

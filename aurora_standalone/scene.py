@@ -12,7 +12,10 @@ import math
 from typing import Any, Mapping
 import uuid
 
-from .rigging import Bone, RiggingError, Skeleton, SkinBinding, UnresolvedSkinData, deformed_vertices
+from .rigging import (
+    Bone, ColladaSkinControllerData, RiggingError, Skeleton, SkinBinding, UnresolvedSkinData,
+    deformed_vertices,
+)
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
 
@@ -1715,6 +1718,7 @@ class SceneObject:
     skin_binding: SkinBinding | None = None
     unresolved_skin: UnresolvedSkinData | None = None
     source_metadata: dict[str, Any] | None = None
+    collada_skin_controller: ColladaSkinControllerData | None = None
 
     def validate(self) -> None:
         try:
@@ -1745,11 +1749,31 @@ class SceneObject:
                 raise SceneError("Object source metadata must be finite JSON data") from exc
             if len(encoded) > 128 * 1024:
                 raise SceneError("Object source metadata exceeds the 128 KiB limit")
+        if self.collada_skin_controller is not None:
+            try:
+                self.collada_skin_controller.validate(len(self.mesh.vertices))
+            except RiggingError as exc:
+                raise SceneError(str(exc)) from exc
+            if self.source_metadata is not None and self.source_metadata.get("format") == "collada":
+                controller_meta = self.source_metadata.get("controller", {})
+                if (not isinstance(controller_meta, dict)
+                        or controller_meta.get("id") != self.collada_skin_controller.controller_id
+                        or controller_meta.get("source_geometry_id") != self.collada_skin_controller.geometry_id):
+                    raise SceneError("COLLADA skin-controller provenance does not match its source metadata")
+                source_asset_id = self.source_metadata.get("source_document_asset_id")
+                if (source_asset_id is not None
+                        and self.collada_skin_controller.source_document_asset_id != source_asset_id):
+                    raise SceneError("COLLADA controller source hash does not match its embedded attachment")
         if self.unresolved_skin is not None:
             try:
                 self.unresolved_skin.validate(len(self.mesh.vertices))
             except RiggingError as exc:
                 raise SceneError(str(exc)) from exc
+            if self.unresolved_skin.source_linkage == "controller_instance":
+                controller = self.collada_skin_controller
+                if (controller is None or self.unresolved_skin.group_maps != [controller.joint_names]
+                        or controller.review_status != "ready_for_creator_review"):
+                    raise SceneError("COLLADA controller review data has no matching parsed source palette")
         validate_modifiers(self.modifiers)
         if self.cloth_settings is not None:
             settings = self.cloth_settings
@@ -1791,6 +1815,8 @@ class SceneObject:
             **({"skin_binding": self.skin_binding.to_dict()} if self.skin_binding is not None else {}),
             **({"unresolved_skin": self.unresolved_skin.to_dict()} if self.unresolved_skin is not None else {}),
             **({"source_metadata": self.source_metadata} if self.source_metadata is not None else {}),
+            **({"collada_skin_controller": self.collada_skin_controller.to_dict()}
+               if self.collada_skin_controller is not None else {}),
         }
 
     @classmethod
@@ -1814,6 +1840,8 @@ class SceneObject:
             unresolved_skin=(UnresolvedSkinData.from_dict(data["unresolved_skin"])
                              if data.get("unresolved_skin") is not None else None),
             source_metadata=data.get("source_metadata"),
+            collada_skin_controller=(ColladaSkinControllerData.from_dict(data["collada_skin_controller"])
+                                     if data.get("collada_skin_controller") is not None else None),
         )
         obj.validate()
         return obj
@@ -1992,6 +2020,8 @@ class Scene:
             "object_name": obj.name,
             "mesh": obj.mesh.to_dict(),
             "unresolved": unresolved.to_dict(),
+            "collada_skin_controller": (obj.collada_skin_controller.to_dict()
+                                        if obj.collada_skin_controller is not None else None),
             "skeleton": rig.to_dict(),
             "group_map_index": group_map_index,
             "bone_ids": list(bone_ids),
@@ -2013,7 +2043,9 @@ class Scene:
             for row in unresolved.indexed_weights
         ]
         total_records = sum(len(row) for row in raw_rows)
-        mesh_to_skeleton = ("strong_non_authoritative" if unresolved.source_linkage != "missing"
+        is_controller_instance = unresolved.source_linkage == "controller_instance"
+        mesh_to_skeleton = ("authoritative_controller_linkage" if is_controller_instance else
+                            "strong_non_authoritative" if unresolved.source_linkage != "missing"
                             and unresolved.source_armature_name else "missing")
         target_names = {bone.name.casefold(): bone for bone in rig.bones}
         candidates = []
@@ -2058,25 +2090,45 @@ class Scene:
                     if len(values) > 1 and any(not math.isclose(values[0], value, abs_tol=1e-12)
                                                for value in values[1:])
                 )
-            missing_weight_map_owner = unresolved.source_linkage != "authoritative_group_map"
+            missing_weight_map_owner = unresolved.source_linkage not in {
+                "authoritative_group_map", "controller_instance"
+            }
+            if is_controller_instance:
+                controller_link_description = (
+                    "COLLADA instance_controller binds this controller's ordered JOINT palette and vertex-weight "
+                    "rows to its skin source geometry. This establishes only this DAE controller-to-geometry "
+                    "relationship; it does not associate weights with Blender objects or detached Blender maps."
+                )
+            elif missing_weight_map_owner:
+                controller_link_description = (
+                    "Blender's per-mesh deform-group list pointer is absent; the source file does not establish "
+                    "which detached map belongs to this mesh."
+                )
+            else:
+                controller_link_description = "The source directly links this group map to the mesh."
             evidence = [
                 {"category": mesh_to_skeleton,
                  "scope": "mesh_to_skeleton",
-                 "description": (f"Source {unresolved.source_linkage.replace('_', ' ')} links this mesh to "
-                                 f"armature {unresolved.source_armature_name!r}; this does not identify its detached weight-map owner.")
-                 if mesh_to_skeleton != "missing" else "No source mesh-to-armature linkage was retained."},
+                 "description": (
+                     "The COLLADA instance_controller names skeleton root references and directly attaches this "
+                     "controller to its source geometry; the creator still reviews and approves the operational binding."
+                     if is_controller_instance else
+                     f"Source {unresolved.source_linkage.replace('_', ' ')} links this mesh to armature "
+                     f"{unresolved.source_armature_name!r}; this does not identify its detached weight-map owner."
+                     if mesh_to_skeleton != "missing" else "No source mesh-to-armature linkage was retained."
+                 )},
                 {"category": "strong_structural" if exact else "weak_heuristic",
                  "scope": "group_names_to_bones",
                  "description": f"{len(exact)}/{len(group_map)} group names match the selected skeleton by exact case-insensitive name; name correspondence is not proof of map ownership."},
                 {"category": "missing" if missing_weight_map_owner else "authoritative_source_linkage",
                  "scope": "mesh_to_weight_map",
-                 "description": "Blender's per-mesh deform-group list pointer is absent; the source file does not establish which detached map belongs to this mesh."
-                 if missing_weight_map_owner else "The source directly links this group map to the mesh."},
+                 "description": controller_link_description},
             ]
             contradictions = []
             if duplicate_of is not None:
                 contradictions.append(f"Identical group-map content also occurs in candidate {duplicate_of + 1}; the source does not distinguish those records.")
-            if len(unresolved.group_maps) > 1 and any(candidate != group_map for candidate in unresolved.group_maps):
+            if (not is_controller_instance and len(unresolved.group_maps) > 1
+                    and any(candidate != group_map for candidate in unresolved.group_maps)):
                 contradictions.append("Other detached candidates have different ordered group names, but there is no per-mesh pointer selecting among them.")
             if unmatched:
                 contradictions.append(f"{len(unmatched)} group names do not match a bone in the selected skeleton.")
@@ -2105,11 +2157,14 @@ class Scene:
                 "source_weight_map_id": source_map_id,
                 "content_hash": content_hash,
                 "candidate_skeleton_id": rig.id,
-                "evidence_type": "detached_group_map_with_name_correspondence",
+                "evidence_type": ("collada_controller_instance_to_source_geometry"
+                                  if is_controller_instance else "detached_group_map_with_name_correspondence"),
                 "evidence": evidence,
-                "confidence_classification": "plausible_but_unconfirmed" if exact else "weak_unconfirmed",
+                "confidence_classification": ("source_controller_geometry_link" if is_controller_instance else
+                                               "plausible_but_unconfirmed" if exact else "weak_unconfirmed"),
                 "review_status": candidate_status,
-                "ownership_classification": "missing_evidence",
+                "ownership_classification": ("controller_to_source_geometry" if is_controller_instance
+                                             else "missing_evidence"),
                 "contradictions": contradictions,
                 "duplicate_of_candidate": duplicate_of,
                 "exact_bone_name_matches": len(exact),
@@ -2152,7 +2207,8 @@ class Scene:
             "candidate_skeleton_id": rig.id,
             "source_armature_name": unresolved.source_armature_name,
             "source_linkage": unresolved.source_linkage,
-            "ownership_classification": "missing_evidence",
+            "ownership_classification": ("controller_to_source_geometry" if is_controller_instance
+                                         else "missing_evidence"),
             "binding_status": ("user_confirmed" if obj.skin_binding is not None and any(
                 item["decision"] == "approved" for item in unresolved.review_decisions
             ) else "unresolved"),

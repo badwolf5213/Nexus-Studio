@@ -175,6 +175,9 @@ def import_asset(
                     metadata = staged.objects[object_id].source_metadata
                     if metadata is not None and metadata.get("format") == "collada":
                         metadata["source_document_asset_id"] = source_asset_id
+                    controller = staged.objects[object_id].collada_skin_controller
+                    if controller is not None:
+                        controller.source_document_asset_id = source_asset_id
             return _commit_import(scene, staged, result)
         if extension == ".ma":
             result = import_maya_ascii(source, staged)
