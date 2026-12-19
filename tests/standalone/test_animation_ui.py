@@ -757,6 +757,84 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertIsNotNone(restored.unresolved_skin)
         self.assertEqual(initial, restored.mesh.vertices)
 
+    def test_collada_diagnostic_pose_preview_is_temporary_and_undo_restores_it(self):
+        from tests.standalone.test_collada_ruth2_import import _analytic_two_joint_dae
+        from aurora_standalone.universal_import import import_asset
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "analytic-controller.dae")
+            with open(source, "w", encoding="utf-8") as stream:
+                stream.write(_analytic_two_joint_dae())
+            result = import_asset(source, self.window.scene)
+        obj = self.window.scene.objects[result.object_ids[0]]
+        original = list(obj.mesh.vertices)
+        controller_before = obj.collada_skin_controller.to_dict()
+        rig = next(rig for rig in self.window.scene.skeletons.values()
+                   if rig.profile_id == "collada_controller_import")
+        self.window.engine = OperationEngine(self.window.scene)
+        self.window._refresh_rig_controls()
+        rig_index = self.window.rig_skeleton_combo.findData(rig.id)
+        self.window.rig_skeleton_combo.setCurrentIndex(rig_index)
+        child = next(bone for bone in rig.bones if bone.name == "Child")
+        bone_index = self.window.rig_bone_combo.findData(child.id)
+        self.window.rig_bone_combo.setCurrentIndex(bone_index)
+        self.window.unresolved_mesh_combo.setCurrentIndex(
+            self.window.unresolved_mesh_combo.findData(obj.id)
+        )
+        undo_depth = len(self.window.engine._undo)
+
+        self.window.preview_collada_diagnostic_pose()
+        self.assertNotEqual(original, obj.mesh.vertices)
+        self.assertIsNone(obj.skin_binding)
+        self.assertEqual([], obj.unresolved_skin.review_decisions)
+        self.assertEqual(controller_before, obj.collada_skin_controller.to_dict())
+
+        self.window.undo()
+        self.assertEqual(original, obj.mesh.vertices)
+        self.assertIsNone(self.window._unresolved_skin_preview_state)
+        self.assertIsNone(obj.skin_binding)
+        self.assertEqual([], obj.unresolved_skin.review_decisions)
+        self.assertEqual(controller_before, obj.collada_skin_controller.to_dict())
+
+    def test_controller_candidate_preview_rejects_inconsistent_bind_matrices(self):
+        from tests.standalone.test_collada_ruth2_import import _analytic_two_joint_dae
+        from aurora_standalone.universal_import import import_asset
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "mismatched-controller.dae")
+            malformed_bind = _analytic_two_joint_dae().replace(
+                "0 1 0 -1 0 0 1 0", "0 1 0 -0.5 0 0 1 0"
+            )
+            with open(source, "w", encoding="utf-8") as stream:
+                stream.write(malformed_bind)
+            result = import_asset(source, self.window.scene)
+        obj = self.window.scene.objects[result.object_ids[0]]
+        rig = next(rig for rig in self.window.scene.skeletons.values()
+                   if rig.profile_id == "collada_controller_import")
+        self.window.scene.active_object_id = obj.id
+        self.window.scene.selected_object_ids = [obj.id]
+        self.window.engine = OperationEngine(self.window.scene)
+        self.window._refresh_rig_controls()
+        self.window.rig_skeleton_combo.setCurrentIndex(self.window.rig_skeleton_combo.findData(rig.id))
+        self.window.unresolved_mesh_combo.setCurrentIndex(
+            self.window.unresolved_mesh_combo.findData(obj.id)
+        )
+        original = list(obj.mesh.vertices)
+        controller_before = obj.collada_skin_controller.to_dict()
+        child = next(bone for bone in rig.bones if bone.name == "Child")
+        self.window.rig_bone_combo.setCurrentIndex(self.window.rig_bone_combo.findData(child.id))
+        with patch.object(self.window, "report_error") as report_error:
+            self.window.preview_unresolved_skin()
+        report_error.assert_called_once()
+        self.assertIn("rest/inverse-bind matrices do not cancel", report_error.call_args.args[0])
+        self.assertIsNone(self.window._unresolved_skin_preview_state)
+        self.assertEqual(original, obj.mesh.vertices)
+        self.assertEqual(controller_before, obj.collada_skin_controller.to_dict())
+        self.assertIsNone(obj.skin_binding)
+        self.assertEqual([], obj.unresolved_skin.review_decisions)
+        self.assertEqual(controller_before, obj.collada_skin_controller.to_dict())
+
     def test_creator_selected_multi_mesh_skin_preview_cancel_and_approval(self):
         from unittest.mock import patch
         from PySide6.QtCore import QItemSelectionModel, Qt

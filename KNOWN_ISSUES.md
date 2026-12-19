@@ -313,3 +313,7 @@ GitHub-fetched assets are marked Draft and stored in the local cache. Refreshing
 ## Rigged DAE export of real imported avatars - 2026-12-18
 
 `Aurora_Rig_03.blend` now exports as `sl_fitted` after explicit approval of an export-only four-influence reduction. The preview reports displacement against three synthetic joint-bend probes; this is not an imported animation, Avastar bind-pose equivalence check, or viewer/grid acceptance. The fixture's inverse-bind matrices are derived from imported rest transforms; its Avastar-specific source joint offsets/distinct bind pose are not represented. `.anim` and BVH are now independently parser-tested, but viewer playback remains unverified. Ruth2 still needs an explicitly reviewed map before rigged export.
+
+## COLLADA controller deformation limits - 2026-12-19
+
+Imported DAE controllers can be previewed only if their source inverse binds cancel the imported JOINT hierarchy at rest within `1e-4`. Both current Ruth2 DAE controllers fail this check on 103/103 joints (max matrix-component residual `38.69779968`). A temporary diagnostic pose is available for compatible controllers and does not approve or alter them. The real fixtures currently remain structurally reviewable but not deformation-previewable; their mismatched matrices require authoritative bind-space/rest-pose evidence before a safe conversion can be implemented. Existing explicit approval and export guards remain separate from this preview gate.

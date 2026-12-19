@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import tempfile
 import unittest
 from collections import Counter
@@ -15,10 +16,12 @@ except ImportError:  # pragma: no cover - optional independent test parser
     collada = None
 
 from aurora_standalone.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
-from aurora_standalone.scene import Scene
+from aurora_standalone.scene import Scene, SceneError
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.universal_import import import_asset
 from aurora_standalone.collada_io import _transform_matrix
+from aurora_standalone.rigging import SkinBinding, Skeleton, Bone, collada_bind_pose_report, deformed_vertices
+from aurora_standalone.task_control import TaskCancelled
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "Test Files"
@@ -66,6 +69,8 @@ class Ruth2ColladaControllerImportTests(unittest.TestCase):
  <library_visual_scenes><visual_scene id="vs"><node id="Armature"><node id="Root" name="Root" sid="Root" type="JOINT"><matrix>1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</matrix></node></node><node id="cloth-node" name="Test Garment"><translate>2 3 4</translate><instance_controller url="#skin"><skeleton>#Armature</skeleton><bind_material><technique_common><instance_material symbol="cloth" target="#mat"/></technique_common></bind_material></instance_controller></node></visual_scene></library_visual_scenes>
  <scene><instance_visual_scene url="#vs"/></scene>
 </COLLADA>'''
+
+
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "controller-instance.dae"
             source.write_text(document, encoding="utf-8")
@@ -337,3 +342,280 @@ class Ruth2ColladaControllerImportTests(unittest.TestCase):
             self.assertEqual(f"source:{digest}", reopened_obj.collada_skin_controller.source_document_asset_id)
             self.assertEqual(obj.unresolved_skin.to_dict(), reopened_obj.unresolved_skin.to_dict())
             self.assertEqual(original, reopened.metadata.read_asset(f"source:{digest}"))
+
+
+def _analytic_two_joint_dae() -> str:
+    """A two-joint controller with known bind globals and blended weights."""
+    return _minimal_skin_dae().replace(
+        '<float_array id="pa" count="9">0 0 0 1 0 0 0 1 0</float_array>',
+        '<float_array id="pa" count="9">1 0 0 2 0 0 0 1 0</float_array>',
+    ).replace(
+        '<Name_array id="ja" count="1">Root</Name_array>',
+        '<Name_array id="ja" count="2">Root Child</Name_array>',
+    ).replace(
+        '<accessor source="#ja" count="1" stride="1">',
+        '<accessor source="#ja" count="2" stride="1">',
+    ).replace(
+        '<float_array id="iba" count="16">1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</float_array>',
+        '<float_array id="iba" count="32">1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 '
+        '1 0 0 0 0 1 0 -1 0 0 1 0 0 0 0 1</float_array>',
+    ).replace(
+        '<accessor source="#iba" count="1" stride="16">',
+        '<accessor source="#iba" count="2" stride="16">',
+    ).replace(
+        '<float_array id="wa" count="1">1</float_array>',
+        '<float_array id="wa" count="3">0.25 0.75 1</float_array>',
+    ).replace(
+        '<accessor source="#wa" count="1" stride="1">',
+        '<accessor source="#wa" count="3" stride="1">',
+    ).replace(
+        '<vcount>1 1 1</vcount><v>0 0 0 0 0 0</v>',
+        '<vcount>2 1 1</vcount><v>0 0 1 1 1 2 0 2</v>',
+    ).replace(
+        '<node id="Root" name="Root" sid="Root" type="JOINT"><matrix>1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</matrix></node>',
+        '<node id="Root" name="Root" sid="Root" type="JOINT">'
+        '<matrix>1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1</matrix>'
+        '<node id="Child" name="Child" sid="Child" type="JOINT">'
+        '<matrix>1 0 0 0 0 1 0 1 0 0 1 0 0 0 0 1</matrix></node></node>',
+    )
+
+
+class ColladaSkinningValidationTests(unittest.TestCase):
+    def _import_analytic(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "analytic-two-joint.dae"
+            source.write_text(_analytic_two_joint_dae(), encoding="utf-8")
+            scene = Scene()
+            imported = import_asset(source, scene)
+        obj = scene.objects[imported.object_ids[0]]
+        rig = next(rig for rig in scene.skeletons.values()
+                   if rig.profile_id == "collada_controller_import")
+        return scene, obj, rig
+
+    def test_analytic_controller_identity_translation_rotation_and_blended_weights(self):
+        scene, obj, rig = self._import_analytic()
+        self.assertEqual(["Root", "Child"], [bone.name for bone in rig.bones])
+        child = next(bone for bone in rig.bones if bone.name == "Child")
+        self.assertEqual(-1.0, child.inverse_bind_matrix[1][3])
+        report = collada_bind_pose_report(
+            rig, obj.collada_skin_controller, [bone.id for bone in rig.bones]
+        )
+        self.assertTrue(report["valid"], report)
+        original_scene = scene.to_dict()
+
+        identity = scene.collada_controller_diagnostic_preview(
+            obj.id, child.id, pose_rotation_degrees=(0.0, 0.0, 0.0)
+        )
+        self.assertEqual(obj.mesh.vertices, identity["vertices"])
+        self.assertEqual(0, identity["moved_vertices"])
+
+        rotated = scene.collada_controller_diagnostic_preview(
+            obj.id, child.id, pose_rotation_degrees=(0.0, 0.0, 90.0)
+        )
+        expected_rotation = [(1.0, 1.5, 0.0), (1.0, 3.0, 0.0), (0.0, 1.0, 0.0)]
+        for expected, actual in zip(expected_rotation, rotated["vertices"]):
+            for expected_component, actual_component in zip(expected, actual):
+                self.assertAlmostEqual(expected_component, actual_component, places=8)
+        self.assertEqual(2, rotated["moved_vertices"])
+
+        translated = scene.collada_controller_diagnostic_preview(
+            obj.id, child.id, pose_rotation_degrees=(0.0, 0.0, 0.0),
+            pose_translation=(0.0, 0.0, 2.0),
+        )
+        expected_translation = [(1.0, 0.0, 1.5), (2.0, 0.0, 2.0), (0.0, 1.0, 0.0)]
+        for expected, actual in zip(expected_translation, translated["vertices"]):
+            for expected_component, actual_component in zip(expected, actual):
+                self.assertAlmostEqual(expected_component, actual_component, places=8)
+        self.assertEqual(original_scene, scene.to_dict())
+        self.assertIsNone(obj.skin_binding)
+        self.assertEqual([], obj.unresolved_skin.review_decisions)
+
+    def test_nonidentity_inverse_bind_and_mesh_coordinate_conversion(self):
+        scene, obj, rig = self._import_analytic()
+        child = next(bone for bone in rig.bones if bone.name == "Child")
+        # The child IBM is nonidentity and cancels its parent-composed bind global.
+        self.assertNotEqual(tuple(tuple(float(row == column) for column in range(4))
+                                  for row in range(4)), child.inverse_bind_matrix)
+        bind_report = collada_bind_pose_report(
+            rig, obj.collada_skin_controller, [bone.id for bone in rig.bones]
+        )
+        self.assertEqual(0.0, bind_report["matrix_residual_max"])
+
+        root = Bone(str(__import__("uuid").uuid4()), "Conversion root", None,
+                    (0.0, 0.0, 0.0), (0.0, 0.0, 1.0),
+                    pose_translation=(0.0, 0.0, 4.0),
+                    rest_matrix=((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
+                                 (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)),
+                    inverse_bind_matrix=((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
+                                         (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))
+        conversion_rig = Skeleton(str(__import__("uuid").uuid4()), "Axis conversion", bones=[root])
+        axis_conversion = ((1.0, 0.0, 0.0, 0.0), (0.0, 0.0, -1.0, 0.0),
+                           (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+        converted_binding = SkinBinding(
+            conversion_rig.id, [(1.0, 2.0, 3.0)], [{root.id: 1.0}],
+            mesh_to_skeleton_matrix=axis_conversion,
+        )
+        self.assertEqual([(1.0, 6.0, 3.0)], deformed_vertices(conversion_rig, converted_binding))
+
+    def test_invalid_bind_matrices_and_cancelled_preview_are_rejected_without_mutation(self):
+        scene, obj, rig = self._import_analytic()
+        child = next(bone for bone in rig.bones if bone.name == "Child")
+        original = scene.to_dict()
+        obj.collada_skin_controller.inverse_bind_matrices[1] = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ]
+        mismatch = collada_bind_pose_report(
+            rig, obj.collada_skin_controller, [bone.id for bone in rig.bones]
+        )
+        self.assertFalse(mismatch["valid"])
+        with self.assertRaisesRegex(SceneError, "rest/inverse-bind matrices do not cancel"):
+            scene.collada_controller_diagnostic_preview(obj.id, child.id)
+        obj.collada_skin_controller.inverse_bind_matrices[1] = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0,
+            0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ]
+        cancelled = __import__("threading").Event()
+        cancelled.set()
+        with self.assertRaises(TaskCancelled):
+            scene.collada_controller_diagnostic_preview(
+                obj.id, child.id, cancel_event=cancelled
+            )
+        self.assertEqual(original, scene.to_dict())
+
+    @unittest.skipUnless(collada is not None, "install requirements-standalone-interchange-tests.txt")
+    def test_real_ruth2_controller_rest_bind_matrix_differences_block_preview(self):
+        for filename in DAES:
+            with self.subTest(filename=filename):
+                scene = Scene()
+                imported = import_asset(FIXTURES / filename, scene)
+                obj = scene.objects[imported.object_ids[0]]
+                rig = next(rig for rig in scene.skeletons.values()
+                           if rig.profile_id == "collada_controller_import")
+                reference = collada.Collada(str(FIXTURES / filename))
+                source_controller = reference.controllers[0]
+                report = collada_bind_pose_report(
+                    rig, obj.collada_skin_controller, [bone.id for bone in rig.bones]
+                )
+                self.assertFalse(report["valid"])
+                self.assertEqual(103, report["checked_joint_count"])
+                self.assertEqual(103, report["mismatched_joint_count"])
+                self.assertGreater(report["matrix_residual_max"], report["tolerance"])
+                self.assertEqual(list(source_controller.joint_matrices.keys()),
+                                 obj.collada_skin_controller.joint_names)
+                import numpy as np
+                independent_worlds = {}
+
+                def visit(node, parent_world):
+                    if not hasattr(node, "matrix"):
+                        return
+                    world = parent_world @ np.asarray(node.matrix, dtype=float)
+                    if hasattr(node, "id"):
+                        independent_worlds[str(node.id)] = world
+                    for child_node in getattr(node, "children", []):
+                        visit(child_node, world)
+
+                for node in reference.scene.nodes:
+                    visit(node, np.identity(4))
+                independent_errors = []
+                bind_shape = np.asarray(source_controller.bind_shape_matrix, dtype=float)
+                for joint_name, inverse_bind in source_controller.joint_matrices.items():
+                    product = (independent_worlds[str(joint_name)] @ np.asarray(inverse_bind, dtype=float)
+                               @ bind_shape)
+                    independent_errors.append(float(np.max(np.abs(product - np.identity(4)))))
+                self.assertEqual(103, len(independent_errors))
+                self.assertAlmostEqual(report["matrix_residual_max"], max(independent_errors), delta=1e-6)
+                self.assertAlmostEqual(report["matrix_residual_mean"],
+                                       sum(independent_errors) / len(independent_errors), delta=1e-6)
+                self.assertAlmostEqual(report["matrix_residual_rms"],
+                                       (sum(value * value for value in independent_errors)
+                                        / len(independent_errors)) ** 0.5, delta=1e-6)
+                original = scene.to_dict()
+                with self.assertRaisesRegex(SceneError, "diagnostic deformation is blocked"):
+                    scene.collada_controller_diagnostic_preview(obj.id, rig.bones[0].id)
+                self.assertEqual(original, scene.to_dict())
+                self.assertIsNone(obj.skin_binding)
+
+    @unittest.skipUnless(collada is not None, "install requirements-standalone-interchange-tests.txt")
+    def test_analytic_preview_save_reopen_export_and_independent_controller_reimport(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "analytic-two-joint.dae"
+            source.write_text(_analytic_two_joint_dae(), encoding="utf-8")
+            scene = Scene()
+            imported = import_asset(source, scene)
+            obj = scene.objects[imported.object_ids[0]]
+            rig = next(rig for rig in scene.skeletons.values()
+                       if rig.profile_id == "collada_controller_import")
+            child = next(bone for bone in rig.bones if bone.name == "Child")
+            preview = scene.collada_controller_diagnostic_preview(
+                obj.id, child.id, pose_rotation_degrees=(0.0, 0.0, 90.0)
+            )
+            expected = [(1.0, 1.5, 0.0), (1.0, 3.0, 0.0), (0.0, 1.0, 0.0)]
+            for expected_point, actual_point in zip(expected, preview["vertices"]):
+                for expected_component, actual_component in zip(expected_point, actual_point):
+                    self.assertAlmostEqual(expected_component, actual_component, places=8)
+            names_to_ids = {bone.name: bone.id for bone in rig.bones}
+            bone_ids = [names_to_ids[name] for name in obj.collada_skin_controller.joint_names]
+            _candidate, report = scene.unresolved_skin_candidate(obj.id, rig.id, 0, bone_ids)
+            scene.resolve_unresolved_skin(obj.id, rig.id, 0, bone_ids, report["fingerprint"])
+            self.assertEqual("approved", obj.unresolved_skin.review_decisions[-1]["decision"])
+            for expected_point, actual_point in zip(expected, preview["vertices"]):
+                for expected_component, actual_component in zip(expected_point, actual_point):
+                    self.assertAlmostEqual(expected_component, actual_component, places=8)
+
+            project = Path(directory) / "analytic.nexus"
+            save_scene_project(project, name="Analytic controller", scene=scene,
+                               assets=imported.assets, media_types=imported.media_types,
+                               source_documents=imported.source_documents)
+            reopened = load_scene_project(project)
+            scene = reopened.scene
+            obj = scene.objects[obj.id]
+            rig = scene.skeletons[rig.id]
+            self.assertEqual("user_approved_import", obj.skin_binding.binding_origin)
+            reopened_pose = copy.deepcopy(rig)
+            next(bone for bone in reopened_pose.bones if bone.name == "Child").pose_rotation_degrees = (
+                0.0, 0.0, 90.0
+            )
+            reopened_deformation = deformed_vertices(reopened_pose, obj.skin_binding)
+            for expected_point, actual_point in zip(expected, reopened_deformation):
+                for expected_component, actual_component in zip(expected_point, actual_point):
+                    self.assertAlmostEqual(expected_component, actual_component, places=8)
+            before_geometry = list(obj.skin_binding.rest_vertices)
+            output = Path(directory) / "analytic-export.dae"
+            export_collada(output, scene, (obj.id,), target_profile="opensim_custom")
+
+            parsed = collada.Collada(str(output))
+            self.assertEqual(1, len(parsed.controllers))
+            exported = parsed.controllers[0]
+            self.assertEqual(["Root", "Child"], list(exported.joint_matrices))
+            for name, expected_matrix in zip(
+                    obj.collada_skin_controller.joint_names,
+                    obj.collada_skin_controller.inverse_bind_matrices):
+                import numpy as np
+                np.testing.assert_allclose(exported.joint_matrices[name],
+                                           np.asarray(expected_matrix).reshape((4, 4)), atol=1e-7)
+            for vertex, weights in enumerate(obj.skin_binding.weights):
+                actual = {}
+                joint_names = exported.weight_joints.data.reshape(-1).tolist()
+                weight_values = exported.weights.data.reshape(-1)
+                for joint_index, weight_index in zip(exported.joint_index[vertex],
+                                                     exported.weight_index[vertex]):
+                    name = joint_names[int(joint_index)]
+                    actual[name] = actual.get(name, 0.0) + float(weight_values[int(weight_index)])
+                expected_weights = {next(bone.name for bone in rig.bones if bone.id == bone_id): weight
+                                    for bone_id, weight in weights.items()}
+                self.assertEqual(set(expected_weights), set(actual))
+                for name, value in expected_weights.items():
+                    self.assertAlmostEqual(value, actual[name], delta=1e-7)
+            self.assertEqual(before_geometry, obj.mesh.vertices)
+
+            reimported = Scene()
+            round_trip = import_asset(output, reimported)
+            round_trip_obj = reimported.objects[round_trip.object_ids[0]]
+            self.assertIsNone(round_trip_obj.skin_binding)
+            self.assertEqual(list(exported.joint_matrices),
+                             round_trip_obj.collada_skin_controller.joint_names)
+            self.assertEqual(len(obj.mesh.vertices), len(round_trip_obj.mesh.vertices))
+            for point_a, point_b in zip(obj.mesh.vertices, round_trip_obj.mesh.vertices):
+                for component_a, component_b in zip(point_a, point_b):
+                    self.assertAlmostEqual(component_a, component_b, delta=1e-7)

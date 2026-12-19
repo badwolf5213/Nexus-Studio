@@ -16,6 +16,8 @@ Source implementation now provides evidence-classified detached map candidates, 
 
 The two Ruth2 DAE files now preserve their own fully parsed controller arrays and expose an explicit review path for their direct controller-to-DAE-geometry relationship. This does not map either DAE controller to a Blender object or its detached candidates; the body DAE still differs from the geometry-matched Blender candidate on 775/6,227 vertices. Unapproved DAE controllers remain export-blocked. See the controller-import results in `TEST_RESULTS.md`.
 
+The diagnostic skin-pose preview now checks neutral `joint_global * inverse_bind * bind_shape` matrices before deformation. Synthetic two-joint evaluation matches analytic values and its approved `.nexus` export/reimport passes independent `pycollada` checks. Both Ruth2 DAE rest/bind sets fail that check for all 103 joints (max residual `38.69779968`), so retain their source data and do not interpret their preview as usable deformation. Next evidence needed: the authoritative coordinate/bind-space mapping that relates these matrices to a valid avatar bind pose. Keep existing explicit approval and rigged-export restrictions intact.
+
 The active branch is `Nexus-Development`. Aurora Nexus is being migrated into an Aurora-owned application with a 3ds Max-inspired workflow, `.nexus` projects, one-to-four independent viewports, preserved Aurora features, and Northern Lights Grid Viewer Live Mesh support. The standalone app does not use Blender at runtime.
 
 ## Latest avatar shape increment (2026-12-18; collision-baseline gate updated 2026-12-19)

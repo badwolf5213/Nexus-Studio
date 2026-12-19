@@ -672,6 +672,78 @@ def _matrix_multiply(a, b):
                        for column in range(4)) for row in range(4))
 
 
+def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControllerData,
+                             bone_ids: list[str], *, tolerance: float = 1e-4) -> dict[str, Any]:
+    """Check that controller inverse binds cancel the imported joint rest transforms.
+
+    Matrices are represented internally for column-vector multiplication. For
+    COLLADA's documented row-vector equation, this checks the equivalent
+    ``joint_global @ inverse_bind @ bind_shape`` product against identity.
+    The check is intentionally conservative: unknown controller-space offsets
+    are not guessed from an apparent mismatch.
+    """
+    if not isinstance(controller, ColladaSkinControllerData):
+        raise RiggingError("COLLADA controller data is unavailable")
+    controller.validate(len(controller.vertex_weight_indices))
+    skeleton.validate()
+    if (not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool)
+            or not math.isfinite(tolerance) or tolerance <= 0 or tolerance > 0.1):
+        raise RiggingError("COLLADA bind check tolerance must be finite and between 0 and 0.1")
+    if len(bone_ids) != len(controller.joint_names):
+        raise RiggingError("COLLADA palette mapping does not match the joint-name list")
+    bones = {bone.id: bone for bone in skeleton.bones}
+    by_name = {bone.name.casefold(): bone for bone in skeleton.bones}
+    bind_shape_flat = controller.bind_shape_matrix
+    if bind_shape_flat is None:
+        raise RiggingError("COLLADA bind pose cannot be checked because bind_shape_matrix is absent")
+    bind_shape = tuple(tuple(float(bind_shape_flat[row * 4 + column]) for column in range(4))
+                       for row in range(4))
+    worst = (0.0, "")
+    residual_values = []
+    failures = []
+    mapping_issues = []
+    for index, (name, bone_id, inverse_flat) in enumerate(zip(
+            controller.joint_names, bone_ids, controller.inverse_bind_matrices)):
+        bone = bones.get(bone_id)
+        if bone is None or by_name.get(name.casefold()) is not bone:
+            mapping_issues.append(name)
+            continue
+        if bone.rest_matrix is None or bone.inverse_bind_matrix is None or bone.inverse_bind_source != "source":
+            failures.append(name)
+            continue
+        source_inverse = tuple(tuple(float(inverse_flat[row * 4 + column]) for column in range(4))
+                               for row in range(4))
+        matrix_delta = max(abs(source_inverse[row][column] - bone.inverse_bind_matrix[row][column])
+                           for row in range(4) for column in range(4))
+        if matrix_delta > tolerance:
+            failures.append(name)
+            continue
+        product = _matrix_multiply(_matrix_multiply(bone.rest_matrix, source_inverse), bind_shape)
+        residual = max(abs(product[row][column] - (1.0 if row == column else 0.0))
+                       for row in range(4) for column in range(4))
+        residual_values.append(residual)
+        if residual > worst[0]:
+            worst = (residual, name)
+        if residual > tolerance:
+            failures.append(name)
+    return {
+        "valid": not mapping_issues and not failures and len(controller.joint_names) > 0,
+        "tolerance": float(tolerance),
+        "joint_count": len(controller.joint_names),
+        "checked_joint_count": len(controller.joint_names) - len(mapping_issues),
+        "matrix_residual_max": worst[0],
+        "matrix_residual_mean": sum(residual_values) / len(residual_values) if residual_values else 0.0,
+        "matrix_residual_rms": math.sqrt(sum(value * value for value in residual_values) / len(residual_values))
+                               if residual_values else 0.0,
+        "worst_joint": worst[1],
+        "mismatched_joint_count": len(failures),
+        "mismatched_joints": failures[:16],
+        "mapping_issue_count": len(mapping_issues),
+        "mapping_issues": mapping_issues[:16],
+        "matrix_convention": "column-vector equivalent of COLLADA (v * BSM * IBM * JM)",
+    }
+
+
 @dataclass
 class UnresolvedSkinData:
     """Imported indexed weights retained until a user resolves their source group map."""

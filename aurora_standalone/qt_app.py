@@ -4826,6 +4826,12 @@ class AuroraMainWindow(QMainWindow):
         unresolved_buttons = QHBoxLayout()
         self.unresolved_preview_button = QPushButton("Preview Candidate")
         self.unresolved_preview_button.clicked.connect(self.preview_unresolved_skin)
+        self.unresolved_diagnostic_pose_button = QPushButton("Preview Diagnostic Pose")
+        self.unresolved_diagnostic_pose_button.setToolTip(
+            "Temporarily pose the selected controller joint after checking its source bind matrices. "
+            "Restore Preview or press Undo to discard the diagnostic display."
+        )
+        self.unresolved_diagnostic_pose_button.clicked.connect(self.preview_collada_diagnostic_pose)
         self.unresolved_cancel_preview_button = QPushButton("Restore Preview")
         self.unresolved_cancel_preview_button.clicked.connect(self._cancel_unresolved_skin_preview)
         self.unresolved_bind_button = QPushButton("Approve and Bind")
@@ -4843,6 +4849,7 @@ class AuroraMainWindow(QMainWindow):
         self.unresolved_batch_approve_button.setEnabled(False)
         self.unresolved_batch_cancel_button.setEnabled(False)
         unresolved_buttons.addWidget(self.unresolved_preview_button)
+        unresolved_buttons.addWidget(self.unresolved_diagnostic_pose_button)
         unresolved_buttons.addWidget(self.unresolved_cancel_preview_button)
         unresolved_buttons.addWidget(self.unresolved_bind_button)
         unresolved_buttons.addWidget(self.unresolved_reject_button)
@@ -6552,6 +6559,36 @@ class AuroraMainWindow(QMainWindow):
         self._cancel_unresolved_skin_preview()
         try:
             object_id, skeleton_id, map_index, bone_ids = self._unresolved_skin_choices()
+            source_obj = self.scene.objects[object_id]
+            if (source_obj.unresolved_skin is not None
+                    and source_obj.unresolved_skin.source_linkage == "controller_instance"):
+                selected_bone = self.rig_bone_combo.currentData()
+                factor = self._unit_to_meters(self.display_unit)
+                diagnostic = self.scene.collada_controller_diagnostic_preview(
+                    object_id, selected_bone,
+                    pose_rotation_degrees=tuple(field.value() for field in self.rig_pose_rotation),
+                    pose_translation=tuple(field.value() * factor for field in self.rig_pose_translation),
+                )
+                if diagnostic["skeleton_id"] != skeleton_id:
+                    raise ValueError("The active review skeleton changed; refresh the controller review.")
+                original = list(source_obj.mesh.vertices)
+                preview = list(diagnostic["vertices"])
+                self._unresolved_skin_preview_state = (
+                    self.scene, object_id, original, preview,
+                    f"controller:{diagnostic['controller_id']}:{diagnostic['fingerprint']}",
+                )
+                self._unresolved_skin_preview_fingerprint = diagnostic["fingerprint"]
+                source_obj.mesh.vertices = preview
+                for canvas in self._canvases.values():
+                    canvas.update()
+                self.unresolved_skin_status.setText(
+                    f"TEMPORARY controller preview only; no binding approved. "
+                    f"{diagnostic['bone_name']} pose, {diagnostic['moved_vertices']:,}/"
+                    f"{diagnostic['vertex_count']:,} vertices moved; max/mean/RMS "
+                    f"{diagnostic['max_displacement']:.6g} / {diagnostic['mean_displacement']:.6g} / "
+                    f"{diagnostic['rms_displacement']:.6g} m. Use Restore Preview or Undo to discard."
+                )
+                return
             binding, report = self.scene.unresolved_skin_candidate(object_id, skeleton_id, map_index, bone_ids)
             if not report["evidence"]["preview_valid"]:
                 raise ValueError("Candidate data failed integrity checks and cannot be previewed safely.")
@@ -6586,6 +6623,38 @@ class AuroraMainWindow(QMainWindow):
             )
         except (KeyError, ValueError, TypeError) as exc:
             self.report_error(f"Could not preview this skin-map candidate: {exc}")
+
+    def preview_collada_diagnostic_pose(self):
+        """Show a reversible pose preview without approving or mutating the imported rig."""
+        self._cancel_unresolved_skin_preview()
+        try:
+            object_id, skeleton_id, _map_index, _bone_ids = self._unresolved_skin_choices()
+            bone_id = self.rig_bone_combo.currentData()
+            result = self.scene.collada_controller_diagnostic_preview(
+                object_id, bone_id, pose_rotation_degrees=(0.0, 0.0, 15.0)
+            )
+            obj = self.scene.objects[object_id]
+            if result["skeleton_id"] != skeleton_id:
+                raise ValueError("The active review skeleton changed; refresh the controller review.")
+            original = list(obj.mesh.vertices)
+            preview = list(result["vertices"])
+            self._unresolved_skin_preview_state = (
+                self.scene, object_id, original, preview,
+                f"controller:{result['controller_id']}:{result['fingerprint']}",
+            )
+            self._unresolved_skin_preview_fingerprint = result["fingerprint"]
+            obj.mesh.vertices = preview
+            for canvas in self._canvases.values():
+                canvas.update()
+            self.unresolved_skin_status.setText(
+                f"TEMPORARY diagnostic pose only; no binding approved. {result['bone_name']} rotated 15 degrees. "
+                f"{result['moved_vertices']:,}/{result['vertex_count']:,} vertices moved; "
+                f"max/mean/RMS {result['max_displacement']:.6g} / "
+                f"{result['mean_displacement']:.6g} / {result['rms_displacement']:.6g} m. "
+                "Use Restore Preview or Undo to discard this display."
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            self.report_error(f"Could not preview the COLLADA diagnostic pose: {exc}")
 
     def _cancel_unresolved_skin_preview(self):
         state = getattr(self, "_unresolved_skin_preview_state", None)
@@ -10960,6 +11029,10 @@ class AuroraMainWindow(QMainWindow):
         self.stop_animation_playback()
         if self._weight_stroke is not None:
             self._finish_weight_stroke(cancel=True)
+        if getattr(self, "_unresolved_skin_preview_state", None) is not None:
+            self._cancel_unresolved_skin_preview()
+            self.statusBar().showMessage("Diagnostic preview restored; no project edit was recorded.", 5000)
+            return
         if not self._ensure_editable():
             return
         try:
@@ -10973,6 +11046,10 @@ class AuroraMainWindow(QMainWindow):
         self.stop_animation_playback()
         if self._weight_stroke is not None:
             self._finish_weight_stroke(cancel=True)
+        if getattr(self, "_unresolved_skin_preview_state", None) is not None:
+            self._cancel_unresolved_skin_preview()
+            self.statusBar().showMessage("Diagnostic preview restored; no project edit was recorded.", 5000)
+            return
         if not self._ensure_editable():
             return
         try:

@@ -14,7 +14,7 @@ import uuid
 
 from .rigging import (
     Bone, ColladaSkinControllerData, RiggingError, Skeleton, SkinBinding, UnresolvedSkinData,
-    deformed_vertices,
+    collada_bind_pose_report, deformed_vertices,
 )
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
@@ -2007,6 +2007,119 @@ class Scene:
                          "fingerprint": self.unresolved_skin_fingerprint(
                              object_id, skeleton_id, group_map_index, bone_ids),
                          "evidence": candidate}
+
+    def collada_controller_diagnostic_preview(self, object_id: str, bone_id: str, *,
+                                              pose_rotation_degrees=(0.0, 0.0, 15.0),
+                                              pose_translation=(0.0, 0.0, 0.0),
+                                              cancel_event=None) -> dict[str, Any]:
+        """Evaluate an unapproved DAE controller on a detached skeleton copy.
+
+        This is a diagnostic only. It does not bind the object, change the
+        controller source arrays, write geometry, or record creator approval.
+        """
+        obj = self._object(object_id)
+        controller = obj.collada_skin_controller
+        unresolved = obj.unresolved_skin
+        metadata = obj.source_metadata or {}
+        controller_meta = metadata.get("controller", {}) if isinstance(metadata, dict) else {}
+        if (controller is None or unresolved is None or obj.skin_binding is not None
+                or unresolved.source_linkage != "controller_instance"):
+            raise SceneError("Select an unresolved imported COLLADA skin controller for diagnostic review")
+        if (controller.review_status != "ready_for_creator_review"
+                or not isinstance(controller_meta, dict)
+                or controller_meta.get("kind") != "skin"
+                or controller_meta.get("status") != "parsed_unbound"
+                or controller_meta.get("id") != controller.controller_id
+                or controller_meta.get("source_geometry_id") != controller.geometry_id
+                or controller.source_document_asset_id is None
+                or controller.source_document_asset_id != metadata.get("source_document_asset_id")):
+            raise SceneError("COLLADA controller provenance is incomplete, blocked, or stale")
+        try:
+            controller.validate(len(obj.mesh.vertices))
+            unresolved.validate(len(obj.mesh.vertices))
+        except RiggingError as exc:
+            raise SceneError(f"COLLADA controller data failed validation: {exc}") from exc
+        map_matches = [index for index, group_map in enumerate(unresolved.group_maps)
+                       if group_map == controller.joint_names]
+        if len(map_matches) != 1:
+            raise SceneError("Controller palette no longer has one exact controller-owned weight-map association")
+        map_index = map_matches[0]
+        if (unresolved.group_map_record_ids is None
+                or unresolved.group_map_record_ids[map_index] != controller.controller_id):
+            raise SceneError("Controller weight-map provenance is missing or stale")
+        matching_rigs = [rig for rig in self.skeletons.values()
+                         if rig.profile_id == "collada_controller_import"
+                         and len(rig.bones) == len(controller.joint_names)
+                         and [bone.name for bone in rig.bones] == controller.joint_names]
+        if len(matching_rigs) != 1:
+            raise SceneError("Controller skeleton is missing or ambiguous; no diagnostic pose was applied")
+        rig = matching_rigs[0]
+        by_name = {bone.name: bone for bone in rig.bones}
+        bone = by_name.get(next((item.name for item in rig.bones if item.id == bone_id), ""))
+        if bone is None or bone.name not in controller.joint_names or not bone.use_deform:
+            raise SceneError("Select a deform joint from this controller's verified palette")
+        try:
+            bind_report = collada_bind_pose_report(
+                rig, controller, [by_name[name].id for name in controller.joint_names]
+            )
+        except RiggingError as exc:
+            raise SceneError(f"COLLADA bind-pose data cannot be checked: {exc}") from exc
+        if not bind_report["valid"]:
+            names = ", ".join(bind_report["mismatched_joints"][:5]) or bind_report["worst_joint"]
+            raise SceneError(
+                f"COLLADA rest/inverse-bind matrices do not cancel within "
+                f"{bind_report['tolerance']:g} (maximum residual "
+                f"{bind_report['matrix_residual_max']:.6g} at {bind_report['worst_joint']}); "
+                f"diagnostic deformation is blocked. Review: {names}"
+            )
+        mapping = [by_name[name].id for name in controller.joint_names]
+        try:
+            binding, candidate_report = self.unresolved_skin_candidate(
+                obj.id, rig.id, map_index, mapping
+            )
+        except (KeyError, ValueError, RiggingError) as exc:
+            raise SceneError(f"Controller weights cannot be evaluated safely: {exc}") from exc
+        preview_rig = copy.deepcopy(rig)
+        preview_bone = next(item for item in preview_rig.bones if item.id == bone_id)
+        if (not isinstance(pose_rotation_degrees, (tuple, list)) or len(pose_rotation_degrees) != 3
+                or not isinstance(pose_translation, (tuple, list)) or len(pose_translation) != 3):
+            raise SceneError("Diagnostic pose rotation and translation must each contain three values")
+        rotation = tuple(_number(value, "Diagnostic pose rotation") for value in pose_rotation_degrees)
+        translation = tuple(_number(value, "Diagnostic pose translation") for value in pose_translation)
+        if any(abs(value) > 360.0 for value in rotation) or any(abs(value) > 10.0 for value in translation):
+            raise SceneError("Diagnostic pose exceeds the safe 360-degree / 10-meter limit")
+        preview_bone.pose_rotation_degrees = rotation
+        preview_bone.pose_translation = translation
+        from .task_control import check_cancelled
+        check_cancelled(cancel_event)
+        try:
+            vertices = deformed_vertices(preview_rig, binding, cancel_event=cancel_event)
+        except RiggingError as exc:
+            raise SceneError(f"COLLADA diagnostic deformation failed: {exc}") from exc
+        check_cancelled(cancel_event)
+        distances = [math.dist(source, target) for source, target in zip(binding.rest_vertices, vertices)]
+        if any(not math.isfinite(value) for value in distances):
+            raise SceneError("COLLADA diagnostic deformation produced a nonfinite vertex")
+        fingerprint = candidate_report["fingerprint"]
+        return {
+            "vertices": vertices,
+            "fingerprint": fingerprint,
+            "controller_id": controller.controller_id,
+            "geometry_id": controller.geometry_id,
+            "skeleton_id": rig.id,
+            "bone_name": bone.name,
+            "pose_rotation_degrees": rotation,
+            "pose_translation": translation,
+            "bind_report": bind_report,
+            "vertex_count": len(vertices),
+            "moved_vertices": sum(value > 1e-8 for value in distances),
+            "max_displacement": max(distances, default=0.0),
+            "mean_displacement": sum(distances) / len(distances) if distances else 0.0,
+            "rms_displacement": math.sqrt(sum(value * value for value in distances) / len(distances))
+                                if distances else 0.0,
+            "normalized_rows": candidate_report["normalized_rows"],
+            "approved": False,
+        }
 
     def unresolved_skin_fingerprint(self, object_id: str, skeleton_id: str, group_map_index: int,
                                     bone_ids: list[str | None]) -> str:
