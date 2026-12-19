@@ -76,6 +76,7 @@ try {
         "--add-data", ($icon + ";nexus-art"),
         "--add-data", ((Join-Path $brand "AN_Logo.png") + ";nexus-art"),
         "--add-data", ((Join-Path $repo "aurora_standalone\data\avatar_shape_parameters.json") + ";aurora_standalone\data"),
+        "--add-data", ((Join-Path $repo "aurora_standalone\data\viewer_collision_baselines.json") + ";aurora_standalone\data"),
         "--add-data", ($buildInfo + ";.")
     )
     foreach ($document in $applicationDocs) {

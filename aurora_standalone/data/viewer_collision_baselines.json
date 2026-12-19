@@ -1,0 +1,465 @@
+{
+  "schema_version": 1,
+  "reference_id": "secondlife-avatar_skeleton-6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7",
+  "source_url": "https://raw.githubusercontent.com/secondlife/viewer/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_skeleton.xml",
+  "viewer_revision": "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7",
+  "license": "LGPL-2.1-derived-reference-data",
+  "collision_volumes": [
+    {
+      "name": "PELVIS",
+      "parent": "mPelvis",
+      "position": [
+        -0.01,
+        0.0,
+        -0.02
+      ],
+      "rotation_degrees": [
+        0.0,
+        8.0,
+        0.0
+      ],
+      "scale": [
+        0.12,
+        0.16,
+        0.17
+      ]
+    },
+    {
+      "name": "BUTT",
+      "parent": "mPelvis",
+      "position": [
+        -0.06,
+        0.0,
+        -0.1
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.1,
+        0.1,
+        0.1
+      ]
+    },
+    {
+      "name": "BELLY",
+      "parent": "mTorso",
+      "position": [
+        0.028,
+        0.0,
+        0.04
+      ],
+      "rotation_degrees": [
+        0.0,
+        8.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.13,
+        0.15
+      ]
+    },
+    {
+      "name": "LEFT_HANDLE",
+      "parent": "mTorso",
+      "position": [
+        0.0,
+        0.1,
+        0.058
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "RIGHT_HANDLE",
+      "parent": "mTorso",
+      "position": [
+        0.0,
+        -0.1,
+        0.058
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "LOWER_BACK",
+      "parent": "mTorso",
+      "position": [
+        0.0,
+        0.0,
+        0.023
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.13,
+        0.15
+      ]
+    },
+    {
+      "name": "CHEST",
+      "parent": "mChest",
+      "position": [
+        0.028,
+        0.0,
+        0.07
+      ],
+      "rotation_degrees": [
+        0.0,
+        -10.0,
+        0.0
+      ],
+      "scale": [
+        0.11,
+        0.15,
+        0.2
+      ]
+    },
+    {
+      "name": "LEFT_PEC",
+      "parent": "mChest",
+      "position": [
+        0.119,
+        0.082,
+        0.042
+      ],
+      "rotation_degrees": [
+        0.0,
+        4.29,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "RIGHT_PEC",
+      "parent": "mChest",
+      "position": [
+        0.119,
+        -0.082,
+        0.042
+      ],
+      "rotation_degrees": [
+        0.0,
+        4.29,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "UPPER_BACK",
+      "parent": "mChest",
+      "position": [
+        0.0,
+        0.0,
+        0.017
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.13,
+        0.15
+      ]
+    },
+    {
+      "name": "NECK",
+      "parent": "mNeck",
+      "position": [
+        0.0,
+        0.0,
+        0.02
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.06,
+        0.08
+      ]
+    },
+    {
+      "name": "HEAD",
+      "parent": "mHead",
+      "position": [
+        0.02,
+        0.0,
+        0.07
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.11,
+        0.09,
+        0.12
+      ]
+    },
+    {
+      "name": "L_CLAVICLE",
+      "parent": "mCollarLeft",
+      "position": [
+        0.02,
+        0.0,
+        0.02
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.07,
+        0.14,
+        0.05
+      ]
+    },
+    {
+      "name": "L_UPPER_ARM",
+      "parent": "mShoulderLeft",
+      "position": [
+        0.0,
+        0.12,
+        0.01
+      ],
+      "rotation_degrees": [
+        -5.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.17,
+        0.05
+      ]
+    },
+    {
+      "name": "L_LOWER_ARM",
+      "parent": "mElbowLeft",
+      "position": [
+        0.0,
+        0.1,
+        0.0
+      ],
+      "rotation_degrees": [
+        -3.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.04,
+        0.14,
+        0.04
+      ]
+    },
+    {
+      "name": "R_CLAVICLE",
+      "parent": "mCollarRight",
+      "position": [
+        0.02,
+        0.0,
+        0.02
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.07,
+        0.14,
+        0.05
+      ]
+    },
+    {
+      "name": "R_UPPER_ARM",
+      "parent": "mShoulderRight",
+      "position": [
+        0.0,
+        -0.12,
+        0.01
+      ],
+      "rotation_degrees": [
+        5.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.05,
+        0.17,
+        0.05
+      ]
+    },
+    {
+      "name": "R_LOWER_ARM",
+      "parent": "mElbowRight",
+      "position": [
+        0.0,
+        -0.1,
+        0.0
+      ],
+      "rotation_degrees": [
+        3.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.04,
+        0.14,
+        0.04
+      ]
+    },
+    {
+      "name": "R_UPPER_LEG",
+      "parent": "mHipRight",
+      "position": [
+        -0.02,
+        0.05,
+        -0.22
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.09,
+        0.32
+      ]
+    },
+    {
+      "name": "R_LOWER_LEG",
+      "parent": "mKneeRight",
+      "position": [
+        -0.02,
+        0.0,
+        -0.2
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.06,
+        0.06,
+        0.25
+      ]
+    },
+    {
+      "name": "R_FOOT",
+      "parent": "mAnkleRight",
+      "position": [
+        0.077,
+        0.0,
+        -0.041
+      ],
+      "rotation_degrees": [
+        0.0,
+        10.0,
+        0.0
+      ],
+      "scale": [
+        0.13,
+        0.05,
+        0.05
+      ]
+    },
+    {
+      "name": "L_UPPER_LEG",
+      "parent": "mHipLeft",
+      "position": [
+        -0.02,
+        -0.05,
+        -0.22
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.09,
+        0.09,
+        0.32
+      ]
+    },
+    {
+      "name": "L_LOWER_LEG",
+      "parent": "mKneeLeft",
+      "position": [
+        -0.02,
+        0.0,
+        -0.2
+      ],
+      "rotation_degrees": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "scale": [
+        0.06,
+        0.06,
+        0.25
+      ]
+    },
+    {
+      "name": "L_FOOT",
+      "parent": "mAnkleLeft",
+      "position": [
+        0.077,
+        0.0,
+        -0.041
+      ],
+      "rotation_degrees": [
+        0.0,
+        10.0,
+        0.0
+      ],
+      "scale": [
+        0.13,
+        0.05,
+        0.05
+      ]
+    }
+  ]
+}

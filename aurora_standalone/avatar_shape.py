@@ -402,6 +402,8 @@ def effective_bone_effects(skeleton: Skeleton) -> dict[str, tuple[tuple[float, f
         include_defaults=bool(skeleton.avatar_shape_xml_source_b64)
     )
     bone_names = {bone.name for bone in skeleton.bones}
+    from .viewer_collision_baselines import collision_baseline_status
+    baseline_active = collision_baseline_status(skeleton)["active"]
     effects: dict[str, list[list[float]]] = {}
     for parameter_id, record in definitions.items():
         current = evaluated_values.get(parameter_id, record["default"])
@@ -410,8 +412,20 @@ def effective_bone_effects(skeleton: Skeleton) -> dict[str, tuple[tuple[float, f
         if record["sex"] not in {"all", skeleton.avatar_shape_sex}:
             continue
         delta = current - record["default"]
-        for collection in (record["bones"], record["collision_volumes"]):
-            for entry in collection:
+        for entry in record["bones"]:
+            name = entry["name"]
+            if name not in bone_names:
+                continue
+            state = effects.setdefault(name, [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
+            for axis in range(3):
+                state[0][axis] += delta * entry["scale"][axis]
+                state[1][axis] += delta * entry["offset"][axis]
+        # Collision-volume deltas are defined around the Viewer skeleton
+        # transform. Exact source matching or an explicit fingerprinted creator
+        # approval is required; ordinary imported rest transforms are not a
+        # substitute for the Viewer baseline.
+        if baseline_active:
+            for entry in record["collision_volumes"]:
                 name = entry["name"]
                 if name not in bone_names:
                     continue
@@ -424,30 +438,42 @@ def effective_bone_effects(skeleton: Skeleton) -> dict[str, tuple[tuple[float, f
 
 def shape_compatibility(skeleton: Skeleton) -> dict[str, Any]:
     effects = effective_bone_effects(skeleton)
+    from .viewer_collision_baselines import collision_baseline_status
+    baseline_status = collision_baseline_status(skeleton)
     _evaluated, driver_report = evaluate_parameter_drivers(
         skeleton.avatar_shape_values, skeleton.avatar_shape_sex,
         include_defaults=bool(skeleton.avatar_shape_xml_source_b64)
     )
     available = {bone.name for bone in skeleton.bones}
+    def has_evaluable_effect(record):
+        direct_names = {item["name"] for item in record["bones"]}
+        collision_names = {item["name"] for item in record["collision_volumes"]}
+        return bool(direct_names & available or
+                    (baseline_status["active"] and collision_names & available))
+
     active: set[str] = set()
     missing = set()
+    collision_pending: set[str] = set()
     for parameter_id, value in skeleton.avatar_shape_values.items():
         record = parameter_map().get(parameter_id)
         if not record or value == record["default"]:
             continue
         names = {item["name"] for item in (*record["bones"], *record["collision_volumes"])}
-        if names & available:
+        if has_evaluable_effect(record):
             active.add(parameter_id)
         else:
-            missing.update(names)
+            missing.update(names - available)
+            if {item["name"] for item in record["collision_volumes"]} & available:
+                collision_pending.add(parameter_id)
     recognized = sum(parameter_id in parameter_catalog() for parameter_id in skeleton.avatar_shape_values)
     direct_ids = set(parameter_map())
     for parameter_id in driver_report["generated"]:
         record = parameter_map().get(parameter_id)
         if record:
-            names = {item["name"] for item in (*record["bones"], *record["collision_volumes"])}
-            if names & available:
+            if has_evaluable_effect(record):
                 active.add(parameter_id)
+            elif {item["name"] for item in record["collision_volumes"]} & available:
+                collision_pending.add(parameter_id)
     supported_inputs = _driver_inputs_reaching(active, skeleton.avatar_shape_sex)
     supported_driver_inputs = (
         supported_inputs & (set(skeleton.avatar_shape_values) | set(driver_report["default_inputs"]))
@@ -464,5 +490,7 @@ def shape_compatibility(skeleton: Skeleton) -> dict[str, Any]:
         "generated_driver_parameters": len(set(driver_report["generated"]) & direct_ids & active),
         "unsupported_driver_targets": driver_report["unsupported_targets"],
         "missing_effect_bones": sorted(missing),
+        "collision_effects_pending_baseline": sorted(collision_pending),
+        "collision_baseline": baseline_status,
         "vertex_morphs_unavailable": True,
     }

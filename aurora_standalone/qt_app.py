@@ -4772,6 +4772,16 @@ class AuroraMainWindow(QMainWindow):
         self.avatar_shape_status = QLabel()
         self.avatar_shape_status.setWordWrap(True)
         shape_form.addRow("Compatibility", self.avatar_shape_status)
+        self.avatar_collision_baseline_status = QLabel()
+        self.avatar_collision_baseline_status.setWordWrap(True)
+        shape_form.addRow("Collision baseline", self.avatar_collision_baseline_status)
+        self.approve_collision_baseline_button = QPushButton(
+            "Approve Standard Second Life Collision Baseline…"
+        )
+        self.approve_collision_baseline_button.clicked.connect(
+            self.approve_viewer_collision_baseline
+        )
+        shape_form.addRow(self.approve_collision_baseline_button)
         layout.addWidget(shape_group)
         self._avatar_shape_refreshing = False
 
@@ -5164,6 +5174,8 @@ class AuroraMainWindow(QMainWindow):
             self.avatar_shape_sex.setCurrentIndex(max(0, index))
             del sex_blocker
             available = {bone.name for bone in rig.bones} if rig else set()
+            from .viewer_collision_baselines import collision_volume_baselines
+            baseline_names_for_ui = set(collision_volume_baselines())
             records = [record for record in shape_parameters()
                        if record["sex"] in {"all", rig.avatar_shape_sex if rig else "female"}
                        and ({effect["name"] for effect in (*record["bones"], *record["collision_volumes"])}
@@ -5180,6 +5192,8 @@ class AuroraMainWindow(QMainWindow):
             self._refresh_avatar_shape_parameters()
             if rig is None:
                 self.avatar_shape_status.setText("Select a skeleton to preview supported viewer-defined joint effects.")
+                self.avatar_collision_baseline_status.setText("No skeleton selected.")
+                self.approve_collision_baseline_button.setEnabled(False)
             else:
                 report = shape_compatibility(rig)
                 self.avatar_shape_status.setText(
@@ -5195,6 +5209,24 @@ class AuroraMainWindow(QMainWindow):
                     "Surface morph and appearance/material effects need viewer assets not bundled with Nexus; "
                     "this is a supported transform subset, not complete Viewer shape parity. "
                     "Original bind data and weights remain untouched."
+                )
+                baseline = report["collision_baseline"]
+                mismatch_preview = "; ".join(baseline["mismatches"][:3])
+                if len(baseline["mismatches"]) > 3:
+                    mismatch_preview += f"; and {len(baseline['mismatches']) - 3} more differences"
+                self.avatar_collision_baseline_status.setText(
+                    f"Pinned Viewer baseline {baseline['status']}: {baseline['matched']}/"
+                    f"{baseline['expected']} collision transforms match. {baseline['message']} "
+                    f"{mismatch_preview} "
+                    "Collision-volume shape deltas stay inactive until verified or explicitly approved; "
+                    "approval does not rewrite rest, bind, inverse-bind, or offset data."
+                )
+                self.avatar_collision_baseline_status.setToolTip(
+                    "\n".join(baseline["mismatches"]) or baseline["message"]
+                )
+                self.approve_collision_baseline_button.setEnabled(
+                    baseline["status"] in {"ambiguous", "stale_approval"}
+                    and any(bone.name in baseline_names_for_ui for bone in rig.bones)
                 )
         finally:
             self._avatar_shape_refreshing = False
@@ -5218,6 +5250,7 @@ class AuroraMainWindow(QMainWindow):
             self.avatar_shape_parameter.setItemData(
                 self.avatar_shape_parameter.count() - 1,
                 "Evaluated subset: Viewer-defined additive joint scale/position deltas on exact-name bones. "
+                "Collision-volume deltas require a verified or explicitly approved pinned Viewer baseline. "
                 "Avatar surface morph targets and appearance effects are not evaluated.",
                 Qt.ItemDataRole.ToolTipRole,
             )
@@ -5230,6 +5263,29 @@ class AuroraMainWindow(QMainWindow):
         if not records and hasattr(self, "avatar_shape_status"):
             self.avatar_shape_status.setText("This skeleton has no exact joint names for the supported viewer shape effects.")
         self._refresh_avatar_shape_value()
+
+    def approve_viewer_collision_baseline(self):
+        rig = self._active_shape_rig()
+        if rig is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Approve Second Life Collision Baseline",
+            "This records your confirmation that this rig uses the standard Second Life collision-volume "
+            "baseline even though its imported transforms do not exactly match the pinned Viewer reference.\n\n"
+            "It does not change the skeleton. Approval becomes inactive if the collision transforms change. "
+            "Continue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self._run("approve_viewer_collision_baseline", {
+            "skeleton_id": rig.id,
+            "object_ids": rig.bound_object_ids(),
+            "confirmation": "I confirm this rig uses the standard Second Life collision baseline",
+        })
+        self._refresh_avatar_shape_controls()
 
     def _refresh_avatar_shape_value(self, *_args):
         if not hasattr(self, "avatar_shape_parameter"):
@@ -5245,15 +5301,24 @@ class AuroraMainWindow(QMainWindow):
         value = (effective.get(definition["id"], definition["default"])
                  if rig else definition["default"])
         generated = definition["id"] in driver_report["generated"]
-        effect_names = sorted({effect["name"] for effect in
-                               (*definition["bones"], *definition["collision_volumes"])})
+        direct_names = sorted({effect["name"] for effect in definition["bones"]})
+        collision_names = sorted({effect["name"] for effect in definition["collision_volumes"]})
         available_names = {bone.name for bone in rig.bones} if rig else set()
-        matched = [name for name in effect_names if name in available_names]
+        matched = [name for name in direct_names if name in available_names]
+        baseline_active = bool(
+            rig and shape_compatibility(rig)["collision_baseline"]["active"]
+        )
+        if baseline_active:
+            matched.extend(name for name in collision_names if name in available_names)
         if matched:
             effect_state = ("Evaluated by the native skeletal/collision transform preview on: "
                             + ", ".join(matched) + ".")
         else:
             effect_state = "Recognized in the viewer definition, but no effect is evaluated on this skeleton."
+        pending = [name for name in collision_names if name in available_names] if not baseline_active else []
+        if pending:
+            effect_state += (" Collision-volume joints present but inactive until their standard Viewer "
+                             "baseline is verified or explicitly approved: " + ", ".join(pending) + ".")
         if generated:
             effect_state += " This value is generated by a viewer driver; its authored source value is retained."
         effect_state += " Surface morph and appearance effects for this parameter are unsupported."

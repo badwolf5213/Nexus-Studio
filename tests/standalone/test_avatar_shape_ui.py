@@ -70,6 +70,33 @@ class AvatarShapePanelTests(unittest.TestCase):
                       self.window.avatar_shape_status.text().lower())
         self.assertIn("(-0.7 to 1.5)", self.window.avatar_shape_default_label.text())
 
+    def test_collision_baseline_review_requires_visible_creator_approval(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+        from aurora_standalone.viewer_collision_baselines import collision_baseline_status
+
+        rig = self.window.scene.skeletons[self.rig_id]
+        self.window.scene.add_bone(rig.id, "BELLY", (0, 0, 0), (0, 0, 1),
+                                   rig.bones[0].id)
+        self.window._refresh_avatar_shape_controls()
+        self.assertIn("ambiguous", self.window.avatar_collision_baseline_status.text())
+        self.assertTrue(self.window.approve_collision_baseline_button.isEnabled())
+        weights_before = [dict(row) for row in self.window.scene.objects[self.mesh_id].skin_binding.weights]
+        transforms_before = [(bone.rest_matrix, bone.inverse_bind_matrix) for bone in rig.bones]
+        with patch("aurora_standalone.qt_app.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.Yes):
+            self.window.approve_viewer_collision_baseline()
+        current = self.window.scene.skeletons[self.rig_id]
+        self.assertEqual("creator_approved", collision_baseline_status(current)["status"])
+        self.assertFalse(self.window.approve_collision_baseline_button.isEnabled())
+        self.assertEqual(weights_before,
+                         [dict(row) for row in self.window.scene.objects[self.mesh_id].skin_binding.weights])
+        self.assertEqual(transforms_before,
+                         [(bone.rest_matrix, bone.inverse_bind_matrix) for bone in current.bones])
+        self.assertTrue(self.window.engine.undo())
+        self.assertEqual("ambiguous", collision_baseline_status(
+            self.window.scene.skeletons[self.rig_id])["status"])
+
     def test_shape_xml_import_original_export_current_export_and_undo(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox

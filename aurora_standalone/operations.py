@@ -1286,6 +1286,14 @@ class OperationEngine:
             return (), {"skeleton_id": args["skeleton_id"], "evaluated_vertices": count,
                         "reference": rig.avatar_shape_reference}
 
+        def approve_viewer_collision_baseline(scene: Scene, args: Mapping[str, Any]):
+            rig = scene._skeleton(args["skeleton_id"])
+            if args["object_ids"] != rig.bound_object_ids():
+                raise OperationError("Baseline review must name all and only the skeleton's bound meshes")
+            report = scene.approve_viewer_collision_baseline(args["skeleton_id"], args["confirmation"])
+            return (), {"skeleton_id": rig.id, "status": report["status"],
+                        "reference": "secondlife-avatar_skeleton-6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7"}
+
         def set_animation_frame(scene: Scene, args: Mapping[str, Any]):
             count = scene.evaluate_animation_frame(args["clip_id"], args["frame"])
             return (), {"clip_id": args["clip_id"], "frame": args["frame"],
@@ -1693,6 +1701,9 @@ class OperationEngine:
              set(), pose_bone_transform, ("skeleton_id", "object_ids")),
             ("set_avatar_shape", {"skeleton_id", "values", "sex", "object_ids"},
              {"source_xml_b64"}, set_avatar_shape, ("skeleton_id", "object_ids")),
+            ("approve_viewer_collision_baseline",
+             {"skeleton_id", "object_ids", "confirmation"}, set(),
+             approve_viewer_collision_baseline, ("skeleton_id", "object_ids")),
             ("set_animation_frame", {"clip_id", "frame"}, set(), set_animation_frame, ("clip_id",)),
             ("create_animation_clip", {"name"}, {"frame_rate", "clip_id"}, create_animation_clip, ()),
             ("key_bone_pose", {"clip_id", "skeleton_id", "bone_id", "frame"}, set(), key_bone_pose,

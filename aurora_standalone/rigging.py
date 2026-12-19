@@ -271,6 +271,9 @@ class Skeleton:
     avatar_shape_reference: str | None = None
     # Original Linden archetype bytes, base64-encoded for exact round trips.
     avatar_shape_xml_source_b64: str | None = None
+    # A Viewer collision-volume baseline is reference metadata, never a
+    # replacement for imported rest, bind, inverse-bind, or joint-offset data.
+    collision_baseline_assignment: dict[str, str] | None = None
 
     def validate(self) -> None:
         _id(self.id, "Skeleton ID")
@@ -302,6 +305,19 @@ class Skeleton:
             raise RiggingError("Avatar shape reference identifier is invalid")
         from .avatar_shape import validate_shape_xml_source
         validate_shape_xml_source(self.avatar_shape_xml_source_b64, parse=False)
+        if self.collision_baseline_assignment is not None:
+            assignment = self.collision_baseline_assignment
+            if (not isinstance(assignment, dict)
+                    or set(assignment) != {"reference", "status", "fingerprint", "basis"}
+                    or assignment.get("reference") !=
+                    "secondlife-avatar_skeleton-6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7"
+                    or assignment.get("status") != "creator_approved"
+                    or assignment.get("basis") != "creator_explicit_confirmation"
+                    or not isinstance(assignment.get("fingerprint"), str)
+                    or len(assignment["fingerprint"]) != 64
+                    or any(character not in "0123456789abcdef"
+                           for character in assignment["fingerprint"])):
+                raise RiggingError("Viewer collision baseline approval is invalid")
         if not isinstance(self.bones, list) or not 1 <= len(self.bones) <= MAX_BONES:
             raise RiggingError(f"A skeleton must contain 1-{MAX_BONES} bones")
         ids: set[str] = set()
@@ -339,6 +355,8 @@ class Skeleton:
             result["avatar_shape_reference"] = self.avatar_shape_reference
         if self.avatar_shape_xml_source_b64 is not None:
             result["avatar_shape_xml_source_b64"] = self.avatar_shape_xml_source_b64
+        if self.collision_baseline_assignment is not None:
+            result["collision_baseline_assignment"] = dict(self.collision_baseline_assignment)
         if self.mesh_object_ids:
             result["mesh_object_ids"] = list(self.mesh_object_ids)
         return result
@@ -353,7 +371,9 @@ class Skeleton:
                        dict(data.get("avatar_shape_values", {})),
                        data.get("avatar_shape_sex", "female"),
                        data.get("avatar_shape_reference"),
-                       data.get("avatar_shape_xml_source_b64"))
+                       data.get("avatar_shape_xml_source_b64"),
+                       dict(data["collision_baseline_assignment"])
+                       if "collision_baseline_assignment" in data else None)
         skeleton.validate()
         return skeleton
 
@@ -754,7 +774,12 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
         return multiply(multiply(rz, ry), rx)
 
     from .avatar_shape import effective_bone_effects
+    from .viewer_collision_baselines import (
+        collision_baseline_status, collision_volume_baselines,
+    )
     shape_effects = effective_bone_effects(skeleton)
+    baseline_status = collision_baseline_status(skeleton)
+    collision_baselines = collision_volume_baselines() if baseline_status["active"] else {}
     rest_global = {bone.id: (bone.rest_matrix or translation(bone.head)) for bone in skeleton.bones}
     for bone in skeleton.bones:
         parent = by_id.get(bone.parent_id) if bone.parent_id else None
@@ -780,10 +805,22 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
                         raise RiggingError(
                             f"Avatar shape cannot safely scale a sheared rest basis on bone {bone.name!r}"
                         )
-            target_scale = tuple(base_scale[axis] + scale_delta[axis] for axis in range(3))
+            reference = collision_baselines.get(bone.name)
+            if reference is not None:
+                # Viewer collision-volume distortions are additive to the
+                # pinned standard volume. Apply that target as a ratio over
+                # the preserved imported local basis so an approved custom rig
+                # keeps its neutral proportions without rewriting its rest data.
+                reference_scale = tuple(reference["scale"])
+                target_scale = tuple(reference_scale[axis] + scale_delta[axis]
+                                     for axis in range(3))
+                local_scale = tuple(target_scale[axis] / reference_scale[axis]
+                                    for axis in range(3))
+            else:
+                target_scale = tuple(base_scale[axis] + scale_delta[axis] for axis in range(3))
+                local_scale = tuple(target_scale[axis] / base_scale[axis] for axis in range(3))
             if any(not math.isfinite(value) or value <= 1e-8 for value in target_scale):
                 raise RiggingError(f"Avatar shape produces an invalid scale on bone {bone.name!r}")
-            local_scale = tuple(target_scale[axis] / base_scale[axis] for axis in range(3))
             rest_local = multiply(rest_local, scale_matrix(local_scale))
             rest_local = tuple(tuple(row[:3]) + (row[3] + local_offset[index],)
                                for index, row in enumerate(rest_local[:3])) + (rest_local[3],)

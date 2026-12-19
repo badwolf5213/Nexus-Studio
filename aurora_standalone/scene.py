@@ -2618,6 +2618,15 @@ class Scene:
             raise
         return sum(len(obj.mesh.vertices) for obj in objects)
 
+    def approve_viewer_collision_baseline(self, skeleton_id: str, confirmation: str) -> dict[str, Any]:
+        """Record an explicit, fingerprinted creator assertion for the SL baseline."""
+        rig = self._skeleton(skeleton_id)
+        try:
+            from .viewer_collision_baselines import approve_collision_baseline
+            return approve_collision_baseline(rig, confirmation)
+        except RiggingError as exc:
+            raise SceneError(str(exc)) from exc
+
     def evaluate_animation_frame(self, clip_id: str, frame: float) -> int:
         """Evaluate one clip frame deterministically and deform every bound mesh."""
         try:

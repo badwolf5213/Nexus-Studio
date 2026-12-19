@@ -15,6 +15,50 @@ from aurora_standalone.operations import OperationEngine, OperationError
 from aurora_standalone.rigging import Bone, RiggingError, Skeleton, SkinBinding, deformed_vertices
 from aurora_standalone.scene import Scene
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
+from aurora_standalone.viewer_collision_baselines import (
+    approve_collision_baseline, collision_baseline_status,
+    collision_volume_baselines,
+)
+
+
+_BASELINE_CONFIRMATION = "I confirm this rig uses the standard Second Life collision baseline"
+
+
+def _approve_collision_baseline(rig):
+    return approve_collision_baseline(rig, _BASELINE_CONFIRMATION)
+
+
+def _baseline_matrix(record):
+    """Independent Z*Y*X reference composition from the pinned XML values."""
+    import math
+    x, y, z = (math.radians(value) for value in record["rotation_degrees"])
+    cx, sx, cy, sy, cz, sz = math.cos(x), math.sin(x), math.cos(y), math.sin(y), math.cos(z), math.sin(z)
+    rotation = ((cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx),
+                (sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx),
+                (-sy, cy * sx, cy * cx))
+    return tuple(tuple(rotation[row][column] * record["scale"][column]
+                       for column in range(3)) + (record["position"][row],)
+                 for row in range(3)) + ((0.0, 0.0, 0.0, 1.0),)
+
+
+def _verified_collision_rig():
+    baselines = collision_volume_baselines()
+    rig = Skeleton(str(uuid.uuid4()), "Pinned Viewer collision fixture")
+    parents = {}
+    for record in baselines.values():
+        name = record["parent"]
+        if name not in parents:
+            parent = Bone(str(uuid.uuid4()), name, None, (0, 0, 0), (0, 0, 1),
+                          rest_matrix=((1, 0, 0, 0), (0, 1, 0, 0),
+                                       (0, 0, 1, 0), (0, 0, 0, 1)))
+            parents[name] = parent
+            rig.bones.append(parent)
+    for name, record in baselines.items():
+        parent = parents[record["parent"]]
+        rig.bones.append(Bone(str(uuid.uuid4()), name, parent.id, (0, 0, 0), (0, 0, 1),
+                              rest_matrix=_baseline_matrix(record)))
+    rig.validate()
+    return rig
 
 
 def _bound_fixture():
@@ -37,6 +81,59 @@ class AvatarShapeTests(unittest.TestCase):
         self.assertTrue(any(record["bones"] for record in records.values()))
         self.assertTrue(any(record["collision_volumes"] for record in records.values()))
         self.assertTrue(all(not record["body_surface_morph_supported"] for record in records.values()))
+
+    def test_viewer_baseline_catalog_is_pinned_and_matches_exact_reference_fixture(self):
+        catalog = collision_volume_baselines()
+        self.assertEqual(24, len(catalog))
+        self.assertEqual("mTorso", catalog["BELLY"]["parent"])
+        self.assertEqual([0.028, 0.0, 0.04], catalog["BELLY"]["position"])
+        self.assertEqual([0.0, 8.0, 0.0], catalog["BELLY"]["rotation_degrees"])
+        self.assertEqual([0.09, 0.13, 0.15], catalog["BELLY"]["scale"])
+        rig = _verified_collision_rig()
+        report = collision_baseline_status(rig)
+        self.assertEqual("verified_match", report["status"])
+        self.assertTrue(report["active"])
+        self.assertEqual((24, 24), (report["matched"], report["expected"]))
+        self.assertIsNone(rig.collision_baseline_assignment)
+
+    def test_collision_baseline_approval_is_explicit_stale_safe_and_persistent(self):
+        scene, _mesh, rig = _bound_fixture()
+        rig.bones[0].name = "mTorso"
+        parent = rig.bones[0]
+        belly = Bone(str(uuid.uuid4()), "BELLY", parent.id, (0, 0, 0), (0, 0, 1),
+                     rest_matrix=((1, 0, 0, 0), (0, 1, 0, 0),
+                                  (0, 0, 1, 0), (0, 0, 0, 1)))
+        rig.bones.append(belly)
+        before = list(parent.rest_matrix)
+        status = collision_baseline_status(rig)
+        self.assertFalse(status["active"])
+        with self.assertRaisesRegex(RiggingError, "Explicit Second Life"):
+            approve_collision_baseline(rig, "yes")
+        engine = OperationEngine(scene)
+        engine.execute("approve_viewer_collision_baseline", {
+            "skeleton_id": rig.id, "object_ids": rig.bound_object_ids(),
+            "confirmation": _BASELINE_CONFIRMATION,
+        })
+        rig = scene.skeletons[rig.id]
+        self.assertEqual("creator_approved", collision_baseline_status(rig)["status"])
+        self.assertEqual(before, list(rig.bones[0].rest_matrix))
+        self.assertTrue(engine.undo())
+        rig = scene.skeletons[rig.id]
+        self.assertIsNone(rig.collision_baseline_assignment)
+        self.assertTrue(engine.redo())
+        rig = scene.skeletons[rig.id]
+        self.assertEqual("creator_approved", collision_baseline_status(rig)["status"])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "approved-baseline.nexus"
+            save_scene_project(path, name="Baseline provenance", scene=scene)
+            restored = load_scene_project(path).scene.skeletons[rig.id]
+            self.assertEqual(rig.collision_baseline_assignment,
+                             restored.collision_baseline_assignment)
+            self.assertEqual("creator_approved", collision_baseline_status(restored)["status"])
+            restored.bones[0].rest_matrix = (
+                (1, 0, 0, 0.01), (0, 1, 0, 0),
+                (0, 0, 1, 0), (0, 0, 0, 1))
+            self.assertEqual("stale_approval", collision_baseline_status(restored)["status"])
 
     def test_rig_shape_preview_is_absolute_resettable_and_combines_with_pose(self):
         scene, mesh, rig = _bound_fixture()
@@ -83,6 +180,9 @@ class AvatarShapeTests(unittest.TestCase):
                                   (0, 0, 1, 0), (0, 0, 0, 1)))
         rig = Skeleton(str(uuid.uuid4()), "Fitted", bones=[belly],
                        avatar_shape_values={record["id"]: min(record["maximum"], record["default"] + 1.0)})
+        self.assertNotIn("BELLY", effective_bone_effects(rig))
+        self.assertEqual("ambiguous", shape_compatibility(rig)["collision_baseline"]["status"])
+        _approve_collision_baseline(rig)
         effect = effective_bone_effects(rig)["BELLY"]
         self.assertTrue(any(effect[1]))
         self.assertEqual(1, shape_compatibility(rig)["evaluated_bones"])
@@ -98,20 +198,24 @@ class AvatarShapeTests(unittest.TestCase):
         )
         rig = Skeleton(str(uuid.uuid4()), "Scaled collision fixture", bones=[bone],
                        avatar_shape_values={"634": 1.0})
+        _approve_collision_baseline(rig)
         binding = SkinBinding(rig.id, [(1.0, 2.5, 4.0)], [{bone_id: 1.0}])
 
         self.assertEqual(((0.09, 0.08, 0.07), (0.0, 0.0, -0.05)),
                          effective_bone_effects(rig)["BELLY"])
         full = deformed_vertices(rig, binding)
+        # The approved Viewer reference scale is (.09,.13,.15); additive
+        # deltas are converted to axis ratios over that reference, then applied
+        # to the preserved imported rest transform.
+        # The non-unit imported basis is scaled proportionally to the Viewer
+        # target ratios; local position offset remains additive.
         self.assertAlmostEqual(1.0, full[0][0], places=8)
-        self.assertAlmostEqual(2.59, full[0][1], places=8)
-        # IBM restores the imported rotated rest transform; Viewer target scale
-        # is (.5+.09, 1+.08, 2+.07), with the position delta in parent space.
-        self.assertAlmostEqual(3.985, full[0][2], places=8)
+        self.assertAlmostEqual(3.0, full[0][1], places=8)
+        self.assertAlmostEqual(4.416666666666667, full[0][2], places=8)
 
         rig.avatar_shape_values = {"634": 0.5}
         half = deformed_vertices(rig, binding)
-        self.assertAlmostEqual(3.9925, half[0][2], places=8)
+        self.assertAlmostEqual(4.208333333333334, half[0][2], places=8)
         rig.avatar_shape_values = {"634": 0.0}
         self.assertEqual([(1.0, 2.5, 4.0)], deformed_vertices(rig, binding))
         self.assertEqual([(1.0, 2.5, 4.0)], binding.rest_vertices)
@@ -123,8 +227,9 @@ class AvatarShapeTests(unittest.TestCase):
                     rest_matrix=((1, 0, 0, 0), (0, 1, 0, 0),
                                  (0, 0, 1, 0), (0, 0, 0, 1)))
         rig = Skeleton(str(uuid.uuid4()), "Driven fixture", bones=[bone])
+        _approve_collision_baseline(rig)
         binding = SkinBinding(rig.id, [(0.0, 0.0, 1.0)], [{bone_id: 1.0}])
-        expected = {0.0: 1.0, 0.5: 1.01, 1.0: 1.02}
+        expected = {0.0: 1.0, 0.5: 1.2083333333333333, 1.0: 1.4166666666666667}
         for value, expected_z in expected.items():
             rig.avatar_shape_values = {"637": value}  # Viewer Body Fat -> Fat Torso (634).
             effect = effective_bone_effects(rig).get("BELLY", ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
@@ -140,6 +245,7 @@ class AvatarShapeTests(unittest.TestCase):
                                  (0, 0, 1, 0), (0, 0, 0, 1)))
         rig = Skeleton(str(uuid.uuid4()), "Sheared fixture", bones=[bone],
                        avatar_shape_values={"634": 1.0})
+        _approve_collision_baseline(rig)
         binding = SkinBinding(rig.id, [(0, 0, 1)], [{bone_id: 1.0}])
         with self.assertRaisesRegex(RiggingError, "sheared rest basis"):
             deformed_vertices(rig, binding)
@@ -212,12 +318,14 @@ class AvatarShapeTests(unittest.TestCase):
                          for object_id in rig.bound_object_ids()}
         baseline = {object_id: list(scene.objects[object_id].mesh.vertices)
                     for object_id in rig.bound_object_ids()}
-        scene.set_avatar_shape(rig.id, {"634": 1.0}, "female")  # Viewer-defined Fat Torso volume effects.
+        report = collision_baseline_status(rig)
+        self.assertEqual("ambiguous", report["status"])
+        self.assertLess(report["matched"], report["expected"])
+        scene.set_avatar_shape(rig.id, {"634": 1.0}, "female")  # Preserved but not evaluated without reference evidence.
         differences = [((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
                        for object_id in rig.bound_object_ids()
                        for a, b in zip(baseline[object_id], scene.objects[object_id].mesh.vertices)]
-        self.assertGreater(sum(value > 1e-10 for value in differences), 1000)
-        self.assertGreater(max(differences), 0.01)
+        self.assertEqual(0, sum(value > 1e-10 for value in differences))
         self.assertEqual(original_weights, {object_id: [dict(row) for row in scene.objects[object_id].skin_binding.weights]
                                            for object_id in rig.bound_object_ids()})
         self.assertEqual(original_rest, {object_id: list(scene.objects[object_id].skin_binding.rest_vertices)
@@ -239,20 +347,20 @@ class AvatarShapeTests(unittest.TestCase):
         scene.set_avatar_shape(rig.id, {}, "female")
         self.assertEqual(baseline, {object_id: list(scene.objects[object_id].mesh.vertices)
                                    for object_id in rig.bound_object_ids()})
-        # Official Body Fat driver 637 generates the directly represented
-        # Fat Torso (634) and Fat Legs (635) parameter values.
+        # Driver values remain preserved and explicitly unevaluated without a
+        # verified/approved Viewer collision baseline.
         scene.set_avatar_shape(rig.id, {"637": 0.5}, "female")
         driven_differences = [
             ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
             for object_id in rig.bound_object_ids()
             for a, b in zip(baseline[object_id], scene.objects[object_id].mesh.vertices)
         ]
-        self.assertGreater(sum(value > 1e-10 for value in driven_differences), 1000)
+        self.assertEqual(0, sum(value > 1e-10 for value in driven_differences))
         self.assertAlmostEqual(0.5, rig.avatar_shape_values["637"])
         scene.set_avatar_shape(rig.id, {"637": 0.5, "999001": 4.25}, "female")
         compatibility = shape_compatibility(rig)
-        self.assertGreaterEqual(compatibility["generated_driver_parameters"], 1)
-        self.assertEqual(1, compatibility["preserved_unsupported_parameters"])
+        self.assertEqual("ambiguous", compatibility["collision_baseline"]["status"])
+        self.assertGreaterEqual(len(compatibility["collision_effects_pending_baseline"]), 1)
         self.assertEqual(original_weights, {object_id: [dict(row) for row in scene.objects[object_id].skin_binding.weights]
                                            for object_id in rig.bound_object_ids()})
         scene.set_avatar_shape(rig.id, {}, "female")

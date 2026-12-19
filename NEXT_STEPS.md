@@ -16,9 +16,9 @@ Source implementation now provides evidence-classified detached map candidates, 
 
 The active branch is `Nexus-Development`. Aurora Nexus is being migrated into an Aurora-owned application with a 3ds Max-inspired workflow, `.nexus` projects, one-to-four independent viewports, preserved Aurora features, and Northern Lights Grid Viewer Live Mesh support. The standalone app does not use Blender at runtime.
 
-## Latest avatar shape increment (2026-12-18)
+## Latest avatar shape increment (2026-12-18; collision-baseline gate updated 2026-12-19)
 
-Implemented a limited, source-pinned avatar shape system with 42 direct Second Life bone/collision-volume definitions, exact original/current shape XML export, bounded archetype XML import, `.nexus` source preservation, JSON presets, undo/redo, and viewer-piecewise driver evaluation. Imported XML uses pinned defaults for omitted driver inputs during preview without adding them to authored values; non-XML presets preserve prior behavior. The real Aurora_Rig_03 fixture showed direct and driven deformation; independent DAE parsing confirmed preview changes are not exported. Full viewer appearance support remains incomplete: surface morph assets, appearance/material evaluation, clothing intersection diagnostics, Avastar conversion, Ruth2 binding, and viewer/grid acceptance. See `TEST_RESULTS.md` for numerical evidence.
+Implemented a limited, source-pinned avatar shape system with 42 direct transform records, shape XML interchange, JSON presets, undo/redo, and viewer-piecewise driver evaluation. The supported collision transform subset now has a distinct 24-volume baseline catalog from pinned Viewer revision 6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7. Baselines activate only after exact hierarchy/local-transform comparison or a fingerprinted explicit creator approval; old .nexus projects remain unapproved by default. Aurora_Rig_03 matches 0/24 and its collision-only shape values stay preserved but unevaluated. Do not use prior measurements that applied the shape subset against this rig without a proven baseline. Remaining work includes Viewer/target validation, surface morph assets, unsupported appearance effects, Avastar bind conversion, Ruth2 mapping, and desktop visual acceptance. See TEST_RESULTS.md for the implemented checks and environment status.
 
 ## Foundation slice completed in source
 

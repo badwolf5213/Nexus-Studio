@@ -41,6 +41,10 @@ class IndependentColladaExportTests(unittest.TestCase):
             used_bone = Bone(str(uuid.uuid4()), "BELLY", pelvis.id,
                              (0.0, 0.0, 0.0), (0.0, 0.0, 0.2))
             rig.bones.append(used_bone)
+            scene.approve_viewer_collision_baseline(
+                rig.id,
+                "I confirm this rig uses the standard Second Life collision baseline",
+            )
         elif profile == "opensim_custom":
             rig.profile_id = "custom"
             used_bone = Bone(str(uuid.uuid4()), "NexusCustomJoint", pelvis.id,
