@@ -1,12 +1,12 @@
 # Ruth2 binding evidence inventory
 
-Inspection date: 2026-12-18. This is a local-source diagnostic, not a binding certification.
+Inspection date: 2026-12-19. The repository fixture below is the authoritative available real-world Blender test asset. This is a local-source diagnostic, not a binding certification.
 
 ## Source file and skeleton
 
 | Property | Observed value |
 | --- | --- |
-| Fixture | `Ruth2v4Dev_PartialLindenSkeleton (1).blend` supplied in the user's Downloads folder |
+| Fixture | `Test Files/Ruth2v4Dev_PartialLindenSkeleton (1).blend` |
 | Size | 11,321,928 bytes |
 | SHA-256 | `ea9c523da81753687c27e15000c77e27ec7f77ecaba7fded0b258a30eaddbdcb` |
 | Imported mesh objects | 18 |

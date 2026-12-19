@@ -106,68 +106,52 @@ class BvhExportTests(unittest.TestCase):
                            cancel_event=cancelled)
             self.assertEqual(b"preserve", destination.read_bytes())
 
-    def test_repository_rig_and_actual_mesh_export_with_independent_parser(self):
+    def test_repository_ruth2_skeleton_exports_synthetic_bvh_and_preserves_source(self):
         from pybvh import read_bvh_file
 
-        source = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
-        if not source.exists():
-            self.skipTest("repository Aurora_Rig_03 fixture is unavailable")
+        source = (Path(__file__).resolve().parents[2] / "Test Files"
+                  / "Ruth2v4Dev_PartialLindenSkeleton (1).blend")
+        if not source.is_file():
+            self.skipTest("repository Ruth2 replacement fixture is unavailable")
         scene = Scene()
         result = import_asset(source, scene)
-        self.assertEqual(19, len(result.object_ids))
+        self.assertEqual(18, len(result.object_ids))
         rig = next(iter(scene.skeletons.values()))
-        self.assertEqual(208, len(rig.bones))
-        weighted_counts = {}
-        for object_id in rig.bound_object_ids():
-            for weights in scene.objects[object_id].skin_binding.weights:
-                for bone_id in weights:
-                    weighted_counts[bone_id] = weighted_counts.get(bone_id, 0) + 1
-        moving_bone = max(weighted_counts, key=weighted_counts.get)
-        bone = next(item for item in rig.bones if item.id == moving_bone)
-        self.assertTrue(bone.name in {"CHEST", "PELVIS", "BELLY", "LEFT_PEC", "RIGHT_PEC",
-                                      "L_UPPER_ARM", "R_UPPER_ARM", "L_UPPER_LEG", "R_UPPER_LEG"}
-                        or bone.name.startswith("m"))
-        clip = AnimationClip(str(uuid.uuid4()), "Aurora rig export motion", 24.0, [
-            AnimationCurve(rig.id, rig.bones[0].id, "translation", 0,
-                           [AnimationKeyframe(1, 0.0), AnimationKeyframe(49, 0.1)]),
-            AnimationCurve(rig.id, moving_bone, "rotation_euler", 2,
-                           [AnimationKeyframe(1, 0.0), AnimationKeyframe(49, 20.0)]),
-        ], source="test", source_metadata={"fixture": source.name, "motion": "synthetic diagnostic clip"})
-        before_weights = {object_id: scene.objects[object_id].skin_binding.to_dict()
-                          for object_id in rig.bound_object_ids()}
+        self.assertEqual(128, len(rig.bones))
+        self.assertEqual([], rig.bound_object_ids())
+        root = rig.bones[0]
+        child = next(bone for bone in rig.bones if bone.parent_id == root.id)
+        clip = AnimationClip(str(uuid.uuid4()), "Synthetic Ruth2 skeleton motion", 24.0, [
+            AnimationCurve(rig.id, root.id, "translation", 0,
+                           [AnimationKeyframe(1, 0.0), AnimationKeyframe(25, 0.1)]),
+            AnimationCurve(rig.id, child.id, "rotation_euler", 2,
+                           [AnimationKeyframe(1, 0.0), AnimationKeyframe(25, 20.0)]),
+        ], source="test", source_metadata={"fixture": source.name,
+                                          "motion": "synthetic diagnostic clip"})
         scene.animation_clips[clip.id] = clip
-        moving_object = max(rig.bound_object_ids(), key=lambda object_id: sum(
-            moving_bone in row for row in scene.objects[object_id].skin_binding.weights))
-        scene.evaluate_animation_frame(clip.id, 1)
-        initial_vertices = list(scene.objects[moving_object].mesh.vertices)
-        scene.evaluate_animation_frame(clip.id, 49)
-        animated_vertices = list(scene.objects[moving_object].mesh.vertices)
-        self.assertGreater(max(math.dist(first, second)
-                               for first, second in zip(initial_vertices, animated_vertices)), 1e-5)
+        before = {obj.id: obj.unresolved_skin.to_dict() for obj in scene.objects.values()}
         report = build_bvh(clip, rig, rig.id, sample_rate=24, target="generic")
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "aurora-rig.bvh"
+            path = Path(folder) / "ruth2-skeleton-motion.bvh"
             path.write_text(report.payload, encoding="ascii")
             parsed = read_bvh_file(path, world_up="+z")
-        self.assertEqual(208, len(parsed.joint_names))
-        self.assertEqual(49, parsed.frame_count)
-        self.assertIn(bone.name, parsed.joint_names)
-        self.assertGreater(float(parsed.joint_angles[-1, parsed.joint_names.index(bone.name), 2]), 0.3)
-        self.assertAlmostEqual(0.1, float(parsed.root_pos[-1, 0]), delta=1e-6)
-        with tempfile.TemporaryDirectory() as folder:
-            project_path = Path(folder) / "aurora-rig.nexus"
-            save_scene_project(project_path, name="Aurora BVH round trip", scene=scene,
+            project_path = Path(folder) / "ruth2-skeleton-motion.nexus"
+            save_scene_project(project_path, name="Ruth2 skeleton motion", scene=scene,
                                assets=result.assets, media_types=result.media_types,
                                source_documents=result.source_documents)
             reopened = load_scene_project(project_path)
-            preserved_source = reopened.metadata.read_asset(reopened.source_documents[0].asset_id)
+            document = reopened.source_documents[0]
+            preserved_source = reopened.metadata.read_asset(document.asset_id)
+        self.assertEqual(128, len(parsed.joint_names))
+        self.assertEqual(25, parsed.frame_count)
+        self.assertIn(child.name, parsed.joint_names)
+        self.assertGreater(float(parsed.joint_angles[-1, parsed.joint_names.index(child.name), 2]), 0.3)
         reopened_rig = next(iter(reopened.scene.skeletons.values()))
         self.assertEqual(rig.to_dict(), reopened_rig.to_dict())
         self.assertEqual(clip.to_dict(), reopened.scene.animation_clips[clip.id].to_dict())
-        self.assertEqual(before_weights[moving_object], reopened.scene.objects[moving_object].skin_binding.to_dict())
+        self.assertEqual(before, {obj.id: obj.unresolved_skin.to_dict()
+                                  for obj in reopened.scene.objects.values()})
         self.assertEqual(source.read_bytes(), preserved_source)
-        self.assertEqual(before_weights, {object_id: scene.objects[object_id].skin_binding.to_dict()
-                                          for object_id in rig.bound_object_ids()})
 
 
 if __name__ == "__main__":

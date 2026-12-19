@@ -174,9 +174,10 @@ class Ruth2BindingDiagnosticsTests(unittest.TestCase):
         self.assertEqual(mesh.unresolved_skin.raw_weight_records, restored.raw_weight_records)
 
     def test_real_ruth2_inventory_keeps_all_meshes_unresolved_without_owner_evidence(self):
-        source = Path.home() / "Downloads" / "Ruth2v4Dev_PartialLindenSkeleton (1).blend"
+        source = (Path(__file__).resolve().parents[2] / "Test Files"
+                  / "Ruth2v4Dev_PartialLindenSkeleton (1).blend")
         if not source.is_file():
-            self.skipTest("user-provided Ruth2 source fixture is unavailable")
+            self.skipTest("repository Ruth2 source fixture is unavailable")
         scene = Scene()
         result = import_asset(source, scene)
         rig = next(iter(scene.skeletons.values()))

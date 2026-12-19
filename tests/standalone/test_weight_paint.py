@@ -428,108 +428,45 @@ class WeightPaintModelTests(unittest.TestCase):
         self.assertFalse(target_only.ray_occluded(origin, direction, 2.0))
 
 
-class RealRigWeightPaintTests(unittest.TestCase):
-    def test_aurora_rig_03_edit_preserves_source_baseline_and_is_undoable(self):
-        source = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
-        if not source.exists():
-            self.skipTest("supplied Aurora_Rig_03 fixture is unavailable")
+class RealRuth2WeightSafetyTests(unittest.TestCase):
+    def test_ambiguous_real_weights_are_preserved_and_not_editable_before_review(self):
+        source = (Path(__file__).resolve().parents[2] / "Test Files"
+                  / "Ruth2v4Dev_PartialLindenSkeleton (1).blend")
+        if not source.is_file():
+            self.skipTest("repository Ruth2 replacement fixture is unavailable")
         scene = Scene()
         imported = import_asset(source, scene)
-        self.assertEqual("blend", imported.format)
         rig = next(iter(scene.skeletons.values()))
-        object_id = rig.bound_object_ids()[0]
-        obj = scene.objects[object_id]
-        binding = obj.skin_binding
-        self.assertIsNotNone(binding.source_weights)
-        source_weights = copy.deepcopy(binding.source_weights)
-        vertex_index = next(index for index, row in enumerate(binding.weights) if row)
-        bone_id = max(binding.weights[vertex_index], key=binding.weights[vertex_index].get)
-        old_value = binding.weights[vertex_index][bone_id]
-        target = max(0.0, min(1.0, old_value * 0.5))
-        if math.isclose(target, old_value):
-            target = old_value * 0.75
-        engine = OperationEngine(scene)
-        engine.execute("edit_skin_weights", {
-            "object_id": object_id, "skeleton_id": rig.id, "bone_id": bone_id,
-            "vertex_indices": [vertex_index], "mode": "replace", "value": target,
-            "strength": 1.0,
-        })
-        self.assertEqual(source_weights, binding.source_weights)
-        self.assertAlmostEqual(target, binding.weights[vertex_index][bone_id])
-        self.assertTrue(engine.undo())
-        self.assertEqual(source_weights, scene.objects[object_id].skin_binding.weights)
-        self.assertTrue(engine.redo())
-        self.assertAlmostEqual(target, scene.objects[object_id].skin_binding.weights[vertex_index][bone_id])
+        body = next(scene.objects[item] for item in imported.object_ids
+                    if scene.objects[item].name == "Ruth2v4Body")
+        unresolved_before = copy.deepcopy(body.unresolved_skin.to_dict())
+        with self.assertRaisesRegex(SceneError, "confirmed or user-approved skin binding"):
+            scene.edit_skin_weights(body.id, [0], rig.bones[0].id, "replace", 0.5)
+        self.assertEqual(unresolved_before, body.unresolved_skin.to_dict())
+        self.assertIsNone(body.skin_binding)
+        self.assertEqual(0, len(rig.bound_object_ids()))
 
-    @unittest.skipUnless(importlib.util.find_spec("collada"), "pycollada independent parser is unavailable")
-    def test_painted_real_rig_weights_remain_in_independently_parsed_dae(self):
-        import collada
-        from aurora_standalone.collada_export import export_collada
+    def test_unresolved_real_weights_cannot_be_used_for_transfer_or_export(self):
+        source = (Path(__file__).resolve().parents[2] / "Test Files"
+                  / "Ruth2v4Dev_PartialLindenSkeleton (1).blend")
+        if not source.is_file():
+            self.skipTest("repository Ruth2 replacement fixture is unavailable")
+        from aurora_standalone.collada_export import ColladaExportError, export_collada
 
-        source = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
-        if not source.exists():
-            self.skipTest("supplied Aurora_Rig_03 fixture is unavailable")
         scene = Scene()
-        import_asset(source, scene)
-        rig = next(iter(scene.skeletons.values()))
-        obj = next(scene.objects[object_id] for object_id in rig.bound_object_ids()
-                   if max(map(len, scene.objects[object_id].skin_binding.weights)) <= 4
-                   and any(len(row) >= 2 for row in scene.objects[object_id].skin_binding.weights))
-        binding = obj.skin_binding
-        vertex_index = next(index for index, row in enumerate(binding.weights) if len(row) >= 2)
-        original_source = copy.deepcopy(binding.source_weights)
-        bone_id = next(iter(binding.weights[vertex_index]))
-        before = binding.weights[vertex_index][bone_id]
-        scene.edit_skin_weights(obj.id, [vertex_index], bone_id, "replace", min(0.9, before + 0.05))
-        edited = copy.deepcopy(binding.weights)
-        self.assertEqual(original_source, binding.source_weights)
+        imported = import_asset(source, scene)
+        body = next(scene.objects[item] for item in imported.object_ids
+                    if scene.objects[item].name == "Ruth2v4Body")
+        weights_before = copy.deepcopy(body.unresolved_skin.to_dict())
+        with self.assertRaises(SceneError):
+            preview_weight_transfer(scene, body.id, body.id, method="nearest_vertex",
+                                    maximum_distance=1.0)
         with tempfile.TemporaryDirectory() as folder:
-            path = export_collada(Path(folder) / "painted.dae", scene, (obj.id,),
-                                  target_profile="sl_fitted")
-            document = collada.Collada(str(path))
-        self.assertEqual([], list(document.errors))
-        self.assertEqual(1, len(document.controllers))
-        skin = document.controllers[0]
-        joints = list(skin.weight_joints)
-        values = skin.weights.data
-        output_row = {}
-        for joint_index, weight_index in zip(skin.joint_index[vertex_index],
-                                             skin.weight_index[vertex_index]):
-            output_row[joints[int(joint_index)]] = float(values[int(weight_index)].item())
-        expected_row = {next(bone.name for bone in rig.bones if bone.id == bone_id): weight
-                        for bone_id, weight in edited[vertex_index].items()}
-        self.assertEqual(set(expected_row), set(output_row))
-        for name, weight in expected_row.items():
-            self.assertAlmostEqual(weight, output_row[name], places=6)
-        self.assertEqual(edited, scene.objects[obj.id].skin_binding.weights)
-
-    def test_aurora_rig_03_mesh_to_mesh_transfer_is_detached_and_validated(self):
-        from aurora_standalone.skin_transfer import apply_weight_transfer
-
-        source = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
-        if not source.exists():
-            self.skipTest("supplied Aurora_Rig_03 fixture is unavailable")
-        scene = Scene()
-        import_asset(source, scene)
-        rig = next(iter(scene.skeletons.values()))
-        meshes = sorted((scene.objects[item] for item in rig.bound_object_ids()),
-                        key=lambda obj: len(obj.mesh.faces), reverse=True)
-        source_obj, target_obj = meshes[:2]
-        source_weights = copy.deepcopy(source_obj.skin_binding.weights)
-        target_before = copy.deepcopy(target_obj.skin_binding.weights)
-        preview = preview_weight_transfer(
-            scene, source_obj.id, target_obj.id, method="nearest_surface",
-            maximum_distance=1.0, policy="replace",
-        )
-        self.assertEqual(541, preview.affected_vertices)
-        self.assertEqual(0, len(preview.unmatched_vertices))
-        self.assertAlmostEqual(0.0020189348, preview.max_distance, places=7)
-        self.assertEqual(target_before, target_obj.skin_binding.weights)
-        apply_weight_transfer(scene, preview, expected_fingerprint=preview.fingerprint)
-        scene.validate()
-        self.assertEqual(source_weights, scene.objects[source_obj.id].skin_binding.weights)
-        self.assertTrue(all(math.isclose(sum(row.values()), 1.0, abs_tol=1e-6)
-                            for row in scene.objects[target_obj.id].skin_binding.weights))
+            with self.assertRaisesRegex(ColladaExportError, "explicit group-map and skeleton binding"):
+                export_collada(Path(folder) / "must-not-export.dae", scene, (body.id,),
+                               target_profile="sl_fitted")
+            self.assertFalse((Path(folder) / "must-not-export.dae").exists())
+        self.assertEqual(weights_before, body.unresolved_skin.to_dict())
 
 
 class WeightTransferTests(unittest.TestCase):

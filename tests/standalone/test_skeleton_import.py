@@ -276,10 +276,11 @@ createNode joint -n "mKnee" -p "mPelvis";
         self.assertIsNone(loaded.source_rig_matrices)
         self.assertIsNone(loaded.source_rig_property_issues)
 
-    def test_real_blend_rest_transform_does_not_become_an_authored_bind_or_joint_offset(self):
-        fixture = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
+    def test_real_ruth2_rest_transform_does_not_become_an_authored_bind_or_joint_offset(self):
+        fixture = (Path(__file__).resolve().parents[2] / "Test Files"
+                   / "Ruth2v4Dev_PartialLindenSkeleton (1).blend")
         if not fixture.is_file():
-            self.skipTest("repository Aurora_Rig_03 fixture is unavailable")
+            self.skipTest("repository Ruth2 replacement fixture is unavailable")
         imported = import_skeleton_file(fixture)
         counts = transform_provenance_summary(imported.skeleton)
         self.assertGreater(counts["source_rest"], 0)

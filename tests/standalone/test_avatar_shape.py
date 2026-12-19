@@ -298,38 +298,35 @@ class AvatarShapeTests(unittest.TestCase):
         self.assertEqual({}, restored.avatar_shape_values)
         self.assertEqual("female", restored.avatar_shape_sex)
 
-    def test_real_aurora_rig_03_collision_volume_weighted_preview_and_reset(self):
-        source = Path("Test Files/Aurora_Rig_03.blend")
+    def test_real_ruth2_collision_baseline_stays_unapproved_and_shape_values_are_preserved(self):
+        source = Path(__file__).resolve().parents[2] / "Test Files" / "Ruth2v4Dev_PartialLindenSkeleton (1).blend"
         if not source.is_file():
-            self.skipTest("supplied Aurora_Rig_03 fixture is unavailable")
+            self.skipTest("repository Ruth2 replacement fixture is unavailable")
         from aurora_standalone.universal_import import import_asset
         scene = Scene()
-        import_asset(source, scene)
+        imported = import_asset(source, scene)
         rig = next(iter(scene.skeletons.values()))
-        self.assertEqual((19, 208), (len(rig.bound_object_ids()), len(rig.bones)))
-        original_weights = {object_id: [dict(row) for row in scene.objects[object_id].skin_binding.weights]
-                            for object_id in rig.bound_object_ids()}
+        self.assertEqual((18, 128), (len(imported.object_ids), len(rig.bones)))
+        self.assertEqual(0, len(rig.bound_object_ids()))
+        original_unresolved = {object_id: scene.objects[object_id].unresolved_skin.to_dict()
+                               for object_id in imported.object_ids}
         original_rig_transforms = {
             bone.id: (bone.rest_matrix, bone.inverse_bind_matrix, bone.source_bind_matrix,
                       bone.standard_reference_matrix, bone.joint_position_offset)
             for bone in rig.bones
         }
-        original_rest = {object_id: list(scene.objects[object_id].skin_binding.rest_vertices)
-                         for object_id in rig.bound_object_ids()}
         baseline = {object_id: list(scene.objects[object_id].mesh.vertices)
-                    for object_id in rig.bound_object_ids()}
+                    for object_id in imported.object_ids}
         report = collision_baseline_status(rig)
         self.assertEqual("ambiguous", report["status"])
-        self.assertLess(report["matched"], report["expected"])
+        self.assertEqual((0, 24), (report["matched"], report["expected"]))
         scene.set_avatar_shape(rig.id, {"634": 1.0}, "female")  # Preserved but not evaluated without reference evidence.
         differences = [((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
-                       for object_id in rig.bound_object_ids()
+                       for object_id in imported.object_ids
                        for a, b in zip(baseline[object_id], scene.objects[object_id].mesh.vertices)]
         self.assertEqual(0, sum(value > 1e-10 for value in differences))
-        self.assertEqual(original_weights, {object_id: [dict(row) for row in scene.objects[object_id].skin_binding.weights]
-                                           for object_id in rig.bound_object_ids()})
-        self.assertEqual(original_rest, {object_id: list(scene.objects[object_id].skin_binding.rest_vertices)
-                                         for object_id in rig.bound_object_ids()})
+        self.assertEqual(original_unresolved, {object_id: scene.objects[object_id].unresolved_skin.to_dict()
+                                               for object_id in imported.object_ids})
         self.assertEqual(original_rig_transforms, {
             bone.id: (bone.rest_matrix, bone.inverse_bind_matrix, bone.source_bind_matrix,
                       bone.standard_reference_matrix, bone.joint_position_offset)
@@ -337,22 +334,27 @@ class AvatarShapeTests(unittest.TestCase):
         })
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fitted-source.nexus"
-            save_scene_project(path, name="Fitted source weights", scene=scene)
-            reopened = load_scene_project(path).scene
-            self.assertEqual(original_weights, {
-                object_id: [dict(row) for row in reopened.objects[object_id].skin_binding.weights]
-                for object_id in rig.bound_object_ids()
+            save_scene_project(path, name="Ruth2 source fixture", scene=scene,
+                               assets=imported.assets, media_types=imported.media_types,
+                               source_documents=imported.source_documents)
+            project = load_scene_project(path)
+            reopened = project.scene
+            self.assertEqual(original_unresolved, {
+                object_id: reopened.objects[object_id].unresolved_skin.to_dict()
+                for object_id in imported.object_ids
             })
+            self.assertEqual(source.read_bytes(), project.metadata.read_asset(
+                project.source_documents[0].asset_id))
             self.assertEqual({"634": 1.0}, reopened.skeletons[rig.id].avatar_shape_values)
         scene.set_avatar_shape(rig.id, {}, "female")
         self.assertEqual(baseline, {object_id: list(scene.objects[object_id].mesh.vertices)
-                                   for object_id in rig.bound_object_ids()})
+                                   for object_id in imported.object_ids})
         # Driver values remain preserved and explicitly unevaluated without a
         # verified/approved Viewer collision baseline.
         scene.set_avatar_shape(rig.id, {"637": 0.5}, "female")
         driven_differences = [
             ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2) ** 0.5
-            for object_id in rig.bound_object_ids()
+            for object_id in imported.object_ids
             for a, b in zip(baseline[object_id], scene.objects[object_id].mesh.vertices)
         ]
         self.assertEqual(0, sum(value > 1e-10 for value in driven_differences))
@@ -361,11 +363,11 @@ class AvatarShapeTests(unittest.TestCase):
         compatibility = shape_compatibility(rig)
         self.assertEqual("ambiguous", compatibility["collision_baseline"]["status"])
         self.assertGreaterEqual(len(compatibility["collision_effects_pending_baseline"]), 1)
-        self.assertEqual(original_weights, {object_id: [dict(row) for row in scene.objects[object_id].skin_binding.weights]
-                                           for object_id in rig.bound_object_ids()})
+        self.assertEqual(original_unresolved, {object_id: scene.objects[object_id].unresolved_skin.to_dict()
+                                               for object_id in imported.object_ids})
         scene.set_avatar_shape(rig.id, {}, "female")
         self.assertEqual(baseline, {object_id: list(scene.objects[object_id].mesh.vertices)
-                                   for object_id in rig.bound_object_ids()})
+                                   for object_id in imported.object_ids})
 
 
 if __name__ == "__main__":
