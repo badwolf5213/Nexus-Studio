@@ -761,7 +761,29 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
         rest_local = (multiply(inverse_affine(rest_global[parent.id]), rest_global[bone.id])
                       if parent else rest_global[bone.id])
         if bone.name in shape_effects:
-            local_scale, local_offset = shape_effects[bone.name]
+            scale_delta, local_offset = shape_effects[bone.name]
+            # Viewer volume_morph/param_skeleton values are additive changes to
+            # the joint's current local scale. Preserve any scale already present
+            # in the imported rest matrix and convert the absolute target scale
+            # into a multiplier for the existing basis. A DCC rest matrix without
+            # encoded scale has a unit basis; no SL skeleton is inferred here.
+            basis = tuple(tuple(rest_local[row][column] for row in range(3))
+                          for column in range(3))
+            base_scale = tuple(math.sqrt(sum(component * component for component in axis))
+                               for axis in basis)
+            if any(not math.isfinite(value) or value <= 1e-12 for value in base_scale):
+                raise RiggingError(f"Avatar shape has a singular rest scale on bone {bone.name!r}")
+            for first in range(3):
+                for second in range(first + 1, 3):
+                    dot = sum(basis[first][axis] * basis[second][axis] for axis in range(3))
+                    if abs(dot / (base_scale[first] * base_scale[second])) > 1e-5:
+                        raise RiggingError(
+                            f"Avatar shape cannot safely scale a sheared rest basis on bone {bone.name!r}"
+                        )
+            target_scale = tuple(base_scale[axis] + scale_delta[axis] for axis in range(3))
+            if any(not math.isfinite(value) or value <= 1e-8 for value in target_scale):
+                raise RiggingError(f"Avatar shape produces an invalid scale on bone {bone.name!r}")
+            local_scale = tuple(target_scale[axis] / base_scale[axis] for axis in range(3))
             rest_local = multiply(rest_local, scale_matrix(local_scale))
             rest_local = tuple(tuple(row[:3]) + (row[3] + local_offset[index],)
                                for index, row in enumerate(rest_local[:3])) + (rest_local[3],)

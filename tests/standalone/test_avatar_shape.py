@@ -87,6 +87,63 @@ class AvatarShapeTests(unittest.TestCase):
         self.assertTrue(any(effect[1]))
         self.assertEqual(1, shape_compatibility(rig)["evaluated_bones"])
 
+    def test_viewer_collision_volume_scale_and_position_deltas_use_preserved_rest_scale(self):
+        # Expected deltas are read from the pinned Viewer avatar_lad.xml
+        # Fat_Torso (634) BELLY volume_morph: scale=(.09,.08,.07), pos=(0,0,-.05).
+        # Viewer llpolymorph.cpp adds each delta to the current joint transform.
+        bone_id = str(uuid.uuid4())
+        bone = Bone(
+            bone_id, "BELLY", None, (1, 2, 3), (1, 2, 4),
+            rest_matrix=((0, -1, 0, 1), (0.5, 0, 0, 2), (0, 0, 2, 3), (0, 0, 0, 1)),
+        )
+        rig = Skeleton(str(uuid.uuid4()), "Scaled collision fixture", bones=[bone],
+                       avatar_shape_values={"634": 1.0})
+        binding = SkinBinding(rig.id, [(1.0, 2.5, 4.0)], [{bone_id: 1.0}])
+
+        self.assertEqual(((0.09, 0.08, 0.07), (0.0, 0.0, -0.05)),
+                         effective_bone_effects(rig)["BELLY"])
+        full = deformed_vertices(rig, binding)
+        self.assertAlmostEqual(1.0, full[0][0], places=8)
+        self.assertAlmostEqual(2.59, full[0][1], places=8)
+        # IBM restores the imported rotated rest transform; Viewer target scale
+        # is (.5+.09, 1+.08, 2+.07), with the position delta in parent space.
+        self.assertAlmostEqual(3.985, full[0][2], places=8)
+
+        rig.avatar_shape_values = {"634": 0.5}
+        half = deformed_vertices(rig, binding)
+        self.assertAlmostEqual(3.9925, half[0][2], places=8)
+        rig.avatar_shape_values = {"634": 0.0}
+        self.assertEqual([(1.0, 2.5, 4.0)], deformed_vertices(rig, binding))
+        self.assertEqual([(1.0, 2.5, 4.0)], binding.rest_vertices)
+        self.assertEqual([{bone_id: 1.0}], binding.weights)
+
+    def test_viewer_driven_collision_parameter_uses_boundary_values_and_resets(self):
+        bone_id = str(uuid.uuid4())
+        bone = Bone(bone_id, "BELLY", None, (0, 0, 0), (0, 0, 1),
+                    rest_matrix=((1, 0, 0, 0), (0, 1, 0, 0),
+                                 (0, 0, 1, 0), (0, 0, 0, 1)))
+        rig = Skeleton(str(uuid.uuid4()), "Driven fixture", bones=[bone])
+        binding = SkinBinding(rig.id, [(0.0, 0.0, 1.0)], [{bone_id: 1.0}])
+        expected = {0.0: 1.0, 0.5: 1.01, 1.0: 1.02}
+        for value, expected_z in expected.items():
+            rig.avatar_shape_values = {"637": value}  # Viewer Body Fat -> Fat Torso (634).
+            effect = effective_bone_effects(rig).get("BELLY", ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)))
+            self.assertAlmostEqual(0.09 * value, effect[0][0], places=8)
+            actual = deformed_vertices(rig, binding)[0][2]
+            self.assertAlmostEqual(expected_z, actual, places=8)
+            self.assertAlmostEqual(expected_z, deformed_vertices(rig, binding)[0][2], places=8)
+
+    def test_shape_preview_refuses_sheared_basis_for_viewer_axis_scale(self):
+        bone_id = str(uuid.uuid4())
+        bone = Bone(bone_id, "BELLY", None, (0, 0, 0), (0, 0, 1),
+                    rest_matrix=((1, 0.25, 0, 0), (0, 1, 0, 0),
+                                 (0, 0, 1, 0), (0, 0, 0, 1)))
+        rig = Skeleton(str(uuid.uuid4()), "Sheared fixture", bones=[bone],
+                       avatar_shape_values={"634": 1.0})
+        binding = SkinBinding(rig.id, [(0, 0, 1)], [{bone_id: 1.0}])
+        with self.assertRaisesRegex(RiggingError, "sheared rest basis"):
+            deformed_vertices(rig, binding)
+
     def test_invalid_nonfinite_out_of_range_and_unknown_are_safe(self):
         record = parameter_map()["33"]
         with self.assertRaisesRegex(RiggingError, "finite"):
@@ -146,6 +203,11 @@ class AvatarShapeTests(unittest.TestCase):
         self.assertEqual((19, 208), (len(rig.bound_object_ids()), len(rig.bones)))
         original_weights = {object_id: [dict(row) for row in scene.objects[object_id].skin_binding.weights]
                             for object_id in rig.bound_object_ids()}
+        original_rig_transforms = {
+            bone.id: (bone.rest_matrix, bone.inverse_bind_matrix, bone.source_bind_matrix,
+                      bone.standard_reference_matrix, bone.joint_position_offset)
+            for bone in rig.bones
+        }
         original_rest = {object_id: list(scene.objects[object_id].skin_binding.rest_vertices)
                          for object_id in rig.bound_object_ids()}
         baseline = {object_id: list(scene.objects[object_id].mesh.vertices)
@@ -160,6 +222,11 @@ class AvatarShapeTests(unittest.TestCase):
                                            for object_id in rig.bound_object_ids()})
         self.assertEqual(original_rest, {object_id: list(scene.objects[object_id].skin_binding.rest_vertices)
                                          for object_id in rig.bound_object_ids()})
+        self.assertEqual(original_rig_transforms, {
+            bone.id: (bone.rest_matrix, bone.inverse_bind_matrix, bone.source_bind_matrix,
+                      bone.standard_reference_matrix, bone.joint_position_offset)
+            for bone in rig.bones
+        })
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fitted-source.nexus"
             save_scene_project(path, name="Fitted source weights", scene=scene)

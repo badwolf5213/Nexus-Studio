@@ -388,11 +388,12 @@ def export_shape_xml(values: dict[str, float], source_xml_b64: str | None = None
 
 def effective_bone_effects(skeleton: Skeleton) -> dict[str, tuple[tuple[float, float, float],
                                                                   tuple[float, float, float]]]:
-    """Return absolute local scale multipliers and offsets by exact bone name.
+    """Return Viewer additive local scale and position deltas by exact bone name.
 
-    Values are evaluated from the stored defaults each time. This mirrors the
-    viewer's delta-from-default parameter semantics without accumulating slider
-    changes on the imported rig.
+    Viewer volume and skeleton morphs add ``effect * (value - default)`` to
+    the joint's current local scale and position. The caller applies these
+    deltas to the preserved rest basis so repeated preview evaluation never
+    accumulates edits on the imported rig.
     """
     validate_shape_values(skeleton.avatar_shape_values, skeleton.avatar_shape_sex)
     definitions = parameter_map()
@@ -414,13 +415,10 @@ def effective_bone_effects(skeleton: Skeleton) -> dict[str, tuple[tuple[float, f
                 name = entry["name"]
                 if name not in bone_names:
                     continue
-                state = effects.setdefault(name, [[1.0, 1.0, 1.0], [0.0, 0.0, 0.0]])
+                state = effects.setdefault(name, [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])
                 for axis in range(3):
                     state[0][axis] += delta * entry["scale"][axis]
                     state[1][axis] += delta * entry["offset"][axis]
-    for name, (scale, _offset) in effects.items():
-        if any(not 1e-5 < component <= 100.0 for component in scale):
-            raise RiggingError(f"Avatar shape produces an invalid scale on bone {name!r}")
     return {name: (tuple(value[0]), tuple(value[1])) for name, value in effects.items()}
 
 
@@ -457,6 +455,7 @@ def shape_compatibility(skeleton: Skeleton) -> dict[str, Any]:
     evaluated_ids = active | supported_driver_inputs
     return {
         "reference": REFERENCE_ID,
+        "direct_transform_definitions": len(parameter_map()),
         "evaluated_bones": len(effects),
         "active_parameters": len(active),
         "recognized_parameters": recognized,

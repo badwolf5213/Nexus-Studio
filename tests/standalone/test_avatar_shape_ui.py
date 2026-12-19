@@ -53,6 +53,11 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.window.avatar_shape_parameter.findData("34")
         )
         self.assertEqual(parameter_map()["34"]["default"], self.window.avatar_shape_value.value())
+        self.assertIn("evaluated by the native skeletal/collision transform preview",
+                      self.window.avatar_shape_parameter_status.text().lower())
+        self.assertIn("recognized in the broader viewer catalog",
+                      self.window.avatar_shape_status.text().lower())
+        self.assertIn("not evaluated", self.window.avatar_shape_status.text().lower())
         before = list(self.window.scene.objects[self.mesh_id].mesh.vertices)
         self.window.avatar_shape_value.setValue(1.0)
         self.assertNotEqual(before, self.window.scene.objects[self.mesh_id].mesh.vertices)
