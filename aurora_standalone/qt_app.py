@@ -972,10 +972,13 @@ class ViewportCanvas(QOpenGLWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         try:
-            weight_view = self.window._active_weight_visualization()
-            weight_values = (self.window._weight_stroke.get("preview_values")
-                             if self.window._weight_stroke and weight_view
-                             and self.window._weight_stroke["object_id"] == weight_view[0] else None)
+            transfer_view = self.window._active_transfer_weight_visualization()
+            weight_view = (transfer_view[:2] if transfer_view is not None
+                           else self.window._active_weight_visualization())
+            weight_values = (transfer_view[2] if transfer_view is not None else
+                             (self.window._weight_stroke.get("preview_values")
+                              if self.window._weight_stroke and weight_view
+                              and self.window._weight_stroke["object_id"] == weight_view[0] else None))
             fit_view = self.window._active_fit_visualization()
             frame = project_scene(
                 self.window.scene, self.state, max(1, self.width()), max(1, self.height()),
@@ -2043,11 +2046,13 @@ class AuroraMainWindow(QMainWindow):
         # Solid and material shading use the same position/normal/color streams;
         # lighting is a shader uniform, so do not duplicate their CPU/GPU cache.
         geometry_style = "wireframe" if viewport.shading == "wireframe" else "surface"
-        weight_view = self._active_weight_visualization()
+        transfer_view = self._active_transfer_weight_visualization()
+        weight_view = transfer_view[:2] if transfer_view is not None else self._active_weight_visualization()
         fit_view = self._active_fit_visualization()
-        weight_values = (self._weight_stroke.get("preview_values")
-                         if self._weight_stroke and weight_view
-                         and self._weight_stroke["object_id"] == weight_view[0] else None)
+        weight_values = (transfer_view[2] if transfer_view is not None else
+                         (self._weight_stroke.get("preview_values")
+                          if self._weight_stroke and weight_view
+                          and self._weight_stroke["object_id"] == weight_view[0] else None))
         key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature,
                weight_view, fit_view, self._weight_preview_generation)
         geometry = self._gpu_geometry_cache.pop(key, None)
@@ -2082,6 +2087,26 @@ class AuroraMainWindow(QMainWindow):
             if latest is None or latest["decision"] != "approved":
                 return None
         return obj.id, bone_id
+
+    def _active_transfer_weight_visualization(self):
+        pending = self._weight_transfer_preview
+        if (pending is None or not self.weight_transfer_heatmap_toggle.isChecked()
+                or not hasattr(self, "rig_bone_combo")):
+            return None
+        preview, _parameters = pending
+        if self.scene.active_object_id != preview.target_id:
+            return None
+        rig = self.scene.skeletons.get(preview.skeleton_id)
+        bone_id = self.rig_bone_combo.currentData()
+        if rig is None or not bone_id or not any(bone.id == bone_id for bone in rig.bones):
+            return None
+        values = {index: row.get(bone_id, 0.0) for index, row in preview.vertex_weights.items()}
+        return preview.target_id, bone_id, values
+
+    def _refresh_weight_preview_view(self, *_args):
+        self._weight_preview_generation += 1
+        for canvas in self._canvases.values():
+            canvas.update()
 
     def _active_fit_visualization(self):
         if (not self._fit_visualization_enabled
@@ -4279,6 +4304,10 @@ class AuroraMainWindow(QMainWindow):
         transfer_buttons.addWidget(self.weight_transfer_apply_button)
         transfer_buttons.addWidget(self.weight_transfer_cancel_button)
         transfer_form.addRow(transfer_buttons)
+        self.weight_transfer_heatmap_toggle = QCheckBox("Show proposed weights in viewport")
+        self.weight_transfer_heatmap_toggle.setEnabled(False)
+        self.weight_transfer_heatmap_toggle.toggled.connect(self._refresh_weight_preview_view)
+        transfer_form.addRow(self.weight_transfer_heatmap_toggle)
         self.weight_transfer_report = QLabel(
             "Choose a confirmed source body and an established target, or an unrigged garment. "
             "For a new garment, select its intended skeleton above. Preview remains detached until approved."
@@ -5636,9 +5665,14 @@ class AuroraMainWindow(QMainWindow):
         self.weight_transfer_preview_button.setEnabled(enabled and bool(compatible))
         if self._weight_transfer_preview is not None:
             self._weight_transfer_preview = None
+            self.weight_transfer_heatmap_toggle.blockSignals(True)
+            self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self.weight_transfer_heatmap_toggle.blockSignals(False)
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
             self.weight_transfer_report.setText("Scene or selection changed; transfer preview cleared.")
+            self._refresh_weight_preview_view()
 
     def preview_skin_weight_transfer(self):
         target = self.scene.objects.get(self.scene.active_object_id)
@@ -5729,12 +5763,16 @@ class AuroraMainWindow(QMainWindow):
         self.weight_transfer_preview_button.setEnabled(self.weight_transfer_source.count() > 0)
         if cancelled:
             self._weight_transfer_preview = None
+            self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_heatmap_toggle.setEnabled(False)
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
             self.weight_transfer_report.setText("Transfer preview cancelled; project weights were not changed.")
             return
         if error:
             self._weight_transfer_preview = None
+            self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_heatmap_toggle.setEnabled(False)
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
             self.weight_transfer_report.setText(f"No preview was created: {error}")
@@ -5746,11 +5784,16 @@ class AuroraMainWindow(QMainWindow):
             return
         if current_fingerprint != worker.scene_fingerprint:
             self._weight_transfer_preview = None
+            self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_heatmap_toggle.setEnabled(False)
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
             self.weight_transfer_report.setText("Project changed while previewing; discard it and preview again.")
             return
         self._weight_transfer_preview = (preview, worker.parameters)
+        self.weight_transfer_heatmap_toggle.setEnabled(True)
+        self.weight_transfer_heatmap_toggle.setChecked(True)
+        self._refresh_weight_preview_view()
         report = preview.report()
         source = self.scene.objects[preview.source_id]
         target = self.scene.objects[preview.target_id]
@@ -5793,6 +5836,9 @@ class AuroraMainWindow(QMainWindow):
             operation = "approve_clothing_binding_transfer" if creates_binding else "apply_skin_weight_transfer"
             result = self.engine.execute(operation, args)
             self._weight_transfer_preview = None
+            self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self._refresh_weight_preview_view()
             self.mark_dirty()
             self.refresh_scene()
             details = result.details
@@ -5802,12 +5848,19 @@ class AuroraMainWindow(QMainWindow):
             )
         except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
             self._weight_transfer_preview = None
+            self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self._refresh_weight_preview_view()
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
             self.report_error(f"Transfer was rejected without changing the target: {exc}")
 
     def cancel_skin_weight_transfer(self):
         self._weight_transfer_preview = None
+        if hasattr(self, "weight_transfer_heatmap_toggle"):
+            self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self._refresh_weight_preview_view()
         worker = self._weight_transfer_worker
         if worker is not None:
             worker.cancel_event.set()

@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 import uuid
+from types import SimpleNamespace
 
 from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationKeyframe
 from aurora_standalone.operations import OperationEngine
@@ -98,6 +99,24 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual(5, self.window.clothing_fit_sample_interval.value())
         self.assertEqual("Select Crossing Faces", self.window.clothing_fit_select_faces_button.text())
         self.assertGreaterEqual(self.window.clothing_fit_garment.findData(garment.id), 0)
+
+    def test_transfer_preview_can_drive_heatmap_before_binding(self):
+        self.window.scene.active_object_id = self.mesh_id
+        self.window.rig_skeleton_combo.addItem("Test rig", self.skeleton_id)
+        self.window.rig_bone_combo.addItem("Root", self.bone_id)
+        self.window.rig_skeleton_combo.setCurrentIndex(
+            self.window.rig_skeleton_combo.findData(self.skeleton_id)
+        )
+        preview = SimpleNamespace(
+            target_id=self.mesh_id, skeleton_id=self.skeleton_id,
+            vertex_weights={0: {self.bone_id: 0.75}, 1: {}},
+        )
+        self.window._weight_transfer_preview = (preview, {})
+        self.window.weight_transfer_heatmap_toggle.setChecked(True)
+        self.assertEqual(
+            (self.mesh_id, self.bone_id, {0: 0.75, 1: 0.0}),
+            self.window._active_transfer_weight_visualization(),
+        )
 
     def test_avatar_panel_reports_unknown_bind_and_joint_data_separately(self):
         rig = self.window.scene.skeletons[self.skeleton_id]

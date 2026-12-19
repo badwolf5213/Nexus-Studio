@@ -328,6 +328,26 @@ class WeightPaintModelTests(unittest.TestCase):
         self.assertTrue(cpu_frame.faces)
         self.assertNotEqual(cpu_frame.faces[0].color, cpu_frame.faces[-1].color)
 
+    def test_detached_transfer_heat_values_render_on_unbound_garment(self):
+        garment = self.scene.add_box("Unbound garment", (0.5, 0.5, 0.5))
+        proposed = {index: (1.0 if index % 2 else 0.0)
+                    for index in range(len(garment.mesh.vertices))}
+        viewport = ViewportState(str(uuid.uuid4()), "perspective", "perspective")
+        geometry = build_mesh_geometry(
+            self.scene, viewport, validate_scene=False,
+            weight_visualization=(garment.id, self.bone_b), weight_values=proposed,
+        )
+        vertex_colors = [struct.unpack_from("<4f", geometry.triangles, offset + 6 * 4)
+                         for offset in range(0, len(geometry.triangles), 10 * 4)]
+        self.assertTrue(any(max(abs(a - b) for a, b in zip(weight_color(0.0), color)) < 1e-6
+                            for color in vertex_colors))
+        self.assertTrue(any(max(abs(a - b) for a, b in zip(weight_color(1.0), color)) < 1e-6
+                            for color in vertex_colors))
+        cpu_frame = project_scene(self.scene, viewport, 640, 480,
+                                  weight_visualization=(garment.id, self.bone_b),
+                                  weight_values=proposed)
+        self.assertNotEqual(cpu_frame.faces[0].color, cpu_frame.faces[-1].color)
+
 
 class RealRigWeightPaintTests(unittest.TestCase):
     def test_aurora_rig_03_edit_preserves_source_baseline_and_is_undoable(self):

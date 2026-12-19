@@ -554,9 +554,10 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                             key=lambda item: priority.get(item, 0))
                 color = palette.get(state, palette["unknown"])
             elif (weight_visualization is not None and weight_visualization[0] == obj.id
-                    and binding is not None):
+                    and (binding is not None or weight_values is not None)):
                 amount = sum((weight_values[index] if weight_values is not None and index in weight_values
-                              else binding.weights[index].get(weight_visualization[1], 0.0))
+                              else (binding.weights[index].get(weight_visualization[1], 0.0)
+                                    if binding is not None else 0.0))
                              for index in face) / len(face)
                 color = tuple(round(component * 255) for component in weight_color(amount)[:3])
             else:

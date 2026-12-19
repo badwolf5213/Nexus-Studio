@@ -199,7 +199,7 @@ def build_mesh_geometry(
         selected = viewport.overlays_visible and obj.id in selected_ids
         active_weight_view = (weight_visualization is not None
                               and weight_visualization[0] == obj.id
-                              and obj.skin_binding is not None)
+                              and (obj.skin_binding is not None or weight_values is not None))
         active_fit_view = fit_visualization is not None and fit_visualization[0] == obj.id
         weight_bone_id = weight_visualization[1] if active_weight_view else None
         if viewport.shading != "wireframe":
@@ -226,7 +226,8 @@ def build_mesh_geometry(
                         and face_index in scene.selected_face_indices else face_base)
                 tint_by_vertex = ({index: weight_color(
                     weight_values[index] if weight_values is not None and index in weight_values
-                    else obj.skin_binding.weights[index].get(weight_bone_id, 0.0)
+                    else (obj.skin_binding.weights[index].get(weight_bone_id, 0.0)
+                          if obj.skin_binding is not None else 0.0)
                 ) for index in face} if active_weight_view else None)
                 if active_fit_view:
                     states = fit_visualization[1]

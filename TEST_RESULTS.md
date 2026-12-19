@@ -1,5 +1,11 @@
 # Test results
 
+## Detached transfer-weight viewport preview - 2026-12-18
+
+- Controlled Weight Transfer now has a separate “Show proposed weights in viewport” toggle. It renders the selected bone’s proposed heat values on the target without applying weights or requiring an unbound garment to become bound. Both GPU geometry and the CPU fallback use the detached values. The preview is cleared on apply, cancel, selection/project changes, and stale-result rejection; committed/source weight data is unchanged before approval.
+- Focused CPU/GPU renderer and offscreen UI tests passed. Full isolated standalone suite: **386 run, 384 passed, 0 failed, 2 skipped**; both skips require the unavailable Ruth2 source fixture. `compileall` and `git diff --check` passed. Expected injected OpenGL initialization failure diagnostic came from CPU fallback coverage.
+- This is a bone-weight heat map, not a rendered deformed garment. The provisional deformation is still reported numerically; a detached mesh deformation overlay and actual clothing/viewer acceptance remain open. No desktop visual review was performed.
+
 ## Cancellable animation-sampled clothing diagnostics - 2026-12-18
 
 - Avatar > Clothing Fit now samples a selected animation clip at a user-configured frame interval. Sampling is capped at 256 explicit frames, includes the clip end, reports discrete sample counts and the minimum-distance sample, and exposes flagged vertices/faces from that worst sample. It reports that samples are discrete and uses the current stored shape configuration; continuous motion and shape-preset batches are not tested. Work runs against a detached scene copy, reports progress, checks cancellation through geometry traversal, and leaves the project unchanged. The fit-face selection button is now present in the panel.
