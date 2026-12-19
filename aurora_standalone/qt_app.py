@@ -70,7 +70,8 @@ from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
     _camera, _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_origin,
     pick_scene, project_scene, project_world_point,
-    hidden_object_ids, projected_components_in_rect, projected_object_rects, scene_bounds, viewport_drag_delta,
+    hidden_object_ids, projected_components_in_rect, projected_object_rects, project_mesh_preview_edges,
+    scene_bounds, viewport_drag_delta,
     translate_object_world,
 )
 from .weight_reduction import (
@@ -81,7 +82,11 @@ from .skin_transfer import (
     preview_clothing_binding_transfer as build_clothing_binding_preview,
     preview_weight_transfer as build_weight_transfer_preview,
 )
-from .clothing_fit import ClothingFitBatchReport, analyze_clothing_clearance, analyze_clothing_fit_animation
+from .clothing_fit import (
+    ClothingFitBatchReport, analyze_clothing_clearance, analyze_clothing_fit_animation,
+    analyze_clothing_fit_matrix, create_clearance_fit_preview, create_smooth_fit_preview,
+    create_surface_offset_preview, _fit_fingerprint,
+)
 from .skin_mirror import match_mirrored_vertices
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
@@ -507,7 +512,7 @@ class _ClothingFitWorker(QRunnable):
     """Analyze a detached scene snapshot without blocking or mutating the project."""
 
     def __init__(self, scene_data, body_id, garment_id, threshold, receiver, progress_receiver,
-                 *, clip_id=None, frames=None):
+                 *, clip_id=None, frames=None, shape_configs=None, animation_configs=None):
         super().__init__()
         self.scene_data = scene_data
         self.body_id = body_id
@@ -515,6 +520,8 @@ class _ClothingFitWorker(QRunnable):
         self.threshold = threshold
         self.clip_id = clip_id
         self.frames = frames
+        self.shape_configs = shape_configs
+        self.animation_configs = animation_configs
         self.cancel_event = threading.Event()
         self.scene_fingerprint = None
         self.signals = _ClothingFitSignals()
@@ -526,7 +533,13 @@ class _ClothingFitWorker(QRunnable):
         try:
             scene = Scene.from_dict(self.scene_data)
             progress = lambda done, total, phase: self.signals.progress.emit(self, done, total, phase)
-            if self.frames is not None:
+            if self.shape_configs is not None:
+                report = analyze_clothing_fit_matrix(
+                    scene, self.body_id, self.garment_id, self.shape_configs,
+                    self.animation_configs, threshold=self.threshold,
+                    cancel_event=self.cancel_event, progress=progress,
+                )
+            elif self.frames is not None:
                 report = analyze_clothing_fit_animation(
                     scene, self.body_id, self.garment_id, self.clip_id, self.frames,
                     threshold=self.threshold, cancel_event=self.cancel_event, progress=progress,
@@ -541,6 +554,55 @@ class _ClothingFitWorker(QRunnable):
             self.signals.completed.emit(
                 self, None, str(exc) or type(exc).__name__, self.cancel_event.is_set()
             )
+
+
+class _GeometryFitSignals(QObject):
+    completed = Signal(object, object, object, bool)
+    progress = Signal(object, int, int, str)
+
+
+class _GeometryFitWorker(QRunnable):
+    """Build a detached rest-geometry preview without blocking the viewport thread."""
+
+    def __init__(self, scene_data, object_id, operation, indices, value,
+                 receiver, progress_receiver, reference_body_id=None, fingerprint=None):
+        super().__init__()
+        self.scene_data = scene_data
+        self.object_id = object_id
+        self.operation = operation
+        self.indices = tuple(indices)
+        self.value = value
+        self.reference_body_id = reference_body_id
+        self.cancel_event = threading.Event()
+        self.signals = _GeometryFitSignals()
+        self.signals.completed.connect(receiver)
+        self.signals.progress.connect(progress_receiver)
+        self.fingerprint = fingerprint
+
+    @Slot()
+    def run(self):
+        try:
+            scene = Scene.from_dict(self.scene_data)
+            progress = lambda done, total, phase: self.signals.progress.emit(self, done, total, phase)
+            if self.operation == "offset":
+                preview = create_surface_offset_preview(
+                    scene, self.object_id, self.indices, self.value,
+                    cancel_event=self.cancel_event, progress=progress,
+                )
+            elif self.operation == "clearance":
+                preview = create_clearance_fit_preview(
+                    scene, self.reference_body_id, self.object_id, self.indices, self.value,
+                    cancel_event=self.cancel_event, progress=progress,
+                )
+            else:
+                preview = create_smooth_fit_preview(
+                    scene, self.object_id, self.indices, strength=0.35, iterations=2,
+                    preserve_boundary=True, cancel_event=self.cancel_event, progress=progress,
+                )
+            self.signals.completed.emit(self, preview, None, False)
+        except Exception as exc:
+            self.signals.completed.emit(self, None, str(exc) or type(exc).__name__,
+                                        self.cancel_event.is_set())
 
 
 def _decode_live_mesh_images(scene: Scene, selected_ids: list[str], assets: dict[str, bytes], cancel_event):
@@ -877,6 +939,13 @@ class ViewportCanvas(QOpenGLWidget):
         painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
         painter.setPen(QColor("#d8e9ed"))
         painter.drawText(15, 23, self.state.view_type.upper())
+        preview_edges = self.window._active_detached_mesh_preview()
+        if preview_edges is not None:
+            for line in project_mesh_preview_edges(
+                    self.window.scene, preview_edges[0], preview_edges[1], self.state,
+                    max(1, self.width()), max(1, self.height()), color=preview_edges[2]):
+                painter.setPen(QPen(QColor(*line.color), line.width))
+                painter.drawLine(QPointF(*line.start), QPointF(*line.end))
         if self.window._gpu_texture_errors:
             painter.setPen(QColor("#ffc66d"))
             reason = next(iter(self.window._gpu_texture_errors.values()))
@@ -981,6 +1050,7 @@ class ViewportCanvas(QOpenGLWidget):
                               if self.window._weight_stroke and weight_view
                               and self.window._weight_stroke["object_id"] == weight_view[0] else None))
             fit_view = self.window._active_fit_visualization()
+            preview_edges = self.window._active_detached_mesh_preview()
             frame = project_scene(
                 self.window.scene, self.state, max(1, self.width()), max(1, self.height()),
                 weight_visualization=weight_view, weight_values=weight_values,
@@ -1001,6 +1071,12 @@ class ViewportCanvas(QOpenGLWidget):
                 painter.setPen(QPen(_color(line.color), line.width))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
+            if preview_edges is not None:
+                for line in project_mesh_preview_edges(
+                        self.window.scene, preview_edges[0], preview_edges[1], self.state,
+                    max(1, self.width()), max(1, self.height()), color=preview_edges[2]):
+                    painter.setPen(QPen(_color(line.color), line.width))
+                    painter.drawLine(QPointF(*line.start), QPointF(*line.end))
             for vertex in frame.vertices:
                 painter.setPen(QPen(QColor("#0d141c"), 1))
                 painter.setBrush(QColor("#39c9b7") if vertex.selected else QColor("#e4f2f4"))
@@ -1788,6 +1864,7 @@ class AuroraMainWindow(QMainWindow):
         self._fit_visualization_enabled = False
         self._fit_report_generation = None
         self._weight_transfer_preview = None
+        self._clothing_geometry_preview = None
         self._weight_transfer_worker = None
         self._weight_transfer_progress_dialog = None
         self._weight_locked_bone_ids = set()
@@ -2104,10 +2181,36 @@ class AuroraMainWindow(QMainWindow):
         values = {index: row.get(bone_id, 0.0) for index, row in preview.vertex_weights.items()}
         return preview.target_id, bone_id, values
 
+    def _active_detached_mesh_preview(self):
+        fit = getattr(self, "_clothing_geometry_preview", None)
+        if fit is not None and self.scene.active_object_id == fit.garment_id:
+            try:
+                if _fit_fingerprint(self.scene, fit.garment_id, fit.reference_body_id) == fit.fingerprint:
+                    return fit.garment_id, fit.proposed_vertices, (53, 220, 203)
+            except (ValueError, KeyError, TypeError):
+                pass
+        pending = self._weight_transfer_preview
+        if pending is None or not self.weight_transfer_deformation_toggle.isChecked():
+            return None
+        preview, _parameters = pending
+        target = self.scene.objects.get(preview.target_id)
+        if (self.scene.active_object_id != preview.target_id or target is None or target.mesh is None
+                or not preview.proposed_vertices
+                or len(preview.proposed_vertices) != len(target.mesh.vertices)):
+            return None
+        return preview.target_id, preview.proposed_vertices, (255, 166, 64)
+
     def _refresh_weight_preview_view(self, *_args):
         self._weight_preview_generation += 1
         for canvas in self._canvases.values():
             canvas.update()
+
+    def _set_transfer_preview_mode(self, mode, enabled):
+        other = (self.weight_transfer_deformation_toggle if mode == "weights"
+                 else self.weight_transfer_heatmap_toggle)
+        if enabled and other.isChecked():
+            other.setChecked(False)
+        self._refresh_weight_preview_view()
 
     def _active_fit_visualization(self):
         if (not self._fit_visualization_enabled
@@ -4363,8 +4466,14 @@ class AuroraMainWindow(QMainWindow):
         transfer_form.addRow(transfer_buttons)
         self.weight_transfer_heatmap_toggle = QCheckBox("Show proposed weights in viewport")
         self.weight_transfer_heatmap_toggle.setEnabled(False)
-        self.weight_transfer_heatmap_toggle.toggled.connect(self._refresh_weight_preview_view)
+        self.weight_transfer_heatmap_toggle.toggled.connect(
+            lambda enabled: self._set_transfer_preview_mode("weights", enabled))
         transfer_form.addRow(self.weight_transfer_heatmap_toggle)
+        self.weight_transfer_deformation_toggle = QCheckBox("Show proposed deformation wireframe")
+        self.weight_transfer_deformation_toggle.setEnabled(False)
+        self.weight_transfer_deformation_toggle.toggled.connect(
+            lambda enabled: self._set_transfer_preview_mode("deformation", enabled))
+        transfer_form.addRow(self.weight_transfer_deformation_toggle)
         self.weight_transfer_report = QLabel(
             "Choose a confirmed source body and an established target, or an unrigged garment. "
             "For a new garment, select its intended skeleton above. Preview remains detached until approved."
@@ -4387,6 +4496,28 @@ class AuroraMainWindow(QMainWindow):
         self.clothing_fit_threshold.setDecimals(5)
         self.clothing_fit_threshold.setSuffix(" m")
         fit_form.addRow("Minimum surface clearance", self.clothing_fit_threshold)
+        self.clothing_fit_offset = self._number(0.005, -1000.0, 1000.0)
+        self.clothing_fit_offset.setDecimals(5)
+        self.clothing_fit_offset.setSuffix(" m")
+        fit_form.addRow("Selected-region surface offset", self.clothing_fit_offset)
+        fit_adjustments = QHBoxLayout()
+        self.clothing_fit_offset_preview_button = QPushButton("Preview Offset")
+        self.clothing_fit_offset_preview_button.clicked.connect(self.preview_clothing_surface_offset)
+        self.clothing_fit_smooth_preview_button = QPushButton("Preview Smooth")
+        self.clothing_fit_smooth_preview_button.clicked.connect(self.preview_clothing_smooth)
+        self.clothing_fit_clearance_preview_button = QPushButton("Preview Clearance")
+        self.clothing_fit_clearance_preview_button.clicked.connect(self.preview_clothing_clearance)
+        self.clothing_fit_apply_geometry_button = QPushButton("Approve Geometry")
+        self.clothing_fit_apply_geometry_button.setEnabled(False)
+        self.clothing_fit_apply_geometry_button.clicked.connect(self.apply_clothing_geometry_preview)
+        self.clothing_fit_cancel_geometry_button = QPushButton("Cancel Geometry")
+        self.clothing_fit_cancel_geometry_button.setEnabled(False)
+        self.clothing_fit_cancel_geometry_button.clicked.connect(self.cancel_clothing_geometry_preview)
+        for button in (self.clothing_fit_offset_preview_button, self.clothing_fit_smooth_preview_button,
+                       self.clothing_fit_clearance_preview_button,
+                       self.clothing_fit_apply_geometry_button, self.clothing_fit_cancel_geometry_button):
+            fit_adjustments.addWidget(button)
+        fit_form.addRow(fit_adjustments)
         self.clothing_fit_clip = QComboBox()
         fit_form.addRow("Animation clip", self.clothing_fit_clip)
         self.clothing_fit_sample_interval = QSpinBox()
@@ -4394,10 +4525,24 @@ class AuroraMainWindow(QMainWindow):
         self.clothing_fit_sample_interval.setValue(5)
         self.clothing_fit_sample_interval.setSuffix(" frames")
         fit_form.addRow("Batch sample interval", self.clothing_fit_sample_interval)
+        self.clothing_fit_shapes = QListWidget()
+        self.clothing_fit_shapes.setMaximumHeight(90)
+        fit_form.addRow("Shape samples", self.clothing_fit_shapes)
+        shape_sample_actions = QHBoxLayout()
+        add_shape_sample = QPushButton("Add JSON/XML Shape…")
+        add_shape_sample.clicked.connect(self.add_clothing_fit_shape_sample)
+        shape_sample_actions.addWidget(add_shape_sample)
+        self.clothing_fit_include_neutral = QCheckBox("Include neutral pose")
+        self.clothing_fit_include_neutral.setChecked(True)
+        shape_sample_actions.addWidget(self.clothing_fit_include_neutral)
+        fit_form.addRow(shape_sample_actions)
+        self.clothing_fit_clips = QListWidget()
+        self.clothing_fit_clips.setMaximumHeight(90)
+        fit_form.addRow("Additional clips (check to sample)", self.clothing_fit_clips)
         fit_actions = QHBoxLayout()
         self.clothing_fit_analyze_button = QPushButton("Analyze Current Pose")
         self.clothing_fit_analyze_button.clicked.connect(self.analyze_clothing_fit)
-        self.clothing_fit_batch_button = QPushButton("Sample Animation")
+        self.clothing_fit_batch_button = QPushButton("Sample Shapes + Animations")
         self.clothing_fit_batch_button.clicked.connect(lambda: self.analyze_clothing_fit(batch=True))
         self.clothing_fit_cancel_button = QPushButton("Cancel")
         self.clothing_fit_cancel_button.setEnabled(False)
@@ -4419,7 +4564,7 @@ class AuroraMainWindow(QMainWindow):
         fit_form.addRow(self.clothing_fit_overlay_toggle)
         fit_form.addRow(QLabel(
             "Overlay: red crossing, orange low clearance, yellow provisional inside, green clear, gray unknown. "
-            "Ray-parity results remain provisional; self-intersections are not checked."
+            "Inside/outside uses ray parity only when the body passes topology and self-intersection qualification."
         ))
         self.clothing_fit_report = QLabel(
             "Samples garment vertices against the current body surface and current evaluated pose. "
@@ -4430,9 +4575,12 @@ class AuroraMainWindow(QMainWindow):
         layout.addWidget(fit_group)
         self._clothing_fit_worker = None
         self._clothing_fit_progress_dialog = None
+        self._clothing_geometry_worker = None
+        self._clothing_geometry_progress_dialog = None
         self._clothing_fit_report_data = None
         self._clothing_fit_batch_report_data = None
         self._fit_report_generation = None
+        self._populate_clothing_fit_shape_samples()
 
         pose_group = QGroupBox("Bone Pose Preview")
         pose_form = QFormLayout(pose_group)
@@ -4814,6 +4962,8 @@ class AuroraMainWindow(QMainWindow):
             return
         if self._clothing_fit_worker is not None:
             self.cancel_clothing_fit()
+        if self._clothing_geometry_worker is not None or self._clothing_geometry_preview is not None:
+            self.cancel_clothing_geometry_preview()
         options = sorted((obj for obj in self.scene.objects.values() if obj.mesh is not None),
                          key=lambda item: item.name.casefold())
         for combo in (self.clothing_fit_body, self.clothing_fit_garment):
@@ -4834,10 +4984,244 @@ class AuroraMainWindow(QMainWindow):
         clip_index = self.clothing_fit_clip.findData(previous_clip)
         self.clothing_fit_clip.setCurrentIndex(clip_index if clip_index >= 0 else 0)
         del blocker
-        self.clothing_fit_batch_button.setEnabled(bool(self.scene.animation_clips))
+        previous_animation_checks = {
+            self.clothing_fit_clips.item(index).data(Qt.ItemDataRole.UserRole):
+            self.clothing_fit_clips.item(index).checkState()
+            for index in range(self.clothing_fit_clips.count())
+        }
+        self.clothing_fit_clips.clear()
+        for clip in sorted(self.scene.animation_clips.values(), key=lambda item: item.name.casefold()):
+            item = QListWidgetItem(clip.name)
+            item.setData(Qt.ItemDataRole.UserRole, clip.id)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(previous_animation_checks.get(clip.id, Qt.CheckState.Unchecked))
+            self.clothing_fit_clips.addItem(item)
+        self.clothing_fit_batch_button.setEnabled(True)
+        self._populate_clothing_fit_shape_samples()
         self._clothing_fit_report_data = None
         self._clothing_fit_batch_report_data = None
         self.clothing_fit_select_button.setEnabled(False)
+
+    def _populate_clothing_fit_shape_samples(self):
+        if not hasattr(self, "clothing_fit_shapes"):
+            return
+        saved = [(self.clothing_fit_shapes.item(index).text(),
+                  self.clothing_fit_shapes.item(index).data(Qt.ItemDataRole.UserRole),
+                  self.clothing_fit_shapes.item(index).checkState())
+                 for index in range(self.clothing_fit_shapes.count())
+                 if self.clothing_fit_shapes.item(index).data(Qt.ItemDataRole.UserRole + 1) == "file"]
+        previous_checks = {
+            self.clothing_fit_shapes.item(index).data(Qt.ItemDataRole.UserRole + 1):
+            self.clothing_fit_shapes.item(index).checkState()
+            for index in range(self.clothing_fit_shapes.count())
+        }
+        self.clothing_fit_shapes.clear()
+        active = self.scene.objects.get(self.clothing_fit_body.currentData())
+        if active is None or active.skin_binding is None:
+            candidate = self.scene.objects.get(self.clothing_fit_garment.currentData())
+            active = candidate if candidate is not None and candidate.skin_binding is not None else active
+        rig = self.scene.skeletons.get(active.skin_binding.skeleton_id) if active and active.skin_binding else None
+        current = {"name": "Current shape", "values": dict(rig.avatar_shape_values) if rig else {},
+                   "sex": rig.avatar_shape_sex if rig else "female"}
+        for label, key, config, checked in (
+                ("Neutral shape", "neutral", {"name": "Neutral", "values": {}, "sex": "female"}, True),
+                ("Current shape", "current", current, True)):
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, config)
+            item.setData(Qt.ItemDataRole.UserRole + 1, key)
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(previous_checks.get(key, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked))
+            self.clothing_fit_shapes.addItem(item)
+        for text, config, check_state in saved:
+            item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole, config)
+            item.setData(Qt.ItemDataRole.UserRole + 1, "file")
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(check_state)
+            self.clothing_fit_shapes.addItem(item)
+
+    def add_clothing_fit_shape_sample(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Add Shape Sample", "", "Shape presets and Linden XML (*.json *.xml);;All files (*.*)")
+        if not path:
+            return
+        source = Path(path)
+        try:
+            if source.suffix.lower() == ".xml":
+                parsed = parse_shape_xml(source.read_bytes())
+                config = {"name": source.stem, "values": parsed["values"], "sex": parsed["sex"]}
+            else:
+                payload = json.loads(source.read_text(encoding="utf-8"))
+                if (not isinstance(payload, dict) or payload.get("format") != "aurora-avatar-shape"
+                        or payload.get("version") != 1 or not isinstance(payload.get("values"), dict)):
+                    raise ValueError("Unsupported Aurora avatar shape preset")
+                from .avatar_shape import validate_shape_values
+                validate_shape_values(payload["values"], payload.get("sex"))
+                config = {"name": source.stem, "values": payload["values"], "sex": payload["sex"]}
+            item = QListWidgetItem(config["name"])
+            item.setData(Qt.ItemDataRole.UserRole, config)
+            item.setData(Qt.ItemDataRole.UserRole + 1, "file")
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(Qt.CheckState.Checked)
+            self.clothing_fit_shapes.addItem(item)
+        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            self.report_error(f"Could not add shape sample: {exc}")
+
+    def preview_clothing_surface_offset(self):
+        self._create_clothing_geometry_preview("offset")
+
+    def preview_clothing_smooth(self):
+        self._create_clothing_geometry_preview("smooth")
+
+    def preview_clothing_clearance(self):
+        self._create_clothing_geometry_preview("clearance")
+
+    def _create_clothing_geometry_preview(self, operation):
+        object_id = self.clothing_fit_garment.currentData()
+        if (not object_id or self.scene.active_object_id != object_id
+                or self.scene.selection_mode != "vertex" or self.scene.component_object_id != object_id
+                or not self.scene.selected_vertex_indices):
+            self.report_error("Select the garment in Vertex mode and select the region to fit.")
+            return
+        if self._clothing_geometry_worker is not None:
+            self.report_error("Wait for or cancel the current fitting preview first.")
+            return
+        body_id = self.clothing_fit_body.currentData() if operation == "clearance" else None
+        value = (self.clothing_fit_offset.value() if operation == "offset"
+                 else self.clothing_fit_threshold.value() if operation == "clearance" else 0.0)
+        try:
+            scene_data = self.scene.to_dict()
+            fingerprint = _fit_fingerprint(self.scene, object_id, body_id)
+            worker = _GeometryFitWorker(
+                scene_data, object_id, operation, self.scene.selected_vertex_indices, value,
+                self._clothing_geometry_preview_completed, self._clothing_geometry_preview_progress,
+                body_id, fingerprint,
+            )
+        except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
+            self.report_error(f"Fitting preview was not created: {exc}")
+            return
+        self._clothing_geometry_worker = worker
+        self.clothing_fit_offset_preview_button.setEnabled(False)
+        self.clothing_fit_smooth_preview_button.setEnabled(False)
+        self.clothing_fit_clearance_preview_button.setEnabled(False)
+        self.clothing_fit_cancel_geometry_button.setEnabled(True)
+        dialog = QProgressDialog("Preparing detached fitting preview…", "Cancel", 0, 0, self)
+        dialog.setWindowTitle("Clothing Fit Preview")
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.setMinimumDuration(0)
+        dialog.setAutoClose(False)
+        dialog.setAutoReset(False)
+        dialog.canceled.connect(worker.cancel_event.set)
+        dialog.show()
+        self._clothing_geometry_progress_dialog = dialog
+        self.clothing_fit_report.setText("Building detached rest-space fitting preview; scene geometry is unchanged…")
+        self._export_pool.start(worker)
+
+    @Slot(object, int, int, str)
+    def _clothing_geometry_preview_progress(self, worker, done, total, phase):
+        if worker is not self._clothing_geometry_worker or self._clothing_geometry_progress_dialog is None:
+            return
+        dialog = self._clothing_geometry_progress_dialog
+        if total > 0:
+            dialog.setRange(0, 1000)
+            dialog.setValue(min(1000, int(done * 1000 / total)))
+            dialog.setLabelText(f"{phase} ({min(100, int(done * 100 / total))}%)")
+        else:
+            dialog.setRange(0, 0)
+            dialog.setLabelText(phase)
+
+    @Slot(object, object, object, bool)
+    def _clothing_geometry_preview_completed(self, worker, preview, error, cancelled):
+        if worker is not self._clothing_geometry_worker:
+            return
+        self._clothing_geometry_worker = None
+        dialog = self._clothing_geometry_progress_dialog
+        self._clothing_geometry_progress_dialog = None
+        if dialog is not None:
+            dialog.close()
+        self.clothing_fit_offset_preview_button.setEnabled(True)
+        self.clothing_fit_smooth_preview_button.setEnabled(True)
+        self.clothing_fit_clearance_preview_button.setEnabled(True)
+        if cancelled:
+            self._clothing_geometry_preview = None
+            self.clothing_fit_apply_geometry_button.setEnabled(False)
+            self.clothing_fit_cancel_geometry_button.setEnabled(False)
+            self.clothing_fit_report.setText("Fitting preview cancelled; the scene was not changed.")
+            return
+        if error:
+            self._clothing_geometry_preview = None
+            self.clothing_fit_apply_geometry_button.setEnabled(False)
+            self.clothing_fit_cancel_geometry_button.setEnabled(False)
+            self.clothing_fit_report.setText(f"No fitting preview was created: {error}")
+            return
+        try:
+            current = _fit_fingerprint(self.scene, preview.garment_id, preview.reference_body_id)
+        except (ValueError, KeyError, TypeError):
+            current = None
+        if current != worker.fingerprint:
+            self._clothing_geometry_preview = None
+            self.clothing_fit_apply_geometry_button.setEnabled(False)
+            self.clothing_fit_cancel_geometry_button.setEnabled(False)
+            self.clothing_fit_report.setText("Fitting preview discarded because geometry or transforms changed.")
+            return
+        self._clothing_geometry_preview = preview
+        self.clothing_fit_apply_geometry_button.setEnabled(bool(preview.affected_vertices))
+        self.clothing_fit_cancel_geometry_button.setEnabled(True)
+        self.clothing_fit_report.setText(
+            f"Detached {preview.operation.replace('_', ' ')} preview: {len(preview.affected_vertices):,} vertices; "
+            f"maximum displacement {preview.maximum_displacement:.6g} m, mean "
+            f"{preview.mean_displacement:.6g} m. Teal wireframe shows proposed rest geometry. "
+            "Bound garments require neutral pose and no active avatar shape; original geometry remains unchanged."
+        )
+        for canvas in self._canvases.values():
+            canvas.update()
+
+    def cancel_clothing_geometry_preview(self):
+        self._clothing_geometry_preview = None
+        worker = self._clothing_geometry_worker
+        if worker is not None:
+            worker.cancel_event.set()
+            self._clothing_geometry_worker = None
+        dialog = self._clothing_geometry_progress_dialog
+        self._clothing_geometry_progress_dialog = None
+        if dialog is not None:
+            dialog.close()
+        if hasattr(self, "clothing_fit_apply_geometry_button"):
+            self.clothing_fit_apply_geometry_button.setEnabled(False)
+            self.clothing_fit_cancel_geometry_button.setEnabled(False)
+            self.clothing_fit_offset_preview_button.setEnabled(True)
+            self.clothing_fit_smooth_preview_button.setEnabled(True)
+            self.clothing_fit_clearance_preview_button.setEnabled(True)
+        for canvas in getattr(self, "_canvases", {}).values():
+            canvas.update()
+
+    def apply_clothing_geometry_preview(self):
+        preview = self._clothing_geometry_preview
+        if preview is None:
+            return
+        try:
+            if _fit_fingerprint(self.scene, preview.garment_id, preview.reference_body_id) != preview.fingerprint:
+                raise ValueError("Fitting preview is stale; create a new preview from the current garment.")
+            answer = QMessageBox.question(
+                self, "Approve Clothing Fit", "Apply this fitting adjustment as one undoable rest-geometry edit?",
+                QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
+            )
+            if answer != QMessageBox.StandardButton.Apply:
+                return
+            positions = [preview.proposed_vertices[index] for index in preview.affected_vertices]
+            self.engine.execute("apply_clothing_fit_geometry", {
+                "object_id": preview.garment_id, "vertex_indices": list(preview.affected_vertices),
+                "positions": positions, "expected_fingerprint": preview.fingerprint,
+                "reference_body_id": preview.reference_body_id,
+            })
+            self.cancel_clothing_geometry_preview()
+            self.mark_dirty()
+            self.refresh_scene()
+            self.statusBar().showMessage("Clothing fit geometry applied. Undo restores the previous vertices.", 5000)
+        except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
+            self.cancel_clothing_geometry_preview()
+            self.report_error(f"Fitting change was rejected without modifying the garment: {exc}")
 
     def analyze_clothing_fit(self, batch=False):
         body_id = self.clothing_fit_body.currentData()
@@ -4847,27 +5231,42 @@ class AuroraMainWindow(QMainWindow):
             return
         try:
             clip_id, frames = None, None
+            shape_configs = animation_configs = None
             if batch:
-                clip_id = self.clothing_fit_clip.currentData()
-                clip = self.scene.animation_clips.get(clip_id) if clip_id else None
-                if clip is None:
-                    self.report_error("Choose an animation clip before batch fit testing.")
+                shape_configs = [self.clothing_fit_shapes.item(index).data(Qt.ItemDataRole.UserRole)
+                                 for index in range(self.clothing_fit_shapes.count())
+                                 if self.clothing_fit_shapes.item(index).checkState() == Qt.CheckState.Checked]
+                if not shape_configs:
+                    self.report_error("Check at least one shape sample before batch fit testing.")
                     return
                 interval = self.clothing_fit_sample_interval.value()
-                frames = []
-                frame = float(clip.frame_start)
-                while frame < clip.frame_end:
-                    frames.append(frame)
-                    frame += interval
-                frames.append(float(clip.frame_end))
-                if len(frames) > 256:
-                    self.report_error("This interval would create more than 256 frame samples; increase the interval.")
+                animation_configs = []
+                if self.clothing_fit_include_neutral.isChecked():
+                    animation_configs.append({"clip_id": None, "frames": [0.0]})
+                selected_clips = [self.clothing_fit_clips.item(index).data(Qt.ItemDataRole.UserRole)
+                                  for index in range(self.clothing_fit_clips.count())
+                                  if self.clothing_fit_clips.item(index).checkState() == Qt.CheckState.Checked]
+                for selected_clip in selected_clips:
+                    clip = self.scene.animation_clips[selected_clip]
+                    sampled = []
+                    frame = float(clip.frame_start)
+                    while frame < clip.frame_end:
+                        sampled.append(frame)
+                        frame += interval
+                    sampled.append(float(clip.frame_end))
+                    if len(sampled) > 256:
+                        self.report_error("A clip would create more than 256 frame samples; increase the interval.")
+                        return
+                    animation_configs.append({"clip_id": selected_clip, "frames": sampled})
+                if not animation_configs:
+                    self.report_error("Check one or more clips or include the neutral pose.")
                     return
             scene_data = self.scene.to_dict()
             worker = _ClothingFitWorker(
                 scene_data, body_id, garment_id, self.clothing_fit_threshold.value(),
                 self._clothing_fit_completed, self._clothing_fit_progress,
-                clip_id=clip_id, frames=frames,
+                clip_id=clip_id, frames=frames, shape_configs=shape_configs,
+                animation_configs=animation_configs,
             )
             worker.scene_fingerprint = self._scene_export_fingerprint(scene_data)
         except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
@@ -4876,7 +5275,7 @@ class AuroraMainWindow(QMainWindow):
         self._clothing_fit_report_data = None
         self._clothing_fit_batch_report_data = None
         self._clothing_fit_worker = worker
-        message = "Sampling animation frames for clothing fit…" if batch else \
+        message = "Sampling shape and animation configurations…" if batch else \
             "Analyzing current body and garment geometry…"
         dialog = QProgressDialog(message, "Cancel", 0, 0, self)
         dialog.setWindowTitle("Clothing Fit Diagnostics")
@@ -4917,7 +5316,7 @@ class AuroraMainWindow(QMainWindow):
         if dialog is not None:
             dialog.close()
         self.clothing_fit_analyze_button.setEnabled(True)
-        self.clothing_fit_batch_button.setEnabled(bool(self.scene.animation_clips))
+        self.clothing_fit_batch_button.setEnabled(True)
         self.clothing_fit_cancel_button.setEnabled(False)
         if cancelled:
             self.clothing_fit_report.setText("Fit analysis cancelled; the scene was not changed.")
@@ -4938,13 +5337,14 @@ class AuroraMainWindow(QMainWindow):
             self._fit_report_generation = None
             summary = report.summary()
             self.clothing_fit_report.setText(
-                f"Sampled {summary['sample_count']} discrete frames from {report.clip_id}; "
-                f"worst sampled frame {summary['worst_frame']:.3g} had minimum surface distance "
+                f"Sampled {summary['sample_count']} discrete shape/pose configurations; worst was "
+                f"{summary['worst_shape']} / {summary['worst_animation_id'] or 'neutral'} at frame "
+                f"{summary['worst_frame']:.3g}, with minimum surface distance "
                 f"{summary['minimum_clearance']:.6g} m. Across sampled frames: "
                 f"{summary['total_crossing_face_samples']} crossing-face samples, "
                 f"{summary['total_below_threshold_samples']} below-threshold vertex samples, and "
                 f"{summary['total_provisional_inside_samples']} provisional inside samples. "
-                "Current stored avatar shape settings were used; continuous animation between samples was not tested."
+                "Only selected discrete shapes and frames were tested; continuous motion and unsupported surface morphs were not tested."
             )
             worst = report.worst_report
             self.clothing_fit_select_button.setEnabled(bool(
@@ -5002,7 +5402,7 @@ class AuroraMainWindow(QMainWindow):
             dialog.close()
         if hasattr(self, "clothing_fit_analyze_button"):
             self.clothing_fit_analyze_button.setEnabled(True)
-            self.clothing_fit_batch_button.setEnabled(bool(self.scene.animation_clips))
+            self.clothing_fit_batch_button.setEnabled(True)
             self.clothing_fit_cancel_button.setEnabled(False)
             self.clothing_fit_report.setText("Fit analysis cancelled; the scene was not changed.")
 
@@ -5729,7 +6129,9 @@ class AuroraMainWindow(QMainWindow):
             self._weight_transfer_preview = None
             self.weight_transfer_heatmap_toggle.blockSignals(True)
             self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_deformation_toggle.setChecked(False)
             self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self.weight_transfer_deformation_toggle.setEnabled(False)
             self.weight_transfer_heatmap_toggle.blockSignals(False)
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
@@ -5826,7 +6228,9 @@ class AuroraMainWindow(QMainWindow):
         if cancelled:
             self._weight_transfer_preview = None
             self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_deformation_toggle.setChecked(False)
             self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self.weight_transfer_deformation_toggle.setEnabled(False)
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
             self.weight_transfer_report.setText("Transfer preview cancelled; project weights were not changed.")
@@ -5834,7 +6238,9 @@ class AuroraMainWindow(QMainWindow):
         if error:
             self._weight_transfer_preview = None
             self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_deformation_toggle.setChecked(False)
             self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self.weight_transfer_deformation_toggle.setEnabled(False)
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
             self.weight_transfer_report.setText(f"No preview was created: {error}")
@@ -5847,14 +6253,18 @@ class AuroraMainWindow(QMainWindow):
         if current_fingerprint != worker.scene_fingerprint:
             self._weight_transfer_preview = None
             self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_deformation_toggle.setChecked(False)
             self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self.weight_transfer_deformation_toggle.setEnabled(False)
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
             self.weight_transfer_report.setText("Project changed while previewing; discard it and preview again.")
             return
         self._weight_transfer_preview = (preview, worker.parameters)
         self.weight_transfer_heatmap_toggle.setEnabled(True)
+        self.weight_transfer_deformation_toggle.setEnabled(True)
         self.weight_transfer_heatmap_toggle.setChecked(True)
+        self.weight_transfer_deformation_toggle.setChecked(False)
         self._refresh_weight_preview_view()
         report = preview.report()
         source = self.scene.objects[preview.source_id]
@@ -5899,7 +6309,9 @@ class AuroraMainWindow(QMainWindow):
             result = self.engine.execute(operation, args)
             self._weight_transfer_preview = None
             self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_deformation_toggle.setChecked(False)
             self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self.weight_transfer_deformation_toggle.setEnabled(False)
             self._refresh_weight_preview_view()
             self.mark_dirty()
             self.refresh_scene()
@@ -5911,7 +6323,9 @@ class AuroraMainWindow(QMainWindow):
         except (ValueError, TypeError, KeyError, ArithmeticError) as exc:
             self._weight_transfer_preview = None
             self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_deformation_toggle.setChecked(False)
             self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self.weight_transfer_deformation_toggle.setEnabled(False)
             self._refresh_weight_preview_view()
             self.weight_transfer_apply_button.setEnabled(False)
             self.weight_transfer_cancel_button.setEnabled(False)
@@ -5921,7 +6335,9 @@ class AuroraMainWindow(QMainWindow):
         self._weight_transfer_preview = None
         if hasattr(self, "weight_transfer_heatmap_toggle"):
             self.weight_transfer_heatmap_toggle.setChecked(False)
+            self.weight_transfer_deformation_toggle.setChecked(False)
             self.weight_transfer_heatmap_toggle.setEnabled(False)
+            self.weight_transfer_deformation_toggle.setEnabled(False)
             self._refresh_weight_preview_view()
         worker = self._weight_transfer_worker
         if worker is not None:

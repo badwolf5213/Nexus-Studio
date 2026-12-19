@@ -3717,6 +3717,24 @@ class Scene:
                                        "Resulting vertex position")  # type: ignore[assignment]
         obj.mesh.vertices = candidate
 
+    def set_vertex_positions(self, object_id: str, vertex_indices: list[int], positions) -> None:
+        """Set rest-space vertex positions while keeping established skin rest data aligned."""
+        obj = self._object(object_id)
+        if not isinstance(vertex_indices, list) or not vertex_indices:
+            raise SceneError("Select one or more vertices to fit")
+        if not isinstance(positions, (list, tuple)) or len(positions) != len(vertex_indices):
+            raise SceneError("Fitting positions must match the selected vertices")
+        if any(type(index) is not int or not 0 <= index < len(obj.mesh.vertices) for index in vertex_indices):
+            raise SceneError("Selected fitting vertex is outside the mesh")
+        if len(set(vertex_indices)) != len(vertex_indices):
+            raise SceneError("Fitting vertex selection contains duplicates")
+        candidate = list(obj.mesh.vertices)
+        for index, point in zip(vertex_indices, positions):
+            candidate[index] = _vector(point, 3, "Fitted rest vertex")
+        obj.mesh.vertices = candidate
+        if obj.skin_binding is not None:
+            obj.skin_binding.rest_vertices = list(candidate)
+
     def move_edges(self, object_id: str, edges: list[tuple[int, int]], delta: Vec3) -> None:
         obj = self._object(object_id)
         if not isinstance(edges, list) or not edges:

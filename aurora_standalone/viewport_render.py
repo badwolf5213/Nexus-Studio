@@ -371,6 +371,31 @@ def project_world_point(viewport: ViewportState, width: int, height: int, point:
     return _project(tuple(float(value) for value in point), _camera(viewport, width, height), width, height)
 
 
+def project_mesh_preview_edges(scene: Scene, object_id: str, local_vertices,
+                               viewport: ViewportState, width: int, height: int,
+                               *, color=(255, 166, 64), limit=250_000):
+    """Project a detached local-space mesh preview as an overlay wireframe."""
+    obj = scene.objects.get(object_id)
+    if obj is None or obj.mesh is None or len(local_vertices) != len(obj.mesh.vertices):
+        return ()
+    if len(obj.mesh.edges) > limit:
+        return ()
+    camera = _camera(viewport, width, height)
+    matrix = _world_matrices(scene)[object_id]
+    projected = []
+    for point in local_vertices:
+        if len(point) != 3 or not all(math.isfinite(float(value)) for value in point):
+            return ()
+        projected.append(_project(_transform_point(matrix, tuple(point)), camera, width, height))
+    lines = []
+    for left, right in obj.mesh.edges:
+        first, second = projected[left], projected[right]
+        if first is not None and second is not None:
+            lines.append(ProjectedLine(first[0], second[0], color, 1.6,
+                                       "detached_preview", object_id, (left, right)))
+    return tuple(lines)
+
+
 def viewport_drag_delta(viewport: ViewportState, width: int, height: int, origin: Vec3,
                         dx: float, dy: float) -> Vec3:
     """Convert screen-plane drag pixels to a world-space translation at a point."""

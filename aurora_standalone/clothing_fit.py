@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import math
+import hashlib
+import json
 from dataclasses import dataclass
 
 from .scene import Scene, SceneError
@@ -69,6 +71,8 @@ class ClothingFitSample:
     provisional_inside_vertices: int
     crossing_faces: int
     coplanar_contact_faces: int
+    shape_name: str = "Current"
+    animation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -79,6 +83,8 @@ class ClothingFitBatchReport:
     threshold: float
     samples: tuple[ClothingFitSample, ...]
     worst_report: ClothingClearanceReport
+    worst_shape_name: str = "Current"
+    worst_animation_id: str | None = None
 
     def summary(self):
         worst = min(self.samples, key=lambda sample: sample.minimum_clearance)
@@ -86,11 +92,260 @@ class ClothingFitBatchReport:
             "body_id": self.body_id, "garment_id": self.garment_id, "clip_id": self.clip_id,
             "threshold": self.threshold, "sample_count": len(self.samples),
             "worst_frame": worst.frame, "minimum_clearance": worst.minimum_clearance,
+            "worst_shape": self.worst_shape_name, "worst_animation_id": self.worst_animation_id,
             "total_below_threshold_samples": sum(item.below_threshold_vertices for item in self.samples),
             "total_provisional_inside_samples": sum(item.provisional_inside_vertices for item in self.samples),
             "total_crossing_face_samples": sum(item.crossing_faces for item in self.samples),
             "discrete_samples_only": True,
         }
+
+
+@dataclass(frozen=True)
+class GeometryFitPreview:
+    garment_id: str
+    operation: str
+    fingerprint: str
+    original_vertices: tuple[tuple[float, float, float], ...]
+    proposed_vertices: tuple[tuple[float, float, float], ...]
+    affected_vertices: tuple[int, ...]
+    maximum_displacement: float
+    mean_displacement: float
+    reference_body_id: str | None = None
+
+
+def _fit_fingerprint(scene: Scene, object_id: str, reference_body_id: str | None = None) -> str:
+    obj = scene.objects.get(object_id)
+    if obj is None or obj.mesh is None:
+        raise SceneError("Choose a garment mesh for fitting")
+    ancestors = {}
+    parent_id = obj.parent_id
+    while parent_id is not None and parent_id not in ancestors:
+        parent = scene.objects.get(parent_id)
+        if parent is None:
+            raise SceneError("Garment parent transform is unavailable")
+        ancestors[parent_id] = parent.to_dict()
+        parent_id = parent.parent_id
+    payload = {
+        "object": obj.to_dict(), "parents": ancestors,
+        "skeleton": (scene.skeletons[obj.skin_binding.skeleton_id].to_dict()
+                     if obj.skin_binding else None),
+    }
+    if reference_body_id is not None:
+        reference = scene.objects.get(reference_body_id)
+        if reference is None or reference.mesh is None:
+            raise SceneError("Reference body is unavailable")
+        payload["reference_body"] = reference.to_dict()
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode("utf-8")).hexdigest()
+
+
+def _ensure_rest_fitting(scene: Scene, obj):
+    if obj.skin_binding is None:
+        return
+    rig = scene.skeletons.get(obj.skin_binding.skeleton_id)
+    if rig is None:
+        raise SceneError("The garment's established skeleton is unavailable")
+    if rig.avatar_shape_values or any(
+        bone.pose_translation != (0.0, 0.0, 0.0)
+        or bone.pose_rotation_degrees != (0.0, 0.0, 0.0)
+        for bone in rig.bones
+    ):
+        raise SceneError("Committed fitting edits require the neutral rest pose with no active avatar shape")
+
+
+def create_surface_offset_preview(scene: Scene, garment_id: str, vertex_indices,
+                                  distance: float, *, cancel_event=None, progress=None) -> GeometryFitPreview:
+    """Create a detached world-normal offset preview, committed in neutral rest space only."""
+    obj = scene.objects.get(garment_id)
+    if obj is None or obj.mesh is None:
+        raise SceneError("Choose a garment mesh for fitting")
+    if len(obj.mesh.vertices) > MAX_TRANSFER_VERTICES:
+        raise SceneError(f"Geometry fitting is bounded to {MAX_TRANSFER_VERTICES:,} garment vertices")
+    _ensure_rest_fitting(scene, obj)
+    if (isinstance(distance, bool) or not isinstance(distance, (int, float))
+            or not math.isfinite(distance) or abs(distance) > 1000):
+        raise SceneError("Surface offset must be finite and within 1,000 metres")
+    selected = sorted(set(vertex_indices)) if isinstance(vertex_indices, (list, tuple, set)) else []
+    if not selected or any(type(index) is not int or not 0 <= index < len(obj.mesh.vertices) for index in selected):
+        raise SceneError("Select valid garment vertices before creating a fitting preview")
+    from .viewport_render import _world_matrices, _transform_point
+    from .skin_transfer import _inverse_affine_matrix
+    matrix = _world_matrices(scene)[garment_id]
+    inverse = _inverse_affine_matrix(matrix, "Garment world transform")
+    world_points = []
+    for index, point in enumerate(obj.mesh.vertices):
+        if index % 512 == 0:
+            _check_cancel(cancel_event)
+        world_points.append(_transform_point(matrix, point))
+    normals = [[0.0, 0.0, 0.0] for _ in world_points]
+    for face_index, face in enumerate(obj.mesh.faces):
+        if face_index % 256 == 0:
+            _check_cancel(cancel_event)
+            if progress is not None:
+                progress(face_index, max(1, len(obj.mesh.faces)), "Building world-space surface normals")
+        if len(face) < 3:
+            continue
+        origin = world_points[face[0]]
+        for index in range(1, len(face) - 1):
+            left, right = world_points[face[index]], world_points[face[index + 1]]
+            a = tuple(left[axis] - origin[axis] for axis in range(3))
+            b = tuple(right[axis] - origin[axis] for axis in range(3))
+            cross = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+                     a[0] * b[1] - a[1] * b[0])
+            for vertex in (face[0], face[index], face[index + 1]):
+                normals[vertex] = [normals[vertex][axis] + cross[axis] for axis in range(3)]
+    proposed = list(obj.mesh.vertices)
+    for selected_index, index in enumerate(selected):
+        if selected_index % 256 == 0:
+            _check_cancel(cancel_event)
+            if progress is not None:
+                progress(selected_index, max(1, len(selected)), "Preparing detached offset positions")
+        vector = normals[index]
+        magnitude = math.sqrt(sum(value * value for value in vector))
+        if magnitude <= 1e-12 or not math.isfinite(magnitude):
+            raise SceneError(f"Vertex {index} has no reliable adjacent surface normal")
+        world_delta = [float(distance) * value / magnitude for value in vector]
+        local_delta = tuple(sum(inverse[row][column] * world_delta[column] for column in range(3))
+                            for row in range(3))
+        proposed[index] = tuple(obj.mesh.vertices[index][axis] + local_delta[axis] for axis in range(3))
+    changes = [math.dist(obj.mesh.vertices[index], proposed[index]) for index in selected]
+    _check_cancel(cancel_event)
+    return GeometryFitPreview(garment_id, "surface_offset", _fit_fingerprint(scene, garment_id),
+                              tuple(obj.mesh.vertices), tuple(proposed), tuple(selected),
+                              max(changes, default=0.0), sum(changes) / len(changes))
+
+
+def create_smooth_fit_preview(scene: Scene, garment_id: str, vertex_indices, *,
+                              strength: float = 0.5, iterations: int = 1,
+                              preserve_boundary: bool = True, cancel_event=None,
+                              progress=None) -> GeometryFitPreview:
+    """Create adjacency-based smoothing preview restricted to selected connected vertices."""
+    obj = scene.objects.get(garment_id)
+    if obj is None or obj.mesh is None:
+        raise SceneError("Choose a garment mesh for fitting")
+    if len(obj.mesh.vertices) > MAX_TRANSFER_VERTICES:
+        raise SceneError(f"Geometry fitting is bounded to {MAX_TRANSFER_VERTICES:,} garment vertices")
+    _ensure_rest_fitting(scene, obj)
+    if (isinstance(strength, bool) or not isinstance(strength, (int, float))
+            or not math.isfinite(strength) or not 0.0 <= strength <= 1.0
+            or type(iterations) is not int or not 1 <= iterations <= 32):
+        raise SceneError("Smoothing strength or iteration count is outside its safe range")
+    selected = sorted(set(vertex_indices)) if isinstance(vertex_indices, (list, tuple, set)) else []
+    if not selected or any(type(index) is not int or not 0 <= index < len(obj.mesh.vertices) for index in selected):
+        raise SceneError("Select valid garment vertices before smoothing")
+    neighbors = [set() for _ in obj.mesh.vertices]
+    for face_index, face in enumerate(obj.mesh.faces):
+        if face_index % 256 == 0:
+            _check_cancel(cancel_event)
+        for left, right in zip(face, face[1:] + face[:1]):
+            neighbors[left].add(right)
+            neighbors[right].add(left)
+    selected_set = set(selected)
+    current = list(obj.mesh.vertices)
+    original = list(obj.mesh.vertices)
+    for iteration in range(iterations):
+        _check_cancel(cancel_event)
+        next_vertices = list(current)
+        for selected_index, index in enumerate(selected):
+            if selected_index % 256 == 0 and progress is not None:
+                progress(iteration * len(selected) + selected_index,
+                         iterations * len(selected), "Smoothing selected garment region")
+            adjacent = sorted(neighbors[index] & selected_set)
+            if not adjacent or (preserve_boundary and len(adjacent) < 2):
+                continue
+            average = tuple(sum(current[item][axis] for item in adjacent) / len(adjacent)
+                            for axis in range(3))
+            next_vertices[index] = tuple(current[index][axis] * (1.0 - strength)
+                                          + average[axis] * strength for axis in range(3))
+        current = next_vertices
+    changed = tuple(index for index in selected if current[index] != original[index])
+    displacement = [math.dist(original[index], current[index]) for index in changed]
+    _check_cancel(cancel_event)
+    return GeometryFitPreview(garment_id, "smooth", _fit_fingerprint(scene, garment_id),
+                              tuple(original), tuple(current), changed, max(displacement, default=0.0),
+                              sum(displacement) / len(displacement) if displacement else 0.0)
+
+
+def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
+                                 vertex_indices, clearance: float, *, cancel_event=None,
+                                 progress=None) -> GeometryFitPreview:
+    """Move selected outside garment vertices to clearance from a qualified closed body."""
+    body, garment = scene.objects.get(body_id), scene.objects.get(garment_id)
+    if body is None or body.mesh is None or garment is None or garment.mesh is None or body_id == garment_id:
+        raise SceneError("Choose distinct reference-body and garment meshes")
+    if (len(body.mesh.vertices) > MAX_TRANSFER_VERTICES
+            or len(garment.mesh.vertices) > MAX_TRANSFER_VERTICES):
+        raise SceneError(f"Clearance fitting is bounded to {MAX_TRANSFER_VERTICES:,} vertices per mesh")
+    _ensure_rest_fitting(scene, body)
+    _ensure_rest_fitting(scene, garment)
+    if (isinstance(clearance, bool) or not isinstance(clearance, (int, float))
+            or not math.isfinite(clearance) or not 0.0 <= clearance <= 1000):
+        raise SceneError("Requested clearance must be finite and between zero and 1,000 metres")
+    selected = sorted(set(vertex_indices)) if isinstance(vertex_indices, (list, tuple, set)) else []
+    if not selected or any(type(index) is not int or not 0 <= index < len(garment.mesh.vertices)
+                           for index in selected):
+        raise SceneError("Select valid garment vertices before clearance adjustment")
+    from .viewport_render import _world_matrices, _transform_point
+    from .skin_transfer import _TriangleTree, _inverse_affine_matrix
+    body_matrix = _world_matrices(scene)[body_id]
+    garment_matrix = _world_matrices(scene)[garment_id]
+    inverse = _inverse_affine_matrix(garment_matrix, "Garment world transform")
+    body_points, garment_points = [], []
+    for index, point in enumerate(body.mesh.vertices):
+        if index % 512 == 0:
+            _check_cancel(cancel_event)
+        body_points.append(_transform_point(body_matrix, point))
+    for index, point in enumerate(garment.mesh.vertices):
+        if index % 512 == 0:
+            _check_cancel(cancel_event)
+        garment_points.append(_transform_point(garment_matrix, point))
+    qualification = qualify_body_surface(
+        body_points, body.mesh.faces, cancel_event=cancel_event, progress=progress,
+    )
+    if qualification.status != "suitable":
+        raise SceneError("Automatic clearance direction requires a body that passes solid qualification: "
+                         + "; ".join(qualification.reasons[:4]))
+    tree = _TriangleTree(body_points, body.mesh.faces, cancel_event=cancel_event)
+    proposed = list(garment.mesh.vertices)
+    changed = []
+    distances = []
+    for selected_index, index in enumerate(selected):
+        if selected_index % 64 == 0:
+            _check_cancel(cancel_event)
+            if progress is not None:
+                progress(selected_index, max(1, len(selected)), "Measuring selected garment clearance")
+        point = garment_points[index]
+        triangle, distance, barycentric = tree.nearest(point)
+        if triangle is None or barycentric is None:
+            raise SceneError("Reference body has no usable surface triangles")
+        direction_length = math.sqrt(1.0 + 0.61803398875 ** 2 + 0.41421356237 ** 2)
+        direction = (1.0 / direction_length, 0.61803398875 / direction_length,
+                     0.41421356237 / direction_length)
+        if _ray_hits(tree, point, direction, cancel_event) % 2 == 1:
+            raise SceneError(f"Vertex {index} is inside the body; automatic outward direction is not approved")
+        distances.append(distance)
+        if distance + 1e-9 >= clearance:
+            continue
+        closest = tuple(sum(body_points[triangle[slot]][axis] * barycentric[slot]
+                            for slot in range(3)) for axis in range(3))
+        direction = tuple(point[axis] - closest[axis] for axis in range(3))
+        magnitude = math.sqrt(sum(value * value for value in direction))
+        if magnitude <= 1e-12:
+            raise SceneError(f"Vertex {index} is at body contact; outward direction is ambiguous")
+        delta = tuple(direction[axis] / magnitude * (clearance - distance) for axis in range(3))
+        local_delta = tuple(sum(inverse[row][column] * delta[column] for column in range(3))
+                            for row in range(3))
+        proposed[index] = tuple(garment.mesh.vertices[index][axis] + local_delta[axis]
+                                for axis in range(3))
+        changed.append(index)
+    displacement = [math.dist(garment.mesh.vertices[index], proposed[index]) for index in changed]
+    _check_cancel(cancel_event)
+    return GeometryFitPreview(
+        garment_id, "clearance_adjustment", _fit_fingerprint(scene, garment_id, body_id),
+        tuple(garment.mesh.vertices), tuple(proposed), tuple(changed),
+        max(displacement, default=0.0), sum(displacement) / len(displacement) if displacement else 0.0,
+        body_id,
+    )
 
 
 def analyze_clothing_fit_animation(scene: Scene, body_id: str, garment_id: str, clip_id: str,
@@ -141,6 +396,123 @@ def analyze_clothing_fit_animation(scene: Scene, body_id: str, garment_id: str, 
     _check_cancel(cancel_event)
     return ClothingFitBatchReport(body_id, garment_id, clip_id, float(threshold),
                                   tuple(samples), worst)
+
+
+def analyze_clothing_fit_matrix(scene: Scene, body_id: str, garment_id: str,
+                                shape_configs, animation_configs, *, threshold=0.005,
+                                maximum_samples=512, cancel_event=None, progress=None):
+    """Evaluate bounded, discrete shape/animation combinations on detached scene copies."""
+    if body_id == garment_id or body_id not in scene.objects or garment_id not in scene.objects:
+        raise SceneError("Choose different existing body and garment meshes")
+    if (not isinstance(shape_configs, (list, tuple)) or not 1 <= len(shape_configs) <= 64
+            or not isinstance(animation_configs, (list, tuple)) or not animation_configs):
+        raise SceneError("Choose 1 to 64 shapes and at least one animation or neutral-pose sample")
+    if (isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+            or not math.isfinite(threshold) or threshold < 0):
+        raise SceneError("Clearance threshold must be a finite non-negative distance")
+    total = 0
+    normalized_shapes = []
+    for config in shape_configs:
+        if not isinstance(config, dict) or not isinstance(config.get("name"), str):
+            raise SceneError("Every shape sample needs a name and validated values")
+        values, sex = config.get("values", {}), config.get("sex", "female")
+        if not isinstance(values, dict):
+            raise SceneError("Shape sample values must be a mapping")
+        from .avatar_shape import validate_shape_values
+        try:
+            validate_shape_values(values, sex)
+        except Exception as exc:
+            raise SceneError(f"Invalid shape sample {config['name']}: {exc}") from exc
+        normalized_shapes.append((config["name"], dict(values), sex))
+    normalized_animations = []
+    for config in animation_configs:
+        if not isinstance(config, dict):
+            raise SceneError("Animation sample configuration is malformed")
+        clip_id = config.get("clip_id")
+        frames = config.get("frames")
+        if clip_id is None:
+            if frames not in (None, [], [0], (0,)):
+                raise SceneError("Neutral-pose samples do not accept animation frames")
+            frames = [0.0]
+        else:
+            clip = scene.animation_clips.get(clip_id)
+            if clip is None or not isinstance(frames, (list, tuple)) or not 1 <= len(frames) <= 256:
+                raise SceneError("Each selected animation needs 1 to 256 frame samples")
+            if any(isinstance(frame, bool) or not isinstance(frame, (int, float))
+                   or not math.isfinite(frame) or not clip.frame_start <= frame <= clip.frame_end
+                   for frame in frames):
+                raise SceneError("Animation fit frames must be finite and within the clip range")
+            if len(set(float(frame) for frame in frames)) != len(frames):
+                raise SceneError("Animation fit frames must be unique per clip")
+        normalized_animations.append((clip_id, tuple(float(frame) for frame in frames)))
+        total += len(frames)
+    total *= len(normalized_shapes)
+    if type(maximum_samples) is not int or maximum_samples < 1 or total > min(512, maximum_samples):
+        raise SceneError("Shape and animation matrix exceeds the bounded 512-sample limit; increase the frame interval")
+    body = scene.objects[body_id]
+    garment = scene.objects[garment_id]
+    rig_ids = {obj.skin_binding.skeleton_id for obj in (body, garment) if obj.skin_binding is not None}
+    if len(rig_ids) > 1:
+        raise SceneError("Body and garment must use the same established skeleton for shape sampling")
+    skeleton_id = next(iter(rig_ids), None)
+    if any(values for _name, values, _sex in normalized_shapes):
+        if (skeleton_id is None or body.skin_binding is None or garment.skin_binding is None
+                or body.skin_binding.skeleton_id != garment.skin_binding.skeleton_id):
+            raise SceneError("Shape deformation requires both meshes to use the same established skeleton")
+    for clip_id, _frames in normalized_animations:
+        if clip_id is None:
+            continue
+        clip_skeletons = {curve.skeleton_id for curve in scene.animation_clips[clip_id].curves}
+        if (body.skin_binding is None or garment.skin_binding is None
+                or body.skin_binding.skeleton_id != garment.skin_binding.skeleton_id
+                or body.skin_binding.skeleton_id not in clip_skeletons):
+            raise SceneError("Animation fit sampling requires body and garment bound to a skeleton used by the clip")
+    samples = []
+    worst_report = None
+    worst_shape = ""
+    worst_animation = None
+    done = 0
+    for shape_name, values, sex in normalized_shapes:
+        _check_cancel(cancel_event)
+        shaped = Scene.from_dict(scene.to_dict())
+        if skeleton_id is not None:
+            rig = shaped.skeletons[skeleton_id]
+            for bone in rig.bones:
+                bone.pose_translation = (0.0, 0.0, 0.0)
+                bone.pose_rotation_degrees = (0.0, 0.0, 0.0)
+            shaped.set_avatar_shape(skeleton_id, values, sex)
+        shaped_data = shaped.to_dict()
+        for clip_id, frames in normalized_animations:
+            for frame in frames:
+                _check_cancel(cancel_event)
+                sample_scene = Scene.from_dict(shaped_data)
+                if clip_id is not None:
+                    sample_scene.evaluate_animation_frame(clip_id, frame)
+
+                def sample_progress(sample_done, sample_total, phase, sample_index=done):
+                    if progress is not None:
+                        fraction = sample_done / sample_total if sample_total else 0.0
+                        progress(sample_index + fraction, total,
+                                 f"{shape_name}: {clip_id or 'neutral'} frame {frame:g}: {phase}")
+
+                report = analyze_clothing_clearance(
+                    sample_scene, body_id, garment_id, threshold=threshold,
+                    cancel_event=cancel_event, progress=sample_progress,
+                )
+                samples.append(ClothingFitSample(
+                    frame, report.minimum_distance, report.mean_distance,
+                    len(report.insufficient_clearance_vertices), len(report.inside_candidate_vertices),
+                    len(report.crossing_garment_faces), len(report.coplanar_contact_garment_faces),
+                    shape_name, clip_id,
+                ))
+                if worst_report is None or report.minimum_distance < worst_report.minimum_distance:
+                    worst_report, worst_shape, worst_animation = report, shape_name, clip_id
+                done += 1
+                if progress is not None:
+                    progress(done, total, f"{shape_name}: {clip_id or 'neutral'} frame {frame:g}")
+    _check_cancel(cancel_event)
+    return ClothingFitBatchReport(body_id, garment_id, "matrix", float(threshold), tuple(samples),
+                                  worst_report, worst_shape, worst_animation)
 
 
 def _sub(a, b):

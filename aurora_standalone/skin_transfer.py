@@ -47,6 +47,7 @@ class WeightTransferPreview:
     deformation_mean: float
     deformation_rms: float
     creates_binding: bool = False
+    proposed_vertices: tuple[tuple[float, float, float], ...] = ()
 
     def report(self) -> dict[str, Any]:
         return {
@@ -506,6 +507,7 @@ def preview_weight_transfer(scene: Scene, source_id: str, target_id: str, *,
         None if selected_vertices is None else tuple(selected_vertices),
         None if correspondence is None else tuple(correspondence), tuple(sorted(locked)),
         deformation_max, deformation_mean, deformation_rms,
+        False, tuple(tuple(float(value) for value in point) for point in deformed),
     )
 
 

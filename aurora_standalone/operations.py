@@ -906,6 +906,15 @@ class OperationEngine:
             scene.move_vertices(args["object_id"], indices, args["delta"])
             return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
 
+        def apply_clothing_fit_geometry(scene: Scene, args: Mapping[str, Any]):
+            from .clothing_fit import _fit_fingerprint
+            object_id = args["object_id"]
+            if _fit_fingerprint(scene, object_id, args.get("reference_body_id")) != args["expected_fingerprint"]:
+                raise OperationError("Clothing fitting preview is stale; analyze the current garment again")
+            indices = args["vertex_indices"]
+            scene.set_vertex_positions(object_id, indices, args["positions"])
+            return (), {"object_id": object_id, "fitted_vertices": len(indices)}
+
         def move_edges(scene: Scene, args: Mapping[str, Any]):
             edges = args["edges"]
             scene.move_edges(args["object_id"], edges, args["delta"])
@@ -1606,6 +1615,8 @@ class OperationEngine:
             ("set_object_modifiers", {"object_id", "modifiers"}, set(), set_modifiers, ("object_id",)),
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
             ("move_vertices", {"object_id", "vertex_indices", "delta"}, set(), move_vertices, ("object_id",)),
+            ("apply_clothing_fit_geometry", {"object_id", "vertex_indices", "positions", "expected_fingerprint"},
+             {"reference_body_id"}, apply_clothing_fit_geometry, ("object_id", "reference_body_id")),
             ("move_edges", {"object_id", "edges", "delta"}, set(), move_edges, ("object_id",)),
             ("transform_vertices", {"object_id", "vertex_indices"},
              {"scale_factors", "rotation_degrees"}, transform_vertices, ("object_id",)),

@@ -98,7 +98,82 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertTrue(self.window.clothing_fit_batch_button.isEnabled())
         self.assertEqual(5, self.window.clothing_fit_sample_interval.value())
         self.assertEqual("Select Crossing Faces", self.window.clothing_fit_select_faces_button.text())
+        self.assertTrue(self.window.clothing_fit_batch_button.isEnabled())
+        self.assertEqual(2, self.window.clothing_fit_shapes.count())
+        self.assertEqual(1, self.window.clothing_fit_clips.count())
         self.assertGreaterEqual(self.window.clothing_fit_garment.findData(garment.id), 0)
+
+    def test_transfer_preview_can_show_detached_deformation_edges(self):
+        self.window.scene.active_object_id = self.mesh_id
+        mesh = self.window.scene.objects[self.mesh_id].mesh
+        proposed = tuple((point[0], point[1], point[2] + 0.1) for point in mesh.vertices)
+        preview = SimpleNamespace(target_id=self.mesh_id, skeleton_id=self.skeleton_id,
+                                  proposed_vertices=proposed)
+        self.window._weight_transfer_preview = (preview, {})
+        self.window.weight_transfer_deformation_toggle.setChecked(True)
+        active = self.window._active_detached_mesh_preview()
+        self.assertEqual(self.mesh_id, active[0])
+        self.assertEqual(proposed, active[1])
+        from aurora_standalone.viewport_render import project_mesh_preview_edges
+        lines = project_mesh_preview_edges(
+            self.window.scene, active[0], active[1], self.window.layout.viewports[0], 640, 480,
+        )
+        self.assertEqual(len(mesh.edges), len(lines))
+        self.window.cancel_skin_weight_transfer()
+        self.assertIsNone(self.window._active_detached_mesh_preview())
+
+    def test_geometry_fit_preview_runs_off_thread_and_cancel_keeps_scene_unchanged(self):
+        import time
+        mesh = self.window.scene.objects[self.mesh_id]
+        self.window.scene.active_object_id = self.mesh_id
+        self.window.scene.selection_mode = "vertex"
+        self.window.scene.component_object_id = self.mesh_id
+        self.window.scene.selected_vertex_indices = [0]
+        self.window._refresh_clothing_fit_controls()
+        self.window.clothing_fit_garment.setCurrentIndex(
+            self.window.clothing_fit_garment.findData(self.mesh_id))
+        before = list(mesh.mesh.vertices)
+        self.window.preview_clothing_surface_offset()
+        self.assertIsNotNone(self.window._clothing_geometry_worker)
+        deadline = time.monotonic() + 5.0
+        while self.window._clothing_geometry_worker is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.app.processEvents()
+        self.assertIsNotNone(self.window._clothing_geometry_preview)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].mesh.vertices)
+        self.assertTrue(self.window.clothing_fit_apply_geometry_button.isEnabled())
+        self.window.cancel_clothing_geometry_preview()
+        self.assertIsNone(self.window._clothing_geometry_preview)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].mesh.vertices)
+
+    def test_shape_batch_ui_runs_selected_neutral_configuration(self):
+        import time
+        from PySide6.QtCore import Qt
+        body = self.window.scene.objects[self.mesh_id]
+        garment = self.window.scene.add_box("Batch garment", (0.2, 0.2, 0.2))
+        self.window.scene.bind_mesh(garment.id, self.skeleton_id)
+        self.window.scene.set_vertex_weight(garment.id, list(range(len(garment.mesh.vertices))),
+                                            self.bone_id, 1.0)
+        self.window._refresh_clothing_fit_controls()
+        self.window.clothing_fit_body.setCurrentIndex(
+            self.window.clothing_fit_body.findData(body.id))
+        self.window.clothing_fit_garment.setCurrentIndex(
+            self.window.clothing_fit_garment.findData(garment.id))
+        for index in range(self.window.clothing_fit_shapes.count()):
+            item = self.window.clothing_fit_shapes.item(index)
+            item.setCheckState(Qt.CheckState.Checked if index == 0 else Qt.CheckState.Unchecked)
+        self.window.clothing_fit_include_neutral.setChecked(True)
+        before = self.window.scene.to_dict()
+        self.window.analyze_clothing_fit(batch=True)
+        deadline = time.monotonic() + 5.0
+        while self.window._clothing_fit_worker is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.app.processEvents()
+        self.assertIsNotNone(self.window._clothing_fit_batch_report_data)
+        self.assertEqual(1, self.window._clothing_fit_batch_report_data.summary()["sample_count"])
+        self.assertEqual(before, self.window.scene.to_dict())
 
     def test_transfer_preview_can_drive_heatmap_before_binding(self):
         self.window.scene.active_object_id = self.mesh_id

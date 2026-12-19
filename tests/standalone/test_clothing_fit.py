@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import copy
+import math
 import threading
 import unittest
 
 from aurora_standalone.clothing_fit import (
     analyze_clothing_clearance, analyze_clothing_fit_animation, qualify_body_surface,
+    analyze_clothing_fit_matrix, create_surface_offset_preview, create_smooth_fit_preview,
+    create_clearance_fit_preview,
 )
 from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationKeyframe
 from aurora_standalone.scene import MeshData, Scene, SceneError
@@ -105,6 +108,60 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
             analyze_clothing_clearance(
                 self.scene, self.body.id, self.garment.id, cancel_event=cancelled,
             )
+        with self.assertRaisesRegex(SceneError, "cancelled"):
+            create_surface_offset_preview(
+                self.scene, self.garment.id, [0], 0.1, cancel_event=cancelled,
+            )
+
+    def test_surface_offset_preview_handles_transforms_and_applies_as_undoable_rest_edit(self):
+        from aurora_standalone.operations import OperationEngine
+        self.garment.position = (1.0, 2.0, 3.0)
+        self.garment.rotation_degrees = (10.0, 25.0, 5.0)
+        self.garment.scale = (2.0, 0.5, 1.5)
+        original = copy.deepcopy(self.garment.mesh.vertices)
+        preview = create_surface_offset_preview(self.scene, self.garment.id, [0], 0.1)
+        self.assertEqual(original, self.garment.mesh.vertices)
+        self.assertEqual((0,), preview.affected_vertices)
+        from aurora_standalone.viewport_render import _transform_point, _world_matrices
+        matrix = _world_matrices(self.scene)[self.garment.id]
+        old_world = _transform_point(matrix, original[0])
+        new_world = _transform_point(matrix, preview.proposed_vertices[0])
+        self.assertAlmostEqual(0.1, math.dist(old_world, new_world), places=6)
+        engine = OperationEngine(self.scene)
+        engine.execute("apply_clothing_fit_geometry", {
+            "object_id": self.garment.id, "vertex_indices": [0],
+            "positions": [preview.proposed_vertices[0]], "expected_fingerprint": preview.fingerprint,
+        })
+        self.assertNotEqual(original[0], self.scene.objects[self.garment.id].mesh.vertices[0])
+        self.assertTrue(engine.undo())
+        self.assertEqual(original, self.scene.objects[self.garment.id].mesh.vertices)
+
+    def test_smoothing_preview_uses_selected_mesh_adjacency_and_bound_rest_vertices(self):
+        self.scene.bind_mesh(self.garment.id, self.scene.create_skeleton("fit rig").id)
+        binding = self.garment.skin_binding
+        self.garment.mesh.vertices[0] = (-0.5, -0.5, 0.8)
+        binding.rest_vertices = list(self.garment.mesh.vertices)
+        original = copy.deepcopy(self.garment.mesh.vertices)
+        preview = create_smooth_fit_preview(
+            self.scene, self.garment.id, [0, 1, 2, 3], strength=0.5, iterations=2,
+        )
+        self.assertEqual(original, self.garment.mesh.vertices)
+        self.assertTrue(preview.affected_vertices)
+        self.assertNotEqual(original, list(preview.proposed_vertices))
+
+    def test_clearance_preview_moves_only_selected_outside_vertices(self):
+        self.garment.position = (1.3, 0.0, 0.0)
+        original = copy.deepcopy(self.garment.mesh.vertices)
+        preview = create_clearance_fit_preview(
+            self.scene, self.body.id, self.garment.id, [0], 0.2,
+        )
+        self.assertEqual((0,), preview.affected_vertices)
+        self.assertEqual(original, self.garment.mesh.vertices)
+        self.assertEqual(self.body.id, preview.reference_body_id)
+        self.assertAlmostEqual(0.15, preview.maximum_displacement, places=6)
+        self.garment.position = (0.0, 0.0, 0.0)
+        with self.assertRaisesRegex(SceneError, "inside the body"):
+            create_clearance_fit_preview(self.scene, self.body.id, self.garment.id, [1], 0.2)
 
     def test_animation_batch_is_discrete_read_only_and_reports_worst_sample(self):
         rig = self.scene.create_skeleton("Garment rig")
@@ -158,6 +215,54 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
                 self.scene, self.body.id, self.garment.id, clip_id, [1, 2], cancel_event=cancelled,
             )
         self.assertEqual(before, self.scene.to_dict())
+
+    def test_shape_animation_matrix_is_bounded_labeled_and_read_only(self):
+        rig = self.scene.create_skeleton("Matrix rig")
+        self.scene.bind_mesh(self.body.id, rig.id)
+        self.scene.bind_mesh(self.garment.id, rig.id)
+        root = rig.bones[0]
+        for obj in (self.body, self.garment):
+            self.scene.set_vertex_weight(obj.id, list(range(len(obj.mesh.vertices))), root.id, 1.0)
+        clip_id = "66ad574d-f6f6-4387-a9f0-8ea9d4a873d6"
+        self.scene.animation_clips[clip_id] = AnimationClip(clip_id, "Matrix motion", 24.0, [
+            AnimationCurve(rig.id, root.id, "translation", 0, [
+                AnimationKeyframe(1, 0.0), AnimationKeyframe(2, 0.25),
+            ])
+        ], source="test")
+        before = copy.deepcopy(self.scene.to_dict())
+        progress = []
+        report = analyze_clothing_fit_matrix(
+            self.scene, self.body.id, self.garment.id,
+            [{"name": "Neutral", "values": {}, "sex": "female"},
+             {"name": "Imported preset", "values": {"34": 1.0}, "sex": "female"}],
+            [{"clip_id": None, "frames": [0.0]}, {"clip_id": clip_id, "frames": [1, 2]}],
+            progress=lambda done, total, phase: progress.append((done, total, phase)),
+        )
+        self.assertEqual(6, len(report.samples))
+        self.assertEqual({"Neutral", "Imported preset"}, {sample.shape_name for sample in report.samples})
+        self.assertEqual({None, clip_id}, {sample.animation_id for sample in report.samples})
+        self.assertEqual(before, self.scene.to_dict())
+        self.assertEqual(6, progress[-1][0])
+        self.assertEqual(6, progress[-1][1])
+        self.assertTrue(report.summary()["discrete_samples_only"])
+        with self.assertRaisesRegex(SceneError, "512-sample"):
+            analyze_clothing_fit_matrix(
+                self.scene, self.body.id, self.garment.id,
+                [{"name": "Neutral", "values": {}, "sex": "female"}],
+                [{"clip_id": None, "frames": [0.0]}], maximum_samples=0,
+            )
+
+    def test_shape_batch_rejects_unbound_garment_instead_of_reporting_false_fit(self):
+        rig = self.scene.create_skeleton("Body rig")
+        self.scene.bind_mesh(self.body.id, rig.id)
+        self.scene.set_vertex_weight(self.body.id, list(range(len(self.body.mesh.vertices))),
+                                     rig.bones[0].id, 1.0)
+        with self.assertRaisesRegex(SceneError, "both meshes"):
+            analyze_clothing_fit_matrix(
+                self.scene, self.body.id, self.garment.id,
+                [{"name": "Shape", "values": {"34": 1.0}, "sex": "female"}],
+                [{"clip_id": None, "frames": [0.0]}],
+            )
 
 
 if __name__ == "__main__":
