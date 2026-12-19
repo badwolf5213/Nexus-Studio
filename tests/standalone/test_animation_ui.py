@@ -197,9 +197,19 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertFalse(self.window.weight_visible_surface_only.isChecked())
         self.assertIn("wireframe", self.window.weight_visible_surface_only.toolTip().lower())
         self.assertIn("through-mesh", self.window.weight_visible_surface_only.toolTip())
+        self.assertIn("20,000 triangles", self.window.weight_visible_surface_only.toolTip())
+
+    def test_coalesced_brush_stamps_keep_path_order_and_exact_endpoint(self):
+        from aurora_standalone.qt_app import _weight_brush_stamps
+        samples = _weight_brush_stamps((10.0, 15.0), (110.0, 65.0), 20.0, 0.2)
+        self.assertGreater(len(samples), 1)
+        self.assertEqual((110.0, 65.0), samples[-1])
+        self.assertTrue(all(first[0] < second[0] and first[1] < second[1]
+                            for first, second in zip(samples, samples[1:])))
 
     def _prepare_visible_paint(self, shading="solid"):
         from PySide6.QtCore import QPointF
+        from aurora_standalone.viewport_render import project_world_point
         self.window.scene.active_object_id = self.mesh_id
         self.window.rig_bone_combo.clear()
         self.window.rig_bone_combo.addItem("Root", self.bone_id)
@@ -211,7 +221,10 @@ class AnimationPanelTests(unittest.TestCase):
         canvas.state.shading = shading
         canvas.state.distance = 5.0
         canvas.state.target = (0.0, 0.0, 0.0)
-        self.assertTrue(self.window._begin_weight_stroke(canvas, QPointF(320, 240)))
+        projected = project_world_point(canvas.state, 640, 480,
+                                        self.window.scene.objects[self.mesh_id].mesh.vertices[0])
+        self.assertIsNotNone(projected)
+        self.assertTrue(self.window._begin_weight_stroke(canvas, QPointF(*projected[0])))
         return canvas
 
     def _finish_visible_preparation(self, timeout=10.0):
@@ -223,6 +236,125 @@ class AnimationPanelTests(unittest.TestCase):
         self.window._weight_occlusion_pool.waitForDone(5000)
         self.app.processEvents()
         self.assertIsNone(self.window._weight_occlusion_worker, "visibility worker did not finish")
+
+    def _force_async_visible_stroke(self):
+        from unittest.mock import patch
+        import threading
+        from aurora_standalone.rigging import copy_review_weight_records
+        obj = self.window.scene.objects[self.mesh_id]
+        child = self.window.scene.add_bone(
+            self.skeleton_id, f"Async paint target {uuid.uuid4().hex[:8]}",
+            (0, 0, 1), (0, 0, 2), self.bone_id,
+        )
+        self.bone_id = child.id
+        for row in obj.skin_binding.weights:
+            row.clear()
+            row.update({self.window.scene.skeletons[self.skeleton_id].bones[0].id: 0.5, child.id: 0.5})
+        obj.skin_binding.source_weights = copy_review_weight_records(obj.skin_binding.weights)
+        self.window._refresh_rig_controls()
+        self.window.rig_bone_combo.setCurrentIndex(self.window.rig_bone_combo.findData(child.id))
+        self._stroke_worker_gate = threading.Event()
+        worker_type = __import__("aurora_standalone.qt_app", fromlist=["_WeightStrokeOcclusionWorker"])
+        worker_type = worker_type._WeightStrokeOcclusionWorker
+        original_run = worker_type.run
+
+        def delayed_run(worker):
+            self._stroke_worker_gate.wait(5.0)
+            original_run(worker)
+
+        worker_patcher = patch.object(worker_type, "run", delayed_run)
+        worker_patcher.start()
+        self.addCleanup(worker_patcher.stop)
+        self.addCleanup(self._stroke_worker_gate.set)
+        patcher = patch("aurora_standalone.qt_app.MAX_SYNC_VISIBLE_STROKE_TRIANGLES", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window.weight_brush_strength.setValue(0.5)
+        self.window.weight_brush_mode.setCurrentIndex(
+            self.window.weight_brush_mode.findData("replace")
+        )
+        self.window.rig_weight.setValue(0.25)
+        canvas = self._prepare_visible_paint()
+        self._finish_visible_preparation()
+        self.assertTrue(self.window._weight_stroke["async_visibility"])
+        from aurora_standalone.qt_app import _visible_weight_vertex
+        stroke = self.window._weight_stroke
+        target = next(
+            (x, y) for entries in stroke["bins"].values() for _index, x, y, _depth in entries
+            if _visible_weight_vertex(stroke["occlusion_tree"], stroke["world_points"],
+                                      stroke["occlusion_camera"], _index)
+        )
+        canvas_x, canvas_y = target
+        from PySide6.QtCore import QPointF
+        self._visible_stroke_target = QPointF(canvas_x, canvas_y)
+        self.window._sample_weight_stroke(canvas, self._visible_stroke_target)
+        return canvas
+
+    def _finish_visible_stroke_worker(self, timeout=10.0):
+        import time
+        self._stroke_worker_gate.set()
+        deadline = time.monotonic() + timeout
+        while self.window._weight_stroke_worker is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.003)
+        self.window._weight_occlusion_pool.waitForDone(5000)
+        self.app.processEvents()
+        self.assertIsNone(self.window._weight_stroke_worker, "stroke visibility worker did not finish")
+
+    def test_async_visible_stroke_coalesces_to_newest_pointer_and_commits_once(self):
+        from PySide6.QtCore import QPointF
+        canvas = self._force_async_visible_stroke()
+        before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        self.window._sample_weight_stroke(canvas, QPointF(100, 240))
+        latest = self._visible_stroke_target
+        self.window._sample_weight_stroke(canvas, latest)
+        self.window._finish_weight_stroke(canvas)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+        self._finish_visible_stroke_worker()
+        self.assertIsNone(self.window._weight_stroke)
+        edited = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        self.assertNotEqual(before, edited, self.window.statusBar().currentMessage())
+        self.assertEqual(1, len(self.window.engine._undo))
+        self.window.undo()
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+        self.window.redo()
+        self.assertEqual(edited, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+
+    def test_async_visible_stroke_cancel_and_undo_do_not_commit_pending_weights(self):
+        canvas = self._force_async_visible_stroke()
+        before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        self.window._finish_weight_stroke(canvas, cancel=True)
+        self._finish_visible_stroke_worker()
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+        self.assertIsNone(self.window._weight_stroke)
+
+        canvas = self._force_async_visible_stroke()
+        before_undo = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        pending = self.window._weight_stroke_worker
+        self.assertIsNotNone(pending)
+        self.window.undo()
+        self._finish_visible_stroke_worker()
+        self.assertTrue(pending.cancel_event.is_set())
+        self.assertEqual(before_undo, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+
+    def test_async_visible_stroke_worker_error_discards_detached_preview(self):
+        from unittest.mock import patch
+        canvas = self._force_async_visible_stroke()
+        before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        with patch("aurora_standalone.qt_app.MAX_VISIBLE_STROKE_CANDIDATES", 0), \
+                patch.object(self.window, "report_error") as report:
+            self._finish_visible_stroke_worker()
+            self.assertTrue(report.called)
+        self.assertIsNone(self.window._weight_stroke)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
+
+    def test_async_visible_stroke_discards_results_after_viewport_change(self):
+        canvas = self._force_async_visible_stroke()
+        before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
+        canvas.state.target = (0.1, 0.0, 0.0)
+        self._finish_visible_stroke_worker()
+        self.assertIsNone(self.window._weight_stroke)
+        self.assertEqual(before, self.window.scene.objects[self.mesh_id].skin_binding.to_dict())
 
     def test_visible_surface_preparation_is_async_detached_and_cancelable(self):
         before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()

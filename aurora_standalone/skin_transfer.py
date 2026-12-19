@@ -293,7 +293,8 @@ class _TriangleTree:
 
         yield from visit(self.root)
 
-    def ray_occluded(self, origin, direction, maximum_distance, *, endpoint_epsilon=1e-5):
+    def ray_occluded(self, origin, direction, maximum_distance, *, endpoint_epsilon=1e-5,
+                     cancel_event=None):
         """Return whether a triangle lies before a finite camera-to-surface ray endpoint."""
         if (len(origin) != 3 or len(direction) != 3
                 or any(not math.isfinite(value) for value in (*origin, *direction, maximum_distance))
@@ -325,7 +326,7 @@ class _TriangleTree:
             nonlocal visited
             visited += 1
             if visited % 128 == 0:
-                _check_cancel(self.cancel_event)
+                _check_cancel(cancel_event or self.cancel_event)
             if node is None or not box_hit(node[0], node[1]):
                 return False
             ids, left, right = node[2:]
@@ -333,7 +334,7 @@ class _TriangleTree:
                 return visit(left) or visit(right)
             for triangle_id in ids:
                 if triangle_id % 128 == 0:
-                    _check_cancel(self.cancel_event)
+                    _check_cancel(cancel_event or self.cancel_event)
                 a, b, c = (self.points[index] for index in self.triangles[triangle_id])
                 edge1 = tuple(b[i] - a[i] for i in range(3))
                 edge2 = tuple(c[i] - a[i] for i in range(3))

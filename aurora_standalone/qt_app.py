@@ -650,6 +650,105 @@ class _WeightOcclusionWorker(QRunnable):
         return tuple(result)
 
 
+MAX_SYNC_VISIBLE_STROKE_TRIANGLES = 20_000
+MAX_VISIBLE_STROKE_CANDIDATES = 1_000_000
+
+
+class _WeightStrokeOcclusionSignals(QObject):
+    completed = Signal(object, object, object, bool)
+
+
+class _WeightStrokeOcclusionWorker(QRunnable):
+    """Resolve an ordered brush path against a prepared visibility tree off-thread."""
+
+    def __init__(self, tree, points, camera, bins, start, end, radius, cell_size, spacing,
+                 cached_visibility, revision, receiver):
+        super().__init__()
+        self.tree, self.points, self.camera, self.bins = tree, points, camera, bins
+        self.start, self.end = start, end
+        self.radius, self.cell_size, self.spacing = radius, cell_size, spacing
+        self.cached_visibility = dict(cached_visibility)
+        self.revision = revision
+        self.cancel_event = threading.Event()
+        self.stale = False
+        self.signals = _WeightStrokeOcclusionSignals()
+        self.signals.completed.connect(receiver)
+
+    @Slot()
+    def run(self):
+        try:
+            stamps = _weight_brush_stamps(self.start, self.end, self.radius, self.spacing)
+            visibility = self.cached_visibility
+            samples = []
+            candidate_count = 0
+            for stamp_x, stamp_y in stamps:
+                if self.cancel_event.is_set():
+                    raise ValueError("Visibility stroke batch cancelled")
+                candidates = []
+                min_x = math.floor((stamp_x - self.radius) / self.cell_size)
+                max_x = math.floor((stamp_x + self.radius) / self.cell_size)
+                min_y = math.floor((stamp_y - self.radius) / self.cell_size)
+                max_y = math.floor((stamp_y + self.radius) / self.cell_size)
+                for cell_y in range(min_y, max_y + 1):
+                    for cell_x in range(min_x, max_x + 1):
+                        for index, x, y, _depth in self.bins.get((cell_x, cell_y), ()):
+                            distance = math.hypot(x - stamp_x, y - stamp_y)
+                            if distance > self.radius:
+                                continue
+                            candidate_count += 1
+                            if candidate_count > MAX_VISIBLE_STROKE_CANDIDATES:
+                                raise ValueError(
+                                    "Visible-surface stroke exceeded its bounded candidate budget; "
+                                    "reduce brush radius or shorten the stroke"
+                                )
+                            visible = visibility.get(index)
+                            if visible is None:
+                                visible = _visible_weight_vertex(
+                                    self.tree, self.points, self.camera, index, self.cancel_event,
+                                )
+                                visibility[index] = visible
+                            if visible:
+                                candidates.append((index, distance))
+                samples.append((stamp_x, stamp_y, candidates))
+            self.signals.completed.emit(self, {
+                "revision": self.revision, "samples": samples,
+                "visibility": visibility, "candidate_count": candidate_count,
+            }, None, False)
+        except Exception as exc:
+            cancelled = self.cancel_event.is_set()
+            self.signals.completed.emit(self, None, str(exc) or type(exc).__name__, cancelled)
+
+
+def _weight_brush_stamps(start, end, radius, spacing):
+    start_x, start_y = start
+    end_x, end_y = end
+    distance = math.hypot(end_x - start_x, end_y - start_y)
+    count = max(1, math.ceil(distance / max(1.0, radius * spacing)))
+    return [(start_x + (end_x - start_x) * step / count,
+             start_y + (end_y - start_y) * step / count)
+            for step in range(1, count + 1)]
+
+
+def _visible_weight_vertex(tree, points, camera, vertex_index, cancel_event=None):
+    point = points[vertex_index]
+    relative = tuple(point[axis] - camera.position[axis] for axis in range(3))
+    depth = sum(relative[axis] * camera.forward[axis] for axis in range(3))
+    if camera.perspective:
+        origin = camera.position
+        vector = tuple(point[axis] - origin[axis] for axis in range(3))
+        distance = math.sqrt(sum(value * value for value in vector))
+        direction = tuple(value / distance for value in vector) if distance > 1e-12 else camera.forward
+    else:
+        distance = max(1.0, depth + 1.0)
+        direction = camera.forward
+        origin = tuple(point[axis] - direction[axis] * distance for axis in range(3))
+    occluded = tree.ray_occluded(
+        origin, direction, distance, endpoint_epsilon=max(1e-5, distance * 1e-7),
+        cancel_event=cancel_event,
+    )
+    return not occluded
+
+
 class _ClothingFitSignals(QObject):
     completed = Signal(object, object, object, bool)
     progress = Signal(object, int, int, str)
@@ -1390,6 +1489,7 @@ class ViewportCanvas(QOpenGLWidget):
             if button == Qt.MouseButton.LeftButton:
                 if (self.window._weight_stroke is not None
                         and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
+                    self.window._sample_weight_stroke(self, event.position())
                     self.window._finish_weight_stroke(self)
                 elif (self.window._weight_occlusion_pending is not None
                       and self.window._weight_occlusion_pending["canvas"] is self):
@@ -2053,6 +2153,7 @@ class AuroraMainWindow(QMainWindow):
         self._weight_occlusion_worker = None
         self._weight_occlusion_pending = None
         self._weight_occlusion_progress_dialog = None
+        self._weight_stroke_worker = None
         self._quick_tool_actions = {}
         self.alice_service = AliceService()
         alice_auth_root = Path(QStandardPaths.writableLocation(
@@ -2685,6 +2786,11 @@ class AuroraMainWindow(QMainWindow):
             "mirror_map": pending["mirror_map"], "mirror_bone_id": pending["mirror_bone_id"],
             "occlusion_tree": result["tree"], "occlusion_camera": result["camera"],
             "world_points": result["points"], "visibility_cache": {},
+            "triangle_count": result["triangle_count"],
+            "async_visibility": result["triangle_count"] > MAX_SYNC_VISIBLE_STROKE_TRIANGLES,
+            "revision": 0, "latest_position": None, "released": False,
+            "canvas": pending["canvas"], "viewport_state": pending["viewport_state"],
+            "viewport_size": pending["viewport_size"],
         }
         if stroke["mode"] == "smooth":
             adjacency = defaultdict(set)
@@ -2726,17 +2832,24 @@ class AuroraMainWindow(QMainWindow):
         radius = stroke["radius"]
         cell_size = stroke["cell_size"]
         last_x, last_y = stroke.get("last_position", (position.x(), position.y()))
-        distance = math.hypot(position.x() - last_x, position.y() - last_y)
-        spacing = max(1.0, radius * stroke.get("spacing", 0.2))
-        count = max(1, math.ceil(distance / spacing))
-        stamps = [(last_x + (position.x() - last_x) * step / count,
-                   last_y + (position.y() - last_y) * step / count)
-                  for step in range(1, count + 1)]
-        stroke["last_position"] = (position.x(), position.y())
         obj = self.scene.objects.get(stroke["object_id"])
         if obj is None or obj.skin_binding is None:
             self._finish_weight_stroke(cancel=True)
             return
+        if stroke.get("async_visibility"):
+            stroke["latest_position"] = (position.x(), position.y())
+            stroke["revision"] += 1
+            worker = self._weight_stroke_worker
+            if worker is not None:
+                worker.stale = True
+                worker.cancel_event.set()
+            else:
+                self._start_weight_stroke_visibility_batch(stroke)
+            return
+        stamps = _weight_brush_stamps(
+            (last_x, last_y), (position.x(), position.y()), radius, stroke.get("spacing", 0.2),
+        )
+        stroke["last_position"] = (position.x(), position.y())
         binding = obj.skin_binding
         changed = False
         for stamp_x, stamp_y in stamps:
@@ -2752,40 +2865,104 @@ class AuroraMainWindow(QMainWindow):
                             continue
                         if stroke["occlusion_tree"] is not None and not self._weight_vertex_visible(stroke, index):
                             continue
-                        raw_falloff = max(0.0, 1.0 - distance / radius)
-                        if stroke["falloff_mode"] == "hard":
-                            falloff = 1.0
-                        elif stroke["falloff_mode"] == "linear":
-                            falloff = raw_falloff
-                        else:
-                            falloff = raw_falloff * raw_falloff * (3.0 - 2.0 * raw_falloff)
-                        influence = stroke["strength"] * falloff
-                        old_coverage = stroke["coverage"].get(index, 0.0)
-                        coverage = 1.0 - (1.0 - old_coverage) * (1.0 - influence)
-                        if coverage <= old_coverage + 1e-8:
-                            continue
-                        stroke["coverage"][index] = coverage
-                        current = binding.weights[index].get(stroke["bone_id"], 0.0)
-                        mode, target = stroke["mode"], stroke["target"]
-                        if mode == "add":
-                            value = current + (1.0 - current) * target * coverage
-                        elif mode == "subtract":
-                            value = current * (1.0 - target * coverage)
-                        elif mode == "erase":
-                            value = current * (1.0 - coverage)
-                        elif mode == "smooth":
-                            neighbors = stroke["adjacency"].get(index, ())
-                            average = (sum(binding.weights[item].get(stroke["bone_id"], 0.0)
-                                           for item in neighbors) / len(neighbors) if neighbors else current)
-                            value = current + (average - current) * coverage
-                        else:
-                            value = current + (target - current) * coverage
-                        stroke["preview_values"][index] = max(0.0, min(1.0, value))
-                        changed = True
+                        changed |= self._apply_weight_stroke_candidate(stroke, index, distance)
         if changed:
             self._weight_preview_generation += 1
             for item in self._canvases.values():
                 item.update()
+
+    def _apply_weight_stroke_candidate(self, stroke, index, distance):
+        binding = self.scene.objects[stroke["object_id"]].skin_binding
+        raw_falloff = max(0.0, 1.0 - distance / stroke["radius"])
+        if stroke["falloff_mode"] == "hard":
+            falloff = 1.0
+        elif stroke["falloff_mode"] == "linear":
+            falloff = raw_falloff
+        else:
+            falloff = raw_falloff * raw_falloff * (3.0 - 2.0 * raw_falloff)
+        influence = stroke["strength"] * falloff
+        old_coverage = stroke["coverage"].get(index, 0.0)
+        coverage = 1.0 - (1.0 - old_coverage) * (1.0 - influence)
+        if coverage <= old_coverage + 1e-8:
+            return False
+        stroke["coverage"][index] = coverage
+        current = binding.weights[index].get(stroke["bone_id"], 0.0)
+        mode, target = stroke["mode"], stroke["target"]
+        if mode == "add":
+            value = current + (1.0 - current) * target * coverage
+        elif mode == "subtract":
+            value = current * (1.0 - target * coverage)
+        elif mode == "erase":
+            value = current * (1.0 - coverage)
+        elif mode == "smooth":
+            neighbors = stroke["adjacency"].get(index, ())
+            average = (sum(binding.weights[item].get(stroke["bone_id"], 0.0)
+                           for item in neighbors) / len(neighbors) if neighbors else current)
+            value = current + (average - current) * coverage
+        else:
+            value = current + (target - current) * coverage
+        stroke["preview_values"][index] = max(0.0, min(1.0, value))
+        return True
+
+    def _start_weight_stroke_visibility_batch(self, stroke):
+        if self._weight_stroke is not stroke or self._weight_stroke_worker is not None:
+            return
+        start = stroke["last_position"]
+        end = stroke["latest_position"] or start
+        worker = _WeightStrokeOcclusionWorker(
+            stroke["occlusion_tree"], stroke["world_points"], stroke["occlusion_camera"],
+            stroke["bins"], start, end, stroke["radius"], stroke["cell_size"],
+            stroke.get("spacing", 0.2), stroke["visibility_cache"], stroke["revision"],
+            self._weight_stroke_visibility_completed,
+        )
+        self._weight_stroke_worker = worker
+        self._weight_occlusion_pool.start(worker)
+        self.statusBar().showMessage(
+            "Checking visible brush samples; weights remain unchanged until current results arrive."
+        )
+
+    @Slot(object, object, object, bool)
+    def _weight_stroke_visibility_completed(self, worker, result, error, cancelled):
+        if worker is not self._weight_stroke_worker:
+            return
+        self._weight_stroke_worker = None
+        stroke = self._weight_stroke
+        if stroke is None:
+            return
+        if (self.scene is not stroke["scene"] or self.engine.generation != stroke["engine_generation"]
+                or stroke["object_id"] not in self.scene.objects
+                or self.scene.objects[stroke["object_id"]].skin_binding is None
+                or stroke["canvas"].state != stroke["viewport_state"]
+                or (stroke["canvas"].width(), stroke["canvas"].height()) != stroke["viewport_size"]):
+            self._finish_weight_stroke(cancel=True)
+            self.statusBar().showMessage("Scene changed during visibility checks; stroke discarded.", 5500)
+            return
+        if worker.stale or stroke["revision"] != worker.revision:
+            self._start_weight_stroke_visibility_batch(stroke)
+            return
+        if cancelled or error or result is None:
+            self._finish_weight_stroke(cancel=True)
+            self.report_error(f"Visible-surface stroke failed; no weights changed: {error or 'cancelled'}")
+            return
+        if result["revision"] != stroke["revision"]:
+            self._start_weight_stroke_visibility_batch(stroke)
+            return
+        stroke["visibility_cache"] = result["visibility"]
+        changed = False
+        for _stamp_x, _stamp_y, candidates in result["samples"]:
+            for index, distance in candidates:
+                changed |= self._apply_weight_stroke_candidate(stroke, index, distance)
+        stroke["last_position"] = stroke["latest_position"]
+        if changed:
+            self._weight_preview_generation += 1
+            for canvas in self._canvases.values():
+                canvas.update()
+        if stroke.get("released"):
+            self._finish_weight_stroke()
+        else:
+            self.statusBar().showMessage(
+                "Current visible-surface preview updated; release to commit or Escape to cancel.", 4000
+            )
 
     @staticmethod
     def _weight_vertex_visible(stroke, vertex_index):
@@ -2815,11 +2992,26 @@ class AuroraMainWindow(QMainWindow):
         stroke = self._weight_stroke
         if stroke is None or (canvas is not None and stroke["canvas_id"] != canvas.state.viewport_id):
             return
+        worker = self._weight_stroke_worker
+        if cancel:
+            if worker is not None:
+                worker.stale = False
+                worker.cancel_event.set()
+                self._weight_stroke_worker = None
+            self._weight_stroke = None
+            self._weight_preview_generation += 1
+            for item in self._canvases.values():
+                item.update()
+            self.statusBar().showMessage("Weight-paint stroke cancelled; no weights changed.", 3500)
+            return
+        if worker is not None:
+            stroke["released"] = True
+            return
         self._weight_stroke = None
         self._weight_preview_generation += 1
         for item in self._canvases.values():
             item.update()
-        if cancel or not stroke["coverage"]:
+        if not stroke["coverage"]:
             self.statusBar().showMessage("Weight-paint stroke cancelled; no weights changed.", 3500)
             return
         if self.scene is not stroke["scene"] or self.engine.generation != stroke["engine_generation"]:
@@ -4737,6 +4929,9 @@ class AuroraMainWindow(QMainWindow):
         self.weight_visible_surface_only.setToolTip(
             "Prepare a cancellable camera-ray visibility structure off the UI thread, then skip brush targets "
             "shielded by the active mesh. A one-entry exact-geometry cache is bounded to 96 MiB. "
+            "Meshes up to 20,000 triangles keep immediate brush feedback; larger meshes resolve ordered stroke "
+            "samples off-thread and coalesce superseded cursor positions. Preview changes stay detached until "
+            "the current visibility batch is accepted. "
             "Wireframe remains unavailable because it visibly draws hidden edges, so solid-surface occlusion "
             "would not match that display. The mode stops above 250,000 triangles or 500,000 vertices; it "
             "never silently falls through. Turn this off only for explicit through-mesh painting."
@@ -8230,6 +8425,8 @@ class AuroraMainWindow(QMainWindow):
         if self._suspend_refresh:
             return
         self._cancel_weight_occlusion_preparation("scene changed")
+        if self._weight_stroke is not None:
+            self._finish_weight_stroke(cancel=True)
         self._scene_generation += 1
         self._suspend_refresh = True
         blocker = QSignalBlocker(self.explorer)
@@ -10261,6 +10458,8 @@ class AuroraMainWindow(QMainWindow):
 
     def undo(self):
         self.stop_animation_playback()
+        if self._weight_stroke is not None:
+            self._finish_weight_stroke(cancel=True)
         if not self._ensure_editable():
             return
         try:
@@ -10272,6 +10471,8 @@ class AuroraMainWindow(QMainWindow):
 
     def redo(self):
         self.stop_animation_playback()
+        if self._weight_stroke is not None:
+            self._finish_weight_stroke(cancel=True)
         if not self._ensure_editable():
             return
         try:
