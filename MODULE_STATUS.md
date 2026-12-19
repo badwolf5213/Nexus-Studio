@@ -18,6 +18,8 @@ The current fit panel also supports cancellable, progress-reporting samples acro
 
 Transfer previews can now color proposed selected-bone weights on a target in the viewport, including an unbound garment; this remains a weight heat map rather than a detached proposed-deformation mesh. See the focused report in `TEST_RESULTS.md`.
 
+Weight Painting now has an opt-in visible-surface-only mode using finite camera rays against an active-mesh BVH. Through-mesh remains the explicit unchecked mode. The stroke is rejected in wireframe or above 250,000 triangles; BVH construction is synchronous and not high-poly qualified.
+
 ## Avatar shape XML and parameter drivers (2026-12-18)
 
 Source implementation supports Linden `linden_genepool` 1.0 archetypes, safe 4 MiB/100,000-element bounded parsing, numeric-ID/range handling, ID-32 Male_Skeleton sex inference, texture UUID retention without fetching, and lossless original XML preservation in `.nexus`. The UI offers import, byte-exact original export, and current-value export. A 672-ID viewer catalog and 359 pinned driver edges are included; the viewer's piecewise mapping is evaluated in dependency order, including pinned defaults for omitted inputs in imported XML, while source values remain distinct from generated preview values. Direct bone/collision-volume effects cover 42 parameters, with 26 driver edges targeting those transforms. Controlled XML and UI tests use synthetic files, not an authentic viewer-generated archetype. Full surface morph/material appearance effects, clothing-fit diagnostics, desktop review, and viewer/grid results are not implemented or verified.

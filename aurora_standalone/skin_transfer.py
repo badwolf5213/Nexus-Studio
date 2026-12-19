@@ -256,6 +256,74 @@ class _TriangleTree:
 
         yield from visit(self.root)
 
+    def ray_occluded(self, origin, direction, maximum_distance, *, endpoint_epsilon=1e-5):
+        """Return whether a triangle lies before a finite camera-to-surface ray endpoint."""
+        if (len(origin) != 3 or len(direction) != 3
+                or any(not math.isfinite(value) for value in (*origin, *direction, maximum_distance))
+                or maximum_distance <= 0 or endpoint_epsilon < 0):
+            raise SceneError("Visibility ray must have finite geometry and positive length")
+        magnitude = math.sqrt(sum(value * value for value in direction))
+        if magnitude <= 1e-15:
+            raise SceneError("Visibility ray direction cannot be zero")
+        direction = tuple(value / magnitude for value in direction)
+        epsilon = max(1e-9, endpoint_epsilon)
+        visited = 0
+
+        def box_hit(low, high):
+            near, far = 0.0, maximum_distance - epsilon
+            for axis in range(3):
+                if abs(direction[axis]) < 1e-14:
+                    if origin[axis] < low[axis] or origin[axis] > high[axis]:
+                        return False
+                    continue
+                first = (low[axis] - origin[axis]) / direction[axis]
+                second = (high[axis] - origin[axis]) / direction[axis]
+                near = max(near, min(first, second))
+                far = min(far, max(first, second))
+                if far < near:
+                    return False
+            return far > epsilon
+
+        def visit(node):
+            nonlocal visited
+            visited += 1
+            if visited % 128 == 0:
+                _check_cancel(self.cancel_event)
+            if node is None or not box_hit(node[0], node[1]):
+                return False
+            ids, left, right = node[2:]
+            if ids is None:
+                return visit(left) or visit(right)
+            for triangle_id in ids:
+                if triangle_id % 128 == 0:
+                    _check_cancel(self.cancel_event)
+                a, b, c = (self.points[index] for index in self.triangles[triangle_id])
+                edge1 = tuple(b[i] - a[i] for i in range(3))
+                edge2 = tuple(c[i] - a[i] for i in range(3))
+                p = (direction[1] * edge2[2] - direction[2] * edge2[1],
+                     direction[2] * edge2[0] - direction[0] * edge2[2],
+                     direction[0] * edge2[1] - direction[1] * edge2[0])
+                determinant = sum(edge1[i] * p[i] for i in range(3))
+                if abs(determinant) <= 1e-14:
+                    continue
+                inverse = 1.0 / determinant
+                offset = tuple(origin[i] - a[i] for i in range(3))
+                u = inverse * sum(offset[i] * p[i] for i in range(3))
+                if u < -1e-10 or u > 1.0 + 1e-10:
+                    continue
+                q = (offset[1] * edge1[2] - offset[2] * edge1[1],
+                     offset[2] * edge1[0] - offset[0] * edge1[2],
+                     offset[0] * edge1[1] - offset[1] * edge1[0])
+                v = inverse * sum(direction[i] * q[i] for i in range(3))
+                if v < -1e-10 or u + v > 1.0 + 1e-10:
+                    continue
+                distance = inverse * sum(edge2[i] * q[i] for i in range(3))
+                if epsilon < distance < maximum_distance - epsilon:
+                    return True
+            return False
+
+        return visit(self.root)
+
 
 def _fingerprint(scene, source, target, method, policy, maximum_distance, selected, correspondence,
                  blend_amount, influence_limit, locked_bone_ids):

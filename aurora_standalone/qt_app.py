@@ -68,7 +68,7 @@ from .text_geometry import create_text_mesh
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
-    _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_origin,
+    _camera, _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_origin,
     pick_scene, project_scene, project_world_point,
     hidden_object_ids, projected_components_in_rect, projected_object_rects, scene_bounds, viewport_drag_delta,
     translate_object_world,
@@ -77,6 +77,7 @@ from .weight_reduction import (
     WeightReductionError, analyze_weight_reduction, apply_weight_reduction_to_export_snapshot,
 )
 from .skin_transfer import (
+    _TriangleTree,
     preview_clothing_binding_transfer as build_clothing_binding_preview,
     preview_weight_transfer as build_weight_transfer_preview,
 )
@@ -2216,6 +2217,27 @@ class AuroraMainWindow(QMainWindow):
                     return False
             matrices = _world_matrices(self.scene)
             world = [_transform_point(matrices[obj.id], point) for point in obj.mesh.vertices]
+            occlusion_tree = None
+            occlusion_camera = None
+            if self.weight_visible_surface_only.isChecked():
+                if canvas.state.shading == "wireframe":
+                    self.statusBar().showMessage(
+                        "Visible-surface painting is unavailable in wireframe; turn it off or choose through-mesh painting.",
+                        6000,
+                    )
+                    return False
+                if not obj.mesh.faces:
+                    self.statusBar().showMessage("Visible-surface painting requires mesh faces.", 5000)
+                    return False
+                triangle_count = sum(max(0, len(face) - 2) for face in obj.mesh.faces)
+                if triangle_count > 250_000:
+                    self.statusBar().showMessage(
+                        "Visible-surface painting is bounded to 250,000 triangles; turn it off to paint through the mesh.",
+                        6500,
+                    )
+                    return False
+                occlusion_tree = _TriangleTree(world, obj.mesh.faces)
+                occlusion_camera = _camera(canvas.state, max(1, canvas.width()), max(1, canvas.height()))
             bins: dict[tuple[int, int], list[tuple[int, float, float, float]]] = defaultdict(list)
             cell_size = 12
             for index, point in enumerate(world):
@@ -2247,6 +2269,8 @@ class AuroraMainWindow(QMainWindow):
                 "engine_generation": self.engine.generation, "canvas_id": canvas.state.viewport_id,
                 "adjacency": None, "mirror_map": mirror_map,
                 "mirror_bone_id": mirror_bone_id,
+                "occlusion_tree": occlusion_tree, "occlusion_camera": occlusion_camera,
+                "world_points": world, "visibility_cache": {},
             }
             if self._weight_stroke["mode"] == "smooth":
                 adjacency = defaultdict(set)
@@ -2292,6 +2316,8 @@ class AuroraMainWindow(QMainWindow):
                         distance = math.hypot(x - stamp_x, y - stamp_y)
                         if distance > radius:
                             continue
+                        if stroke["occlusion_tree"] is not None and not self._weight_vertex_visible(stroke, index):
+                            continue
                         raw_falloff = max(0.0, 1.0 - distance / radius)
                         if stroke["falloff_mode"] == "hard":
                             falloff = 1.0
@@ -2326,6 +2352,30 @@ class AuroraMainWindow(QMainWindow):
             self._weight_preview_generation += 1
             for item in self._canvases.values():
                 item.update()
+
+    @staticmethod
+    def _weight_vertex_visible(stroke, vertex_index):
+        cache = stroke["visibility_cache"]
+        if vertex_index in cache:
+            return cache[vertex_index]
+        point = stroke["world_points"][vertex_index]
+        camera = stroke["occlusion_camera"]
+        relative = tuple(point[axis] - camera.position[axis] for axis in range(3))
+        depth = sum(relative[axis] * camera.forward[axis] for axis in range(3))
+        if camera.perspective:
+            origin = camera.position
+            vector = tuple(point[axis] - origin[axis] for axis in range(3))
+            distance = math.sqrt(sum(value * value for value in vector))
+            direction = tuple(value / distance for value in vector) if distance > 1e-12 else camera.forward
+        else:
+            distance = max(1.0, depth + 1.0)
+            direction = camera.forward
+            origin = tuple(point[axis] - direction[axis] * distance for axis in range(3))
+        occluded = stroke["occlusion_tree"].ray_occluded(
+            origin, direction, distance, endpoint_epsilon=max(1e-5, distance * 1e-7),
+        )
+        cache[vertex_index] = not occluded
+        return not occluded
 
     def _finish_weight_stroke(self, canvas: ViewportCanvas | None = None, cancel: bool = False):
         stroke = self._weight_stroke
@@ -4249,6 +4299,13 @@ class AuroraMainWindow(QMainWindow):
         self.weight_selected_only = QCheckBox("Selected vertices only")
         self.weight_selected_only.setToolTip("Restrict the brush to the mesh vertices currently selected in Vertex mode.")
         paint_form.addRow(self.weight_selected_only)
+        self.weight_visible_surface_only = QCheckBox("Visible surface only")
+        self.weight_visible_surface_only.setToolTip(
+            "Ray-test brush targets against the active mesh so its front surface shields the back. "
+            "Turn this off for through-mesh painting. Unavailable in wireframe or above 250,000 mesh triangles; "
+            "painting stops instead of silently falling through."
+        )
+        paint_form.addRow(self.weight_visible_surface_only)
         self.weight_visualization_toggle = QCheckBox("Show selected bone weights in viewport")
         self.weight_visualization_toggle.toggled.connect(self._set_weight_visualization)
         paint_form.addRow(self.weight_visualization_toggle)
@@ -4259,7 +4316,7 @@ class AuroraMainWindow(QMainWindow):
         paint_form.addRow(QLabel(
             "Paint strokes use the active skeleton bone and selected editable weight layer. "
             "Each released stroke is one undoable operation; Escape cancels it. "
-            "Weights stay normalized. Occlusion-aware visible-surface filtering is not yet available."
+            "Weights stay normalized. Turn off Visible surface only for explicit through-mesh strokes."
         ))
         restore_weights_button = QPushButton("Restore Original Weights")
         restore_weights_button.clicked.connect(self.restore_original_weights)

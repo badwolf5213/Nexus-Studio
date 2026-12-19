@@ -23,6 +23,7 @@ from aurora_standalone.viewport import ViewportState
 from aurora_standalone.viewport_render import project_scene
 from aurora_standalone.universal_import import import_asset
 from aurora_standalone.skin_transfer import (
+    _TriangleTree,
     preview_clothing_binding_transfer, preview_weight_transfer,
 )
 
@@ -347,6 +348,15 @@ class WeightPaintModelTests(unittest.TestCase):
                                   weight_visualization=(garment.id, self.bone_b),
                                   weight_values=proposed)
         self.assertNotEqual(cpu_frame.faces[0].color, cpu_frame.faces[-1].color)
+
+    def test_finite_ray_occlusion_ignores_target_surface_and_detects_front_surface(self):
+        points = [(-1, -1, 1), (1, -1, 1), (0, 1, 1),
+                  (-1, -1, 0), (1, -1, 0), (0, 1, 0)]
+        front_and_target = _TriangleTree(points, [(0, 1, 2), (3, 4, 5)])
+        origin, direction = (0, 0, 2), (0, 0, -1)
+        self.assertTrue(front_and_target.ray_occluded(origin, direction, 2.0))
+        target_only = _TriangleTree(points[3:], [(0, 1, 2)])
+        self.assertFalse(target_only.ray_occluded(origin, direction, 2.0))
 
 
 class RealRigWeightPaintTests(unittest.TestCase):

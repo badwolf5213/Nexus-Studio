@@ -118,6 +118,11 @@ class AnimationPanelTests(unittest.TestCase):
             self.window._active_transfer_weight_visualization(),
         )
 
+    def test_weight_paint_exposes_visible_surface_control(self):
+        self.assertFalse(self.window.weight_visible_surface_only.isChecked())
+        self.assertIn("wireframe", self.window.weight_visible_surface_only.toolTip())
+        self.assertIn("through-mesh", self.window.weight_visible_surface_only.toolTip())
+
     def test_avatar_panel_reports_unknown_bind_and_joint_data_separately(self):
         rig = self.window.scene.skeletons[self.skeleton_id]
         rig.bones[0].rest_matrix = ((1, 0, 0, 0), (0, 1, 0, 0),

@@ -1,5 +1,11 @@
 # Test results
 
+## Visible-surface weight painting - 2026-12-18
+
+- Added an opt-in Visible surface only brush setting. At stroke start the current deformed mesh is transformed to world space and an active-mesh triangle BVH is built; candidate vertices are ray-tested from the active viewport camera and hidden candidates are skipped. The mode refuses to run in wireframe, on meshes with no faces, or above 250,000 triangles, with a message to turn it off for through-mesh painting. It never silently falls back. Visibility results are cached per stroke; each completed stroke still commits as the existing single undoable edit and Escape still cancels the pending stroke.
+- Ray tests verify that a front triangle occludes a back-side target while the target surface itself does not count as an occluder. Offscreen UI tests cover the visible-surface control and explicit through-mesh state. Focused weight-paint and animation-panel suite: **40 passed, 0 failed, 0 skipped**. The full-suite run for this slice is recorded below when available.
+- This is algorithmic/synthetic coverage only. The full isolated standalone suite: **388 run, 386 passed, 0 failed, 2 skipped**; both skips require the unavailable Ruth2 fixture. `compileall` and `git diff --check` passed. The suite emitted its expected injected OpenGL initialization failure diagnostic from CPU fallback coverage. BVH build occurs synchronously at stroke start and is capped at 250,000 triangles; realistic high-poly responsiveness, complex camera/mesh visual acceptance, and desktop review remain unverified. Wireframe disables the mode because its display does not hide occluded surfaces.
+
 ## Detached transfer-weight viewport preview - 2026-12-18
 
 - Controlled Weight Transfer now has a separate “Show proposed weights in viewport” toggle. It renders the selected bone’s proposed heat values on the target without applying weights or requiring an unbound garment to become bound. Both GPU geometry and the CPU fallback use the detached values. The preview is cleared on apply, cancel, selection/project changes, and stale-result rejection; committed/source weight data is unchanged before approval.
