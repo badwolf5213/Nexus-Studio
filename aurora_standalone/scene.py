@@ -2119,6 +2119,14 @@ class Scene:
                 and nonfinite_weights == 0 and duplicate_records == 0,
                 "user_confirmation_required": True,
             })
+        source_map_records = tuple(unresolved.group_map_record_ids or ())
+        repeated_candidate_set_mesh_count = sum(
+            1 for peer in self.objects.values()
+            if peer.unresolved_skin is not None
+            and unresolved.source_armature_record_id is not None
+            and peer.unresolved_skin.source_armature_record_id == unresolved.source_armature_record_id
+            and tuple(peer.unresolved_skin.group_map_record_ids or ()) == source_map_records
+        )
         return {
             "source_mesh_id": obj.id,
             "source_mesh_name": obj.name,
@@ -2126,6 +2134,8 @@ class Scene:
             "source_object_record_id": unresolved.source_object_record_id,
             "source_mesh_record_id": unresolved.source_mesh_record_id,
             "source_armature_record_id": unresolved.source_armature_record_id,
+            "same_detached_candidate_set_mesh_count": repeated_candidate_set_mesh_count,
+            "same_detached_candidate_set_is_ownership_evidence": False,
             "candidate_skeleton_id": rig.id,
             "source_armature_name": unresolved.source_armature_name,
             "source_linkage": unresolved.source_linkage,

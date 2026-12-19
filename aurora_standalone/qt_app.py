@@ -6190,12 +6190,19 @@ class AuroraMainWindow(QMainWindow):
         source_ids = (f" Source records: object {unresolved.source_object_record_id or 'unknown'}, "
                       f"mesh {unresolved.source_mesh_record_id or 'unknown'}, "
                       f"skeleton {unresolved.source_armature_record_id or 'unknown'}. ")
+        repeated_set_count = (diagnostics or {}).get("same_detached_candidate_set_mesh_count", 0)
+        repeated_set_text = (
+            f" The same detached candidate-record set is present on {repeated_set_count} unresolved meshes; "
+            "repetition does not establish map ownership."
+            if repeated_set_count > 1 else ""
+        )
         self.unresolved_skin_status.setText(
             f"{unresolved.reason}{link_text} Candidate {map_index + 1} ({candidate['source_weight_map_id'] if candidate else 'unknown'}) "
             f"has {matched}/{len(names)} exact bone-name "
             f"matches and {len(used_indices)} weighted group indices across {weighted_vertices:,} vertices. "
             "Ownership evidence: MISSING. Name matches and plausible deformation do not prove which detached map "
             f"originally belonged to this mesh.{source_ids}{evidence_text}{duplicate_warning}{decision_text}"
+            f"{repeated_set_text}"
         )
 
     def _unresolved_skin_choices(self):

@@ -48,6 +48,14 @@ All vertices in these meshes have at least one stored indexed weight. The “arm
 
 The total raw indexed influences above are retained alongside a legacy aggregate view used by the existing skin evaluator. Raw per-vertex record order and duplicate group-index records are now retained so diagnostics can detect a duplicate or conflicting source record instead of treating it as unremarkable. The supplied Ruth2 file has no duplicate raw records; a synthetic regression confirms duplicates block preview and survive serialization.
 
+## Source relationship reinspection - 2026-12-19
+
+The current importer was rerun against the replacement fixture and each imported object's retained source identifiers and candidate evidence were examined. All 18 unique mesh object records point to the same exact source armature object record (`blend-object:2545df99d08`): 12 links are Armature modifiers and 6 are armature parenting. This proves the mesh-to-skeleton relationship, not the mesh-to-weight-map relationship. The 18 mesh objects and their 18 mesh-data records are individually distinct, while every object's candidate set references the same 18 detached group-list records. There are 13 distinct ordered name-map contents among those records.
+
+Every candidate group name maps exactly to an imported bone name, including all candidate maps for every mesh. This is strong structural correspondence only. Blender's per-object `defbase.first` pointer is absent, so none of the maps can be assigned to a mesh from the available source links. The OpenSim `osl_object_linden_skeleton` descriptor identifies the skeleton family but carries no per-mesh weight-map ownership. The imported skeleton also has no recognized source bind matrix or explicit joint-position offset, and its collision-volume transforms match 0/24 Viewer baselines. No Viewer baseline is applied.
+
+The real-asset regression now asserts the exact link counts and shared armature record ID, distinct object/data IDs, identical candidate-record sets, 13 unique map contents, exact-name correspondence without ownership, missing owner evidence on all 324 candidates, unchanged raw records and embedded source bytes after `.nexus` save/reopen, 0/24 baseline status, absent source bind/offset records, and rigged DAE preflight rejection while unresolved. Avatar > Resolve Imported Skin now reports when the same detached candidate-record set appears on multiple unresolved meshes, while explicitly stating that repetition is not ownership evidence. Synthetic tests continue to cover explicit user approval, stale fingerprints, malformed weights, undo/redo and review-state persistence. These checks establish safe reporting and preservation; no original Ruth2 map ownership is proven.
+
 ## Evidence classification
 
 | Evidence | Classification | What it establishes |
