@@ -111,8 +111,8 @@ class RealRigExportTests(unittest.TestCase):
         source_scene = Scene()
         imported = import_asset(self.source, source_scene)
         self.assertEqual("blend", imported.format)
-        self.assertTrue(any("does not extract a separate Avastar bind pose" in warning
-                            for warning in imported.warnings))
+        self.assertTrue(any("No documented Blender/Avastar rest_mat or bind_mat records were detected"
+                            in warning for warning in imported.warnings))
         rig = next(iter(source_scene.skeletons.values()))
         object_ids = tuple(rig.bound_object_ids())
         self.assertEqual(208, len(rig.bones))

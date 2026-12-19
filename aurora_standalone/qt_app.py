@@ -5969,12 +5969,31 @@ class AuroraMainWindow(QMainWindow):
             self.rig_transform_provenance.setText("No active skeleton transform data.")
             return
         provenance = transform_provenance_summary(active_rig)
+        avastar_records = provenance["source_rig_properties_detected"]
+        preserved_records = provenance["source_rig_properties_preserved"]
+        unsupported_records = provenance["source_rig_properties_unsupported"]
+        unsupported_details = [
+            f"{bone.name}: {name} ({reason})"
+            for bone in active_rig.bones
+            for name, reason in (bone.source_rig_property_issues or {}).items()
+        ][:4]
+        avastar_status = (
+            f"Blender matrix properties (Avastar-compatible): {avastar_records} detected, "
+            f"{preserved_records} raw values preserved, {preserved_records} property meanings recognized, "
+            f"{unsupported_records} unsupported/ambiguous. rest_mat and bind_mat identify original rest/bind "
+            "matrices; the values are not applied to preview or export."
+            if avastar_records else
+            "Blender matrix properties (Avastar-compatible): 0 detected, 0 raw values preserved, 0 meanings interpreted, "
+            "0 unsupported records. Custom joint offsets are unknown unless explicit source data is available."
+        )
+        if unsupported_details:
+            avastar_status += " Details: " + "; ".join(unsupported_details)
         self.rig_transform_provenance.setText(
             f"Imported rest transforms: {provenance['source_rest']}/{provenance['bones']}. "
             f"Source bind matrices: {provenance['source_bind']}; source inverse binds: "
             f"{provenance['source_inverse_bind']}; explicit joint offsets: "
             f"{provenance['source_joint_offsets']}. Missing bind/offset values remain unknown; "
-            "Nexus does not infer Avastar bind poses from rest transforms."
+            "Nexus does not infer Avastar bind poses from rest transforms. " + avastar_status
         )
 
     def _refresh_unresolved_skin_controls(self, *_args):

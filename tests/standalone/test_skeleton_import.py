@@ -12,7 +12,8 @@ from aurora_standalone.rigging import (Bone, RiggingError, Skeleton, SkinBinding
                                        deformed_vertices, transform_provenance_summary)
 from aurora_standalone.scene import Scene
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.skeleton_import import SkeletonImportError, import_skeleton_file
+from aurora_standalone.skeleton_import import (SkeletonImportError, _read_blender_source_rig_properties,
+                                               import_skeleton_file)
 
 
 class SkeletonImportTests(unittest.TestCase):
@@ -82,6 +83,7 @@ createNode joint -n "mKnee" -p "mPelvis";
         mesh = scene.add_box("Existing", (1, 1, 1))
         engine = OperationEngine(scene)
         imported = import_skeleton_file(path).skeleton
+        imported.bones[0].source_rig_matrices = {"bind_mat": tuple(float(i) for i in range(16))}
         before = scene.to_dict()
         result = engine.merge_imported_skeleton(imported, "dae")
         self.assertEqual(imported.id, result.details["skeleton_id"])
@@ -91,6 +93,8 @@ createNode joint -n "mKnee" -p "mPelvis";
         self.assertEqual(before, scene.to_dict())
         engine.redo()
         self.assertIn(imported.id, scene.skeletons)
+        self.assertEqual(imported.bones[0].source_rig_matrices,
+                         scene.skeletons[imported.id].bones[0].source_rig_matrices)
 
     def test_imported_skeleton_round_trips_in_nexus_with_assets_and_protected_mesh(self):
         path = self._dae("""<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema">
@@ -142,7 +146,9 @@ createNode joint -n "mKnee" -p "mPelvis";
                     inverse_bind_source="source", rest_transform_source="source",
                     source_bind_matrix=bind, source_bind_matrix_source="source",
                     standard_reference_matrix=reference, reference_transform_source="viewer_reference",
-                    joint_position_offset=(0.15, 0, 0), joint_offset_source="source")
+                    joint_position_offset=(0.15, 0, 0), joint_offset_source="source",
+                    source_rig_matrices={"rest_mat": tuple(range(16)), "bind_mat": tuple(reversed(range(16)))},
+                    source_rig_property_issues={"source_properties": "conflicting source record"})
         rig = Skeleton(str(uuid.uuid4()), "Authored transforms", bones=[bone])
         saved = Skeleton.from_dict(rig.to_dict())
         restored = saved.bones[0]
@@ -152,9 +158,14 @@ createNode joint -n "mKnee" -p "mPelvis";
         self.assertEqual((0.15, 0.0, 0.0), restored.joint_position_offset)
         self.assertEqual("source", restored.source_bind_matrix_source)
         self.assertEqual("source", restored.joint_offset_source)
+        self.assertEqual(bone.source_rig_matrices, restored.source_rig_matrices)
+        self.assertEqual(bone.source_rig_property_issues, restored.source_rig_property_issues)
         self.assertEqual({"bones": 1, "source_rest": 1, "source_bind": 1,
                           "source_inverse_bind": 1, "reference_transforms": 1,
-                          "source_joint_offsets": 1, "unknown_bind_or_offset": 0},
+                          "source_joint_offsets": 1, "unknown_bind_or_offset": 0,
+                          "source_rig_properties_detected": 3,
+                          "source_rig_properties_preserved": 2,
+                          "source_rig_properties_unsupported": 1},
                          transform_provenance_summary(saved))
         scene = Scene()
         scene.skeletons[rig.id] = rig
@@ -168,6 +179,71 @@ createNode joint -n "mKnee" -p "mPelvis";
         self.assertEqual(bind, round_trip.source_bind_matrix)
         self.assertEqual(reference, round_trip.standard_reference_matrix)
         self.assertEqual((0.15, 0.0, 0.0), round_trip.joint_position_offset)
+        self.assertEqual(bone.source_rig_matrices, round_trip.source_rig_matrices)
+
+    def test_blender_source_matrix_properties_are_recognized_but_not_applied(self):
+        class Block:
+            def __init__(self, name, fields=None, *, dna_type_name="IDProperty", size=0, values=None):
+                self.dna_type_name = dna_type_name
+                self.size = size
+                self.fields = fields or {}
+                self.values = values
+
+            def get(self, path, default=...):
+                if isinstance(path, tuple):
+                    if path in self.fields:
+                        return self.fields[path]
+                    if len(path) == 1 and path[0] in self.fields:
+                        return self.fields[path[0]]
+                elif path in self.fields:
+                    return self.fields[path]
+                if default is not ...:
+                    return default
+                raise KeyError(path)
+
+            def get_raw_data(self, kind):
+                if kind not in (b"float", b"double"):
+                    raise AssertionError(kind)
+                return list(self.values)
+
+        class Reader:
+            def __init__(self, blocks):
+                self.blocks = blocks
+
+            def find_block_from_offset(self, pointer):
+                return self.blocks.get(pointer)
+
+        def fake_source(matrix_type=2, length=16):
+            rest = Block("rest_mat", {
+                b"name": "rest_mat", b"type": 5, b"subtype": matrix_type, b"len": length,
+                (b"next",): 0, (b"data", b"pointer"): 30,
+            })
+            bind = Block("bind_mat", {
+                b"name": "bind_mat", b"type": 5, b"subtype": 8, b"len": 16,
+                (b"next",): 0, (b"data", b"pointer"): 40,
+            })
+            rest.fields[(b"next",)] = 20
+            group = Block("group", {b"type": 6, (b"data", b"group", b"first"): 10})
+            bone = Block("bone", {(b"prop",): 1}, dna_type_name="Bone")
+            blocks = {1: group, 10: rest, 20: bind,
+                      30: Block("rest array", size=16 * 4, values=range(16)),
+                      40: Block("bind array", size=16 * 8, values=range(16, 32))}
+            return Reader(blocks), bone
+
+        reader, bone_block = fake_source()
+        values, issues = _read_blender_source_rig_properties(reader, bone_block)
+        self.assertEqual(tuple(float(value) for value in range(16)), values["rest_mat"])
+        self.assertEqual(tuple(float(value) for value in range(16, 32)), values["bind_mat"])
+        self.assertEqual({}, issues)
+
+        reader, bone_block = fake_source(length=15)
+        values, issues = _read_blender_source_rig_properties(reader, bone_block)
+        self.assertNotIn("rest_mat", values)
+        self.assertIn("16-element", issues["rest_mat"])
+
+        reader, bone_block = fake_source()
+        bone_block.fields[(b"prop",)] = 0
+        self.assertEqual(({}, {}), _read_blender_source_rig_properties(reader, bone_block))
 
     def test_transform_provenance_rejects_missing_or_singular_authored_data(self):
         import uuid
@@ -189,13 +265,16 @@ createNode joint -n "mKnee" -p "mPelvis";
         old_record = original.to_dict()
         for key in ("rest_transform_source", "source_bind_matrix", "source_bind_matrix_source",
                     "standard_reference_matrix", "reference_transform_source",
-                    "joint_position_offset", "joint_offset_source"):
+                    "joint_position_offset", "joint_offset_source", "source_rig_matrices",
+                    "source_rig_property_issues"):
             old_record.pop(key, None)
         loaded = Bone.from_dict(old_record)
         self.assertEqual("unknown", loaded.rest_transform_source)
         self.assertIsNone(loaded.source_bind_matrix)
         self.assertEqual("not_provided", loaded.source_bind_matrix_source)
         self.assertIsNone(loaded.joint_position_offset)
+        self.assertIsNone(loaded.source_rig_matrices)
+        self.assertIsNone(loaded.source_rig_property_issues)
 
     def test_real_blend_rest_transform_does_not_become_an_authored_bind_or_joint_offset(self):
         fixture = Path(__file__).resolve().parents[2] / "Test Files" / "Aurora_Rig_03.blend"
@@ -207,8 +286,9 @@ createNode joint -n "mKnee" -p "mPelvis";
         self.assertEqual(0, counts["source_bind"])
         self.assertEqual(0, counts["source_inverse_bind"])
         self.assertEqual(0, counts["source_joint_offsets"])
-        self.assertTrue(any("does not operationally extract a separate Avastar bind pose" in warning
-                            for warning in imported.warnings))
+        self.assertEqual(0, counts["source_rig_properties_detected"])
+        self.assertTrue(any("No documented Blender/Avastar rest_mat or bind_mat records were detected"
+                            in warning for warning in imported.warnings))
 
     def test_shared_avatar_skeleton_deforms_multiple_meshes_and_round_trips_undoably(self):
         scene = Scene()

@@ -21,7 +21,8 @@ from .blend_io import (MAX_BLEND_BLOCKS, MAX_BLEND_FILE_BYTES, MAX_BLEND_OBJECTS
 from .maya_ascii_io import MAX_MA_BYTES, MayaAsciiImportError, _world_matrices
 from ._vendor.maya_ascii import ma_parser
 from .animation import AnimationClip, AnimationCurve, AnimationKeyframe
-from .rigging import MAX_INFLUENCES, Bone, RiggingError, Skeleton, SkinBinding, UnresolvedSkinData
+from .rigging import (MAX_INFLUENCES, Bone, RiggingError, Skeleton, SkinBinding,
+                      UnresolvedSkinData, transform_provenance_summary)
 from .scene import Scene
 
 MAX_SKELETON_SOURCE_BYTES = 128 * 1024 * 1024
@@ -171,7 +172,9 @@ def _make_skeleton(name: str, entries, source: str) -> Skeleton:
                           use_deform=entry.get("use_deform", True),
                           is_control=not entry.get("use_deform", True),
                           inverse_bind_source="derived_rest",
-                          rest_transform_source=entry.get("rest_transform_source", "source")))
+                          rest_transform_source=entry.get("rest_transform_source", "source"),
+                          source_rig_matrices=entry.get("source_rig_matrices"),
+                          source_rig_property_issues=entry.get("source_rig_property_issues")))
     skeleton = Skeleton(str(uuid.uuid4()), name, bones=bones,
                         profile_id=f"imported_{source}_hierarchy")
     try:
@@ -309,6 +312,86 @@ def _blend_matrix(block, field: bytes, label: str):
     # transforms; transpose into Aurora's column-vector affine convention.
     return tuple(tuple(float(values[column * 4 + row]) for column in range(4))
                  for row in range(4))
+
+
+def _read_blender_source_rig_properties(reader, bone_block):
+    """Read only documented Blender COLLADA bind/rest matrix custom properties.
+
+    The flattened values remain in their source convention. They are metadata,
+    not replacements for the currently imported rest transform or active bind.
+    """
+    properties = {}
+    issues = {}
+    try:
+        group_address = _pointer(bone_block, (b"prop",))
+        if not group_address:
+            return properties, issues
+        group = _data_block(reader, group_address, "bone custom properties")
+        if group is None or group.dna_type_name != "IDProperty" or group.get(b"type") != 6:
+            return properties, {"source_properties": "bone custom-property container is not a supported group"}
+        pointer = _pointer(group, (b"data", b"group", b"first"))
+        seen = set()
+        recognized = {}
+        while pointer:
+            if pointer in seen or len(seen) >= 128:
+                issues["source_properties"] = "custom-property list is cyclic or exceeds the 128-entry limit"
+                break
+            seen.add(pointer)
+            item = _data_block(reader, pointer, "bone custom property")
+            name = item.get(b"name")
+            if name in {"rest_mat", "bind_mat"}:
+                recognized.setdefault(name, []).append(item)
+            pointer = _pointer(item, (b"next",))
+        for name, records in recognized.items():
+            if len(records) != 1:
+                issues[name] = "duplicate recognized properties are ambiguous"
+                continue
+            item = records[0]
+            if item.get(b"type") != 5 or item.get(b"len") != 16:
+                issues[name] = "expected a 16-element Blender float or double array"
+                continue
+            subtype = item.get(b"subtype")
+            if subtype not in (2, 8):  # IDP_FLOAT / IDP_DOUBLE in Blender DNA_ID_enums.h
+                issues[name] = "array element type is not float or double"
+                continue
+            data_address = _pointer(item, (b"data", b"pointer"))
+            array_block = _data_block(reader, data_address, f"{name} matrix array")
+            expected_type = b"float" if subtype == 2 else b"double"
+            item_size = 4 if subtype == 2 else 8
+            if array_block is None or array_block.size != 16 * item_size:
+                issues[name] = "matrix array storage has an unexpected size"
+                continue
+            try:
+                values = array_block.get_raw_data(expected_type)
+            except (ValueError, TypeError, AssertionError, IndexError, NotImplementedError) as exc:
+                issues[name] = f"matrix array could not be decoded ({type(exc).__name__})"
+                continue
+            if (not isinstance(values, (list, tuple)) or len(values) != 16
+                    or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(value) for value in values)):
+                issues[name] = "matrix array contains invalid or non-finite values"
+                continue
+            properties[name] = tuple(float(value) for value in values)
+    except (BlendImportError, KeyError, ValueError, TypeError, AssertionError, IndexError) as exc:
+        # A bad optional custom property must not invalidate otherwise readable
+        # source geometry. Keep its name/status and the exact .blend attachment.
+        issues.setdefault("source_properties", f"custom-property data is ambiguous ({type(exc).__name__})")
+    return properties, issues
+
+
+def _avastar_source_property_summary(skeleton: Skeleton) -> str:
+    summary = transform_provenance_summary(skeleton)
+    detected = summary["source_rig_properties_detected"]
+    preserved = summary["source_rig_properties_preserved"]
+    unsupported = summary["source_rig_properties_unsupported"]
+    if detected:
+        description = (f"Detected {detected} documented Blender/Avastar rest_mat or bind_mat record(s): "
+                       f"{preserved} preserved as raw source values and {unsupported} unsupported or ambiguous.")
+    else:
+        description = "No documented Blender/Avastar rest_mat or bind_mat records were detected on the armature bones."
+    return (description + " Recognized rest_mat/bind_mat identify original rest/bind matrices, but are not applied "
+            "to active deformation or DAE export until source basis and mesh relationships are verified. "
+            "No custom joint-position offsets are inferred from ordinary bone rest transforms.")
 
 
 def _blend_cstring(reader, pointer: int, *, maximum: int = 4096) -> str:
@@ -520,9 +603,12 @@ def _import_blend(source: Path) -> SkeletonImportResult:
                 if not isinstance(name, str) or not name.strip() or len(name) > 128:
                     raise SkeletonImportError("Blender armature contains an invalid bone name")
                 rest_matrix = _mul(object_matrix, local_matrix)
+                source_matrices, source_property_issues = _read_blender_source_rig_properties(reader, bone)
                 entries.append({"key": pointer, "name": name, "parent": parent_pointer or None,
                                 "matrix": rest_matrix, "head": head, "tail": tail,
-                                "use_deform": not bool(flags & (1 << 12))})
+                                "use_deform": not bool(flags & (1 << 12)),
+                                "source_rig_matrices": source_matrices or None,
+                                "source_rig_property_issues": source_property_issues or None})
                 visit_list(_pointer(bone, (b"childbase", b"first")), depth + 1)
                 pointer = _pointer(bone, (b"next",))
 
@@ -532,11 +618,11 @@ def _import_blend(source: Path) -> SkeletonImportResult:
             raise SkeletonImportError("Blender armature references a bone parent outside its hierarchy")
         # Blender's armature-space head/tail positions are already the best
         # display positions. Keep their stored rest matrix for local posing.
+        skeleton = _make_skeleton(source.stem, entries, "blend")
         return SkeletonImportResult(
-            _make_skeleton(source.stem, entries, "blend"), "blend",
+            skeleton, "blend",
             ("Blender armature hierarchy and rest matrices were imported without launching Blender. "
-             "The current reader does not operationally extract a separate Avastar bind pose or custom joint offsets; "
-             "it does not infer those values from Blender rest matrices. The original .blend source is preserved. "
+             + _avastar_source_property_summary(skeleton) + " The original .blend source is preserved. "
              "Mesh skin weights, animation actions, constraints, and helper controls are not imported by this skeleton-only workflow.",),
         )
     except SkeletonImportError:
@@ -1011,7 +1097,8 @@ def import_blend_avatar(path: str | os.PathLike[str], scene: Scene) -> BlendAvat
         "This rigged import separately translates supported armature weights and bone-transform Action curves.",
     ) for warning in mesh_result.warnings]
     warnings.extend((
-        "Blender armature rest hierarchy and mesh vertex-group weights were imported where group ownership could be resolved. Nexus derives missing inverse-bind transforms from the imported rest matrices; non-unit weights are normalized. This reader does not extract a separate Avastar bind pose or custom joint offsets and does not infer them from rest data; the original .blend source remains attached.",
+        "Blender armature rest hierarchy and mesh vertex-group weights were imported where group ownership could be resolved. Nexus derives missing inverse-bind transforms from the imported rest matrices; non-unit weights are normalized. "
+        + _avastar_source_property_summary(skeleton) + " The original .blend source remains attached.",
         "Shape keys, constraints, complex shader-node processing, image color-space/placement settings, and non-armature modifier evaluation are not imported; direct supported image maps, material colors, and face assignments are retained.",
         "Mesh object transforms were baked into rigged vertices to align them with the armature rest space.",
         "Blender collections, workspace state, and non-mesh scene objects are not represented; relationships to unimported parent objects are omitted.",

@@ -1,5 +1,11 @@
 # Aurora Nexus Standalone Foundation
 
+## Blender/Avastar source bind and rest property preservation - source implemented (2026-12-18)
+
+The Blender bone-property reader recognizes the documented COLLADA `rest_mat` and `bind_mat` names when they are stored as a 16-value float/double IDProperty array. It preserves the source values independently of Aurora's active rest matrix, inverse bind, and explicit joint-offset fields, and records unsupported/ambiguous supported-property records for Avatar reporting. These optional records serialize in `.nexus`; old project records default to no Avastar source-property data. The original `.blend` source attachment remains the recovery copy.
+
+The values are not yet interpreted into Aurora's operational coordinate basis or used by skin deformation/export. Blender documents them as original rest-pose and bind-pose matrices. Avastar describes its bind pose as the difference between the custom rest pose and the standard Second Life rig; joint edits are distinct. Consequently, raw matrix recognition is not a conversion or an Avastar compatibility claim. The supplied `Aurora_Rig_03.blend` (208 bones) contains no bone custom-property groups; this pass found no `rest_mat`/`bind_mat` arrays and no explicit custom joint-offset records. Ruth2 was not available in `Test Files` for a fresh inspection. Activation and bind-pose export remain blocked on an authentic fixture with known matrix basis, source mesh relationships, and reference deformation. No generic rig/export behavior changes when this metadata is absent. Evidence and test detail are in `TEST_RESULTS.md`.
+
 ## Unrigged clothing bind and transfer approval - source implemented (2026-12-18)
 
 Avatar > Controlled Weight Transfer can now target an unrigged mesh. The creator selects an established source body and the intended existing skeleton, previews nearest-surface or nearest-vertex transfer in a detached scene, then explicitly approves. Approval creates the garment binding and transfers the reviewed rows as one undoable operation. New bindings persist as `creator_approved_transfer`; they have no claimed imported source-weight baseline. Source weights, target topology, UVs, materials, and target object transforms are not changed by preview. Unresolved imported skin maps are rejected, so this cannot bypass Ruth2's binding review.

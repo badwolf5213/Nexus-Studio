@@ -420,6 +420,13 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertIn("Source bind matrices: 0", text)
         self.assertIn("explicit joint offsets: 0", text)
         self.assertIn("does not infer Avastar bind poses", text)
+        self.assertIn("0 detected, 0 raw values preserved, 0 meanings interpreted", text)
+        rig.bones[0].source_rig_matrices = {"bind_mat": tuple(float(index) for index in range(16))}
+        rig.bones[0].source_rig_property_issues = {"rest_mat": "unsupported array type"}
+        self.window._refresh_rig_controls()
+        text = self.window.rig_transform_provenance.text()
+        self.assertIn("2 detected, 1 raw values preserved, 1 property meanings recognized, 1 unsupported/ambiguous", text)
+        self.assertIn("Root: rest_mat (unsupported array type)", text)
 
     def test_motion_panel_exports_selected_clip_to_sl_anim_file(self):
         from unittest.mock import patch

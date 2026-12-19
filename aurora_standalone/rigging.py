@@ -93,6 +93,11 @@ class Bone:
     reference_transform_source: str = "not_provided"
     joint_position_offset: Vec3 | None = None
     joint_offset_source: str = "not_provided"
+    # Blender/Avastar-compatible source custom properties. These flat values
+    # are retained in the source matrix convention and are intentionally not
+    # used for deformation or export until their basis/relationship is verified.
+    source_rig_matrices: dict[str, tuple[float, ...]] | None = None
+    source_rig_property_issues: dict[str, str] | None = None
 
     @staticmethod
     def _validated_matrix(value, label: str) -> Mat4:
@@ -163,6 +168,26 @@ class Bone:
                 raise RiggingError(f"Bone {label} without provenance cannot contain a value")
         if self.joint_position_offset is not None:
             self.joint_position_offset = _vec3(self.joint_position_offset, "Bone joint-position offset")
+        if self.source_rig_matrices is not None:
+            if (not isinstance(self.source_rig_matrices, dict)
+                    or len(self.source_rig_matrices) > 2
+                    or set(self.source_rig_matrices) - {"rest_mat", "bind_mat"}):
+                raise RiggingError("Source rig matrices contain unsupported properties")
+            checked = {}
+            for key, values in self.source_rig_matrices.items():
+                if (not isinstance(values, (tuple, list)) or len(values) != 16
+                        or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                               or not math.isfinite(value) for value in values)):
+                    raise RiggingError(f"Source rig property {key} must contain 16 finite values")
+                checked[key] = tuple(float(value) for value in values)
+            self.source_rig_matrices = checked
+        if self.source_rig_property_issues is not None:
+            if (not isinstance(self.source_rig_property_issues, dict)
+                    or len(self.source_rig_property_issues) > 3
+                    or set(self.source_rig_property_issues) - {"rest_mat", "bind_mat", "source_properties"}
+                    or any(not isinstance(reason, str) or not reason or len(reason) > 256
+                           for reason in self.source_rig_property_issues.values())):
+                raise RiggingError("Source rig property issue records are invalid")
         if self.rest_transform_source == "source" and self.rest_matrix is None:
             raise RiggingError("A source rest transform must contain its matrix")
         if math.dist(self.head, self.tail) <= 1e-8:
@@ -191,6 +216,12 @@ class Bone:
         if self.joint_position_offset is not None:
             result["joint_position_offset"] = list(self.joint_position_offset)
         result["joint_offset_source"] = self.joint_offset_source
+        if self.source_rig_matrices:
+            result["source_rig_matrices"] = {
+                key: list(values) for key, values in sorted(self.source_rig_matrices.items())
+            }
+        if self.source_rig_property_issues:
+            result["source_rig_property_issues"] = dict(sorted(self.source_rig_property_issues.items()))
         return result
 
     @classmethod
@@ -213,7 +244,11 @@ class Bone:
                    data.get("reference_transform_source", "not_provided"),
                    _vec3(data["joint_position_offset"], "Bone joint-position offset")
                    if "joint_position_offset" in data else None,
-                   data.get("joint_offset_source", "not_provided"))
+                   data.get("joint_offset_source", "not_provided"),
+                   {key: tuple(value) for key, value in data.get("source_rig_matrices", {}).items()}
+                   if "source_rig_matrices" in data else None,
+                   dict(data["source_rig_property_issues"])
+                   if "source_rig_property_issues" in data else None)
         bone.validate()
         return bone
 
@@ -349,6 +384,14 @@ def transform_provenance_summary(skeleton: Skeleton) -> dict[str, int]:
             bone.source_bind_matrix is None or bone.joint_position_offset is None
             for bone in skeleton.bones
         ),
+        "source_rig_properties_detected": sum(
+            len(bone.source_rig_matrices or {}) + len(bone.source_rig_property_issues or {})
+            for bone in skeleton.bones
+        ),
+        "source_rig_properties_preserved": sum(len(bone.source_rig_matrices or {})
+                                                  for bone in skeleton.bones),
+        "source_rig_properties_unsupported": sum(len(bone.source_rig_property_issues or {})
+                                                   for bone in skeleton.bones),
     }
 
 

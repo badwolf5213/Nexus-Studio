@@ -367,7 +367,6 @@ class BlendFileBlock(_blendfile_header.BlockHeader):
             ofs += dna_size * base_index
         self.file.handle.seek(ofs, os.SEEK_SET)
 
-        print(dna_type_id, array_size, dna_size)
         return DNA_IO.read_data(
             self.file.handle, self.file.header,
             is_pointer,
