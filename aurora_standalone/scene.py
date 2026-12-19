@@ -1714,6 +1714,7 @@ class SceneObject:
     cloth_settings: dict[str, Any] | None = None
     skin_binding: SkinBinding | None = None
     unresolved_skin: UnresolvedSkinData | None = None
+    source_metadata: dict[str, Any] | None = None
 
     def validate(self) -> None:
         try:
@@ -1734,6 +1735,16 @@ class SceneObject:
             raise SceneError("Object visibility state must be boolean")
         if self.material_id is not None and not isinstance(self.material_id, str):
             raise SceneError("Material ID must be a string or null")
+        if self.source_metadata is not None:
+            if not isinstance(self.source_metadata, dict):
+                raise SceneError("Object source metadata must be an object")
+            try:
+                encoded = json.dumps(self.source_metadata, ensure_ascii=False, allow_nan=False,
+                                     separators=(",", ":")).encode("utf-8")
+            except (TypeError, ValueError, UnicodeError) as exc:
+                raise SceneError("Object source metadata must be finite JSON data") from exc
+            if len(encoded) > 128 * 1024:
+                raise SceneError("Object source metadata exceeds the 128 KiB limit")
         if self.unresolved_skin is not None:
             try:
                 self.unresolved_skin.validate(len(self.mesh.vertices))
@@ -1779,6 +1790,7 @@ class SceneObject:
             **({"cloth_settings": self.cloth_settings} if self.cloth_settings is not None else {}),
             **({"skin_binding": self.skin_binding.to_dict()} if self.skin_binding is not None else {}),
             **({"unresolved_skin": self.unresolved_skin.to_dict()} if self.unresolved_skin is not None else {}),
+            **({"source_metadata": self.source_metadata} if self.source_metadata is not None else {}),
         }
 
     @classmethod
@@ -1801,6 +1813,7 @@ class SceneObject:
                           if data.get("skin_binding") is not None else None),
             unresolved_skin=(UnresolvedSkinData.from_dict(data["unresolved_skin"])
                              if data.get("unresolved_skin") is not None else None),
+            source_metadata=data.get("source_metadata"),
         )
         obj.validate()
         return obj

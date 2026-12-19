@@ -169,6 +169,12 @@ def import_asset(
             result = _preserve_source(UniversalImportResult("dae", result.object_ids, result.warnings,
                                          result.assets, result.media_types), source,
                                     max_asset_bytes=max_asset_bytes, cancel_event=cancel_event)
+            if result.source_documents:
+                source_asset_id = result.source_documents[0].asset_id
+                for object_id in result.object_ids:
+                    metadata = staged.objects[object_id].source_metadata
+                    if metadata is not None and metadata.get("format") == "collada":
+                        metadata["source_document_asset_id"] = source_asset_id
             return _commit_import(scene, staged, result)
         if extension == ".ma":
             result = import_maya_ascii(source, staged)

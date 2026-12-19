@@ -379,6 +379,15 @@ def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str
     whether the user's garment fit or weight distribution deforms well in a
     target viewer.
     """
+    source_metadata = obj.source_metadata or {}
+    controller_data = source_metadata.get("controller", {}) if isinstance(source_metadata, dict) else {}
+    if (source_metadata.get("format") == "collada" and isinstance(controller_data, dict)
+            and controller_data.get("kind") == "skin"
+            and controller_data.get("status") == "preserved_uninterpreted"):
+        raise ColladaExportError(
+            f"{obj.name}: source COLLADA skin controller data is preserved but not interpreted or bound; "
+            "rigged export is blocked so weights and skeleton relationships cannot be silently omitted"
+        )
     data = _rig_export_data(scene, obj)
     if data is None:
         raise ColladaExportError(f"{obj.name}: mesh is not bound to a skeleton")
@@ -505,6 +514,15 @@ def export_collada(
             raise ColladaExportError(
                 f"{source_obj.name}: imported vertex weights still need an explicit group-map and skeleton binding; "
                 "exporting this mesh now would omit its unresolved skin data"
+            )
+        source_metadata = source_obj.source_metadata or {}
+        controller_data = source_metadata.get("controller", {}) if isinstance(source_metadata, dict) else {}
+        if (source_metadata.get("format") == "collada" and isinstance(controller_data, dict)
+                and controller_data.get("kind") == "skin"
+                and controller_data.get("status") == "preserved_uninterpreted"):
+            raise ColladaExportError(
+                f"{source_obj.name}: source COLLADA skin controller data is preserved but not interpreted or bound; "
+                "rigged export is blocked so weights and skeleton relationships cannot be silently omitted"
             )
         obj = SceneObject.from_dict(source_obj.to_dict())
         if obj.skin_binding is not None:

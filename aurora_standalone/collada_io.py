@@ -391,7 +391,82 @@ def _geometry_instances(root, geometries):
     instance = next(iter(_children(scene, "instance_visual_scene")), None) if scene is not None else None
     visual_scenes = {item.get("id"): item for library in _children(root, "library_visual_scenes") for item in _children(library, "visual_scene")}
     visual = visual_scenes.get(instance.get("url", "").lstrip("#")) if instance is not None else None
+    controllers = {}
+    for library in _children(root, "library_controllers"):
+        for item in _children(library, "controller"):
+            controller_id = item.get("id")
+            if not controller_id or controller_id in controllers:
+                raise ColladaImportError("COLLADA contains a controller with a missing or duplicate ID")
+            controllers[controller_id] = item
     instances = []
+
+    def material_bindings(item):
+        bindings = {}
+        bind_material = next(iter(_children(item, "bind_material")), None)
+        technique = next(iter(_children(bind_material, "technique_common")), None) if bind_material is not None else None
+        if technique is not None:
+            for binding in _children(technique, "instance_material"):
+                symbol, target = binding.get("symbol"), binding.get("target")
+                if symbol and target:
+                    bindings[symbol] = target.lstrip("#")
+        return bindings
+
+    def local_reference(value: str | None, label: str) -> str:
+        if not value or not value.startswith("#") or len(value) < 2 or value[1:].startswith("#"):
+            raise ColladaImportError(f"COLLADA {label} must use a local fragment reference")
+        if len(value[1:].encode("utf-8")) > 512 or any(ord(char) < 32 for char in value[1:]):
+            raise ColladaImportError(f"COLLADA {label} exceeds the 512-byte reference limit")
+        return value[1:]
+
+    def controller_instance(item):
+        controller_id = local_reference(item.get("url"), "controller reference")
+        controller = controllers.get(controller_id)
+        if controller is None:
+            raise ColladaImportError("COLLADA scene references a missing controller")
+        skin = next(iter(_children(controller, "skin")), None)
+        morph = next(iter(_children(controller, "morph")), None)
+        if (skin is None) == (morph is None):
+            raise ColladaImportError("COLLADA controller must contain exactly one supported skin or morph source")
+        source = skin.get("source") if skin is not None else morph.get("source")
+        geometry_id = local_reference(source, "controller geometry source")
+        geometry = geometries.get(geometry_id)
+        if geometry is None:
+            raise ColladaImportError("COLLADA controller references a missing source geometry")
+        skeleton_refs = []
+        for skeleton in _children(item, "skeleton"):
+            skeleton_refs.append(local_reference((skeleton.text or "").strip(), "controller skeleton reference"))
+        if len(skeleton_refs) > 2048 or sum(len(value.encode("utf-8")) for value in skeleton_refs) > 64 * 1024:
+            raise ColladaImportError("COLLADA controller has too many skeleton references to retain safely")
+        controller_data = {
+            "id": controller_id,
+            "kind": "skin" if skin is not None else "morph",
+            "source_geometry_id": geometry_id,
+            "skeleton_refs": skeleton_refs,
+            "status": "preserved_uninterpreted",
+        }
+        if skin is not None:
+            vertex_weights = next(iter(_children(skin, "vertex_weights")), None)
+            if vertex_weights is not None and vertex_weights.get("count") is not None:
+                count = _int_value(vertex_weights.get("count"), "vertex_weights count")
+                if count < 0 or count > MAX_DAE_VERTICES:
+                    raise ColladaImportError("COLLADA vertex_weights count exceeds the supported vertex limit")
+                controller_data["vertex_weight_vertex_count"] = count
+            joints = next(iter(_children(skin, "joints")), None)
+            joint_source = next((entry.get("source") for entry in _children(joints, "input")
+                                 if entry.get("semantic") == "JOINT"), None) if joints is not None else None
+            if joint_source:
+                source_id = local_reference(joint_source, "joint-name source")
+                source_element = next((entry for entry in _children(skin, "source")
+                                       if entry.get("id") == source_id), None)
+                if source_element is not None:
+                    name_array = next((entry for entry in _children(source_element, "Name_array")
+                                       + _children(source_element, "IDREF_array")), None)
+                    if name_array is not None and name_array.get("count") is not None:
+                        count = _int_value(name_array.get("count"), "joint-name count")
+                        if count < 0 or count > MAX_DAE_VERTICES:
+                            raise ColladaImportError("COLLADA joint-name count exceeds the supported limit")
+                        controller_data["joint_count"] = count
+        return geometry, controller_data
 
     def visit(node, parent_matrix, depth):
         if depth > MAX_XML_DEPTH:
@@ -402,15 +477,12 @@ def _geometry_instances(root, geometries):
             geometry = geometries.get(item.get("url", "").lstrip("#"))
             if geometry is None:
                 raise ColladaImportError("COLLADA scene references a missing geometry")
-            bindings = {}
-            bind_material = next(iter(_children(item, "bind_material")), None)
-            technique = next(iter(_children(bind_material, "technique_common")), None) if bind_material is not None else None
-            if technique is not None:
-                for binding in _children(technique, "instance_material"):
-                    symbol, target = binding.get("symbol"), binding.get("target")
-                    if symbol and target:
-                        bindings[symbol] = target.lstrip("#")
-            instances.append((geometry, node_name, world, bindings))
+            instances.append((geometry, node_name, world, material_bindings(item), None))
+            if len(instances) > MAX_DAE_INSTANCES:
+                raise ColladaImportError("COLLADA scene exceeds the 100,000-instance limit")
+        for item in _children(node, "instance_controller"):
+            geometry, controller_data = controller_instance(item)
+            instances.append((geometry, node_name, world, material_bindings(item), controller_data))
             if len(instances) > MAX_DAE_INSTANCES:
                 raise ColladaImportError("COLLADA scene exceeds the 100,000-instance limit")
         for child in _children(node, "node"):
@@ -420,7 +492,7 @@ def _geometry_instances(root, geometries):
         for node in _children(visual, "node"):
             visit(node, _IDENTITY, 1)
     else:
-        instances.extend((geometry, geometry.get("name") or geometry.get("id") or "Object", _IDENTITY, {})
+        instances.extend((geometry, geometry.get("name") or geometry.get("id") or "Object", _IDENTITY, {}, None)
                          for geometry in geometries.values())
     return instances
 
@@ -679,7 +751,7 @@ def import_collada(
     total_vertices = 0
     total_faces = 0
     instance_counts: dict[str, int] = {}
-    for geometry, _, _, _ in instances:
+    for geometry, _, _, _, _ in instances:
         geometry_id = geometry.get("id", "")
         instance_counts[geometry_id] = instance_counts.get(geometry_id, 0) + 1
     material_specs = _material_specs(root)
@@ -759,7 +831,8 @@ def import_collada(
 
     imported_materials: dict[str, Material] = {}
     warned_multi_materials = set()
-    for instance_index, (geometry, name, matrix, bindings) in enumerate(instances):
+    controller_warnings = []
+    for instance_index, (geometry, name, matrix, bindings, controller_data) in enumerate(instances):
         check_cancelled(cancel_event)
         report_progress(progress, instance_index, max(1, len(instances)), "Preparing COLLADA objects")
         if not name or len(name.encode("utf-8")) > 512 or any(ord(char) < 32 for char in name):
@@ -818,7 +891,34 @@ def import_collada(
         elif material_key is not None:
             # Uniform meshes keep the familiar object-level assignment.
             transformed.face_material_ids = []
-        prepared.append((name, transformed, material_key))
+        source_metadata = None
+        if controller_data is not None:
+            source_metadata = {
+                "format": "collada",
+                "controller": controller_data,
+                "controller_data_note": (
+                    "The original controller and its raw records are retained in the embedded source document. "
+                    "Nexus imported the referenced geometry only; skin/morph data was not interpreted or bound."
+                ),
+            }
+            if controller_data["kind"] == "skin":
+                details = []
+                if "vertex_weight_vertex_count" in controller_data:
+                    details.append(f"{controller_data['vertex_weight_vertex_count']:,} vertex-weight rows")
+                if "joint_count" in controller_data:
+                    details.append(f"{controller_data['joint_count']:,} joint names")
+                summary = ", ".join(details) if details else "raw skin records"
+                controller_warnings.append(
+                    f"{name}: imported editable source geometry from skin controller "
+                    f"{controller_data['id']} ({summary}); controller weights and skeleton references are "
+                    "preserved in the embedded original DAE but remain uninterpreted and unbound."
+                )
+            else:
+                controller_warnings.append(
+                    f"{name}: imported editable source geometry from morph controller "
+                    f"{controller_data['id']}; morph targets remain preserved but uninterpreted in the embedded DAE."
+                )
+        prepared.append((name, transformed, material_key, source_metadata))
 
     # The parser and every imported mesh have already been validated. Adding
     # through Scene's normal path preserves selection behavior without cloning
@@ -837,7 +937,7 @@ def import_collada(
         for key, material in imported_materials.items():
             check_cancelled(cancel_event)
             material_ids[key] = scene.add_material(material).id
-        for name, mesh, material_key in prepared:
+        for name, mesh, material_key, source_metadata in prepared:
             check_cancelled(cancel_event)
             if mesh.face_material_ids:
                 mesh.face_material_ids = [
@@ -846,6 +946,7 @@ def import_collada(
                 ]
             obj = scene.add_mesh(name, mesh)
             obj.material_id = material_ids.get(material_key)
+            obj.source_metadata = source_metadata
             created.append(obj.id)
     except (MemoryError, SceneError, RuntimeError) as exc:
         for object_id in set(scene.objects) - previous_ids:
@@ -864,4 +965,5 @@ def import_collada(
         "Node transforms and unit/up-axis conversion are baked into imported vertices; scene hierarchy is flattened.",
         "Skinning, animation, cameras, lights, and strips/fans are not imported.",
     ))
+    warnings.extend(controller_warnings)
     return ColladaImportResult(tuple(created), tuple(warnings), texture_assets, texture_media_types)
