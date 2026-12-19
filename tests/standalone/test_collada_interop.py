@@ -16,7 +16,7 @@ except ImportError:  # Keep the base standalone suite usable without test extras
     collada = None
     np = None
 
-from aurora_standalone.collada_export import export_collada
+from aurora_standalone.collada_export import ColladaExportError, export_collada
 from aurora_standalone.rigging import Bone, SkinBinding, deformed_vertices
 from aurora_standalone.scene import Material, Scene
 
@@ -113,7 +113,7 @@ class IndependentColladaExportTests(unittest.TestCase):
                             if getattr(item, "id", None) == "avatar-skeleton-0")
                 self.assertTrue(node.children)
 
-    def test_retained_source_rig_metadata_does_not_change_generic_dae_export(self):
+    def test_unresolved_source_rig_metadata_blocks_dae_without_overwriting(self):
         with tempfile.TemporaryDirectory() as directory:
             scene, mesh, rig, bone = self.make_scene("sl_classic")
             before_path = export_collada(Path(directory) / "before.dae", scene, (mesh.id,),
@@ -123,21 +123,22 @@ class IndependentColladaExportTests(unittest.TestCase):
             before_joint_names = list(before_skin.sourcebyid[before_skin.joint_source])
             before_positions = np.asarray(before.geometries[0].sourceById["positions-0"].data)
             before_inverse = np.asarray(before_skin.joint_matrices[bone.name])
-            before_weights = np.asarray(before_skin.sourcebyid[before_skin.weight_source].data)
 
             bone.source_rig_matrices = {"rest_mat": tuple(float(i) for i in range(16)),
                                         "bind_mat": tuple(float(16 - i) for i in range(16))}
             bone.source_rig_property_issues = {"bind_mat": "conflicting duplicate in source"}
-            after_path = export_collada(Path(directory) / "after.dae", scene, (mesh.id,),
-                                        target_profile="sl_classic")
-            after, after_controllers = self.parse(after_path)
-            after_skin = after_controllers[0]
-            self.assertEqual(before_joint_names, list(after_skin.sourcebyid[after_skin.joint_source]))
-            self.assertTrue(np.array_equal(
-                before_positions, np.asarray(after.geometries[0].sourceById["positions-0"].data)))
-            self.assertTrue(np.array_equal(before_inverse, np.asarray(after_skin.joint_matrices[bone.name])))
-            self.assertTrue(np.array_equal(before_weights,
-                                           np.asarray(after_skin.sourcebyid[after_skin.weight_source].data)))
+            destination = Path(directory) / "protected.dae"
+            destination.write_bytes(b"existing complete DAE")
+            with self.assertRaisesRegex(ColladaExportError, "Rigged DAE export is blocked"):
+                export_collada(destination, scene, (mesh.id,), target_profile="sl_classic")
+            self.assertEqual(b"existing complete DAE", destination.read_bytes())
+            # Confirm the pre-metadata generic path still parsed as expected.
+            self.assertEqual([bone.name], before_joint_names)
+            self.assertEqual(len(mesh.mesh.vertices), len(before_positions))
+            self.assertEqual(len(mesh.mesh.vertices), len(before_skin.vcounts))
+            self.assertTrue(all(count == 1 for count in before_skin.vcounts))
+            self.assertTrue(np.isfinite(before_inverse).all())
+
     def test_independent_parser_skinning_matches_nexus_pose_for_three_rotations(self):
         with tempfile.TemporaryDirectory() as directory:
             scene, mesh, rig, bone = self.make_scene("opensim_custom")

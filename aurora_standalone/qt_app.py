@@ -5981,7 +5981,7 @@ class AuroraMainWindow(QMainWindow):
             f"Blender matrix properties (Avastar-compatible): {avastar_records} detected, "
             f"{preserved_records} raw values preserved, {preserved_records} property meanings recognized, "
             f"{unsupported_records} unsupported/ambiguous. rest_mat and bind_mat identify original rest/bind "
-            "matrices; the values are not applied to preview or export."
+            "matrices; the values are not applied to preview, and rigged DAE export is blocked."
             if avastar_records else
             "Blender matrix properties (Avastar-compatible): 0 detected, 0 raw values preserved, 0 meanings interpreted, "
             "0 unsupported records. Custom joint offsets are unknown unless explicit source data is available."

@@ -390,7 +390,8 @@ def _avastar_source_property_summary(skeleton: Skeleton) -> str:
     else:
         description = "No documented Blender/Avastar rest_mat or bind_mat records were detected on the armature bones."
     return (description + " Recognized rest_mat/bind_mat identify original rest/bind matrices, but are not applied "
-            "to active deformation or DAE export until source basis and mesh relationships are verified. "
+            "to active deformation; rigged DAE export is blocked when these records are present until source basis "
+            "and mesh relationships are verified. "
             "No custom joint-position offsets are inferred from ordinary bone rest transforms.")
 
 

@@ -172,6 +172,22 @@ def _rig_export_data(scene: Scene, obj: SceneObject):
         binding.validate(len(obj.mesh.vertices), {bone.id for bone in rig.bones})
     except (ValueError, TypeError) as exc:
         raise ColladaExportError(f"{obj.name}: invalid skeleton or skin weights: {exc}") from exc
+    unresolved_source_pose = [
+        bone.name for bone in rig.bones
+        if (set((bone.source_rig_matrices or {})) & {"rest_mat", "bind_mat"}
+            or set((bone.source_rig_property_issues or {})) & {"rest_mat", "bind_mat"})
+    ]
+    if unresolved_source_pose:
+        names = ", ".join(unresolved_source_pose[:8])
+        remainder = len(unresolved_source_pose) - 8
+        if remainder > 0:
+            names += f", and {remainder} more"
+        raise ColladaExportError(
+            f"{obj.name}: rig contains preserved Blender rest_mat/bind_mat source matrices "
+            f"({names}) whose coordinate basis and mesh bind relationship are not verified. "
+            "Rigged DAE export is blocked to avoid an unverified bind-pose conversion; preserve the source "
+            ".blend and use a rig without unresolved source pose metadata until a validated conversion is available."
+        )
     if obj.id not in rig.bound_object_ids():
         raise ColladaExportError(f"{obj.name}: skeleton and mesh binding targets disagree")
     if any(row is None or not row for row in binding.weights):
