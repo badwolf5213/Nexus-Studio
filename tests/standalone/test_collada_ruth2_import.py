@@ -331,6 +331,12 @@ class Ruth2ColladaControllerImportTests(unittest.TestCase):
                 binding = obj.skin_binding
                 original_rows = copy.deepcopy(binding.weights)
                 original_geometry = list(binding.rest_vertices)
+                # The shared numerical copy/paste service accepts the same
+                # explicitly reviewed controller binding without rewriting its
+                # preserved source baseline.
+                scene.apply_skin_weight_rows(obj.id, {0: copy.deepcopy(original_rows[0])})
+                self.assertEqual(original_rows, binding.weights)
+                self.assertEqual(original_rows, binding.source_weights)
                 vertex_index = next(index for index, row in enumerate(binding.weights) if len(row) == 2)
                 edited_bone = next(iter(binding.weights[vertex_index]))
                 before_weight = binding.weights[vertex_index][edited_bone]
@@ -362,6 +368,7 @@ class Ruth2ColladaControllerImportTests(unittest.TestCase):
                 self.assertEqual(source_controller_data, reopened_obj.collada_skin_controller.to_dict())
                 attached_source_id = reopened_obj.source_metadata["source_document_asset_id"]
                 attached_assets = {attached_source_id: reopened.metadata.read_asset(attached_source_id)}
+                self.assertEqual(fixture_bytes, attached_assets[attached_source_id])
 
                 output_path = Path(directory) / "edited.dae"
                 export_collada(output_path, reopened_scene, (obj.id,), assets=attached_assets,
@@ -538,6 +545,29 @@ class Ruth2ColladaControllerImportTests(unittest.TestCase):
                                  scene.objects[obj.id].collada_skin_controller.to_dict())
                 self.assertTrue(engine.undo())
                 self.assertEqual(edited_rows, scene.objects[obj.id].skin_binding.weights)
+                self.assertEqual(fixture_bytes, source_path.read_bytes())
+
+    def test_approved_controller_weight_edit_rejects_stale_source_rows(self):
+        source_path = FIXTURES / "Ruth2v4Body.dae"
+        scene = Scene()
+        imported = import_asset(source_path, scene)
+        obj = scene.objects[imported.object_ids[0]]
+        rig = next(item for item in scene.skeletons.values()
+                   if item.profile_id == "collada_controller_import")
+        mapping = [{bone.name.casefold(): bone.id for bone in rig.bones}[name.casefold()]
+                   for name in obj.unresolved_skin.group_maps[0]]
+        _candidate, report = scene.unresolved_skin_candidate(obj.id, rig.id, 0, mapping)
+        scene.resolve_unresolved_skin(obj.id, rig.id, 0, mapping, report["fingerprint"])
+        original_editable = copy.deepcopy(obj.skin_binding.weights)
+        original_source = copy.deepcopy(obj.skin_binding.source_weights)
+        original_controller = copy.deepcopy(obj.collada_skin_controller.to_dict())
+        obj.collada_skin_controller.inverse_bind_matrices[0][3] += 0.0001
+        with self.assertRaisesRegex(SceneError, "controller changed after approval"):
+            scene.edit_skin_weights(obj.id, [0], rig.bones[0].id, "add", 0.01)
+        self.assertEqual(original_editable, obj.skin_binding.weights)
+        self.assertEqual(original_source, obj.skin_binding.source_weights)
+        obj.collada_skin_controller.inverse_bind_matrices[0][3] -= 0.0001
+        self.assertEqual(original_controller, obj.collada_skin_controller.to_dict())
 
     def test_real_ruth2_geometry_uv_and_material_round_trip_is_independently_parseable(self):
         for filename in DAES:

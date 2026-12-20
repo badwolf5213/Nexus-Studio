@@ -2446,11 +2446,10 @@ class AuroraMainWindow(QMainWindow):
         bone_id = self.rig_bone_combo.currentData()
         if obj is None or obj.skin_binding is None or not bone_id:
             return None
-        if obj.unresolved_skin is not None:
-            latest = next((item for item in reversed(obj.unresolved_skin.review_decisions)
-                           if item["decision"] in {"approved", "returned_to_unresolved"}), None)
-            if latest is None or latest["decision"] != "approved":
-                return None
+        try:
+            self.scene._require_editable_skin_binding(obj)
+        except ValueError:
+            return None
         return obj.id, bone_id
 
     def _active_transfer_weight_visualization(self):
@@ -2534,15 +2533,14 @@ class AuroraMainWindow(QMainWindow):
                 self.weight_paint_toggle.blockSignals(False)
                 self.report_error("Viewport weight painting requires an active mesh with an established skin binding.")
                 return
-            if obj.unresolved_skin is not None:
-                latest = next((item for item in reversed(obj.unresolved_skin.review_decisions)
-                               if item["decision"] in {"approved", "returned_to_unresolved"}), None)
-                if latest is None or latest["decision"] != "approved":
-                    self.weight_paint_toggle.blockSignals(True)
-                    self.weight_paint_toggle.setChecked(False)
-                    self.weight_paint_toggle.blockSignals(False)
-                    self.report_error("Resolve and explicitly approve this mesh binding before painting weights.")
-                    return
+            try:
+                self.scene._require_editable_skin_binding(obj)
+            except ValueError as exc:
+                self.weight_paint_toggle.blockSignals(True)
+                self.weight_paint_toggle.setChecked(False)
+                self.weight_paint_toggle.blockSignals(False)
+                self.report_error(f"Weight painting is blocked: {exc}")
+                return
         self._weight_paint_enabled = bool(enabled)
         if enabled and not self.weight_visualization_toggle.isChecked():
             self.weight_visualization_toggle.setChecked(True)
@@ -7398,6 +7396,12 @@ class AuroraMainWindow(QMainWindow):
             )
             del blocker
             return
+        try:
+            self.scene._require_editable_skin_binding(obj)
+        except ValueError as exc:
+            self.weight_editor_summary.setText(f"Weight editing is blocked: {exc}")
+            del blocker
+            return
         selected = list(self.scene.selected_vertex_indices)
         rig = self.scene.skeletons.get(obj.skin_binding.skeleton_id)
         names = {bone.id: bone.name for bone in rig.bones} if rig else {}
@@ -7443,6 +7447,9 @@ class AuroraMainWindow(QMainWindow):
                        f"{sum(totals) / len(totals):.6f} / {max(totals):.6f}. ")
         if len(selected) > limit:
             prefix += f"Showing the first {limit} vertices. "
+        if obj.unresolved_skin is not None:
+            prefix += ("Reviewed COLLADA controller: editing this approved editable weight layer; "
+                       "the original controller rows and attached DAE remain unchanged. ")
         self.weight_editor_summary.setText(prefix + "Edit a Weight cell to set that exact influence.")
         del blocker
 

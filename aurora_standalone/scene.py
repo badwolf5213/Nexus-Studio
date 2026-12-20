@@ -2807,6 +2807,7 @@ class Scene:
 
     def set_vertex_weight(self, object_id: str, vertex_indices: list[int], bone_id: str, weight: float) -> int:
         obj = self._object(object_id)
+        self._require_editable_skin_binding(obj)
         binding = obj.skin_binding
         if binding is None:
             raise SceneError("Bind the mesh to a skeleton before assigning weights")
@@ -2866,6 +2867,7 @@ class Scene:
         Smooth uses one-ring mesh-edge adjacency, not spatial proximity.
         """
         obj = self._object(object_id)
+        self._require_editable_skin_binding(obj)
         binding = obj.skin_binding
         if binding is None:
             raise SceneError("Weight editing requires a confirmed or user-approved skin binding")
@@ -2971,8 +2973,9 @@ class Scene:
                                locked_bone_ids: list[str] | None = None) -> int:
         """Apply explicitly paired editable rows without changing source weights."""
         obj = self._object(object_id)
+        self._require_editable_skin_binding(obj)
         binding = obj.skin_binding
-        if binding is None or obj.unresolved_skin is not None:
+        if binding is None:
             raise SceneError("Weight paste requires an established, resolved binding")
         rig = self._skeleton(binding.skeleton_id)
         bone_ids = {bone.id for bone in rig.bones}
@@ -3042,6 +3045,7 @@ class Scene:
     def restore_original_skin_weights(self, object_id: str) -> int:
         """Restore a verified imported/approved source baseline, if one exists."""
         obj = self._object(object_id)
+        self._require_editable_skin_binding(obj)
         binding = obj.skin_binding
         if binding is None:
             raise SceneError("Restore Original requires a confirmed skin binding")
@@ -3058,6 +3062,41 @@ class Scene:
             binding.weights, obj.mesh.vertices = old_weights, old_vertices
             raise
         return len(binding.weights)
+
+    def _require_editable_skin_binding(self, obj: SceneObject) -> None:
+        """Reject unapproved or stale imported bindings at every weight-edit entry point."""
+        binding = obj.skin_binding
+        if binding is None:
+            return
+        unresolved = obj.unresolved_skin
+        if unresolved is None:
+            return
+        decisions = unresolved.review_decisions
+        latest = next((item for item in reversed(decisions)
+                       if item.get("decision") in {"approved", "returned_to_unresolved"}), None)
+        if (latest is None or latest.get("decision") != "approved"
+                or latest.get("skeleton_id") != binding.skeleton_id):
+            raise SceneError("Weight editing requires an explicitly approved, current imported binding")
+        try:
+            diagnostics = self.unresolved_skin_diagnostics(obj.id, binding.skeleton_id)
+        except (KeyError, ValueError, TypeError) as exc:
+            raise SceneError("Imported binding approval is stale; review and approve it again") from exc
+        candidate = next((item for item in diagnostics["candidates"]
+                          if item["candidate_id"] == latest.get("candidate_id")), None)
+        if (candidate is None or candidate["review_status"] != "approved"
+                or candidate["candidate_skeleton_id"] != binding.skeleton_id
+                or not candidate["eligible_for_explicit_approval"]):
+            raise SceneError("Imported binding approval is stale or malformed; review it again")
+        if obj.collada_skin_controller is not None:
+            expected = (obj.source_metadata or {}).get("source_controller_fingerprint")
+            if expected:
+                try:
+                    from .collada_roundtrip import controller_data_fingerprint
+                    current = controller_data_fingerprint(obj.collada_skin_controller)
+                except (TypeError, ValueError) as exc:
+                    raise SceneError("Imported COLLADA controller data is malformed") from exc
+                if current != expected:
+                    raise SceneError("Imported COLLADA controller changed after approval; review it again")
 
     def auto_weight_mesh(self, object_id: str, *, max_vertices: int = 100_000) -> int:
         obj = self._object(object_id)
