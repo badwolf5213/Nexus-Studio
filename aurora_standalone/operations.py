@@ -1132,6 +1132,21 @@ class OperationEngine:
                         "animated_joints": len({curve.bone_id for curve in clip.curves}),
                         "duration_seconds": (clip.frame_end - clip.frame_start) / clip.frame_rate}
 
+        def create_viewer_walk_clip(scene: Scene, args: Mapping[str, Any]):
+            from .skeleton_compatibility import create_viewer_walk_in_place_clip
+            rig = scene.skeletons.get(args["skeleton_id"])
+            if rig is None:
+                raise OperationError("Select an existing canonical Viewer animation skeleton")
+            clip = create_viewer_walk_in_place_clip(rig, name=args.get("name", "SL Walk In Place"))
+            if clip.id in scene.animation_clips:
+                raise OperationError("Viewer walk clip ID already exists")
+            scene.animation_clips[clip.id] = clip
+            scene.active_animation_clip_id = clip.id
+            scene.animation_frame = clip.frame_start
+            return (), {"clip_id": clip.id, "skeleton_id": rig.id,
+                        "animated_joints": len({curve.bone_id for curve in clip.curves}),
+                        "duration_seconds": (clip.frame_end - clip.frame_start) / clip.frame_rate}
+
         def add_bone(scene: Scene, args: Mapping[str, Any]):
             bone = scene.add_bone(args["skeleton_id"], args["name"], args["head"], args["tail"],
                                   args.get("parent_id"), args.get("bone_id"))
@@ -1742,6 +1757,8 @@ class OperationEngine:
             ("create_avatar_skeleton", {"name"}, set(), create_avatar_skeleton, ()),
             ("create_viewer_animation_target", set(), {"name"}, create_viewer_animation_target, ()),
             ("create_viewer_arm_raise_clip", {"skeleton_id"}, {"name"}, create_viewer_arm_raise_clip,
+             ("skeleton_id",)),
+            ("create_viewer_walk_clip", {"skeleton_id"}, {"name"}, create_viewer_walk_clip,
              ("skeleton_id",)),
             ("add_bone", {"skeleton_id", "name", "head", "tail"}, {"parent_id", "bone_id"},
              add_bone, ("skeleton_id",)),

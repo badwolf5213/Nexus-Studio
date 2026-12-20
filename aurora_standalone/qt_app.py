@@ -4320,8 +4320,11 @@ class AuroraMainWindow(QMainWindow):
         self.add_viewer_animation_target_button.clicked.connect(self.add_viewer_animation_target)
         self.viewer_arm_raise_button = QPushButton("Create bilateral arm-raise example")
         self.viewer_arm_raise_button.clicked.connect(self.create_viewer_arm_raise_example)
+        self.viewer_walk_button = QPushButton("Create looping walk-in-place example")
+        self.viewer_walk_button.clicked.connect(self.create_viewer_walk_example)
         target_buttons.addWidget(self.add_viewer_animation_target_button)
         target_buttons.addWidget(self.viewer_arm_raise_button)
+        target_buttons.addWidget(self.viewer_walk_button)
         clip_form.addRow("Canonical SL target", target_buttons)
         self.motion_bone_combo = QComboBox()
         clip_form.addRow("Target joint for pose key", self.motion_bone_combo)
@@ -4737,6 +4740,15 @@ class AuroraMainWindow(QMainWindow):
             self.report_error("Add or select the canonical SL animation skeleton first.")
             return
         result = self._run("create_viewer_arm_raise_clip", {"skeleton_id": skeleton_id})
+        if result:
+            self.animation_clip_combo.setCurrentIndex(self.animation_clip_combo.findData(result.details["clip_id"]))
+
+    def create_viewer_walk_example(self):
+        skeleton_id = self.motion_skeleton_combo.currentData() if hasattr(self, "motion_skeleton_combo") else None
+        if not skeleton_id:
+            self.report_error("Add or select the canonical SL animation skeleton first.")
+            return
+        result = self._run("create_viewer_walk_clip", {"skeleton_id": skeleton_id})
         if result:
             self.animation_clip_combo.setCurrentIndex(self.animation_clip_combo.findData(result.details["clip_id"]))
 

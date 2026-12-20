@@ -487,6 +487,17 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual(self.skeleton_id,
                          self.window.scene.objects[self.mesh_id].skin_binding.skeleton_id)
 
+    def test_motion_panel_creates_looping_canonical_walk_clip(self):
+        self.window.add_viewer_animation_target()
+        target_id = self.window.motion_skeleton_combo.currentData()
+        self.window.create_viewer_walk_example()
+        clip = self.window.scene.animation_clips[self.window.animation_clip_combo.currentData()]
+        self.assertEqual("SL Walk In Place", clip.name)
+        self.assertEqual(24.0, clip.frame_rate)
+        self.assertEqual(1.0, (clip.frame_end - clip.frame_start) / clip.frame_rate)
+        self.assertEqual(target_id, clip.curves[0].skeleton_id)
+        self.assertEqual(7, len(clip.curves))
+
     def test_weight_copy_paste_controls_use_explicit_one_to_many_rows(self):
         obj = self.window.scene.objects[self.mesh_id]
         self.window.scene.active_object_id = obj.id

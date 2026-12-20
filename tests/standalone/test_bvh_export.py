@@ -19,7 +19,7 @@ from aurora_standalone.task_control import TaskCancelled
 from aurora_standalone.universal_import import import_asset
 from aurora_standalone.skeleton_compatibility import (
     VIEWER_ANIMATION_PROFILE_ID, create_viewer_animation_skeleton, create_viewer_arm_raise_clip,
-    viewer_bvh_animation_aliases,
+    create_viewer_walk_in_place_clip, viewer_bvh_animation_aliases, viewer_skeleton_reference,
 )
 
 
@@ -168,6 +168,62 @@ class BvhExportTests(unittest.TestCase):
         rig.validate()
         with self.assertRaisesRegex(BvhExportError, "no longer matches the pinned reference"):
             build_bvh(clip, rig, rig.id, target="sl_viewer")
+
+    def test_viewer_walk_cycle_is_independently_parsed_and_loop_closed(self):
+        from pybvh import read_bvh_file
+
+        rig = create_viewer_animation_skeleton()
+        clip = create_viewer_walk_in_place_clip(rig)
+        report = build_bvh(clip, rig, rig.id, target="sl_viewer", sample_rate=24)
+        aliases = viewer_bvh_animation_aliases()
+        reference = viewer_skeleton_reference()
+        self.assertEqual(1.0, report.duration_seconds)
+        self.assertEqual(26, report.frame_count)  # reference + 24 intervals + terminal sample
+        self.assertAlmostEqual(1 / 24, report.frame_time_seconds)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "walk-in-place.bvh"
+            path.write_text(report.payload, encoding="ascii")
+            parsed = read_bvh_file(path, world_up="+z")
+        expected_parents = {item["name"]: item["parent"] for item in reference["bones"]}
+        alias_parents = {aliases[name]: aliases[parent] if parent else None
+                         for name, parent in expected_parents.items()}
+        nodes = [node for node in parsed.nodes if node.is_root() or not node.is_end_site()]
+        self.assertEqual(1, sum(node.is_root() for node in nodes))
+        self.assertEqual("hip", parsed.joint_names[0])
+        self.assertEqual(133, len(parsed.joint_names))
+        self.assertEqual(set(alias_parents), set(parsed.joint_names))
+        self.assertEqual(alias_parents,
+                         {node.name: node.parent.name if node.parent else None for node in nodes})
+        self.assertTrue(all(parsed.joint_names.count(name) == 1 for name in parsed.joint_names))
+        collision_names = {item["name"] for item in reference["collision_volumes"]}
+        self.assertFalse(set(parsed.joint_names) & collision_names)
+        self.assertEqual(["X", "Y", "Z"], parsed.root._pos_channels)
+        self.assertEqual(["X", "Y", "Z"], parsed.root.rot_channels)
+        self.assertTrue(all(node.rot_channels == ["X", "Y", "Z"] for node in nodes if not node.is_root()))
+
+        # First and terminal BVH samples must match across every joint and root channel.
+        self.assertLess(float(abs(parsed.root_pos[1] - parsed.root_pos[-1]).max()), 1e-6)
+        self.assertLess(float(abs(parsed.joint_angles[1] - parsed.joint_angles[-1]).max()), 1e-6)
+        positions = parsed.joint_positions()
+        self.assertLess(float(abs(positions[1] - positions[-1]).max()), 1e-6)
+        left_hip = parsed.joint_names.index(aliases["mHipLeft"])
+        right_hip = parsed.joint_names.index(aliases["mHipRight"])
+        left_knee = parsed.joint_names.index(aliases["mKneeLeft"])
+        right_knee = parsed.joint_names.index(aliases["mKneeRight"])
+        left_ankle = parsed.joint_names.index(aliases["mAnkleLeft"])
+        right_ankle = parsed.joint_names.index(aliases["mAnkleRight"])
+        left_foot = parsed.joint_names.index(aliases["mFootLeft"])
+        right_foot = parsed.joint_names.index(aliases["mFootRight"])
+        for joint_index in (left_knee, right_knee, left_ankle, right_ankle, left_foot, right_foot):
+            excursion = positions[:, joint_index, :].max(axis=0) - positions[:, joint_index, :].min(axis=0)
+            self.assertGreater(float(excursion.max()), 1.0)
+        self.assertAlmostEqual(-float(parsed.joint_angles[7, left_hip, 0]),
+                               float(parsed.joint_angles[7, right_hip, 0]), places=6)
+        self.assertGreater(float(parsed.joint_angles[7, right_knee, 0]), 0.0)
+        self.assertGreater(float(parsed.joint_angles[19, left_knee, 0]), 0.0)
+        self.assertAlmostEqual(0.0, float(parsed.root_pos[1, 0]), places=6)
+        self.assertAlmostEqual(0.0, float(parsed.root_pos[1, 2]), places=6)
+        self.assertAlmostEqual(0.47244095, float(parsed.root_pos[7, 1]), delta=1e-6)
 
     def test_viewer_target_rejects_extra_root_and_unsupported_joint_curve(self):
         rig = create_viewer_animation_skeleton()

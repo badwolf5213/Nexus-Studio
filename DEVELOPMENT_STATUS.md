@@ -408,3 +408,8 @@ Added a distinct Motion animation target from the pinned Viewer 133-bone hierarc
 ## User-reported canonical arm-raise BVH acceptance
 
 Nikki reports that `Test Output/SL_Viewer_Canonical_ArmRaise_BVH_Test/SL_Viewer_Canonical_ArmRaise.bvh` worked in Northern Lights Grid after she took off her animation overrider. SHA-256: `A0AAAE5D8D11087D22A363AC2ADF14E8BA931FC5C3DED7E9ECFAE44D5943A8FB`. This is exact-file, user-reported NLG playback evidence only. It is separate from `pybvh` parsing, synthetic sampled-pose validation, and offscreen UI results. No other BVH or `.anim` runtime acceptance is asserted.
+
+
+## Prepared canonical Viewer looping walk BVH (2026-12-20)
+
+Added a Motion-panel action and verification coverage for a one-second walk-in-place cycle on the independent pinned Viewer skeleton. The clip alternates left/right hip and knee motion, animates the ankles, includes a small vertical pelvis bob, and has no horizontal root travel. The generated BVH passed independent hierarchy, alias, channel, timing, sampled-pose, and endpoint checks. The artifact is available under `Test Output/SL_Viewer_Looping_Walk_BVH_Test/`. It has not been tested in NLG; no runtime acceptance is claimed.

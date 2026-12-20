@@ -539,3 +539,8 @@ The dedicated target validates the exact reference hierarchy and transforms, rej
 ## User-reported NLG animation playback result
 
 Nikki reports that `Test Output/SL_Viewer_Canonical_ArmRaise_BVH_Test/SL_Viewer_Canonical_ArmRaise.bvh` worked in NLG after she took off her animation overrider (AO). SHA-256: `A0AAAE5D8D11087D22A363AC2ADF14E8BA931FC5C3DED7E9ECFAE44D5943A8FB`. This user-reported result is separate from independent BVH parsing, synthetic pose/FK checks, and offscreen UI tests. It does not claim broad BVH or Viewer-configuration acceptance, nor `.anim` runtime acceptance. No upload date or region is recorded.
+
+
+## Canonical Viewer looping walk example (2026-12-20)
+
+Motion can create a one-second, loop-closed walk-in-place example on the separate canonical Viewer animation skeleton. It animates the Viewer hip, knee, and ankle joints with verified aliases, includes a small pelvis bob, and keeps root horizontal translation at zero. Independent `pybvh` parsing confirms the single `hip` root, full 133-joint alias hierarchy, channels, timing, alternating leg poses, foot/knee movement, and loop endpoint; project save/reopen preserves the clip. This is a prepared test artifact, not an NLG-accepted walk.

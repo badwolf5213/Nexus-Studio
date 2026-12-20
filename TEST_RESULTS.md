@@ -919,3 +919,14 @@ The generated package is `Test Output/SL_Viewer_Canonical_ArmRaise_BVH_Test/`: `
 Nikki reports that `Test Output/SL_Viewer_Canonical_ArmRaise_BVH_Test/SL_Viewer_Canonical_ArmRaise.bvh` worked in Northern Lights Grid after she took off her animation overrider (AO). This is user-reported in-world playback acceptance for this exact BVH file only. The file SHA-256 is `A0AAAE5D8D11087D22A363AC2ADF14E8BA931FC5C3DED7E9ECFAE44D5943A8FB`. No upload date, region, or additional playback conditions are asserted.
 
 Keep this result distinct from independent `pybvh` parsing and sampled synthetic forward-kinematics checks, which validated the one-root `hip` hierarchy, 133 joints, frame timing, bilateral raised pose, and return to neutral; and from offscreen Motion-panel UI tests. This report does not establish acceptance of all BVH clips, skeletons, or Viewer configurations, and it is not `.anim` runtime acceptance. No direct runtime test in the Second Life Viewer is claimed.
+
+
+## Canonical Viewer looping walk-in-place BVH test (2026-12-20)
+
+Added a native Motion action for a one-second, 24 fps walk-in-place example on the separate pinned Viewer animation skeleton. It animates `mPelvis`, `mHipLeft/Right`, `mKneeLeft/Right`, and `mAnkleLeft/Right`; the BVH alias tokens are `hip`, `lThigh/rThigh`, `lShin/rShin`, and `lFoot/rFoot`. It uses no collision-volume joints, adds only a 0.012 m vertical pelvis bob, and has no horizontal root travel. The sampled endpoint matches the cycle start.
+
+The independent `pybvh` parser confirmed one `hip` root, 133 unique joints, exact pinned hierarchy and aliases, Viewer channel order, 26 frames with the reference/terminal convention, 1/24 second frame spacing, and one second duration. Parsed FK confirmed visible alternating hips/knees plus ankle/foot movement and endpoint closure within `1e-6` BVH units. `.nexus` save/reopen preserved the canonical skeleton and clip exactly. This is parser and synthetic pose evidence only; the new walk BVH has not been tested in NLG.
+
+Focused BVH and offscreen Motion-panel tests: **45 passed, 0 failed, 0 skipped**. Full standalone suite: **469 passed, 0 failed, 0 skipped** in 317.931 seconds. `compileall` and `git diff --check` passed. The full run logged the existing CPU renderer fallback after a test shader compilation failure; all tests passed.
+
+Output files under `Test Output/SL_Viewer_Looping_Walk_BVH_Test/`: `SL_Viewer_Looping_Walk.bvh` (SHA-256 `3CAE625B9C5B6D9B5D7DB8C9BE6CCA6A1E3BEF6E2F7E7480FC781EF0487840F2`), `SL_Viewer_Looping_Walk.nexus` (SHA-256 `B1705F62B93D224614B804CF4B618375EB929CDE33A563C9ED6103DC3870BBC9`), and `VERIFICATION.txt` (SHA-256 `A22A1FA36F09DFB097694D6D31D1BEF7B8086B9D48564FA1A1533B4A3FF43D9C`).

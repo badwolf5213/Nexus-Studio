@@ -1,0 +1,20 @@
+Canonical Second Life Viewer looping walk-in-place BVH verification
+
+Target: separate canonical Viewer animation skeleton from pinned Viewer revision 6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7
+Skeleton source: https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_skeleton.xml
+BVH loader: https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/llcharacter/llbvhloader.cpp
+Alias handoff: https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/llfloaterbvhpreview.cpp
+
+BVH: SL_Viewer_Looping_Walk.bvh; SHA-256 3CAE625B9C5B6D9B5D7DB8C9BE6CCA6A1E3BEF6E2F7E7480FC781EF0487840F2
+Authoring project: SL_Viewer_Looping_Walk.nexus; SHA-256 B1705F62B93D224614B804CF4B618375EB929CDE33A563C9ED6103DC3870BBC9
+Independent parser: pybvh read_bvh_file.
+
+Structure: one ROOT hip (Viewer alias for mPelvis), 132 child joints, and 133 unique aliases. All parent links match the pinned Viewer hierarchy. All 26 Viewer collision-volume names are excluded. Root channels are XYZ position then XYZ rotation; every non-root joint has XYZ rotation channels. Joint offsets are in inches; the exporter applies the pinned Viewer/avatar basis conversion.
+
+Motion: one-second walk-in-place cycle at 24 fps, 1/24 second frame time, 26 BVH frames (Viewer reference frame, 24 intervals, terminal sample). Root horizontal travel is zero. The small pelvis bob peaks at 0.47244095 BVH units (0.012 m) and returns to zero at the cycle boundary.
+
+Target mappings: mHipLeft/mHipRight are lThigh/rThigh, mKneeLeft/mKneeRight are lShin/rShin, and mAnkleLeft/mAnkleRight are lFoot/rFoot. These names are Viewer aliases, not collision-volume names.
+
+Sampled poses: frame 1 is neutral; frame 7 has left/right hip rotations +22/-22 degrees and right knee flexion 28 degrees; frame 13 returns through neutral; frame 19 has hip rotations -22/+22 degrees and left knee flexion 28 degrees; frame 25 is the terminal pose. Ankle angles counter the knee/hip motion. Parsed knee, ankle, and foot positions move during the cycle. The terminal sample equals the first motion sample within 1e-6 BVH units for root channels, every joint rotation, and all forward-kinematic joint positions.
+
+The .nexus project was reopened before BVH export and retained the canonical target and clip dictionaries exactly. This is independent parser and synthetic pose validation only. Nikki has not yet tested this walk file in NLG; no actual Viewer runtime result is claimed.

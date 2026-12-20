@@ -1,0 +1,943 @@
+HIERARCHY
+ROOT hip
+{
+  OFFSET 0 42.007874 0
+  CHANNELS 6 Xposition Yposition Zposition Xrotation Yrotation Zrotation
+  JOINT avatar_mSpine1
+  {
+    OFFSET 0 3.30708661 0
+    CHANNELS 3 Xrotation Yrotation Zrotation
+    JOINT avatar_mSpine2
+    {
+      OFFSET 0 -3.30708661 0
+      CHANNELS 3 Xrotation Yrotation Zrotation
+      JOINT abdomen
+      {
+        OFFSET 0 3.30708661 0
+        CHANNELS 3 Xrotation Yrotation Zrotation
+        JOINT avatar_mSpine3
+        {
+          OFFSET 0 8.07086614 -0.590551181
+          CHANNELS 3 Xrotation Yrotation Zrotation
+          JOINT avatar_mSpine4
+          {
+            OFFSET 0 -8.07086614 0.590551181
+            CHANNELS 3 Xrotation Yrotation Zrotation
+            JOINT chest
+            {
+              OFFSET 0 8.07086614 -0.590551181
+              CHANNELS 3 Xrotation Yrotation Zrotation
+              JOINT neck
+              {
+                OFFSET 0 9.88188976 -0.393700787
+                CHANNELS 3 Xrotation Yrotation Zrotation
+                JOINT head
+                {
+                  OFFSET 0 2.99212598 0
+                  CHANNELS 3 Xrotation Yrotation Zrotation
+                  JOINT figureHair
+                  {
+                    OFFSET 0 3.11023622 0
+                    CHANNELS 3 Xrotation Yrotation Zrotation
+                    End Site
+                    {
+                      OFFSET 0 0 0.787401575
+                    }
+                  }
+                  JOINT avatar_mEyeRight
+                  {
+                    OFFSET -1.41732283 3.11023622 3.85826772
+                    CHANNELS 3 Xrotation Yrotation Zrotation
+                    End Site
+                    {
+                      OFFSET 0 0 0.787401575
+                    }
+                  }
+                  JOINT avatar_mEyeLeft
+                  {
+                    OFFSET 1.41732283 3.11023622 3.85826772
+                    CHANNELS 3 Xrotation Yrotation Zrotation
+                    End Site
+                    {
+                      OFFSET 0 0 0.787401575
+                    }
+                  }
+                  JOINT avatar_mFaceRoot
+                  {
+                    OFFSET 0 1.77165354 0.984251969
+                    CHANNELS 3 Xrotation Yrotation Zrotation
+                    JOINT avatar_mFaceEyeAltRight
+                    {
+                      OFFSET -1.41732283 1.33858268 2.87401575
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyeAltLeft
+                    {
+                      OFFSET 1.41732283 1.33858268 2.87401575
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceForeheadLeft
+                    {
+                      OFFSET 1.37795276 3.26771654 2.4015748
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceForeheadRight
+                    {
+                      OFFSET -1.37795276 3.26771654 2.4015748
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyebrowOuterLeft
+                    {
+                      OFFSET 2.00787402 1.88976378 2.51968504
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyebrowCenterLeft
+                    {
+                      OFFSET 1.69291339 2.20472441 2.75590551
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyebrowInnerLeft
+                    {
+                      OFFSET 0.866141732 2.00787402 2.95275591
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyebrowOuterRight
+                    {
+                      OFFSET -2.00787402 1.88976378 2.51968504
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyebrowCenterRight
+                    {
+                      OFFSET -1.69291339 2.20472441 2.75590551
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyebrowInnerRight
+                    {
+                      OFFSET -0.866141732 2.00787402 2.95275591
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyeLidUpperLeft
+                    {
+                      OFFSET 1.41732283 1.33858268 2.87401575
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyeLidLowerLeft
+                    {
+                      OFFSET 1.41732283 1.33858268 2.87401575
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyeLidUpperRight
+                    {
+                      OFFSET -1.41732283 1.33858268 2.87401575
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyeLidLowerRight
+                    {
+                      OFFSET -1.41732283 1.33858268 2.87401575
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEar1Left
+                    {
+                      OFFSET 3.1496063 0.0787401575 0
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      JOINT avatar_mFaceEar2Left
+                      {
+                        OFFSET 0.708661417 0.984251969 -0.748031496
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                    }
+                    JOINT avatar_mFaceEar1Right
+                    {
+                      OFFSET -3.1496063 0.0787401575 0
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      JOINT avatar_mFaceEar2Right
+                      {
+                        OFFSET -0.708661417 0.984251969 -0.748031496
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                    }
+                    JOINT avatar_mFaceNoseLeft
+                    {
+                      OFFSET 0.590551181 -0.157480315 3.38582677
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceNoseCenter
+                    {
+                      OFFSET 0 0 4.01574803
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceNoseRight
+                    {
+                      OFFSET -0.590551181 -0.157480315 3.38582677
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceCheekLowerLeft
+                    {
+                      OFFSET 1.33858268 -1.22047244 1.96850394
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceCheekUpperLeft
+                    {
+                      OFFSET 1.33858268 -0.196850394 2.75590551
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceCheekLowerRight
+                    {
+                      OFFSET -1.33858268 -1.22047244 1.96850394
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceCheekUpperRight
+                    {
+                      OFFSET -1.33858268 -0.196850394 2.75590551
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceJaw
+                    {
+                      OFFSET 0 -0.590551181 -0.0393700787
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      JOINT avatar_mFaceChin
+                      {
+                        OFFSET 0 -2.12598425 2.91338583
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                      JOINT avatar_mFaceTeethLower
+                      {
+                        OFFSET 0 -1.53543307 0.826771654
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mFaceLipLowerLeft
+                        {
+                          OFFSET 0 0 1.77165354
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          End Site
+                          {
+                            OFFSET 0 0 0.787401575
+                          }
+                        }
+                        JOINT avatar_mFaceLipLowerRight
+                        {
+                          OFFSET 0 0 1.77165354
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          End Site
+                          {
+                            OFFSET 0 0 0.787401575
+                          }
+                        }
+                        JOINT avatar_mFaceLipLowerCenter
+                        {
+                          OFFSET 0 0 1.77165354
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          End Site
+                          {
+                            OFFSET 0 0 0.787401575
+                          }
+                        }
+                        JOINT avatar_mFaceTongueBase
+                        {
+                          OFFSET 0 0.196850394 1.53543307
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mFaceTongueTip
+                          {
+                            OFFSET 0 0.275590551 0.866141732
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                    }
+                    JOINT avatar_mFaceJawShaper
+                    {
+                      OFFSET 0 0 0
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceForeheadCenter
+                    {
+                      OFFSET 0 2.55905512 2.71653543
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceNoseBase
+                    {
+                      OFFSET 0 -0.62992126 3.7007874
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceTeethUpper
+                    {
+                      OFFSET 0 -1.18110236 0.787401575
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      JOINT avatar_mFaceLipUpperLeft
+                      {
+                        OFFSET 0 -0.118110236 1.77165354
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                      JOINT avatar_mFaceLipUpperRight
+                      {
+                        OFFSET 0 -0.118110236 1.77165354
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                      JOINT avatar_mFaceLipCornerLeft
+                      {
+                        OFFSET -0.748031496 -0.393700787 1.1023622
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                      JOINT avatar_mFaceLipCornerRight
+                      {
+                        OFFSET 0.748031496 -0.393700787 1.1023622
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                      JOINT avatar_mFaceLipUpperCenter
+                      {
+                        OFFSET 0 -0.118110236 1.77165354
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                    }
+                    JOINT avatar_mFaceEyecornerInnerLeft
+                    {
+                      OFFSET 0.669291339 1.25984252 2.95275591
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceEyecornerInnerRight
+                    {
+                      OFFSET -0.669291339 1.25984252 2.95275591
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                    JOINT avatar_mFaceNoseBridge
+                    {
+                      OFFSET 0 0.787401575 3.58267717
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      End Site
+                      {
+                        OFFSET 0 0 0.787401575
+                      }
+                    }
+                  }
+                }
+              }
+              JOINT lCollar
+              {
+                OFFSET 3.34645669 6.49606299 -0.826771654
+                CHANNELS 3 Xrotation Yrotation Zrotation
+                JOINT lShldr
+                {
+                  OFFSET 3.11023622 0 0
+                  CHANNELS 3 Xrotation Yrotation Zrotation
+                  JOINT lForeArm
+                  {
+                    OFFSET 9.76377953 0 0
+                    CHANNELS 3 Xrotation Yrotation Zrotation
+                    JOINT lHand
+                    {
+                      OFFSET 8.07086614 0 0
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      JOINT avatar_mHandMiddle1Left
+                      {
+                        OFFSET 3.97637795 0.590551181 0.511811024
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandMiddle2Left
+                        {
+                          OFFSET 1.57480315 -0.236220472 -0.0393700787
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandMiddle3Left
+                          {
+                            OFFSET 1.92913386 -0.31496063 -0.0393700787
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                      JOINT avatar_mHandIndex1Left
+                      {
+                        OFFSET 3.81889764 0.590551181 1.49606299
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandIndex2Left
+                        {
+                          OFFSET 1.41732283 -0.236220472 0.669291339
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandIndex3Left
+                          {
+                            OFFSET 1.25984252 -0.236220472 0.551181102
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                      JOINT avatar_mHandRing1Left
+                      {
+                        OFFSET 3.8976378 0.354330709 -0.393700787
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandRing2Left
+                        {
+                          OFFSET 1.49606299 -0.31496063 -0.511811024
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandRing3Left
+                          {
+                            OFFSET 1.57480315 -0.354330709 -0.511811024
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                      JOINT avatar_mHandPinky1Left
+                      {
+                        OFFSET 3.74015748 0.118110236 -1.22047244
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandPinky2Left
+                        {
+                          OFFSET 0.984251969 -0.236220472 -0.94488189
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandPinky3Left
+                          {
+                            OFFSET 0.708661417 -0.157480315 -0.590551181
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                      JOINT avatar_mHandThumb1Left
+                      {
+                        OFFSET 1.02362205 0.157480315 1.22047244
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandThumb2Left
+                        {
+                          OFFSET 1.25984252 -0.0393700787 1.1023622
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandThumb3Left
+                          {
+                            OFFSET 1.22047244 -0.0393700787 0.905511811
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              JOINT rCollar
+              {
+                OFFSET -3.34645669 6.49606299 -0.826771654
+                CHANNELS 3 Xrotation Yrotation Zrotation
+                JOINT rShldr
+                {
+                  OFFSET -3.11023622 0 0
+                  CHANNELS 3 Xrotation Yrotation Zrotation
+                  JOINT rForeArm
+                  {
+                    OFFSET -9.76377953 0 0
+                    CHANNELS 3 Xrotation Yrotation Zrotation
+                    JOINT rHand
+                    {
+                      OFFSET -8.07086614 0 0
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      JOINT avatar_mHandMiddle1Right
+                      {
+                        OFFSET -3.97637795 0.590551181 0.511811024
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandMiddle2Right
+                        {
+                          OFFSET -1.57480315 -0.236220472 -0.0393700787
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandMiddle3Right
+                          {
+                            OFFSET -1.92913386 -0.31496063 -0.0393700787
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                      JOINT avatar_mHandIndex1Right
+                      {
+                        OFFSET -3.81889764 0.590551181 1.49606299
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandIndex2Right
+                        {
+                          OFFSET -1.41732283 -0.236220472 0.669291339
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandIndex3Right
+                          {
+                            OFFSET -1.25984252 -0.236220472 0.551181102
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                      JOINT avatar_mHandRing1Right
+                      {
+                        OFFSET -3.8976378 0.354330709 -0.393700787
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandRing2Right
+                        {
+                          OFFSET -1.49606299 -0.31496063 -0.511811024
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandRing3Right
+                          {
+                            OFFSET -1.57480315 -0.354330709 -0.511811024
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                      JOINT avatar_mHandPinky1Right
+                      {
+                        OFFSET -3.74015748 0.118110236 -1.22047244
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandPinky2Right
+                        {
+                          OFFSET -0.984251969 -0.236220472 -0.94488189
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandPinky3Right
+                          {
+                            OFFSET -0.708661417 -0.157480315 -0.590551181
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                      JOINT avatar_mHandThumb1Right
+                      {
+                        OFFSET -1.02362205 0.157480315 1.22047244
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        JOINT avatar_mHandThumb2Right
+                        {
+                          OFFSET -1.25984252 -0.0393700787 1.1023622
+                          CHANNELS 3 Xrotation Yrotation Zrotation
+                          JOINT avatar_mHandThumb3Right
+                          {
+                            OFFSET -1.22047244 -0.0393700787 0.905511811
+                            CHANNELS 3 Xrotation Yrotation Zrotation
+                            End Site
+                            {
+                              OFFSET 0 0 0.787401575
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              JOINT avatar_mWingsRoot
+              {
+                OFFSET 0 0 -0.551181102
+                CHANNELS 3 Xrotation Yrotation Zrotation
+                JOINT avatar_mWing1Left
+                {
+                  OFFSET 4.13385827 7.12598425 -3.8976378
+                  CHANNELS 3 Xrotation Yrotation Zrotation
+                  JOINT avatar_mWing2Left
+                  {
+                    OFFSET 6.65354331 2.63779528 -6.61417323
+                    CHANNELS 3 Xrotation Yrotation Zrotation
+                    JOINT avatar_mWing3Left
+                    {
+                      OFFSET 7.20472441 0 -7.12598425
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      JOINT avatar_mWing4Left
+                      {
+                        OFFSET 6.81102362 0 -6.73228346
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                      JOINT avatar_mWing4FanLeft
+                      {
+                        OFFSET 6.81102362 0 -6.73228346
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                    }
+                  }
+                }
+                JOINT avatar_mWing1Right
+                {
+                  OFFSET -4.13385827 7.12598425 -3.8976378
+                  CHANNELS 3 Xrotation Yrotation Zrotation
+                  JOINT avatar_mWing2Right
+                  {
+                    OFFSET -6.65354331 2.63779528 -6.61417323
+                    CHANNELS 3 Xrotation Yrotation Zrotation
+                    JOINT avatar_mWing3Right
+                    {
+                      OFFSET -7.20472441 0 -7.12598425
+                      CHANNELS 3 Xrotation Yrotation Zrotation
+                      JOINT avatar_mWing4Right
+                      {
+                        OFFSET -6.81102362 0 -6.73228346
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                      JOINT avatar_mWing4FanRight
+                      {
+                        OFFSET -6.81102362 0 -6.73228346
+                        CHANNELS 3 Xrotation Yrotation Zrotation
+                        End Site
+                        {
+                          OFFSET 0 0 0.787401575
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  JOINT rThigh
+  {
+    OFFSET -5.07874016 -1.61417323 1.33858268
+    CHANNELS 3 Xrotation Yrotation Zrotation
+    JOINT rShin
+    {
+      OFFSET 1.92913386 -19.3307087 -0.0393700787
+      CHANNELS 3 Xrotation Yrotation Zrotation
+      JOINT rFoot
+      {
+        OFFSET 0 -18.4251969 -1.14173228
+        CHANNELS 3 Xrotation Yrotation Zrotation
+        JOINT avatar_mFootRight
+        {
+          OFFSET 0 -2.4015748 4.40944882
+          CHANNELS 3 Xrotation Yrotation Zrotation
+          JOINT avatar_mToeRight
+          {
+            OFFSET 0 0 4.29133858
+            CHANNELS 3 Xrotation Yrotation Zrotation
+            End Site
+            {
+              OFFSET 0 0 0.787401575
+            }
+          }
+        }
+      }
+    }
+  }
+  JOINT lThigh
+  {
+    OFFSET 5 -1.61417323 1.33858268
+    CHANNELS 3 Xrotation Yrotation Zrotation
+    JOINT lShin
+    {
+      OFFSET -1.81102362 -19.3307087 -0.0393700787
+      CHANNELS 3 Xrotation Yrotation Zrotation
+      JOINT lFoot
+      {
+        OFFSET 0.0393700787 -18.4251969 -1.14173228
+        CHANNELS 3 Xrotation Yrotation Zrotation
+        JOINT avatar_mFootLeft
+        {
+          OFFSET 0 -2.4015748 4.40944882
+          CHANNELS 3 Xrotation Yrotation Zrotation
+          JOINT avatar_mToeLeft
+          {
+            OFFSET 0 0 4.29133858
+            CHANNELS 3 Xrotation Yrotation Zrotation
+            End Site
+            {
+              OFFSET 0 0 0.787401575
+            }
+          }
+        }
+      }
+    }
+  }
+  JOINT avatar_mTail1
+  {
+    OFFSET 0 1.8503937 -4.56692913
+    CHANNELS 3 Xrotation Yrotation Zrotation
+    JOINT avatar_mTail2
+    {
+      OFFSET 0 0 -7.75590551
+      CHANNELS 3 Xrotation Yrotation Zrotation
+      JOINT avatar_mTail3
+      {
+        OFFSET 0 0 -6.61417323
+        CHANNELS 3 Xrotation Yrotation Zrotation
+        JOINT avatar_mTail4
+        {
+          OFFSET 0 0 -5.59055118
+          CHANNELS 3 Xrotation Yrotation Zrotation
+          JOINT avatar_mTail5
+          {
+            OFFSET 0 0 -4.40944882
+            CHANNELS 3 Xrotation Yrotation Zrotation
+            JOINT avatar_mTail6
+            {
+              OFFSET 0 0 -3.7007874
+              CHANNELS 3 Xrotation Yrotation Zrotation
+              End Site
+              {
+                OFFSET 0 0 0.787401575
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  JOINT avatar_mGroin
+  {
+    OFFSET 0 -3.81889764 2.51968504
+    CHANNELS 3 Xrotation Yrotation Zrotation
+    End Site
+    {
+      OFFSET 0 0 0.787401575
+    }
+  }
+  JOINT avatar_mHindLimbsRoot
+  {
+    OFFSET 0 3.30708661 -7.87401575
+    CHANNELS 3 Xrotation Yrotation Zrotation
+    JOINT avatar_mHindLimb1Left
+    {
+      OFFSET 5.07874016 -4.92125984 -8.03149606
+      CHANNELS 3 Xrotation Yrotation Zrotation
+      JOINT avatar_mHindLimb2Left
+      {
+        OFFSET -1.81102362 -19.3307087 0.0787401575
+        CHANNELS 3 Xrotation Yrotation Zrotation
+        JOINT avatar_mHindLimb3Left
+        {
+          OFFSET -0.118110236 -18.4251969 -1.18110236
+          CHANNELS 3 Xrotation Yrotation Zrotation
+          JOINT avatar_mHindLimb4Left
+          {
+            OFFSET 0 -2.4015748 4.40944882
+            CHANNELS 3 Xrotation Yrotation Zrotation
+            End Site
+            {
+              OFFSET 0 0 0.787401575
+            }
+          }
+        }
+      }
+    }
+    JOINT avatar_mHindLimb1Right
+    {
+      OFFSET -5.07874016 -4.92125984 -8.03149606
+      CHANNELS 3 Xrotation Yrotation Zrotation
+      JOINT avatar_mHindLimb2Right
+      {
+        OFFSET 1.81102362 -19.3307087 0.0787401575
+        CHANNELS 3 Xrotation Yrotation Zrotation
+        JOINT avatar_mHindLimb3Right
+        {
+          OFFSET 0.118110236 -18.4251969 -1.18110236
+          CHANNELS 3 Xrotation Yrotation Zrotation
+          JOINT avatar_mHindLimb4Right
+          {
+            OFFSET 0 -2.4015748 4.40944882
+            CHANNELS 3 Xrotation Yrotation Zrotation
+            End Site
+            {
+              OFFSET 0 0 0.787401575
+            }
+          }
+        }
+      }
+    }
+  }
+}
+MOTION
+Frames: 26
+Frame Time: 0.0416666666667
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.0787401575 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -5.18544973 0 0 6.59966329 0 0 -1.0842304 0 0 0 0 0 0 0 0 5.18544973 0 0 0 0 0 -1.88561808 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.157480315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -10.3708995 0 0 13.1993266 0 0 -2.1684608 0 0 0 0 0 0 0 0 10.3708995 0 0 0 0 0 -3.77123617 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.236220472 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -15.5563492 0 0 19.7989899 0 0 -3.25269119 0 0 0 0 0 0 0 0 15.5563492 0 0 0 0 0 -5.65685425 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.31496063 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -17.7042328 0 0 22.5326599 0 0 -3.70179413 0 0 0 0 0 0 0 0 17.7042328 0 0 0 0 0 -6.43790283 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.393700787 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -19.8521164 0 0 25.26633 0 0 -4.15089706 0 0 0 0 0 0 0 0 19.8521164 0 0 0 0 0 -7.21895142 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.472440945 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -22 0 0 28 0 0 -4.6 0 0 0 0 0 0 0 0 22 0 0 0 0 0 -8 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.393700787 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -19.8521164 0 0 25.26633 0 0 -4.15089706 0 0 0 0 0 0 0 0 19.8521164 0 0 0 0 0 -7.21895142 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.31496063 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -17.7042328 0 0 22.5326599 0 0 -3.70179413 0 0 0 0 0 0 0 0 17.7042328 0 0 0 0 0 -6.43790283 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.236220472 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -15.5563492 0 0 19.7989899 0 0 -3.25269119 0 0 0 0 0 0 0 0 15.5563492 0 0 0 0 0 -5.65685425 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.157480315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -10.3708995 0 0 13.1993266 0 0 -2.1684608 0 0 0 0 0 0 0 0 10.3708995 0 0 0 0 0 -3.77123617 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.0787401575 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -5.18544973 0 0 6.59966329 0 0 -1.0842304 0 0 0 0 0 0 0 0 5.18544973 0 0 0 0 0 -1.88561808 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -2.69422296e-15 0 0 3.42901104e-15 0 0 -5.63337528e-16 0 0 0 0 0 0 0 0 2.69422296e-15 0 0 0 0 0 -9.79717439e-16 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.0787401575 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5.18544973 0 0 2.28600736e-15 0 0 -1.88561808 0 0 0 0 0 0 0 0 -5.18544973 0 0 6.59966329 0 0 -1.0842304 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.157480315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 10.3708995 0 0 1.14300368e-15 0 0 -3.77123617 0 0 0 0 0 0 0 0 -10.3708995 0 0 13.1993266 0 0 -2.1684608 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.236220472 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 15.5563492 0 0 0 0 0 -5.65685425 0 0 0 0 0 0 0 0 -15.5563492 0 0 19.7989899 0 0 -3.25269119 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.31496063 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 17.7042328 0 0 0 0 0 -6.43790283 0 0 0 0 0 0 0 0 -17.7042328 0 0 22.5326599 0 0 -3.70179413 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.393700787 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 19.8521164 0 0 0 0 0 -7.21895142 0 0 0 0 0 0 0 0 -19.8521164 0 0 25.26633 0 0 -4.15089706 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.472440945 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 22 0 0 0 0 0 -8 0 0 0 0 0 0 0 0 -22 0 0 28 0 0 -4.6 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.393700787 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 19.8521164 0 0 0 0 0 -7.21895142 0 0 0 0 0 0 0 0 -19.8521164 0 0 25.26633 0 0 -4.15089706 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.31496063 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 17.7042328 0 0 0 0 0 -6.43790283 0 0 0 0 0 0 0 0 -17.7042328 0 0 22.5326599 0 0 -3.70179413 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.236220472 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 15.5563492 0 0 0 0 0 -5.65685425 0 0 0 0 0 0 0 0 -15.5563492 0 0 19.7989899 0 0 -3.25269119 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.157480315 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 10.3708995 0 0 0 0 0 -3.77123617 0 0 0 0 0 0 0 0 -10.3708995 0 0 13.1993266 0 0 -2.1684608 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0.0787401575 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5.18544973 0 0 0 0 0 -1.88561808 0 0 0 0 0 0 0 0 -5.18544973 0 0 6.59966329 0 0 -1.0842304 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5.38844592e-15 0 0 0 0 0 -1.95943488e-15 0 0 0 0 0 0 0 0 -5.38844592e-15 0 0 6.85802208e-15 0 0 -1.12667506e-15 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0

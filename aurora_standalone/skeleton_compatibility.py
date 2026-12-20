@@ -169,6 +169,55 @@ def create_viewer_arm_raise_clip(skeleton: Skeleton, *, name: str = "SL Bilatera
     return clip
 
 
+def create_viewer_walk_in_place_clip(skeleton: Skeleton, *, name: str = "SL Walk In Place") -> AnimationClip:
+    """Create a one-second looping lower-body cycle on the canonical Viewer target."""
+    if not isinstance(skeleton, Skeleton) or skeleton.profile_id != VIEWER_ANIMATION_PROFILE_ID:
+        raise RiggingError("The walk clip requires the explicitly selected canonical Viewer animation target")
+    if not isinstance(name, str) or not name.strip() or len(name) > 256:
+        raise RiggingError("Animation clip name must contain 1-256 characters")
+    by_name = {bone.name: bone for bone in skeleton.bones}
+    required = ("mPelvis", "mHipLeft", "mKneeLeft", "mAnkleLeft",
+                "mHipRight", "mKneeRight", "mAnkleRight")
+    if any(joint_name not in by_name for joint_name in required):
+        raise RiggingError("Canonical Viewer target is missing a required walk-cycle joint")
+    # One second at 24 fps, sampled at eight equal phase intervals. The last
+    # sample exactly repeats the first so BVH playback can loop without a seam.
+    samples = {name: [] for name in ("mHipLeft", "mKneeLeft", "mAnkleLeft",
+                                     "mHipRight", "mKneeRight", "mAnkleRight", "mPelvis")}
+    for index in range(9):
+        phase = 2.0 * math.pi * index / 8.0
+        frame = float(1 + index * 3)
+        left_hip = 22.0 * math.sin(phase)
+        right_hip = -left_hip
+        left_knee = 28.0 * max(0.0, -math.sin(phase))
+        right_knee = 28.0 * max(0.0, math.sin(phase))
+        left_ankle = -0.45 * left_knee - 8.0 * math.sin(phase)
+        right_ankle = -0.45 * right_knee + 8.0 * math.sin(phase)
+        values = {
+            "mHipLeft": left_hip, "mKneeLeft": left_knee, "mAnkleLeft": left_ankle,
+            "mHipRight": right_hip, "mKneeRight": right_knee, "mAnkleRight": right_ankle,
+        }
+        for joint_name, value in values.items():
+            samples[joint_name].append((frame, value))
+        # Small twice-per-step pelvis bob. Viewer Z-up maps through the BVH
+        # conversion to its vertical channel without root translation over time.
+        bob = 0.012 * (1.0 - math.cos(2.0 * phase)) * 0.5
+        samples["mPelvis"].append((frame, bob))
+    curves = [AnimationCurve(skeleton.id, by_name[joint_name].id, "rotation_euler", 1,
+                             [AnimationKeyframe(frame, value) for frame, value in samples[joint_name]])
+              for joint_name in ("mHipLeft", "mKneeLeft", "mAnkleLeft",
+                                 "mHipRight", "mKneeRight", "mAnkleRight")]
+    curves.append(AnimationCurve(skeleton.id, by_name["mPelvis"].id, "translation", 2,
+                                 [AnimationKeyframe(frame, value) for frame, value in samples["mPelvis"]]))
+    clip = AnimationClip(str(uuid.uuid4()), name.strip(), 24.0, curves, source="viewer_canonical_example",
+                         source_metadata={"target_profile": VIEWER_ANIMATION_PROFILE_ID,
+                                          "viewer_revision": _reference()["viewer_revision"],
+                                          "motion": "looping walk-in-place; alternating hips/knees/ankles; small pelvis bob",
+                                          "loop_endpoint": "first and last authored samples match"})
+    clip.validate()
+    return clip
+
+
 def _multiply(a, b):
     return tuple(tuple(sum(a[row][k] * b[k][column] for k in range(4))
                        for column in range(4)) for row in range(4))
