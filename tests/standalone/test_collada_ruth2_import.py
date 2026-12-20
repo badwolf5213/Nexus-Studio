@@ -501,6 +501,10 @@ class ColladaSkinningValidationTests(unittest.TestCase):
                 self.assertEqual(103, report["checked_joint_count"])
                 self.assertEqual(103, report["mismatched_joint_count"])
                 self.assertGreater(report["matrix_residual_max"], report["tolerance"])
+                self.assertEqual("R_LOWER_ARM", report["worst_joint"])
+                worst = report["largest_joint_residuals"][0]
+                self.assertEqual("R_LOWER_ARM", worst["joint"])
+                self.assertAlmostEqual(-38.6978, worst["bind_product_translation"][2], places=4)
                 self.assertEqual(list(source_controller.joint_matrices.keys()),
                                  obj.collada_skin_controller.joint_names)
                 import numpy as np
@@ -531,10 +535,137 @@ class ColladaSkinningValidationTests(unittest.TestCase):
                                        (sum(value * value for value in independent_errors)
                                         / len(independent_errors)) ** 0.5, delta=1e-6)
                 original = scene.to_dict()
-                with self.assertRaisesRegex(SceneError, "diagnostic deformation is blocked"):
+                with self.assertRaisesRegex(SceneError, "diagnostic deformation is blocked") as blocked:
                     scene.collada_controller_diagnostic_preview(obj.id, rig.bones[0].id)
+                self.assertIn("inverse-bind translation", str(blocked.exception))
+                self.assertIn("linear residual", str(blocked.exception))
                 self.assertEqual(original, scene.to_dict())
                 self.assertIsNone(obj.skin_binding)
+
+    @unittest.skipUnless(collada is not None, "install requirements-standalone-interchange-tests.txt")
+    def test_raw_ruth2_bind_arrays_match_pycollada_without_transpose_or_basis_fix(self):
+        import math
+        import xml.etree.ElementTree as ET
+        import numpy as np
+
+        ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        for filename in DAES:
+            with self.subTest(filename=filename):
+                path = FIXTURES / filename
+                root = ET.parse(path).getroot()
+                reference = collada.Collada(str(path))
+                raw_skin = root.find(".//c:library_controllers/c:controller/c:skin", ns)
+                sources = {source.get("id"): source for source in raw_skin.findall("c:source", ns)}
+
+                def raw_source(semantic):
+                    source_id = next(
+                        item.get("source")[1:]
+                        for item in raw_skin.find("c:joints", ns).findall("c:input", ns)
+                        if item.get("semantic") == semantic
+                    )
+                    return sources[source_id]
+
+                names = raw_source("JOINT").find("c:Name_array", ns).text.split()
+                inverse_binds = np.asarray(list(map(
+                    float, raw_source("INV_BIND_MATRIX").find("c:float_array", ns).text.split()
+                ))).reshape((-1, 4, 4))
+                self.assertEqual("Z_UP", root.find("c:asset/c:up_axis", ns).text.strip())
+                self.assertEqual(1.0, float(root.find("c:asset/c:unit", ns).get("meter", "1")))
+                bind_shape = np.asarray(list(map(
+                    float, raw_skin.find("c:bind_shape_matrix", ns).text.split()
+                ))).reshape((4, 4))
+                self.assertTrue(np.array_equal(bind_shape, np.identity(4)))
+                self.assertEqual(103, len(names))
+                self.assertEqual(103, len(inverse_binds))
+                independent = reference.controllers[0].joint_matrices
+                self.assertEqual(names, list(independent))
+                visual = root.find(".//c:library_visual_scenes/c:visual_scene", ns)
+                joints = {
+                    node.get("id"): node
+                    for node in visual.iter("{http://www.collada.org/2005/11/COLLADASchema}node")
+                    if node.get("id")
+                }
+                self.assertTrue(all(joints[name].get("sid") == name for name in names))
+                raw_worlds = {}
+
+                def raw_local(node):
+                    local = np.identity(4)
+                    for element in list(node):
+                        kind = element.tag.rsplit("}", 1)[-1]
+                        values = list(map(float, (element.text or "").split()))
+                        operation = np.identity(4)
+                        if kind == "matrix":
+                            operation = np.asarray(values).reshape((4, 4))
+                        elif kind == "translate":
+                            operation[:3, 3] = values[:3]
+                        elif kind == "scale":
+                            operation[0, 0], operation[1, 1], operation[2, 2] = values[:3]
+                        elif kind == "rotate":
+                            axis = np.asarray(values[:3], dtype=float)
+                            axis /= np.linalg.norm(axis)
+                            x, y, z = axis
+                            angle = math.radians(values[3])
+                            cosine, sine, remain = math.cos(angle), math.sin(angle), 1.0-math.cos(angle)
+                            operation[:3, :3] = [
+                                [remain*x*x+cosine, remain*x*y-sine*z, remain*x*z+sine*y],
+                                [remain*x*y+sine*z, remain*y*y+cosine, remain*y*z-sine*x],
+                                [remain*x*z-sine*y, remain*y*z+sine*x, remain*z*z+cosine],
+                            ]
+                        else:
+                            continue
+                        local = local @ operation
+                    return local
+
+                def visit_raw(node, parent):
+                    world = parent @ raw_local(node)
+                    if node.get("id"):
+                        raw_worlds[node.get("id")] = world
+                    for child in node.findall("c:node", ns):
+                        visit_raw(child, world)
+
+                for root_node in visual.findall("c:node", ns):
+                    visit_raw(root_node, np.identity(4))
+                pycollada_worlds = {}
+
+                def visit_reference(node, parent):
+                    if not isinstance(node, collada.scene.Node):
+                        return
+                    world = parent @ np.asarray(node.matrix, dtype=float)
+                    pycollada_worlds[str(node.id)] = world
+                    for child in node.children:
+                        visit_reference(child, world)
+
+                for root_node in reference.scene.nodes:
+                    visit_reference(root_node, np.identity(4))
+                self.assertEqual(103, len(raw_worlds.keys() & set(names)))
+                for joint_name in names:
+                    self.assertTrue(np.allclose(raw_worlds[joint_name], pycollada_worlds[joint_name],
+                                                rtol=0.0, atol=1e-7))
+                owner = next(
+                    node for node in visual.iter("{http://www.collada.org/2005/11/COLLADASchema}node")
+                    if node.find("c:instance_controller", ns) is not None
+                )
+                self.assertTrue(np.allclose(raw_worlds[owner.get("id")], np.identity(4), atol=1e-8))
+                raw_errors, transposed_errors = [], []
+                scene = Scene()
+                import_asset(path, scene)
+                rig = next(item for item in scene.skeletons.values()
+                           if item.profile_id == "collada_controller_import")
+                by_name = {bone.name: bone for bone in rig.bones}
+                for name, raw_matrix in zip(names, inverse_binds):
+                    parsed_matrix = np.asarray(independent[name], dtype=float)
+                    self.assertTrue(np.allclose(raw_matrix, parsed_matrix, rtol=0.0, atol=1e-6))
+                    # The narrow import implementation stores conventional
+                    # 4x4 rows from COLLADA's human-readable row-major XML.
+                    world = np.asarray(by_name[name].rest_matrix, dtype=float)
+                    self.assertTrue(np.allclose(world, raw_worlds[name], rtol=0.0, atol=1e-7))
+                    direct = world @ raw_matrix @ bind_shape
+                    transposed = world @ raw_matrix.T @ bind_shape
+                    raw_errors.append(float(np.max(np.abs(direct - np.identity(4)))))
+                    transposed_errors.append(float(np.max(np.abs(transposed - np.identity(4)))))
+                self.assertEqual(103, len(raw_errors))
+                self.assertEqual(38.6978, round(max(raw_errors), 4))
+                self.assertGreater(min(transposed_errors), 1e-4)
 
     @unittest.skipUnless(collada is not None, "install requirements-standalone-interchange-tests.txt")
     def test_analytic_preview_save_reopen_export_and_independent_controller_reimport(self):

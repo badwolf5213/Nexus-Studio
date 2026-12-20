@@ -18,6 +18,8 @@ The two Ruth2 DAE files now preserve their own fully parsed controller arrays an
 
 The diagnostic skin-pose preview now checks neutral `joint_global * inverse_bind * bind_shape` matrices before deformation. Synthetic two-joint evaluation matches analytic values and its approved `.nexus` export/reimport passes independent `pycollada` checks. Both Ruth2 DAE rest/bind sets fail that check for all 103 joints (max residual `38.69779968`), so retain their source data and do not interpret their preview as usable deformation. Next evidence needed: the authoritative coordinate/bind-space mapping that relates these matrices to a valid avatar bind pose. Keep existing explicit approval and rigged-export restrictions intact.
 
+Raw-XML plus independent `pycollada` root-cause tracing rules out a demonstrated array transpose, palette ordering, unit/up-axis, bind-shape, controller-placement, or single shared-root-transform error. The two source inverse-bind arrays disagree with their own scene joint globals per joint; the original exporter/bind-context reason is still unknown. Keep the real preview block. Next evidence needed is the authoring application's bind-pose semantics or a source file that records the corresponding bind globals, not another matrix-convention trial.
+
 The active branch is `Nexus-Development`. Aurora Nexus is being migrated into an Aurora-owned application with a 3ds Max-inspired workflow, `.nexus` projects, one-to-four independent viewports, preserved Aurora features, and Northern Lights Grid Viewer Live Mesh support. The standalone app does not use Blender at runtime.
 
 ## Latest avatar shape increment (2026-12-18; collision-baseline gate updated 2026-12-19)

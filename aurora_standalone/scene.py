@@ -2066,11 +2066,24 @@ class Scene:
             raise SceneError(f"COLLADA bind-pose data cannot be checked: {exc}") from exc
         if not bind_report["valid"]:
             names = ", ".join(bind_report["mismatched_joints"][:5]) or bind_report["worst_joint"]
+            details = bind_report.get("largest_joint_residuals", [])
+            worst_detail = details[0] if details else None
+            input_summary = ""
+            if worst_detail and worst_detail.get("joint") == bind_report["worst_joint"]:
+                def vector_text(values):
+                    return "(" + ", ".join(f"{float(value):.6g}" for value in values) + ")"
+                input_summary = (
+                    f"; worst-joint inputs: rest global translation "
+                    f"{vector_text(worst_detail['joint_global_translation'])}, inverse-bind translation "
+                    f"{vector_text(worst_detail['inverse_bind_translation'])}, product translation "
+                    f"{vector_text(worst_detail['bind_product_translation'])}, linear residual "
+                    f"{worst_detail['bind_product_linear_residual']:.6g}"
+                )
             raise SceneError(
                 f"COLLADA rest/inverse-bind matrices do not cancel within "
                 f"{bind_report['tolerance']:g} (maximum residual "
                 f"{bind_report['matrix_residual_max']:.6g} at {bind_report['worst_joint']}); "
-                f"diagnostic deformation is blocked. Review: {names}"
+                f"diagnostic deformation is blocked. Review: {names}{input_summary}"
             )
         mapping = [by_name[name].id for name in controller.joint_names]
         try:

@@ -702,6 +702,7 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
     residual_values = []
     failures = []
     mapping_issues = []
+    joint_details = []
     for index, (name, bone_id, inverse_flat) in enumerate(zip(
             controller.joint_names, bone_ids, controller.inverse_bind_matrices)):
         bone = bones.get(bone_id)
@@ -710,22 +711,43 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
             continue
         if bone.rest_matrix is None or bone.inverse_bind_matrix is None or bone.inverse_bind_source != "source":
             failures.append(name)
+            joint_details.append({
+                "joint": name,
+                "status": "missing_or_non_source_transform",
+                "rest_transform_source": bone.rest_transform_source,
+                "inverse_bind_source": bone.inverse_bind_source,
+            })
             continue
         source_inverse = tuple(tuple(float(inverse_flat[row * 4 + column]) for column in range(4))
                                for row in range(4))
         matrix_delta = max(abs(source_inverse[row][column] - bone.inverse_bind_matrix[row][column])
                            for row in range(4) for column in range(4))
-        if matrix_delta > tolerance:
-            failures.append(name)
-            continue
         product = _matrix_multiply(_matrix_multiply(bone.rest_matrix, source_inverse), bind_shape)
         residual = max(abs(product[row][column] - (1.0 if row == column else 0.0))
                        for row in range(4) for column in range(4))
         residual_values.append(residual)
         if residual > worst[0]:
             worst = (residual, name)
+        reasons = []
+        if matrix_delta > tolerance:
+            reasons.append("controller_inverse_bind_differs_from_skeleton_record")
         if residual > tolerance:
+            reasons.append("rest_inverse_bind_product_not_identity")
+        if reasons:
             failures.append(name)
+        joint_details.append({
+            "joint": name,
+            "status": "mismatch" if reasons else "matched",
+            "failure_reasons": reasons,
+            "source_inverse_bind_max_delta": matrix_delta,
+            "joint_global_translation": tuple(bone.rest_matrix[row][3] for row in range(3)),
+            "inverse_bind_translation": tuple(source_inverse[row][3] for row in range(3)),
+            "bind_product_translation": tuple(product[row][3] for row in range(3)),
+            "bind_product_linear_residual": max(
+                abs(product[row][column] - (1.0 if row == column else 0.0))
+                for row in range(3) for column in range(3)),
+            "max_residual": residual,
+        })
     return {
         "valid": not mapping_issues and not failures and len(controller.joint_names) > 0,
         "tolerance": float(tolerance),
@@ -740,6 +762,11 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
         "mismatched_joints": failures[:16],
         "mapping_issue_count": len(mapping_issues),
         "mapping_issues": mapping_issues[:16],
+        "largest_joint_residuals": sorted(
+            joint_details,
+            key=lambda item: float(item.get("max_residual", float("inf"))),
+            reverse=True,
+        )[:8],
         "matrix_convention": "column-vector equivalent of COLLADA (v * BSM * IBM * JM)",
     }
 
