@@ -4389,7 +4389,7 @@ static int do_but_textedit(
         else if (textbox && textbox->submit_on_enter) {
           button_activate_state(C, but, BUTTON_STATE_EXIT);
           WM_operator_name_call(C,
-                                "WM_OT_aurora_ai_send",
+                                "WM_OT_nexus_ai_send",
                                 wm::OpCallContext::ExecDefault,
                                 nullptr,
                                 event);

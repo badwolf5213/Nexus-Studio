@@ -33,7 +33,7 @@ set(LIB
   bf_editor_space_node
   bf_editor_space_outliner
   bf_editor_space_project
-  bf_editor_space_aurora
+  bf_editor_space_nexus
   bf_editor_space_script
   bf_editor_space_sequencer
   bf_editor_space_spreadsheet

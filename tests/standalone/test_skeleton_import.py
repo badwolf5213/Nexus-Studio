@@ -7,12 +7,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aurora_standalone.operations import OperationEngine
-from aurora_standalone.rigging import (Bone, RiggingError, Skeleton, SkinBinding,
+from nexus_studio.operations import OperationEngine
+from nexus_studio.rigging import (Bone, RiggingError, Skeleton, SkinBinding,
                                        deformed_vertices, transform_provenance_summary)
-from aurora_standalone.scene import Scene
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.skeleton_import import (SkeletonImportError, _read_blender_source_rig_properties,
+from nexus_studio.scene import Scene
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.skeleton_import import (SkeletonImportError, _read_blender_source_rig_properties,
                                                import_skeleton_file)
 
 

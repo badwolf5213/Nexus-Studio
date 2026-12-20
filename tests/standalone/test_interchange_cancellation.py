@@ -12,12 +12,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from aurora_standalone.obj_io import export_obj, import_obj
-from aurora_standalone.collada_export import export_collada
-from aurora_standalone.collada_io import import_collada
-from aurora_standalone.scene import Material, MeshData, Scene
-from aurora_standalone.stl_io import _BINARY_TRIANGLE, export_stl, import_stl
-from aurora_standalone.task_control import TaskCancelled
+from nexus_studio.obj_io import export_obj, import_obj
+from nexus_studio.collada_export import export_collada
+from nexus_studio.collada_io import import_collada
+from nexus_studio.scene import Material, MeshData, Scene
+from nexus_studio.stl_io import _BINARY_TRIANGLE, export_stl, import_stl
+from nexus_studio.task_control import TaskCancelled
 
 
 class InterchangeCancellationTests(unittest.TestCase):
@@ -195,7 +195,7 @@ class InterchangeCancellationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "panel.obj"
             mtl = target.with_suffix(".mtl")
-            texture = Path(directory) / ("AuroraTexture_" + hashlib.sha256(payload).hexdigest() + ".png")
+            texture = Path(directory) / ("NexusTexture_" + hashlib.sha256(payload).hexdigest() + ".png")
             target.write_bytes(b"old obj")
             mtl.write_bytes(b"old mtl")
             texture.write_bytes(b"old texture")
@@ -203,11 +203,11 @@ class InterchangeCancellationTests(unittest.TestCase):
 
             def cancel_after_first_publish(source, destination):
                 result = real_replace(source, destination)
-                if Path(source).parent.name.startswith(".aurora-obj-stage-"):
+                if Path(source).parent.name.startswith(".nexus-obj-stage-"):
                     cancel.set()
                 return result
 
-            with patch("aurora_standalone.obj_io.os.replace", side_effect=cancel_after_first_publish):
+            with patch("nexus_studio.obj_io.os.replace", side_effect=cancel_after_first_publish):
                 with self.assertRaises(TaskCancelled):
                     export_obj(target, scene, (obj.id,), assets={"asset:fabric": payload},
                                media_types={"asset:fabric": "image/png"}, cancel_event=cancel)

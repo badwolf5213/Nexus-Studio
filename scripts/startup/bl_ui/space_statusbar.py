@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 from bpy.types import Header
-from . import aurora_nexus_identity as brand
+from . import nexus_identity as brand
 
 
 class STATUSBAR_HT_header(Header):

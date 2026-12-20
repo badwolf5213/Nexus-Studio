@@ -10,8 +10,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from aurora_standalone.scene import Scene
-from aurora_standalone.weight_reduction import analyze_weight_reduction
+from nexus_studio.scene import Scene
+from nexus_studio.weight_reduction import analyze_weight_reduction
 
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "standalone Qt dependencies are not installed")
@@ -24,12 +24,12 @@ class WeightReductionExportUiTests(unittest.TestCase):
 
     def setUp(self):
         from PySide6.QtCore import QSettings
-        from aurora_standalone.qt_app import AuroraMainWindow
+        from nexus_studio.qt_app import NexusMainWindow
         self.settings_dir = tempfile.TemporaryDirectory()
         settings = QSettings(os.path.join(self.settings_dir.name, "weight-export.ini"),
                              QSettings.Format.IniFormat)
-        with patch("aurora_standalone.qt_app.QSettings", return_value=settings):
-            self.window = AuroraMainWindow()
+        with patch("nexus_studio.qt_app.QSettings", return_value=settings):
+            self.window = NexusMainWindow()
         mesh = self.window.scene.add_box("Preview garment", (1, 1, 1))
         rig = self.window.scene.create_classic_avatar_skeleton("Preview rig")
         first, second, third, fourth, fifth = rig.bones[:5]
@@ -59,7 +59,7 @@ class WeightReductionExportUiTests(unittest.TestCase):
     def test_creator_must_explicitly_approve_before_export_snapshot_starts(self):
         from PySide6.QtWidgets import QMessageBox
         worker, report = self._preview_worker()
-        with patch("aurora_standalone.qt_app.QMessageBox.exec",
+        with patch("nexus_studio.qt_app.QMessageBox.exec",
                    return_value=QMessageBox.StandardButton.Yes), \
                 patch.object(self.window, "_start_model_export") as start_export:
             self.window._weight_reduction_preview_completed(worker, report, None, False)
@@ -70,7 +70,7 @@ class WeightReductionExportUiTests(unittest.TestCase):
     def test_declining_conversion_does_not_start_export(self):
         from PySide6.QtWidgets import QMessageBox
         worker, report = self._preview_worker()
-        with patch("aurora_standalone.qt_app.QMessageBox.exec",
+        with patch("nexus_studio.qt_app.QMessageBox.exec",
                    return_value=QMessageBox.StandardButton.Cancel), \
                 patch.object(self.window, "_start_model_export") as start_export:
             self.window._weight_reduction_preview_completed(worker, report, None, False)

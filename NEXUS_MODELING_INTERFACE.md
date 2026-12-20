@@ -1,0 +1,39 @@
+# Nexus Studio native modeling interface
+
+## Architecture
+
+The native `SPACE_NEXUS` editor remains the command and conversation host. It has no embedded View3D canvas. Its saved editor state records the selected command tab, view mode and Alice transcript scroll requests. Native RNA exposes these values; DNA initialization, duplication and blend serialization retain value-only state without transient pointers. Alice streaming now follows new content only when the transcript was already at its latest message; explicit new-message and conversation changes can request a deliberate jump. The native header provides persistent Send and Stop controls.
+
+For new unnamed sessions, the launcher startup initializer selects the existing Modeling workspace and schedules the native layout builder. It keeps one Outliner as Scene Explorer, creates separate Nexus command and Alice editor areas, and builds four physically separate View3D areas. The Layout workspace remains a single-view alternative. Existing saved project layouts are not rewritten. Scene Explorer and Alice collapse by moving their shared screen boundary, preserving the original editor area and its state. A screen-level record stores the original boundary for reopening; scene-level visibility preferences are synchronized across Modeling and Layout after a workspace switch. The viewport header is the reopen control when a panel is collapsed. Blender's minimum area size leaves a narrow strip while collapsed.
+
+The native command host embeds existing Nexus panels and routes context-sensitive `view3d`, `mesh`, `object`, `uv`, `curve`, armature, pose, transform, lattice, curves, grease-pencil and animation operators through a bounded dispatcher. A narrow explicit allowlist covers Nexus's scene-dependent import/export, recovery, asset append, performance, preflight, skeleton and named Texture Studio operations in Blender's `wm`, `image` and `node` namespaces. Generic image/file operations are not passed through. The dispatcher validates JSON properties, runs operations with a temporary override to the selected View3D, checks poll results and reports cancelled or failed operations. It does not expose arbitrary Python, shell, file or network execution.
+
+## Implementation and validation status
+
+| Requirement | Source status | Validation status |
+| --- | --- | --- |
+| Native command editor with six horizontal tabs and no View3D canvas | Implemented in C++ editor and Python panels | Native compilation and GUI inspection deferred |
+| Dedicated Alice editor area alongside command tools | Implemented; panels share existing chat, provider and task logic | Runtime layout and resizing deferred |
+| Alice transcript following | Streaming follows only when the reader was at the bottom; explicit send and conversation changes request latest-message positioning | Streaming, wheel scrolling and keyboard interaction require native runtime verification |
+| Enter sends; Shift+Enter inserts a newline | Implemented as opt-in behavior for multiline text boxes; Alice composer enables it | Native runtime key-event verification deferred |
+| Scene Explorer collapse/reopen | Boundary movement retains the Outliner area and its state; visibility is synchronized across Modeling and Layout | GUI sizing, minimum area constraints and repeated collapse/restore require native graphical verification |
+| Alice conversation collapse/reopen | Boundary movement and permanent viewport-header controls; active provider/creation tasks are not cancelled | GUI sizing and task continuity require native graphical verification |
+| Alice persistent controls and settings | Native editor header and conversation provide Send/Stop; account and project-context settings are separate below the conversation | Operator polling and placement require native runtime verification |
+| Operator context routing from native command panels | View3D and selected Nexus `wm.*` tools route through the active View3D; invalid namespaces/payloads fail closed and cancelled operations report an error | Background regression cases are prepared; real modeling, modal file browsers and custom tools require GUI/runtime coverage |
+| Single and four independent viewport areas | Startup builds real View3D areas; separate workspaces preserve command, Explorer and Alice areas | Runtime orientation/navigation/shading verification deferred |
+| Nexus Midnight theme and product identity | Existing theme, startup and launcher identity sources retained; native editor uses Blender's themed panel drawing | Compiled runtime and secondary-window branding verification deferred |
+| C++ editor lifecycle and persistence | Create/init/free/duplicate, region initialization/layout/draw/listener and blend-write callbacks use value-only state; save/reopen assertions are prepared | Compile and execute persistence tests; repeated editor switching and panel movement remain runtime/GUI verification |
+
+Alice stays session-local for unnamed projects under the current conversation model. Project memory and provider data sharing keep their existing explicit controls. Enter handling is added to the native multiline text-box API with a default-off option, preserving existing text-box behavior elsewhere. Shift+Enter continues to insert a newline.
+
+## Native Windows build gate
+
+The exact dependency gitlink remains `lib/windows_x64@877c39f494ea17402a1d9ce8cc078bddb754cc74`. Local `git lfs fsck` reports absent objects in the pinned Windows dependency checkout, including LLVM debug libraries. Earlier attempts against the official Blender Git LFS servers returned HTTP 502. The current host has no MSVC `cl`, CMake, Ninja, MSBuild or Visual Studio `vswhere`; its Windows SDK include root is absent and PATH Python is 3.11.9 rather than the dependency toolchain's 3.13.13. This pass did not install tools or retrieve the large library set.
+
+The dedicated workflow `.github/workflows/nexus-native-validation.yml` is manual-only and was not dispatched. It preserves Windows library revision `877c39f494ea17402a1d9ce8cc078bddb754cc74`, retries both official Blender mirrors after the canonical submodule sync, and fetches/hash-checks only Release-required LFS objects. The 1,260-object/6.97-GiB inventory contains a 2.21-GiB Release set after excluding 556 debug/symbol objects. CMake is restricted to Release. The workflow reports the actual workspace/build volumes, removes the isolated LFS object cache only after verification and conditionally removes the unrelated Android SDK only if it shares a build volume. The native engine has not been compiled, so build/stage peak capacity and runtime behavior remain unverified; the workflow produces no package, installer or release.
+
+The runtime integration helper `build_files/nexus_studio/prepare-native-runtime.ps1` checks the compiled install for the current Nexus startup modules and bundled importers, then overlays the Nexus artwork, first-run setup and theme into that temporary runtime. It creates no archive or installer. Future approved Alpha packaging must use this compiled native runtime as its engine input; the established upstream-runtime preview workflow remains unchanged and cannot contain `SPACE_NEXUS`.
+
+## Verification performed for this source pass
+
+Source inspection, dependency-pin/LFS size inspection and workflow edits were performed. VSCodium's GitHub Actions extension recognized the workflow with no Problems, and the ten embedded PowerShell blocks parse under Windows PowerShell 5.1; this does not replace GitHub server-side workflow validation. Python source syntax and whitespace checks passed. C++ compilation, native runtime checks, save/reopen, launcher execution and graphical inspection have not run. No workflow was dispatched; no engine build, Alpha package, installer or release was generated. These changes are not runtime- or visually validated.

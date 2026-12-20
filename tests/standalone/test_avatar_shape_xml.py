@@ -9,14 +9,14 @@ import uuid
 from pathlib import Path
 from xml.dom import minidom
 
-from aurora_standalone.avatar_shape import (
+from nexus_studio.avatar_shape import (
     REFERENCE_ID, _driver_graph, evaluate_parameter_drivers, export_shape_xml,
     parse_shape_xml, parameter_catalog, parameter_map,
 )
-from aurora_standalone.operations import OperationEngine
-from aurora_standalone.rigging import Bone, RiggingError, Skeleton
-from aurora_standalone.scene import Scene
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
+from nexus_studio.operations import OperationEngine
+from nexus_studio.rigging import Bone, RiggingError, Skeleton
+from nexus_studio.scene import Scene
+from nexus_studio.scene_project import load_scene_project, save_scene_project
 
 
 SAMPLE = b'''<?xml version="1.0" encoding="US-ASCII" standalone="yes"?>

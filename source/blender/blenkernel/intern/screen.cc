@@ -1393,7 +1393,7 @@ void BKE_screen_header_alignment_reset(bScreen *screen)
                  SPACE_OUTLINER,
                  SPACE_PROPERTIES,
                  SPACE_PROJECT,
-                 SPACE_AURORA))
+                 SPACE_NEXUS))
         {
           region.alignment = RGN_ALIGN_TOP;
           continue;
@@ -1407,7 +1407,7 @@ void BKE_screen_header_alignment_reset(bScreen *screen)
                  SPACE_OUTLINER,
                  SPACE_PROPERTIES,
                  SPACE_PROJECT,
-                 SPACE_AURORA))
+                 SPACE_NEXUS))
         {
           region.alignment = RGN_ALIGN_BOTTOM;
           continue;

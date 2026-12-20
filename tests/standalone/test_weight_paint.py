@@ -13,20 +13,20 @@ import unittest
 import uuid
 from pathlib import Path
 
-from aurora_standalone.operations import OperationEngine, OperationError
-from aurora_standalone.rigging import SkinBinding
-from aurora_standalone.scene import Scene, SceneError
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.gpu_viewport import build_mesh_geometry
-from aurora_standalone.rigging import weight_color
-from aurora_standalone.viewport import ViewportState
-from aurora_standalone.viewport_render import project_scene
-from aurora_standalone.universal_import import import_asset
-from aurora_standalone.skin_transfer import (
+from nexus_studio.operations import OperationEngine, OperationError
+from nexus_studio.rigging import SkinBinding
+from nexus_studio.scene import Scene, SceneError
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.gpu_viewport import build_mesh_geometry
+from nexus_studio.rigging import weight_color
+from nexus_studio.viewport import ViewportState
+from nexus_studio.viewport_render import project_scene
+from nexus_studio.universal_import import import_asset
+from nexus_studio.skin_transfer import (
     _TriangleTree,
     preview_clothing_binding_transfer, preview_weight_transfer,
 )
-from aurora_standalone.weight_occlusion import (
+from nexus_studio.weight_occlusion import (
     MAX_VISIBILITY_CACHE_BYTES, VisibilityTreeCache, prepare_visibility_tree,
 )
 
@@ -340,7 +340,7 @@ class WeightPaintModelTests(unittest.TestCase):
         self.scene.validate()
 
     def test_transform_aware_deformation_matches_skeleton_space_reference(self):
-        from aurora_standalone.rigging import deformed_vertices
+        from nexus_studio.rigging import deformed_vertices
         binding = self.mesh.skin_binding
         self.rig.bones[1].pose_rotation_degrees = (0.0, 0.0, 30.0)
         transform = (
@@ -451,7 +451,7 @@ class RealRuth2WeightSafetyTests(unittest.TestCase):
                   / "Ruth2v4Dev_PartialLindenSkeleton (1).blend")
         if not source.is_file():
             self.skipTest("repository Ruth2 replacement fixture is unavailable")
-        from aurora_standalone.collada_export import ColladaExportError, export_collada
+        from nexus_studio.collada_export import ColladaExportError, export_collada
 
         scene = Scene()
         imported = import_asset(source, scene)
@@ -488,7 +488,7 @@ class WeightTransferTests(unittest.TestCase):
         self.scene.validate()
 
     def test_nearest_surface_preview_apply_undo_and_source_preservation(self):
-        from aurora_standalone.skin_transfer import apply_weight_transfer
+        from nexus_studio.skin_transfer import apply_weight_transfer
 
         baseline = copy.deepcopy(self.source.skin_binding.weights)
         target_before = copy.deepcopy(self.target.skin_binding.weights)
@@ -551,7 +551,7 @@ class WeightTransferTests(unittest.TestCase):
         self.assertEqual(len(mapping), preview.affected_vertices)
 
     def test_world_transform_distance_limit_and_stale_preview_rejection(self):
-        from aurora_standalone.skin_transfer import apply_weight_transfer
+        from nexus_studio.skin_transfer import apply_weight_transfer
 
         target_before = copy.deepcopy(self.target.skin_binding.weights)
         with self.assertRaisesRegex(SceneError, "No target vertices"):
@@ -570,7 +570,7 @@ class WeightTransferTests(unittest.TestCase):
         self.assertEqual(target_before, self.target.skin_binding.weights)
 
     def test_locked_target_weights_survive_transfer_and_preview_cancellation_is_safe(self):
-        from aurora_standalone.skin_transfer import apply_weight_transfer
+        from nexus_studio.skin_transfer import apply_weight_transfer
 
         locked_bone = self.rig.bones[0].id
         self.target.skin_binding.weights[0] = {locked_bone: 1.0}

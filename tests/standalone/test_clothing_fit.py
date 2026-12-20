@@ -8,13 +8,13 @@ import math
 import threading
 import unittest
 
-from aurora_standalone.clothing_fit import (
+from nexus_studio.clothing_fit import (
     analyze_clothing_clearance, analyze_clothing_fit_animation, qualify_body_surface,
     analyze_clothing_fit_matrix, create_surface_offset_preview, create_smooth_fit_preview,
     create_clearance_fit_preview,
 )
-from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationKeyframe
-from aurora_standalone.scene import MeshData, Scene, SceneError
+from nexus_studio.animation import AnimationClip, AnimationCurve, AnimationKeyframe
+from nexus_studio.scene import MeshData, Scene, SceneError
 
 
 class ClothingFitDiagnosticTests(unittest.TestCase):
@@ -114,7 +114,7 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
             )
 
     def test_surface_offset_preview_handles_transforms_and_applies_as_undoable_rest_edit(self):
-        from aurora_standalone.operations import OperationEngine
+        from nexus_studio.operations import OperationEngine
         self.garment.position = (1.0, 2.0, 3.0)
         self.garment.rotation_degrees = (10.0, 25.0, 5.0)
         self.garment.scale = (2.0, 0.5, 1.5)
@@ -122,7 +122,7 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
         preview = create_surface_offset_preview(self.scene, self.garment.id, [0], 0.1)
         self.assertEqual(original, self.garment.mesh.vertices)
         self.assertEqual((0,), preview.affected_vertices)
-        from aurora_standalone.viewport_render import _transform_point, _world_matrices
+        from nexus_studio.viewport_render import _transform_point, _world_matrices
         matrix = _world_matrices(self.scene)[self.garment.id]
         old_world = _transform_point(matrix, original[0])
         new_world = _transform_point(matrix, preview.proposed_vertices[0])

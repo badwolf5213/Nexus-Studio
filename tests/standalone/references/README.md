@@ -11,5 +11,5 @@ upstream LGPL-2.1 notice. The full license text is available at
 
 The file is used only by tests. At test load, the source text receives one
 Python 3 compatibility substitution for `bytes.split`; the upstream source
-file itself remains unchanged. No reference parser is imported by Aurora's
+file itself remains unchanged. No reference parser is imported by Nexus's
 runtime application.

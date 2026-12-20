@@ -1,23 +1,23 @@
-# Aurora Nexus — Development Notes
+# Nexus Studio â€” Development Notes
 
 <p align="center">
-  <img src="../build_files/aurora/branding/AN_Emblem.png" alt="Aurora Nexus emblem" width="140">
+  <img src="../build_files/nexus_studio/branding/Nexus_Emblem.png" alt="Nexus Studio emblem" width="140">
 </p>
 <p align="center">
-  <img src="../build_files/aurora/branding/AN_Logo.png" alt="Aurora Nexus — Imagine it. Create it. Bring it to life." width="500">
+  <img src="../build_files/nexus_studio/branding/Nexus_Logo.png" alt="Nexus Studio â€” Imagine it. Create it. Bring it to life." width="500">
 </p>
 
-Aurora Nexus is being redesigned as a **standalone 3D creation application** by Aurora Systems. The standalone product is intended to own its UI, viewport, scene/modeling services, and `.nexus` project format, without installing, bundling, linking, or calling Blender.
+Nexus Studio is being redesigned as a **standalone 3D creation application** by Aurora Systems. The standalone product is intended to own its UI, viewport, scene/modeling services, and `.nexus` project format, without installing, bundling, linking, or calling Blender.
 
 This branch, `Nexus-Development`, contains the standalone prototype. The default `main` branch still holds the legacy Blender-derived application as a temporary feature and behavior reference. Development notes and workflow guidance here apply to this branch; they do not authorize running a workflow, build, package, installer, or release.
 
 ## Current prototype
 
-The standalone source includes a PySide6 desktop shell, Aurora-owned GLSL/OpenGL viewport, saved one-to-four viewport layouts, initial mesh editing, a versioned `.nexus` project container, limited Blender-free import readers, font-to-mesh creation, and a local Live Mesh sender prototype.
+The standalone source includes a PySide6 desktop shell, Nexus-owned GLSL/OpenGL viewport, saved one-to-four viewport layouts, initial mesh editing, a versioned `.nexus` project container, limited Blender-free import readers, font-to-mesh creation, and a local Live Mesh sender prototype.
 
 The foundation report records 82 passing source tests and a local Windows executable smoke check that rendered a small mesh. This does not establish feature parity, high-poly performance, full save/reopen reliability, or cross-machine/driver compatibility. The app is not a feature-complete Alpha or production release. Alice and authentication, Motion/animation, texture display, modifier stack, transform gizmos, full import/export, recovery automation, and multiple runtime checks remain incomplete or unverified.
 
-Read the [root README](../README.md) for a concise overview and source setup. See the [standalone foundation report](../AURORA_STANDALONE_FOUNDATION.md) for architecture, test evidence, limitations, and migration requirements, and [branding notes](../AURORA_BRANDING.md) for the canonical emblem and logo.
+Read the [root README](../README.md) for a concise overview and source setup. See the [standalone foundation report](../NEXUS_STANDALONE_FOUNDATION.md) for architecture, test evidence, limitations, and migration requirements, and [branding notes](../NEXUS_BRANDING.md) for the canonical emblem and logo.
 
 ## Workflows and releases
 
@@ -27,10 +27,10 @@ Do not dispatch GitHub Actions or start a build, package, installer, or release 
 
 ## Artwork and licensing
 
-Canonical Aurora artwork is stored in `../build_files/aurora/branding`: `AN_Emblem.png` is for app/interface icons and `AN_Logo.png` is the full startup/wordmark logo.
+Canonical Nexus artwork is stored in `../build_files/nexus_studio/branding`: `Nexus_Emblem.png` is for app/interface icons and `Nexus_Logo.png` is the full startup/wordmark logo.
 
-The standalone executable prototype does not call or bundle a Blender runtime. However, this repository still contains Blender-derived legacy code and third-party components. That repository content remains subject to its existing GPL and other applicable license terms. Preserve notices and follow each component's license; consult the repository license files and [Blender licensing information](https://www.blender.org/about/license/). Aurora Nexus is independent and is not an official Blender Foundation product.
+The standalone executable prototype does not call or bundle a Blender runtime. However, this repository still contains Blender-derived legacy code and third-party components. That repository content remains subject to its existing GPL and other applicable license terms. Preserve notices and follow each component's license; consult the repository license files and [Blender licensing information](https://www.blender.org/about/license/). Nexus Studio is independent and is not an official Blender Foundation product.
 
 ---
 
-**Aurora Nexus | Developed by Aurora Systems**
+**Nexus Studio | Developed by Aurora Systems**

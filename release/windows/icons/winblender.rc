@@ -25,10 +25,10 @@ BEGIN
       VALUE "FileVersion", BLEN_VER_RC_STR
       VALUE "ProductVersion", BLEN_VER_RC_STR
       VALUE "CompanyName", "Aurora Systems"
-      VALUE "FileDescription", "Aurora Nexus engine"
+      VALUE "FileDescription", "Nexus Studio engine"
       VALUE "LegalCopyright", "GPLv3 (Blender Foundation)"
       VALUE "OriginalFilename", "blender.exe"
-      VALUE "ProductName", "Aurora Nexus"
+      VALUE "ProductName", "Nexus Studio"
     END
   END
   BLOCK "VarFileInfo"

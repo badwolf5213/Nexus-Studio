@@ -9,19 +9,19 @@ from xml.etree import ElementTree
 import collada
 import numpy as np
 
-from aurora_standalone.collada_export import (
+from nexus_studio.collada_export import (
     ColladaExportError,
     export_collada,
     rigged_collada_preflight,
 )
-from aurora_standalone.operations import OperationEngine
-from aurora_standalone.scene import Scene, SceneError
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.skin_transfer import (
+from nexus_studio.operations import OperationEngine
+from nexus_studio.scene import Scene, SceneError
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.skin_transfer import (
     compare_collada_controller_to_unresolved_maps,
     preview_collada_geometry_transfer,
 )
-from aurora_standalone.universal_import import import_asset
+from nexus_studio.universal_import import import_asset
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "Test Files"
@@ -79,7 +79,7 @@ class ColladaToBlenderRigTransferTests(unittest.TestCase):
                 target.mesh.vertices[0] = (target.mesh.vertices[0][0] + 0.001,
                                            target.mesh.vertices[0][1], target.mesh.vertices[0][2])
                 with self.assertRaisesRegex(SceneError, "geometry mismatch|stale"):
-                    from aurora_standalone.skin_transfer import commit_collada_geometry_transfer
+                    from nexus_studio.skin_transfer import commit_collada_geometry_transfer
                     commit_collada_geometry_transfer(
                         scene, source_id=source.id, target_id=target.id,
                         expected_fingerprint=preview.fingerprint,
@@ -102,8 +102,8 @@ class ColladaToBlenderRigTransferTests(unittest.TestCase):
 
                 # A nontrivial pose remains equivalent after mapping the
                 # transferred target result back to the DAE controller frame.
-                from aurora_standalone.rigging import deformed_vertices
-                from aurora_standalone.viewport_render import _transform_point
+                from nexus_studio.rigging import deformed_vertices
+                from nexus_studio.viewport_render import _transform_point
                 arm = next(bone for bone in rig.bones if bone.name == "L_LOWER_ARM")
                 arm.pose_rotation_degrees = (0.0, 0.0, 15.0)
                 source_pose = deformed_vertices(rig, source.skin_binding)

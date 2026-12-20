@@ -9,13 +9,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aurora_standalone.anim_export import build_sl_anim, export_sl_anim
-from aurora_standalone.anim_import import AnimImportError, import_sl_anim
-from aurora_standalone.operations import OperationEngine, OperationError
-from aurora_standalone.scene import Scene
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.universal_import import import_asset
-from aurora_standalone.skeleton_compatibility import (
+from nexus_studio.anim_export import build_sl_anim, export_sl_anim
+from nexus_studio.anim_import import AnimImportError, import_sl_anim
+from nexus_studio.operations import OperationEngine, OperationError
+from nexus_studio.scene import Scene
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.universal_import import import_asset
+from nexus_studio.skeleton_compatibility import (
     create_viewer_animation_skeleton,
     create_viewer_arm_raise_clip,
     create_viewer_walk_in_place_clip,
@@ -79,7 +79,7 @@ class SecondLifeAnimationImportTests(unittest.TestCase):
         self.assertEqual(clip.to_dict(), reopened.animation_clips[clip_id].to_dict())
         self.assertEqual(self.rig.profile_id, reopened.skeletons[self.rig.id].profile_id)
 
-    def test_aurora_supported_anim_export_import_round_trip_tracks_and_metadata(self):
+    def test_nexus_supported_anim_export_import_round_trip_tracks_and_metadata(self):
         source_clip = create_viewer_walk_in_place_clip(self.rig, name="Round Trip Walk")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "round_trip.anim"

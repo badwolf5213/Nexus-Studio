@@ -7,15 +7,15 @@ import unittest
 import uuid
 from pathlib import Path
 
-from aurora_standalone.avatar_shape import (
+from nexus_studio.avatar_shape import (
     REFERENCE_ID, effective_bone_effects, parameter_map, shape_compatibility,
     validate_shape_values,
 )
-from aurora_standalone.operations import OperationEngine, OperationError
-from aurora_standalone.rigging import Bone, RiggingError, Skeleton, SkinBinding, deformed_vertices
-from aurora_standalone.scene import Scene
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.viewer_collision_baselines import (
+from nexus_studio.operations import OperationEngine, OperationError
+from nexus_studio.rigging import Bone, RiggingError, Skeleton, SkinBinding, deformed_vertices
+from nexus_studio.scene import Scene
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.viewer_collision_baselines import (
     approve_collision_baseline, collision_baseline_status,
     collision_volume_baselines,
 )
@@ -436,7 +436,7 @@ class AvatarShapeTests(unittest.TestCase):
         source = Path(__file__).resolve().parents[2] / "Test Files" / "Ruth2v4Dev_PartialLindenSkeleton (1).blend"
         if not source.is_file():
             self.skipTest("repository Ruth2 replacement fixture is unavailable")
-        from aurora_standalone.universal_import import import_asset
+        from nexus_studio.universal_import import import_asset
         scene = Scene()
         imported = import_asset(source, scene)
         rig = next(iter(scene.skeletons.values()))

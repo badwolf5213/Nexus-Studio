@@ -92,12 +92,12 @@ _modules = [
     "space_userpref",
     "space_view3d",
     "space_view3d_sidebar",
-    "space_aurora_ai",
-    "space_aurora_studio",
-    "space_aurora_modeling",
-    "space_aurora_preflight",
-    "space_aurora_nexus",
-    "io_aurora_opensim",
+    "space_nexus_ai",
+    "space_nexus",
+    "space_nexus_modeling",
+    "space_nexus_preflight",
+    "space_nexus_studio",
+    "io_nexus_opensim",
     "space_view3d_toolbar",
 
     # XXX, keep last so panels show after all other tool options.
@@ -132,7 +132,7 @@ def register():
 
     # Small runtime hooks add controls to Blender's existing headers without
     # replacing native editors or their default draw callbacks.
-    space_aurora_modeling.register()
+    space_nexus_modeling.register()
 
     space_filebrowser.register_props()
     properties_paint_common.register()
@@ -195,7 +195,7 @@ def unregister():
 
     properties_paint_common.unregister()
 
-    space_aurora_modeling.unregister()
+    space_nexus_modeling.unregister()
 
     for mod in reversed(_modules_loaded):
         for cls in reversed(mod.classes):

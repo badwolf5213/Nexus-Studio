@@ -1257,7 +1257,7 @@ ChannelArenaMaybeOwner get_summary_tree_for_context(const bContext &C)
     case SPACE_STATUSBAR:
     case SPACE_SPREADSHEET:
     case SPACE_PROJECT:
-    case SPACE_AURORA:
+    case SPACE_NEXUS:
       // TODO: return the default/global view of the animation data.
       BLI_assert_unreachable();
       return ChannelArenaMaybeOwner::from_temporary(ChannelArena{});

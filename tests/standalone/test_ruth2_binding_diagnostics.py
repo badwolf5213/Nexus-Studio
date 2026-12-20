@@ -8,12 +8,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aurora_standalone.collada_export import ColladaExportError, rigged_collada_preflight
-from aurora_standalone.operations import OperationEngine, OperationError
-from aurora_standalone.rigging import UnresolvedSkinData
-from aurora_standalone.scene import Scene, SceneError
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.universal_import import import_asset
+from nexus_studio.collada_export import ColladaExportError, rigged_collada_preflight
+from nexus_studio.operations import OperationEngine, OperationError
+from nexus_studio.rigging import UnresolvedSkinData
+from nexus_studio.scene import Scene, SceneError
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.universal_import import import_asset
 
 
 class Ruth2BindingDiagnosticsTests(unittest.TestCase):
@@ -386,10 +386,10 @@ class Ruth2BindingDiagnosticsTests(unittest.TestCase):
                          document.sha256)
         self.assertTrue(any("ambiguous Blender vertex-group ownership" in warning
                             for warning in result.warnings))
-        from aurora_standalone.viewer_collision_baselines import collision_baseline_status
+        from nexus_studio.viewer_collision_baselines import collision_baseline_status
         self.assertEqual(0, collision_baseline_status(rig)["matched"])
         self.assertEqual(24, collision_baseline_status(rig)["expected"])
-        from aurora_standalone.skeleton_compatibility import skeleton_compatibility_report
+        from nexus_studio.skeleton_compatibility import skeleton_compatibility_report
         compatibility = skeleton_compatibility_report(rig)
         self.assertEqual((26, 26, 0), (
             compatibility["families"]["classic"]["matched_names"],

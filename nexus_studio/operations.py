@@ -1,0 +1,1889 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Bounded scene operations with validation, undo, and recovery checkpoints."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+from typing import Any, Callable, Iterable, Mapping
+import uuid
+import zlib
+
+from .scene import Material, MeshData, Scene, SceneError
+from .rigging import Skeleton
+from .viewport_render import translate_object_world
+
+
+MAX_BATCH_OPERATIONS = 256
+MAX_HISTORY = 80
+MAX_CHECKPOINTS = 256
+MAX_CHECKPOINT_FILE_BYTES = 512 * 1024 * 1024
+
+
+class OperationError(ValueError):
+    """A registered operation was invalid, unsafe, or could not complete."""
+
+
+@dataclass(frozen=True)
+class OperationResult:
+    operation_id: str
+    generation: int
+    created_object_ids: tuple[str, ...]
+    geometry: Mapping[str, int]
+    details: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class OperationRequest:
+    operation_id: str
+    parameters: Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    checkpoint_id: str
+    name: str
+    created_at: str
+    protected: bool
+    scene: Mapping[str, Any]
+    sha256: str
+
+
+@dataclass(frozen=True)
+class _OperationSpec:
+    required: frozenset[str]
+    optional: frozenset[str]
+    targets: tuple[str, ...]
+    handler: Callable[[Scene, Mapping[str, Any]], tuple[tuple[str, ...], Mapping[str, Any]]]
+
+
+def _canonical_json(value: Any) -> bytes:
+    try:
+        return json.dumps(
+            value, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise OperationError(f"Operation data is not finite JSON: {exc}") from exc
+
+
+def _reject_nonfinite(value: str) -> None:
+    raise OperationError(f"Invalid non-finite value in checkpoint: {value}")
+
+
+def _pack_history_state(state: Mapping[str, Any]) -> bytes:
+    """Store a deterministic, lossless scene snapshot using fast compression."""
+    return zlib.compress(_canonical_json(state), level=1)
+
+
+def _unpack_history_json(payload: bytes) -> bytes:
+    try:
+        return zlib.decompress(payload)
+    except zlib.error as exc:
+        raise OperationError(f"Undo history snapshot is corrupt: {exc}") from exc
+
+
+def _unpack_history_data(payload: bytes) -> dict[str, Any]:
+    try:
+        state = json.loads(_unpack_history_json(payload), parse_constant=_reject_nonfinite)
+        if not isinstance(state, dict):
+            raise TypeError("snapshot root must be an object")
+        return state
+    except (zlib.error, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise OperationError(f"Undo history snapshot is invalid: {exc}") from exc
+
+
+def _unpack_history_state(payload: bytes) -> Scene:
+    try:
+        return Scene.from_dict(_unpack_history_data(payload))
+    except (SceneError, TypeError, ValueError) as exc:
+        raise OperationError(f"Undo history snapshot is invalid: {exc}") from exc
+
+
+class RecoveryManager:
+    """Keeps named immutable scene snapshots and can write one atomically."""
+
+    def __init__(self, *, max_checkpoints: int = MAX_CHECKPOINTS):
+        if type(max_checkpoints) is not int or max_checkpoints < 1:
+            raise ValueError("max_checkpoints must be a positive integer")
+        self.max_checkpoints = max_checkpoints
+        self._checkpoints: dict[str, Checkpoint] = {}
+
+    @property
+    def checkpoints(self) -> tuple[Checkpoint, ...]:
+        return tuple(sorted(self._checkpoints.values(), key=lambda item: item.created_at))
+
+    def create(self, scene: Scene, name: str, *, protected: bool = False) -> Checkpoint:
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 256:
+            raise OperationError("Checkpoint name must contain 1-256 characters")
+        if type(protected) is not bool:
+            raise OperationError("Checkpoint protection flag must be boolean")
+        if len(self._checkpoints) >= self.max_checkpoints:
+            raise OperationError("Checkpoint limit reached; remove an unprotected checkpoint first")
+        snapshot = scene.to_dict()
+        created = datetime.now(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
+        checkpoint = Checkpoint(
+            checkpoint_id=str(uuid.uuid4()),
+            name=name.strip(),
+            created_at=created,
+            protected=protected,
+            scene=snapshot,
+            sha256=hashlib.sha256(_canonical_json(snapshot)).hexdigest(),
+        )
+        self._checkpoints[checkpoint.checkpoint_id] = checkpoint
+        return checkpoint
+
+    def get(self, checkpoint_id: str) -> Checkpoint:
+        try:
+            return self._checkpoints[checkpoint_id]
+        except KeyError as exc:
+            raise OperationError(f"Unknown recovery checkpoint: {checkpoint_id}") from exc
+
+    def restore(self, scene: Scene, checkpoint_id: str) -> None:
+        checkpoint = self.get(checkpoint_id)
+        digest = hashlib.sha256(_canonical_json(checkpoint.scene)).hexdigest()
+        if digest != checkpoint.sha256:
+            raise OperationError("Recovery checkpoint integrity check failed")
+        try:
+            restored = Scene.from_dict(checkpoint.scene)
+        except (SceneError, TypeError, RecursionError) as exc:
+            raise OperationError(f"Recovery checkpoint scene is invalid: {exc}") from exc
+        _replace_scene(scene, restored)
+
+    def delete(self, checkpoint_id: str) -> None:
+        checkpoint = self.get(checkpoint_id)
+        if checkpoint.protected:
+            raise OperationError("Protected milestone checkpoints cannot be deleted")
+        del self._checkpoints[checkpoint_id]
+
+    def write(self, checkpoint_id: str, path: str | os.PathLike[str]) -> Path:
+        """Persist an explicitly selected checkpoint as one checksummed JSON file."""
+        checkpoint = self.get(checkpoint_id)
+        envelope = {
+            "format": "nexus-studio-recovery",
+            "version": 1,
+            "checkpoint": {
+                "id": checkpoint.checkpoint_id,
+                "name": checkpoint.name,
+                "created_at": checkpoint.created_at,
+                "protected": checkpoint.protected,
+                "scene": checkpoint.scene,
+                "sha256": checkpoint.sha256,
+            },
+        }
+        payload = _canonical_json(envelope)
+        target = Path(path).expanduser().resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary: str | None = None
+        try:
+            with tempfile.NamedTemporaryFile(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False) as stream:
+                temporary = stream.name
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, target)
+            temporary = None
+        except OSError as exc:
+            raise OperationError(f"Could not write recovery checkpoint: {exc}") from exc
+        finally:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+        return target
+
+    def load_file(self, path: str | os.PathLike[str]) -> Checkpoint:
+        """Load and verify a checkpoint previously written by this manager."""
+        if len(self._checkpoints) >= self.max_checkpoints:
+            raise OperationError("Checkpoint limit reached; remove an unprotected checkpoint first")
+        source = Path(path).expanduser()
+        try:
+            with source.open("rb") as stream:
+                raw = stream.read(MAX_CHECKPOINT_FILE_BYTES + 1)
+        except OSError as exc:
+            raise OperationError(f"Could not read recovery checkpoint: {exc}") from exc
+        if len(raw) > MAX_CHECKPOINT_FILE_BYTES:
+            raise OperationError("Recovery checkpoint exceeds the file size limit")
+
+        def reject_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+            result: dict[str, Any] = {}
+            for key, value in pairs:
+                if key in result:
+                    raise OperationError(f"Duplicate recovery JSON key: {key}")
+                result[key] = value
+            return result
+
+        try:
+            envelope = json.loads(
+                raw.decode("utf-8"),
+                parse_constant=_reject_nonfinite,
+                object_pairs_hook=reject_duplicates,
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+            raise OperationError(f"Recovery checkpoint is not valid UTF-8 JSON: {exc}") from exc
+        if (
+            not isinstance(envelope, dict)
+            or envelope.get("format") not in {"nexus-studio-recovery", "aurora-nexus-recovery"}
+            or type(envelope.get("version")) is not int
+            or envelope.get("version") != 1
+        ):
+            raise OperationError("Unsupported recovery checkpoint format")
+        data = envelope.get("checkpoint")
+        if not isinstance(data, dict):
+            raise OperationError("Recovery checkpoint record is invalid")
+        checkpoint_id = data.get("id")
+        try:
+            checkpoint_id = str(uuid.UUID(checkpoint_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise OperationError("Recovery checkpoint ID is invalid") from exc
+        name, created_at, protected, snapshot, digest = (
+            data.get("name"), data.get("created_at"), data.get("protected"), data.get("scene"), data.get("sha256")
+        )
+        if not isinstance(name, str) or not name.strip() or len(name) > 256:
+            raise OperationError("Recovery checkpoint name is invalid")
+        if not isinstance(created_at, str) or not isinstance(protected, bool) or not isinstance(snapshot, dict):
+            raise OperationError("Recovery checkpoint metadata is invalid")
+        try:
+            timestamp = datetime.fromisoformat(created_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise OperationError("Recovery checkpoint timestamp is invalid") from exc
+        if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+            raise OperationError("Recovery checkpoint timestamp must include a timezone")
+        if not isinstance(digest, str) or len(digest) != 64:
+            raise OperationError("Recovery checkpoint SHA-256 is invalid")
+        actual_digest = hashlib.sha256(_canonical_json(snapshot)).hexdigest()
+        if actual_digest != digest:
+            raise OperationError("Recovery checkpoint integrity check failed")
+        try:
+            Scene.from_dict(snapshot)
+        except (SceneError, TypeError, RecursionError) as exc:
+            raise OperationError(f"Recovery checkpoint scene is invalid: {exc}") from exc
+        if checkpoint_id in self._checkpoints:
+            raise OperationError(f"Recovery checkpoint is already loaded: {checkpoint_id}")
+        checkpoint = Checkpoint(checkpoint_id, name.strip(), created_at, protected, snapshot, digest)
+        self._checkpoints[checkpoint_id] = checkpoint
+        return checkpoint
+
+
+def _replace_scene(target: Scene, source: Scene) -> None:
+    """Restore state in place so views holding the Scene keep a stable handle."""
+    target.objects = source.objects
+    target.materials = source.materials
+    target.skeletons = source.skeletons
+    target.animation_clips = source.animation_clips
+    target.active_animation_clip_id = source.active_animation_clip_id
+    target.animation_frame = source.animation_frame
+    target.protected_components = source.protected_components
+    target.active_object_id = source.active_object_id
+    target.selected_object_ids = source.selected_object_ids
+    target.selection_mode = source.selection_mode
+    target.component_object_id = source.component_object_id
+    target.selected_vertex_indices = source.selected_vertex_indices
+    target.selected_edges = source.selected_edges
+    target.selected_face_indices = source.selected_face_indices
+    target.selection_sets = source.selection_sets
+    target.units = source.units
+
+
+def _history_guard_state(state: Mapping[str, Any]) -> bytes:
+    """Fingerprint scene content without viewport selection, which is UI context.
+
+    Selecting another object or component after an edit must not invalidate the
+    edit's undo record. Geometry, materials, hierarchy, protection and named
+    selection sets remain covered by the guard.
+    """
+    state = dict(state)
+    state.pop("selection", None)
+    state.pop("active_object_id", None)
+    return _canonical_json(state)
+
+
+def _preserve_compatible_selection(target: Scene, current: Scene) -> None:
+    """Keep the user's current selection across undo/redo when it still fits."""
+    original = (
+        target.active_object_id,
+        target.selected_object_ids,
+        target.selection_mode,
+        target.component_object_id,
+        target.selected_vertex_indices,
+        target.selected_edges,
+        target.selected_face_indices,
+    )
+    target.active_object_id = current.active_object_id
+    target.selected_object_ids = list(current.selected_object_ids)
+    target.selection_mode = current.selection_mode
+    target.component_object_id = current.component_object_id
+    target.selected_vertex_indices = list(current.selected_vertex_indices)
+    target.selected_edges = list(current.selected_edges)
+    target.selected_face_indices = list(current.selected_face_indices)
+    try:
+        target.validate()
+    except SceneError:
+        (
+            target.active_object_id,
+            target.selected_object_ids,
+            target.selection_mode,
+            target.component_object_id,
+            target.selected_vertex_indices,
+            target.selected_edges,
+            target.selected_face_indices,
+        ) = original
+
+
+def _protected_fingerprint(scene: Scene) -> dict[str, tuple[str, bytes]]:
+    """Capture protected data so even a faulty registered handler cannot alter it."""
+    result: dict[str, tuple[str, bytes]] = {}
+    for component_id, label in scene.protected_components.items():
+        if component_id in scene.objects:
+            value = scene.objects[component_id].to_dict()
+        elif component_id in scene.materials:
+            value = scene.materials[component_id].to_dict()
+        elif component_id in scene.skeletons:
+            value = scene.skeletons[component_id].to_dict()
+        else:
+            value = None
+        result[component_id] = (label, _canonical_json(value))
+    return result
+
+
+class OperationEngine:
+    """Executes only explicitly registered operations against one Nexus scene."""
+
+    def __init__(
+        self,
+        scene: Scene,
+        *,
+        recovery: RecoveryManager | None = None,
+        history_limit: int = MAX_HISTORY,
+    ):
+        if type(history_limit) is not int or history_limit < 1:
+            raise ValueError("history_limit must be a positive integer")
+        scene.validate()
+        self.scene = scene
+        self.recovery = recovery or RecoveryManager()
+        self.history_limit = history_limit
+        self.generation = 0
+        self._owner_thread_id = threading.get_ident()
+        self._undo: list[tuple[str, bytes, bytes]] = []
+        self._redo: list[tuple[str, bytes, bytes]] = []
+        self._specs: dict[str, _OperationSpec] = {}
+        self._register_builtins()
+
+    @property
+    def operation_ids(self) -> tuple[str, ...]:
+        return tuple(sorted(self._specs))
+
+    @property
+    def protected_components(self) -> dict[str, str]:
+        return self.scene.protected_components
+
+    @property
+    def undo_storage_bytes(self) -> int:
+        """Approximate in-memory payload bytes retained by undo and redo history."""
+        return sum(len(before) + len(after) for _, before, after in (*self._undo, *self._redo))
+
+    def protect(self, component_id: str, label: str | None = None) -> None:
+        self._require_owner_thread()
+        if component_id in self.scene.objects:
+            default = self.scene.objects[component_id].name
+        elif component_id in self.scene.materials:
+            default = self.scene.materials[component_id].name
+        elif component_id in self.scene.skeletons:
+            default = self.scene.skeletons[component_id].name
+        else:
+            raise OperationError(f"Cannot protect unknown component: {component_id}")
+        if label is not None and (not isinstance(label, str) or not label.strip() or len(label) > 256):
+            raise OperationError("Protection label must contain 1-256 characters")
+        value = label.strip() if label else default
+        if self.scene.protected_components.get(component_id) != value:
+            self.scene.protected_components[component_id] = value
+            self.generation += 1
+
+    def unprotect(self, component_id: str) -> None:
+        self._require_owner_thread()
+        if self.scene.protected_components.pop(component_id, None) is not None:
+            self.generation += 1
+
+    def execute(
+        self,
+        operation_id: str,
+        parameters: Mapping[str, Any],
+        *,
+        expected_generation: int | None = None,
+    ) -> OperationResult:
+        results = self.execute_batch(
+            (OperationRequest(operation_id, parameters),), expected_generation=expected_generation
+        )
+        return results[0]
+
+    def begin_animation_preview(self, clip_id: str) -> dict[str, Any]:
+        """Start a bounded, non-undoable playback preview on the owner thread."""
+        self._require_owner_thread()
+        try:
+            clip = self.scene.animation_clips[clip_id]
+        except (KeyError, TypeError) as exc:
+            raise OperationError("Animation clip does not exist") from exc
+        for skeleton_id in {curve.skeleton_id for curve in clip.curves}:
+            rig = self.scene.skeletons.get(skeleton_id)
+            if rig is None:
+                raise OperationError("Animation clip references a missing skeleton")
+            if skeleton_id in self.scene.protected_components or any(
+                object_id in self.scene.protected_components for object_id in rig.bound_object_ids()
+            ):
+                raise OperationError("Playback preview is disabled for protected skeletons or bound meshes")
+        return self.scene.capture_animation_pose(clip_id)
+
+    def preview_animation_frame(self, clip_id: str, frame: float) -> int:
+        """Evaluate a transient playback frame without adding one undo record per tick."""
+        self._require_owner_thread()
+        try:
+            clip = self.scene.animation_clips[clip_id]
+        except (KeyError, TypeError) as exc:
+            raise OperationError("Animation clip does not exist") from exc
+        for skeleton_id in {curve.skeleton_id for curve in clip.curves}:
+            rig = self.scene.skeletons.get(skeleton_id)
+            if rig is None:
+                raise OperationError("Animation clip references a missing skeleton")
+            if skeleton_id in self.scene.protected_components or any(
+                object_id in self.scene.protected_components for object_id in rig.bound_object_ids()
+            ):
+                raise OperationError("Playback preview is disabled for protected skeletons or bound meshes")
+        try:
+            return self.scene.evaluate_animation_frame(clip_id, frame)
+        except (SceneError, ValueError) as exc:
+            raise OperationError(str(exc)) from exc
+
+    def restore_animation_preview(self, state: Mapping[str, Any]) -> None:
+        """Restore the pose that existed before transient playback began."""
+        self._require_owner_thread()
+        try:
+            self.scene.restore_animation_pose(state)
+        except (SceneError, ValueError, TypeError) as exc:
+            raise OperationError(str(exc)) from exc
+
+    def merge_imported_scene(
+        self,
+        imported_scene: Scene,
+        object_ids: Iterable[str],
+        format_name: str,
+    ) -> OperationResult:
+        """Transactionally merge a fully staged importer result on the scene owner thread."""
+        self._require_owner_thread()
+        if not isinstance(imported_scene, Scene) or not isinstance(format_name, str) or not format_name:
+            raise OperationError("Import result is invalid")
+        ids = tuple(object_ids)
+        if not ids or any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids):
+            raise OperationError("Import result must contain unique object IDs")
+        imported_scene.validate()
+        if any(item not in imported_scene.objects for item in ids):
+            raise OperationError("Import result references an object missing from its staged scene")
+        if (set(imported_scene.protected_components) - set(imported_scene.objects)
+                - set(imported_scene.materials) - set(imported_scene.skeletons)):
+            raise OperationError("Import result contains invalid component protection data")
+        if set(imported_scene.objects) & set(self.scene.objects):
+            raise OperationError("Import result contains an object ID already present in the project")
+        if set(imported_scene.materials) & set(self.scene.materials):
+            raise OperationError("Import result contains a material ID already present in the project")
+        if set(imported_scene.skeletons) & set(self.scene.skeletons):
+            raise OperationError("Import result contains a skeleton ID already present in the project")
+        if set(imported_scene.animation_clips) & set(self.scene.animation_clips):
+            raise OperationError("Import result contains an animation clip ID already present in the project")
+
+        before = self.scene.to_dict()
+        protected_before = _protected_fingerprint(self.scene)
+        try:
+            self.scene.materials.update(imported_scene.materials)
+            self.scene.objects.update(imported_scene.objects)
+            self.scene.skeletons.update(imported_scene.skeletons)
+            self.scene.animation_clips.update(imported_scene.animation_clips)
+            self.scene.selected_object_ids = list(ids)
+            self.scene.active_object_id = ids[0]
+            self.scene.selection_mode = "object"
+            self.scene.component_object_id = None
+            self.scene.selected_vertex_indices = []
+            self.scene.selected_edges = []
+            self.scene.selected_face_indices = []
+            self.scene.validate()
+            if _protected_fingerprint(self.scene) != protected_before:
+                raise OperationError("Import rejected because it changed a protected project component")
+            after = self.scene.to_dict()
+            packed_before = _pack_history_state(before)
+            packed_after = _pack_history_state(after)
+        except BaseException as exc:
+            try:
+                _replace_scene(self.scene, Scene.from_dict(before))
+            except Exception as restore_exc:
+                raise OperationError(f"Import failed ({exc}); rollback also failed ({restore_exc})") from exc
+            if isinstance(exc, OperationError):
+                raise
+            if isinstance(exc, (SceneError, TypeError, ValueError, KeyError, IndexError, OverflowError)):
+                raise OperationError(f"Import transaction failed: {exc}") from exc
+            raise
+
+        self.generation += 1
+        self._undo.append((f"import {format_name}", packed_before, packed_after))
+        del self._undo[:-self.history_limit]
+        self._redo.clear()
+        geometry = {
+            "objects": len(self.scene.objects),
+            "vertices": sum(len(item.mesh.vertices) for item in self.scene.objects.values()),
+            "faces": sum(len(item.mesh.faces) for item in self.scene.objects.values()),
+        }
+        return OperationResult(
+            "import_scene", self.generation, ids, geometry,
+            {"format": format_name, "imported_objects": len(ids)},
+        )
+
+    def merge_imported_skeleton(self, skeleton: Skeleton, format_name: str) -> OperationResult:
+        """Commit a fully parsed skeleton as one protected, undoable scene change."""
+        self._require_owner_thread()
+        if not isinstance(skeleton, Skeleton) or not isinstance(format_name, str) or not format_name:
+            raise OperationError("Imported skeleton result is invalid")
+        skeleton.validate()
+        if skeleton.mesh_object_id is not None or skeleton.id in self.scene.skeletons:
+            raise OperationError("Imported skeleton has an invalid or duplicate scene binding")
+        before = self.scene.to_dict()
+        protected_before = _protected_fingerprint(self.scene)
+        try:
+            self.scene.skeletons[skeleton.id] = skeleton
+            self.scene.validate()
+            if _protected_fingerprint(self.scene) != protected_before:
+                raise OperationError("Skeleton import attempted to change a protected project component")
+            after = self.scene.to_dict()
+            packed_before = _pack_history_state(before)
+            packed_after = _pack_history_state(after)
+        except BaseException as exc:
+            try:
+                _replace_scene(self.scene, Scene.from_dict(before))
+            except Exception as restore_exc:
+                raise OperationError(f"Skeleton import failed ({exc}); rollback also failed ({restore_exc})") from exc
+            if isinstance(exc, OperationError):
+                raise
+            if isinstance(exc, (SceneError, TypeError, ValueError, KeyError, IndexError, OverflowError)):
+                raise OperationError(f"Skeleton import transaction failed: {exc}") from exc
+            raise
+        self.generation += 1
+        self._undo.append((f"import {format_name} skeleton", packed_before, packed_after))
+        del self._undo[:-self.history_limit]
+        self._redo.clear()
+        return OperationResult(
+            "import_skeleton", self.generation, (), {"bones": len(skeleton.bones)},
+            {"format": format_name, "skeleton_id": skeleton.id, "bone_count": len(skeleton.bones)},
+        )
+
+    def execute_batch(
+        self,
+        requests: Iterable[OperationRequest],
+        *,
+        expected_generation: int | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> tuple[OperationResult, ...]:
+        self._require_owner_thread()
+        from itertools import islice
+
+        try:
+            batch = tuple(islice(iter(requests), MAX_BATCH_OPERATIONS + 1))
+        except TypeError as exc:
+            raise OperationError("Operation batch must be an iterable of requests") from exc
+        if not batch or len(batch) > MAX_BATCH_OPERATIONS:
+            raise OperationError(f"A batch must contain 1-{MAX_BATCH_OPERATIONS} operations")
+        if expected_generation is not None and type(expected_generation) is not int:
+            raise OperationError("Expected scene generation must be an integer")
+        if expected_generation is not None and expected_generation != self.generation:
+            raise OperationError("Scene changed since this operation was prepared; review it again")
+        if cancel_event is not None and not isinstance(cancel_event, threading.Event):
+            raise OperationError("Cancellation token must be a threading Event")
+        validated: list[tuple[str, dict[str, Any]]] = []
+        for request in batch:
+            parameters = self._validate_request(request)
+            validated.append((request.operation_id, parameters))
+        before = self.scene.to_dict()
+        results: list[OperationResult] = []
+        try:
+            for operation_id, parameters in validated:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise OperationError("Operation batch cancelled; scene restored to its prior state")
+                self._check_protection(operation_id, parameters)
+                protected_before = _protected_fingerprint(self.scene)
+                created, details = self._specs[operation_id].handler(self.scene, parameters)
+                self.scene.validate()
+                if _protected_fingerprint(self.scene) != protected_before:
+                    raise OperationError("Operation rejected because it changed a protected component")
+                results.append(self._result(operation_id, created, details))
+        except BaseException as exc:
+            try:
+                _replace_scene(self.scene, Scene.from_dict(before))
+            except Exception as restore_exc:  # defensive: keep the original failure and report rollback failure
+                raise OperationError(f"Operation failed ({exc}); rollback also failed ({restore_exc})") from exc
+            if isinstance(exc, OperationError):
+                raise
+            if isinstance(exc, (SceneError, TypeError, ValueError, KeyError, IndexError, OverflowError)):
+                raise OperationError(f"Operation {operation_id!r} failed: {exc}") from exc
+            raise
+
+        after = self.scene.to_dict()
+        if before != after:
+            try:
+                packed_before = _pack_history_state(before)
+                packed_after = _pack_history_state(after)
+            except Exception as exc:
+                try:
+                    _replace_scene(self.scene, Scene.from_dict(before))
+                except Exception as restore_exc:
+                    raise OperationError(
+                        f"Operation succeeded but undo storage failed ({exc}); rollback also failed ({restore_exc})"
+                    ) from exc
+                raise OperationError(f"Operation rolled back because undo history could not be stored: {exc}") from exc
+            self.generation += 1
+            self._undo.append((f"{len(batch)} operation batch", packed_before, packed_after))
+            del self._undo[:-self.history_limit]
+            self._redo.clear()
+        return tuple(
+            OperationResult(item.operation_id, self.generation, item.created_object_ids, item.geometry, item.details)
+            for item in results
+        )
+
+    def undo(self) -> bool:
+        self._require_owner_thread()
+        if not self._undo:
+            return False
+        label, before, after = self._undo.pop()
+        try:
+            after_state = _unpack_history_data(after)
+            current_state = self.scene.to_dict()
+            matches = _history_guard_state(current_state) == _history_guard_state(after_state)
+            selection_changed_after_operation = (
+                current_state["selection"] != after_state["selection"]
+                or current_state["active_object_id"] != after_state["active_object_id"]
+            )
+            restored = _unpack_history_state(before)
+        except OperationError:
+            self._undo.append((label, before, after))
+            raise
+        if not matches:
+            self._undo.append((label, before, after))
+            raise OperationError("Scene changed outside the operation engine; refusing unsafe undo")
+        if selection_changed_after_operation:
+            _preserve_compatible_selection(restored, self.scene)
+        _replace_scene(self.scene, restored)
+        self._redo.append((label, before, after))
+        self.generation += 1
+        return True
+
+    def redo(self) -> bool:
+        self._require_owner_thread()
+        if not self._redo:
+            return False
+        label, before, after = self._redo.pop()
+        try:
+            before_state = _unpack_history_data(before)
+            current_state = self.scene.to_dict()
+            matches = _history_guard_state(current_state) == _history_guard_state(before_state)
+            selection_changed_after_undo = (
+                current_state["selection"] != before_state["selection"]
+                or current_state["active_object_id"] != before_state["active_object_id"]
+            )
+            restored = _unpack_history_state(after)
+        except OperationError:
+            self._redo.append((label, before, after))
+            raise
+        if not matches:
+            self._redo.append((label, before, after))
+            raise OperationError("Scene changed outside the operation engine; refusing unsafe redo")
+        if selection_changed_after_undo:
+            _preserve_compatible_selection(restored, self.scene)
+        _replace_scene(self.scene, restored)
+        self._undo.append((label, before, after))
+        self.generation += 1
+        return True
+
+    def restore_checkpoint(self, checkpoint_id: str) -> None:
+        """Checkpoint current state first, then restore the requested snapshot."""
+        self._require_owner_thread()
+        before = self.scene.to_dict()
+        self.recovery.create(self.scene, "Before checkpoint restore")
+        self.recovery.restore(self.scene, checkpoint_id)
+        after = self.scene.to_dict()
+        try:
+            packed_before = _pack_history_state(before)
+            packed_after = _pack_history_state(after)
+        except Exception as exc:
+            _replace_scene(self.scene, Scene.from_dict(before))
+            raise OperationError(f"Checkpoint restore rolled back because undo history could not be stored: {exc}") from exc
+        self.generation += 1
+        self._undo.append(("restore checkpoint", packed_before, packed_after))
+        del self._undo[:-self.history_limit]
+        self._redo.clear()
+
+    def _result(
+        self, operation_id: str, created: tuple[str, ...], details: Mapping[str, Any]
+    ) -> OperationResult:
+        geometry = {
+            "objects": len(self.scene.objects),
+            "vertices": sum(len(item.mesh.vertices) for item in self.scene.objects.values()),
+            "faces": sum(len(item.mesh.faces) for item in self.scene.objects.values()),
+        }
+        return OperationResult(operation_id, self.generation, created, geometry, dict(details))
+
+    def _require_owner_thread(self) -> None:
+        if threading.get_ident() != self._owner_thread_id:
+            raise OperationError(
+                "Scene operations must run on the engine's owner thread; queue AI/network results for that thread"
+            )
+
+    def _validate_request(self, request: OperationRequest) -> dict[str, Any]:
+        if not isinstance(request, OperationRequest) or not isinstance(request.parameters, Mapping):
+            raise OperationError("Each request must contain an operation ID and parameter object")
+        if not isinstance(request.operation_id, str) or request.operation_id not in self._specs:
+            raise OperationError(f"Operation is not registered: {request.operation_id!r}")
+        spec = self._specs[request.operation_id]
+        parameters = dict(request.parameters)
+        if any(not isinstance(key, str) for key in parameters):
+            raise OperationError("Operation parameter names must be strings")
+        missing = spec.required - parameters.keys()
+        extra = parameters.keys() - spec.required - spec.optional
+        if missing:
+            raise OperationError(f"Missing parameters for {request.operation_id}: {', '.join(sorted(missing))}")
+        if extra:
+            raise OperationError(f"Unsupported parameters for {request.operation_id}: {', '.join(sorted(extra))}")
+        _canonical_json(parameters)
+        return parameters
+
+    def _check_protection(self, operation_id: str, parameters: Mapping[str, Any]) -> None:
+        targets = {
+            target
+            for key in self._specs[operation_id].targets
+            for target in (parameters.get(key) if isinstance(parameters.get(key), (list, tuple)) else (parameters.get(key),))
+            if isinstance(target, str)
+        }
+        blocked = sorted(targets & self.protected_components.keys())
+        if blocked:
+            label = self.protected_components[blocked[0]]
+            raise OperationError(f"Operation rejected: protected component {label!r} cannot be modified")
+
+    def register_operation(
+        self,
+        operation_id: str,
+        required_parameters: set[str],
+        optional_parameters: set[str],
+        targets: tuple[str, ...],
+        handler: Callable[[Scene, Mapping[str, Any]], tuple[tuple[str, ...], Mapping[str, Any]]],
+    ) -> None:
+        """Register trusted application code; AI requests can only name these IDs."""
+        self._require_owner_thread()
+        if operation_id in self._specs:
+            raise RuntimeError(f"Duplicate operation registration: {operation_id}")
+        if (
+            not isinstance(operation_id, str)
+            or not operation_id
+            or not operation_id.isascii()
+            or not operation_id[0].isalpha()
+            or not operation_id.replace("_", "").isalnum()
+        ):
+            raise ValueError("Operation IDs must be simple alphanumeric identifiers with underscores")
+        if not isinstance(required_parameters, set) or not isinstance(optional_parameters, set):
+            raise TypeError("Operation parameter declarations must be sets")
+        declared = required_parameters | optional_parameters
+        if any(not isinstance(key, str) or not key for key in declared):
+            raise ValueError("Operation parameter names must be non-empty strings")
+        if required_parameters & optional_parameters:
+            raise ValueError("An operation parameter cannot be both required and optional")
+        if not callable(handler):
+            raise TypeError("Operation handler must be callable application code")
+        if not isinstance(targets, tuple) or any(not isinstance(key, str) for key in targets):
+            raise TypeError("Protected target declarations must be a tuple of parameter names")
+        if not set(targets) <= declared:
+            raise ValueError("Protected target parameters must be declared operation parameters")
+        self._specs[operation_id] = _OperationSpec(
+            frozenset(required_parameters), frozenset(optional_parameters), targets, handler
+        )
+
+    def _register_builtins(self) -> None:
+        def create_box(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_box(args["name"], args["dimensions"])
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_plane(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_plane(args["name"], args["width"], args["depth"])
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_cloth_sheet(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_cloth_sheet(
+                args["name"], args["width"], args["depth"],
+                args.get("segments", 16), args.get("height", 2.0),
+            )
+            return (obj.id,), {"object_name": obj.name, "cloth_enabled": True,
+                               "vertices": len(obj.mesh.vertices), "faces": len(obj.mesh.faces),
+                               "pinned_vertices": len(obj.cloth_settings["pinned_vertices"])}
+
+        def create_cylinder(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_cylinder(
+                args["name"], args["radius"], args["depth"], segments=args.get("segments", 32)
+            )
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_cone(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_cylinder(
+                args["name"], args["radius"], args["depth"],
+                segments=args.get("segments", 32), top_radius=0.0,
+            )
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_torus(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_torus(
+                args["name"], args["major_radius"], args["minor_radius"],
+                major_segments=args.get("major_segments", 48),
+                minor_segments=args.get("minor_segments", 12),
+            )
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_capsule(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_capsule(
+                args["name"], args["radius"], args["height"],
+                segments=args.get("segments", 32),
+                hemisphere_rings=args.get("hemisphere_rings", 8),
+            )
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_sphere(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_sphere(
+                args["name"], args["radius"],
+                segments=args.get("segments", 32), rings=args.get("rings", 16),
+            )
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_custom_mesh(scene: Scene, args: Mapping[str, Any]):
+            vertices, faces = args["vertices"], args["faces"]
+            if len(vertices) > 100_000 or len(faces) > 100_000:
+                raise OperationError("Custom mesh exceeds the standalone geometry safety limit")
+            if sum(len(face) for face in faces) > 600_000:
+                raise OperationError("Custom mesh has too many polygon corners")
+            mesh = MeshData(vertices, faces, args.get("uv_maps", {}), args.get("active_uv_map"))
+            obj = scene.add_mesh(args["name"], mesh)
+            return (obj.id,), {"object_name": obj.name}
+
+        def create_line(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_line(args["name"], args["points"], args["radius"], args.get("sides", 8))
+            return (obj.id,), {"object_name": obj.name, "vertices": len(obj.mesh.vertices),
+                               "faces": len(obj.mesh.faces), "control_points": len(args["points"])}
+
+        def move(scene: Scene, args: Mapping[str, Any]):
+            scene.move_object(args["object_id"], args["delta"])
+            return (), {"object_id": args["object_id"]}
+
+        def move_world(scene: Scene, args: Mapping[str, Any]):
+            translate_object_world(scene, args["object_id"], args["delta"])
+            return (), {"object_id": args["object_id"], "space": "world"}
+
+        def rotate(scene: Scene, args: Mapping[str, Any]):
+            scene.rotate_object(args["object_id"], args["delta_degrees"])
+            return (), {"object_id": args["object_id"]}
+
+        def scale(scene: Scene, args: Mapping[str, Any]):
+            scene.scale_object(args["object_id"], args["factors"])
+            return (), {"object_id": args["object_id"]}
+
+        def set_modifiers(scene: Scene, args: Mapping[str, Any]):
+            scene.set_object_modifiers(args["object_id"], args["modifiers"])
+            obj = scene.objects[args["object_id"]]
+            evaluated = obj.mesh.evaluated(obj.modifiers)
+            return (), {"object_id": obj.id, "modifier_count": len(obj.modifiers),
+                        "evaluated_vertices": len(evaluated.vertices),
+                        "evaluated_faces": len(evaluated.faces)}
+
+        def move_vertex(scene: Scene, args: Mapping[str, Any]):
+            scene.move_vertex(args["object_id"], args["vertex_index"], args["delta"])
+            return (), {"object_id": args["object_id"], "vertex_index": args["vertex_index"]}
+
+        def move_vertices(scene: Scene, args: Mapping[str, Any]):
+            indices = args["vertex_indices"]
+            scene.move_vertices(args["object_id"], indices, args["delta"])
+            return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
+
+        def apply_clothing_fit_geometry(scene: Scene, args: Mapping[str, Any]):
+            from .clothing_fit import _fit_fingerprint
+            object_id = args["object_id"]
+            if _fit_fingerprint(scene, object_id, args.get("reference_body_id")) != args["expected_fingerprint"]:
+                raise OperationError("Clothing fitting preview is stale; analyze the current garment again")
+            indices = args["vertex_indices"]
+            scene.set_vertex_positions(object_id, indices, args["positions"])
+            return (), {"object_id": object_id, "fitted_vertices": len(indices)}
+
+        def move_edges(scene: Scene, args: Mapping[str, Any]):
+            edges = args["edges"]
+            scene.move_edges(args["object_id"], edges, args["delta"])
+            return (), {"object_id": args["object_id"], "moved_edges": len(edges)}
+
+        def transform_vertices(scene: Scene, args: Mapping[str, Any]):
+            indices = args["vertex_indices"]
+            scene.transform_vertices(args["object_id"], indices,
+                                     args.get("scale_factors", (1.0, 1.0, 1.0)),
+                                     args.get("rotation_degrees", (0.0, 0.0, 0.0)))
+            return (), {"object_id": args["object_id"], "transformed_vertices": len(indices)}
+
+        def transform_edges(scene: Scene, args: Mapping[str, Any]):
+            edges = args["edges"]
+            scene.transform_edges(args["object_id"], edges,
+                                  args.get("scale_factors", (1.0, 1.0, 1.0)),
+                                  args.get("rotation_degrees", (0.0, 0.0, 0.0)))
+            return (), {"object_id": args["object_id"], "transformed_edges": len(edges)}
+
+        def weld_vertices(scene: Scene, args: Mapping[str, Any]):
+            welded = scene.weld_vertices(args["object_id"], args["distance"])
+            return (), {"object_id": args["object_id"], "welded_vertices": welded}
+
+        def merge_vertices(scene: Scene, args: Mapping[str, Any]):
+            survivor = scene.merge_vertices(args["object_id"], args["vertex_indices"])
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "survivor_vertex": survivor,
+                        "merged_vertices": len(args["vertex_indices"]) - 1,
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
+        def extrude_face(scene: Scene, args: Mapping[str, Any]):
+            generated_faces = scene.extrude_face(
+                args["object_id"], args["face_index"], args["distance"]
+            )
+            return (), {
+                "object_id": args["object_id"],
+                "cap_face_index": generated_faces[0],
+                "side_face_indices": list(generated_faces[1:]),
+            }
+
+        def extrude_faces(scene: Scene, args: Mapping[str, Any]):
+            top_faces, side_faces = scene.extrude_faces(
+                args["object_id"], args["face_indices"], args["distance"]
+            )
+            return (), {"object_id": args["object_id"], "top_face_indices": list(top_faces),
+                       "side_face_indices": list(side_faces)}
+
+        def inset_face(scene: Scene, args: Mapping[str, Any]):
+            ring_faces, center_face = scene.inset_face(
+                args["object_id"], args["face_index"], args["amount"]
+            )
+            return (), {
+                "object_id": args["object_id"],
+                "ring_face_indices": list(ring_faces),
+                "center_face_index": center_face,
+            }
+
+        def triangulate_faces(scene: Scene, args: Mapping[str, Any]):
+            result = scene.triangulate_faces(args["object_id"], args["face_indices"])
+            return (), {"object_id": args["object_id"],
+                        "triangulated_faces": {str(index): list(indices)
+                                               for index, indices in result.items()},
+                        "selected_count": len(scene.selected_face_indices)}
+
+        def delete_mesh_faces(scene: Scene, args: Mapping[str, Any]):
+            removed_faces, removed_edges = scene.delete_faces(args["object_id"], args["face_indices"])
+            return (), {"object_id": args["object_id"], "deleted_faces": removed_faces,
+                       "removed_edges": removed_edges}
+
+        def solidify_mesh(scene: Scene, args: Mapping[str, Any]):
+            scene.solidify_mesh(args["object_id"], args["thickness"])
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "vertices": len(mesh.vertices),
+                        "faces": len(mesh.faces), "thickness": args["thickness"]}
+
+        def bevel_mesh(scene: Scene, args: Mapping[str, Any]):
+            segments = args.get("segments", 1)
+            scene.bevel_mesh(args["object_id"], args["width"], segments)
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "vertices": len(mesh.vertices),
+                        "faces": len(mesh.faces), "width": args["width"], "segments": segments}
+
+        def bevel_selected_edges(scene: Scene, args: Mapping[str, Any]):
+            segments = args.get("segments", 1)
+            result_edges = scene.bevel_selected_mesh_edges(
+                args["object_id"], args["edges"], args["width"], segments,
+            )
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "vertices": len(mesh.vertices),
+                        "faces": len(mesh.faces), "width": args["width"], "segments": segments,
+                        "result_edges": [list(edge) for edge in result_edges]}
+
+        def boolean_mesh(scene: Scene, args: Mapping[str, Any]):
+            from .boolean_ops import boolean_mesh as apply_boolean
+            details = apply_boolean(
+                scene, args["target_id"], args["cutter_id"], args["operation"],
+                remove_cutter=args.get("remove_cutter", False),
+            )
+            return (), details
+
+        def delete_mesh_vertices(scene: Scene, args: Mapping[str, Any]):
+            vertices, faces = scene.delete_vertices(args["object_id"], args["vertex_indices"])
+            return (), {"object_id": args["object_id"], "deleted_vertices": vertices,
+                       "deleted_faces": faces}
+
+        def fill_mesh_boundary(scene: Scene, args: Mapping[str, Any]):
+            face_index = scene.fill_boundary(args["object_id"], args["edges"])
+            return (), {"object_id": args["object_id"], "face_index": face_index}
+
+        def bridge_mesh_boundaries(scene: Scene, args: Mapping[str, Any]):
+            face_indices = scene.bridge_boundaries(args["object_id"], args["edges"])
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"],
+                        "bridge_face_indices": list(face_indices),
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
+        def extrude_boundary_edges(scene: Scene, args: Mapping[str, Any]):
+            face_indices, top_edges = scene.extrude_boundary_edges(
+                args["object_id"], args["edges"], args["delta"]
+            )
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"],
+                        "side_face_indices": list(face_indices),
+                        "top_edges": [list(edge) for edge in top_edges],
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
+        def subdivide_edges(scene: Scene, args: Mapping[str, Any]):
+            vertex_indices, split_edges = scene.subdivide_edges(
+                args["object_id"], args["edges"], args["segments"]
+            )
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"],
+                        "created_vertex_indices": list(vertex_indices),
+                        "split_edges": [list(edge) for edge in split_edges],
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
+        def knife_cut_face(scene: Scene, args: Mapping[str, Any]):
+            edges = scene.knife_cut_face(args["object_id"], args["face_index"],
+                                         args["first_edge_index"], args["first_factor"],
+                                         args["second_edge_index"], args["second_factor"])
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "cut_edges": [list(edge) for edge in edges],
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
+        def loop_cut(scene: Scene, args: Mapping[str, Any]):
+            edges = scene.loop_cut(args["object_id"], args["seed_edges"], args.get("factor", 0.5))
+            mesh = scene.objects[args["object_id"]].mesh
+            return (), {"object_id": args["object_id"], "cut_edges": [list(edge) for edge in edges],
+                        "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
+
+        def flip_face_winding(scene: Scene, args: Mapping[str, Any]):
+            count = scene.flip_face_winding(args["object_id"], args["face_indices"])
+            return (), {"object_id": args["object_id"], "flipped_faces": count}
+
+        def create_uv_map(scene: Scene, args: Mapping[str, Any]):
+            scene.create_planar_uv_map(
+                args["object_id"], args["map_name"], args.get("axis", "Z"),
+                args.get("projection", "planar"),
+            )
+            mesh = scene._object(args["object_id"]).mesh
+            return (), {
+                "object_id": args["object_id"],
+                "map_name": mesh.active_uv_map,
+                "uv_loops": sum(len(face) for face in mesh.uv_maps[mesh.active_uv_map]),
+            }
+
+        def create_material(scene: Scene, args: Mapping[str, Any]):
+            color = args.get("diffuse_color", (0.8, 0.8, 0.8, 1.0))
+            material = scene.add_material(Material(
+                id=args.get("material_id", str(uuid.uuid4())),
+                name=args["name"], diffuse_color=tuple(color),
+            ))
+            return (), {"material_id": material.id, "name": material.name}
+
+        def set_material_color(scene: Scene, args: Mapping[str, Any]):
+            scene.set_material_color(args["material_id"], args["diffuse_color"])
+            return (), {"material_id": args["material_id"]}
+
+        def set_material_map(scene: Scene, args: Mapping[str, Any]):
+            scene.set_material_map(args["material_id"], args["role"], args["asset_id"])
+            return (), {"material_id": args["material_id"], "role": args["role"]}
+
+        def create_skeleton(scene: Scene, args: Mapping[str, Any]):
+            rig = scene.create_skeleton(args["name"], args.get("skeleton_id"))
+            return (), {"skeleton_id": rig.id, "root_bone_id": rig.bones[0].id,
+                        "bone_count": len(rig.bones)}
+
+        def create_avatar_skeleton(scene: Scene, args: Mapping[str, Any]):
+            rig = scene.create_classic_avatar_skeleton(args["name"])
+            return (), {"skeleton_id": rig.id, "root_bone_id": rig.bones[0].id,
+                        "bone_count": len(rig.bones), "profile_id": rig.profile_id}
+
+        def create_viewer_animation_target(scene: Scene, args: Mapping[str, Any]):
+            from .skeleton_compatibility import create_viewer_animation_skeleton
+            rig = create_viewer_animation_skeleton(args.get("name", "Second Life Viewer Animation Skeleton"))
+            if rig.id in scene.skeletons:
+                raise OperationError("Canonical animation skeleton ID already exists")
+            scene.skeletons[rig.id] = rig
+            return (), {"skeleton_id": rig.id, "root_bone_id": rig.bones[0].id,
+                        "bone_count": len(rig.bones), "profile_id": rig.profile_id,
+                        "bound_meshes": 0}
+
+        def create_viewer_arm_raise_clip(scene: Scene, args: Mapping[str, Any]):
+            from .skeleton_compatibility import create_viewer_arm_raise_clip
+            rig = scene.skeletons.get(args["skeleton_id"])
+            if rig is None:
+                raise OperationError("Select an existing canonical Viewer animation skeleton")
+            clip = create_viewer_arm_raise_clip(rig, name=args.get("name", "SL Bilateral Arm Raise"))
+            if clip.id in scene.animation_clips:
+                raise OperationError("Viewer example clip ID already exists")
+            scene.animation_clips[clip.id] = clip
+            scene.active_animation_clip_id = clip.id
+            scene.animation_frame = clip.frame_start
+            return (), {"clip_id": clip.id, "skeleton_id": rig.id,
+                        "animated_joints": len({curve.bone_id for curve in clip.curves}),
+                        "duration_seconds": (clip.frame_end - clip.frame_start) / clip.frame_rate}
+
+        def create_viewer_walk_clip(scene: Scene, args: Mapping[str, Any]):
+            from .skeleton_compatibility import create_viewer_walk_in_place_clip
+            rig = scene.skeletons.get(args["skeleton_id"])
+            if rig is None:
+                raise OperationError("Select an existing canonical Viewer animation skeleton")
+            clip = create_viewer_walk_in_place_clip(rig, name=args.get("name", "SL Walk In Place"))
+            if clip.id in scene.animation_clips:
+                raise OperationError("Viewer walk clip ID already exists")
+            scene.animation_clips[clip.id] = clip
+            scene.active_animation_clip_id = clip.id
+            scene.animation_frame = clip.frame_start
+            return (), {"clip_id": clip.id, "skeleton_id": rig.id,
+                        "animated_joints": len({curve.bone_id for curve in clip.curves}),
+                        "duration_seconds": (clip.frame_end - clip.frame_start) / clip.frame_rate}
+
+        def add_bone(scene: Scene, args: Mapping[str, Any]):
+            bone = scene.add_bone(args["skeleton_id"], args["name"], args["head"], args["tail"],
+                                  args.get("parent_id"), args.get("bone_id"))
+            return (), {"skeleton_id": args["skeleton_id"], "bone_id": bone.id,
+                        "bone_count": len(scene.skeletons[args["skeleton_id"]].bones)}
+
+        def bind_mesh(scene: Scene, args: Mapping[str, Any]):
+            scene.bind_mesh(args["object_id"], args["skeleton_id"])
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"],
+                        "weighted_vertices": 0}
+
+        def resolve_imported_skin(scene: Scene, args: Mapping[str, Any]):
+            report = scene.resolve_unresolved_skin(
+                args["object_id"], args["skeleton_id"], args["group_map_index"], args["bone_ids"],
+                args["expected_fingerprint"],
+            )
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"], **report}
+
+        def set_collada_bind_override(scene: Scene, args: Mapping[str, Any]):
+            report = scene.set_collada_bind_override(
+                args["object_id"], args["skeleton_id"], args["joint_name"],
+                args["matrix_values"], args["expected_fingerprint"],
+            )
+            return (), {"object_id": args["object_id"], "joint_name": args["joint_name"],
+                        "provenance": "creator_authored", "override_count": report["override_count"],
+                        "joint_count": report["joint_count"],
+                        "effective_valid": report["effective_report"]["valid"]}
+
+        def clear_collada_bind_overrides(scene: Scene, args: Mapping[str, Any]):
+            scene.clear_collada_bind_overrides(
+                args["object_id"], args["skeleton_id"], args["expected_fingerprint"]
+            )
+            return (), {"object_id": args["object_id"], "overrides_cleared": True}
+
+        def reset_collada_bind_override_joint(scene: Scene, args: Mapping[str, Any]):
+            report = scene.reset_collada_bind_override_joint(
+                args["object_id"], args["skeleton_id"], args["joint_name"], args["expected_fingerprint"]
+            )
+            return (), {"object_id": args["object_id"], "joint_name": args["joint_name"],
+                        "overrides_remaining": report["override_count"],
+                        "provenance": report["provenance"]}
+
+        def approve_collada_bind_override(scene: Scene, args: Mapping[str, Any]):
+            report = scene.approve_collada_bind_override(
+                args["object_id"], args["skeleton_id"], args["expected_override_fingerprint"]
+            )
+            return (), report
+
+        def resolve_imported_skin_batch(scene: Scene, args: Mapping[str, Any]):
+            if args["confirmed"] is not True:
+                raise OperationError("Batch skin binding requires explicit creator confirmation")
+            if not isinstance(args["assignments"], list):
+                raise OperationError("Batch binding assignments must be a list")
+            assignment_ids = [item.get("object_id") for item in args["assignments"]
+                              if isinstance(item, dict)]
+            if (not isinstance(args["object_ids"], list)
+                    or args["object_ids"] != assignment_ids
+                    or len(assignment_ids) != len(args["assignments"])):
+                raise OperationError("Batch binding object IDs must exactly match its assignment list")
+            reports = scene.resolve_unresolved_skin_batch(args["skeleton_id"], args["assignments"])
+            return (), {"skeleton_id": args["skeleton_id"], "approved_mesh_count": len(reports),
+                        "assignments": reports, "decision_scope": "creator_confirmed_batch"}
+
+        def reject_imported_skin_candidate(scene: Scene, args: Mapping[str, Any]):
+            report = scene.reject_unresolved_skin_candidate(
+                args["object_id"], args["skeleton_id"], args["group_map_index"], args["bone_ids"],
+                args["expected_fingerprint"],
+            )
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"], **report}
+
+        def return_imported_skin_to_unresolved(scene: Scene, args: Mapping[str, Any]):
+            scene.return_skin_binding_to_unresolved(args["object_id"], args["skeleton_id"])
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"],
+                        "binding_state": "unresolved"}
+
+        def unbind_mesh(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Selected mesh is not bound to this skeleton")
+            skeleton_id = scene.unbind_mesh(args["object_id"])
+            return (), {"object_id": args["object_id"], "skeleton_id": skeleton_id}
+
+        def set_vertex_weight(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Selected mesh is not bound to this skeleton")
+            count = scene.set_vertex_weight(args["object_id"], args["vertex_indices"],
+                                            args["bone_id"], args["weight"])
+            return (), {"object_id": args["object_id"], "bone_id": args["bone_id"],
+                        "weighted_vertices": count}
+
+        def edit_skin_weights(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Weight editing requires a confirmed binding to the selected skeleton")
+            count = scene.edit_skin_weights(
+                args["object_id"], args["vertex_indices"], args["bone_id"], args["mode"],
+                args["value"], args["strength"], args.get("locked_bone_ids", []),
+                args.get("falloffs"),
+            )
+            return (), {"object_id": args["object_id"], "bone_id": args["bone_id"],
+                        "mode": args["mode"], "edited_vertices": count}
+
+        def edit_mirrored_skin_weights(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Mirrored painting requires an established binding to the selected skeleton")
+            pairs = args["vertex_pairs"]
+            if (not isinstance(pairs, list) or not pairs
+                    or any(not isinstance(pair, list) or len(pair) != 2
+                           or any(type(index) is not int for index in pair) for pair in pairs)):
+                raise OperationError("Mirrored painting requires explicit matched vertex pairs")
+            source, target = [pair[0] for pair in pairs], [pair[1] for pair in pairs]
+            if (len(set(source)) != len(source) or len(set(target)) != len(target)
+                    or set(source) & set(target) or any(a == b for a, b in pairs)):
+                raise OperationError("Mirrored vertex matches must be unique, distinct and one-to-one")
+            falloffs = args["falloffs"]
+            if not isinstance(falloffs, list) or len(falloffs) != len(pairs):
+                raise OperationError("Mirrored stroke falloffs must match the selected vertex pairs")
+            options = {
+                "mode": args["mode"], "value": args["value"], "strength": args["strength"],
+                "locked_bone_ids": args.get("locked_bone_ids", []),
+            }
+            first = scene.edit_skin_weights(args["object_id"], source, args["bone_id"],
+                                            falloffs=falloffs, **options)
+            second = scene.edit_skin_weights(args["object_id"], target, args["mirror_bone_id"],
+                                             falloffs=falloffs, **options)
+            return (), {"object_id": args["object_id"], "source_vertices": first,
+                        "mirrored_vertices": second, "bone_id": args["bone_id"],
+                        "mirror_bone_id": args["mirror_bone_id"]}
+
+        def restore_original_skin_weights(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Restore Original requires a confirmed binding to the selected skeleton")
+            count = scene.restore_original_skin_weights(args["object_id"])
+            return (), {"object_id": args["object_id"], "restored_vertices": count}
+
+        def paste_skin_weights(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Weight paste requires the target mesh's established skeleton")
+            count = scene.apply_skin_weight_rows(
+                args["object_id"], args["vertex_weights"], policy=args.get("policy", "replace"),
+                blend_amount=args.get("blend_amount", 1.0),
+                locked_bone_ids=args.get("locked_bone_ids", []),
+            )
+            return (), {"object_id": args["object_id"], "pasted_vertices": count,
+                        "policy": args.get("policy", "replace")}
+
+        def apply_skin_weight_transfer(scene: Scene, args: Mapping[str, Any]):
+            from .skin_transfer import commit_weight_transfer_rows
+
+            count = commit_weight_transfer_rows(
+                scene, source_id=args["source_id"], target_id=args["target_id"],
+                method=args["method"], policy=args["policy"],
+                maximum_distance=args["maximum_distance"],
+                expected_fingerprint=args["expected_fingerprint"],
+                vertex_weights=args["vertex_weights"],
+                selected_vertices=args.get("selected_vertices"),
+                exact_correspondence=args.get("exact_correspondence"),
+                blend_amount=args.get("blend_amount", 0.5),
+                influence_limit=args.get("influence_limit", 4),
+                locked_bone_ids=args.get("locked_bone_ids", []),
+            )
+            return (), {"source_id": args["source_id"], "target_id": args["target_id"],
+                        "method": args["method"], "policy": args["policy"],
+                        "transferred_vertices": count,
+                        "over_influence_vertices": sum(len(row) > args.get("influence_limit", 4)
+                                                        for row in args["vertex_weights"].values())}
+
+        def approve_clothing_binding_transfer(scene: Scene, args: Mapping[str, Any]):
+            from .skin_transfer import commit_clothing_binding_transfer
+
+            count = commit_clothing_binding_transfer(
+                scene, source_id=args["source_id"], target_id=args["target_id"],
+                skeleton_id=args["skeleton_id"], method=args["method"], policy=args["policy"],
+                maximum_distance=args["maximum_distance"],
+                expected_fingerprint=args["expected_fingerprint"],
+                vertex_weights=args["vertex_weights"],
+                selected_vertices=args.get("selected_vertices"),
+                blend_amount=args.get("blend_amount", 0.5),
+                influence_limit=args.get("influence_limit", 4),
+                locked_bone_ids=args.get("locked_bone_ids", []),
+            )
+            return (), {"source_id": args["source_id"], "target_id": args["target_id"],
+                        "skeleton_id": args["skeleton_id"], "transferred_vertices": count,
+                        "binding_origin": "creator_approved_transfer"}
+
+        def approve_collada_geometry_transfer(scene: Scene, args: Mapping[str, Any]):
+            from .skin_transfer import commit_collada_geometry_transfer
+
+            count = commit_collada_geometry_transfer(
+                scene, source_id=args["source_id"], target_id=args["target_id"],
+                expected_fingerprint=args["expected_fingerprint"],
+                vertex_weights=args["vertex_weights"], tolerance=args.get("tolerance", 1e-5),
+            )
+            return (), {"source_id": args["source_id"], "target_id": args["target_id"],
+                        "transferred_vertices": count,
+                        "binding_origin": "creator_approved_transfer",
+                        "source": "explicitly reviewed DAE controller",
+                        "blender_weight_map_ownership": "unchanged"}
+
+        def auto_weight_mesh(scene: Scene, args: Mapping[str, Any]):
+            binding = scene._object(args["object_id"]).skin_binding
+            if binding is None or binding.skeleton_id != args["skeleton_id"]:
+                raise OperationError("Selected mesh is not bound to this skeleton")
+            count = scene.auto_weight_mesh(args["object_id"])
+            return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"],
+                        "weighted_vertices": count}
+
+        def pose_bone_translation(scene: Scene, args: Mapping[str, Any]):
+            rig = scene._skeleton(args["skeleton_id"])
+            if args["object_ids"] != rig.bound_object_ids():
+                raise OperationError("Pose operation must name all and only the skeleton's bound meshes")
+            count = scene.pose_bone_translation(args["skeleton_id"], args["bone_id"],
+                                                args["translation"])
+            return (), {"skeleton_id": args["skeleton_id"], "bone_id": args["bone_id"],
+                        "affected_vertices": count}
+
+        def pose_bone_transform(scene: Scene, args: Mapping[str, Any]):
+            rig = scene._skeleton(args["skeleton_id"])
+            if args["object_ids"] != rig.bound_object_ids():
+                raise OperationError("Pose operation must name all and only the skeleton's bound meshes")
+            count = scene.pose_bone_transform(args["skeleton_id"], args["bone_id"],
+                                              args["translation"], args["rotation_degrees"])
+            return (), {"skeleton_id": args["skeleton_id"], "bone_id": args["bone_id"],
+                        "affected_vertices": count}
+
+        def set_avatar_shape(scene: Scene, args: Mapping[str, Any]):
+            rig = scene._skeleton(args["skeleton_id"])
+            if args["object_ids"] != rig.bound_object_ids():
+                raise OperationError("Shape operation must name all and only the skeleton's bound meshes")
+            count = scene.set_avatar_shape(args["skeleton_id"], args["values"], args["sex"],
+                                           args.get("source_xml_b64"))
+            return (), {"skeleton_id": args["skeleton_id"], "evaluated_vertices": count,
+                        "reference": rig.avatar_shape_reference}
+
+        def approve_viewer_collision_baseline(scene: Scene, args: Mapping[str, Any]):
+            rig = scene._skeleton(args["skeleton_id"])
+            if args["object_ids"] != rig.bound_object_ids():
+                raise OperationError("Baseline review must name all and only the skeleton's bound meshes")
+            report = scene.approve_viewer_collision_baseline(args["skeleton_id"], args["confirmation"])
+            return (), {"skeleton_id": rig.id, "status": report["status"],
+                        "reference": "secondlife-avatar_skeleton-6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7"}
+
+        def set_animation_frame(scene: Scene, args: Mapping[str, Any]):
+            count = scene.evaluate_animation_frame(args["clip_id"], args["frame"])
+            return (), {"clip_id": args["clip_id"], "frame": args["frame"],
+                        "deformed_vertices": count}
+
+        def create_animation_clip(scene: Scene, args: Mapping[str, Any]):
+            clip = scene.create_animation_clip(args["name"], args.get("frame_rate", 24.0),
+                                               args.get("clip_id"))
+            return (), {"clip_id": clip.id, "name": clip.name}
+
+        def import_animation_clip(scene: Scene, args: Mapping[str, Any]):
+            from .animation import AnimationClip
+            try:
+                clip = AnimationClip.from_dict(args["clip"])
+            except (ValueError, TypeError, KeyError) as exc:
+                raise OperationError(f"Imported animation clip is invalid: {exc}") from exc
+            if clip.id in scene.animation_clips:
+                raise OperationError("Imported animation clip ID already exists")
+            target_ids = {curve.skeleton_id for curve in clip.curves}
+            if len(target_ids) != 1 or not target_ids <= set(scene.skeletons):
+                raise OperationError("Imported animation curves must target one existing skeleton")
+            rig = scene.skeletons[next(iter(target_ids))]
+            from .skeleton_compatibility import VIEWER_ANIMATION_PROFILE_ID
+            if (clip.source != "secondlife_anim" or rig.profile_id != VIEWER_ANIMATION_PROFILE_ID
+                    or clip.source_metadata.get("target_profile") != VIEWER_ANIMATION_PROFILE_ID):
+                raise OperationError("Imported .anim clips must remain on the separate canonical Viewer target")
+            scene.animation_clips[clip.id] = clip
+            scene.active_animation_clip_id = clip.id
+            scene.animation_frame = clip.frame_start
+            return (), {"clip_id": clip.id, "name": clip.name,
+                        "skeleton_id": next(iter(target_ids)),
+                        "animated_joints": len({curve.bone_id for curve in clip.curves})}
+
+        def key_bone_pose(scene: Scene, args: Mapping[str, Any]):
+            count = scene.key_bone_pose(args["clip_id"], args["skeleton_id"],
+                                        args["bone_id"], args["frame"])
+            return (), {"clip_id": args["clip_id"], "bone_id": args["bone_id"],
+                        "frame": args["frame"], "key_count": count}
+
+        def set_animation_key_value(scene: Scene, args: Mapping[str, Any]):
+            scene.set_animation_key_value(args["clip_id"], args["skeleton_id"], args["bone_id"],
+                                          args["path"], args["component"], args["frame"], args["value"])
+            return (), {"clip_id": args["clip_id"], "bone_id": args["bone_id"],
+                        "frame": args["frame"]}
+
+        def make_cloth(scene: Scene, args: Mapping[str, Any]):
+            settings = scene.make_cloth(
+                args["object_id"], pinned_vertices=args.get("pinned_vertices"),
+                stiffness=args.get("stiffness", 0.8), damping=args.get("damping", 0.02),
+                gravity=args.get("gravity", 9.81), floor_height=args.get("floor_height", 0.0),
+            )
+            return (), {"object_id": args["object_id"], **settings}
+
+        def simulate_cloth(scene: Scene, args: Mapping[str, Any]):
+            result = scene.simulate_cloth(args["object_id"], args.get("steps", 120))
+            return (), result
+
+        def transform_uv_map(scene: Scene, args: Mapping[str, Any]):
+            scene.transform_uv_map(
+                args["object_id"], args["map_name"],
+                scale=args.get("scale", (1.0, 1.0)),
+                rotation_degrees=args.get("rotation_degrees", 0.0),
+                offset=args.get("offset", (0.0, 0.0)),
+                center=args.get("center", (0.5, 0.5)),
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"]}
+
+        def set_active_uv_map(scene: Scene, args: Mapping[str, Any]):
+            scene.set_active_uv_map(args["object_id"], args["map_name"])
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"]}
+
+        def transform_uv_faces(scene: Scene, args: Mapping[str, Any]):
+            scene.transform_uv_faces(
+                args["object_id"], args["map_name"], args["face_indices"],
+                scale=args.get("scale", (1.0, 1.0)),
+                rotation_degrees=args.get("rotation_degrees", 0.0),
+                offset=args.get("offset", (0.0, 0.0)),
+                center=args.get("center", (0.5, 0.5)),
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"],
+                        "transformed_faces": len(args["face_indices"])}
+
+        def set_uv_corner(scene: Scene, args: Mapping[str, Any]):
+            scene.set_uv_corner(
+                args["object_id"], args["map_name"], args["face_index"],
+                args["corner_index"], args["coordinate"],
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"],
+                        "face_index": args["face_index"], "corner_index": args["corner_index"]}
+
+        def select_uv_islands(scene: Scene, args: Mapping[str, Any]):
+            faces = scene.select_uv_islands(
+                args["object_id"], args["map_name"], args["face_indices"],
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"],
+                        "face_indices": faces, "selected_faces": len(faces)}
+
+        def pack_uv_islands(scene: Scene, args: Mapping[str, Any]):
+            result = scene.pack_uv_islands(
+                args["object_id"], args["map_name"], args["face_indices"],
+                args.get("padding", 0.02), args.get("allow_rotation", True),
+            )
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"], **result}
+
+        def set_active_object(scene: Scene, args: Mapping[str, Any]):
+            scene.set_active(args["object_id"])
+            return (), {"active_object_id": args["object_id"]}
+
+        def select_objects(scene: Scene, args: Mapping[str, Any]):
+            scene.set_object_selection(args["object_ids"], args["active_object_id"])
+            return (), {"selected_object_ids": list(scene.selected_object_ids)}
+
+        def select_components(scene: Scene, args: Mapping[str, Any]):
+            scene.set_component_selection(args["object_id"], args["mode"], args["indices"])
+            return (), {
+                "object_id": args["object_id"],
+                "mode": scene.selection_mode,
+                "selected_count": len(args["indices"]),
+            }
+
+        def save_selection_set(scene: Scene, args: Mapping[str, Any]):
+            scene.save_selection_set(args["name"])
+            return (), {"name": args["name"], "mode": scene.selection_mode}
+
+        def apply_selection_set(scene: Scene, args: Mapping[str, Any]):
+            scene.apply_selection_set(args["name"])
+            return (), {"name": args["name"], "mode": scene.selection_mode,
+                        "selected_count": (len(scene.selected_object_ids) if scene.selection_mode == "object"
+                                           else len(scene.selected_vertex_indices or scene.selected_edges
+                                                    or scene.selected_face_indices))}
+
+        def delete_selection_set(scene: Scene, args: Mapping[str, Any]):
+            scene.delete_selection_set(args["name"])
+            return (), {"name": args["name"]}
+
+        def invert_selection(scene: Scene, args: Mapping[str, Any]):
+            scene.invert_selection()
+            return (), {"mode": scene.selection_mode,
+                        "selected_count": (len(scene.selected_object_ids) if scene.selection_mode == "object"
+                                           else len(scene.selected_vertex_indices or scene.selected_edges
+                                                    or scene.selected_face_indices))}
+
+        def select_connected_element(scene: Scene, args: Mapping[str, Any]):
+            indices = scene.select_connected_element(args["object_id"], args["face_indices"])
+            return (), {"object_id": args["object_id"], "face_indices": indices,
+                        "selected_count": len(indices)}
+
+        def select_edge_loop(scene: Scene, args: Mapping[str, Any]):
+            edges = scene.select_edge_loop(args["object_id"], args["edges"])
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in edges],
+                        "selected_count": len(edges)}
+
+        def select_open_boundaries(scene: Scene, args: Mapping[str, Any]):
+            edges = scene.select_open_boundary_edges(args["object_id"])
+            return (), {"object_id": args["object_id"],
+                        "edges": [list(edge) for edge in edges], "selected_count": len(edges)}
+
+        def parent(scene: Scene, args: Mapping[str, Any]):
+            scene.set_parent(args["object_id"], args["parent_id"])
+            return (), {"object_id": args["object_id"], "parent_id": args["parent_id"]}
+
+        def rename(scene: Scene, args: Mapping[str, Any]):
+            obj = scene._object(args["object_id"])
+            name = args["name"]
+            if not isinstance(name, str) or not name.strip() or len(name.strip()) > 512:
+                raise OperationError("Object name must contain 1-512 characters")
+            obj.name = name.strip()
+            return (), {"object_id": obj.id, "name": obj.name}
+
+        def assign_material(scene: Scene, args: Mapping[str, Any]):
+            obj = scene._object(args["object_id"])
+            material_id = args["material_id"]
+            if material_id is not None and material_id not in scene.materials:
+                raise OperationError(f"Unknown material: {material_id}")
+            obj.material_id = material_id
+            return (), {"object_id": obj.id, "material_id": material_id}
+
+        def assign_face_material(scene: Scene, args: Mapping[str, Any]):
+            scene.assign_face_material(
+                args["object_id"], args["face_indices"], args["material_id"]
+            )
+            return (), {
+                "object_id": args["object_id"],
+                "material_id": args["material_id"],
+                "assigned_faces": len(args["face_indices"]),
+            }
+
+        def duplicate_object(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.duplicate_object(args["object_id"], args["name"], args.get("offset", (0, 0, 0)))
+            return (obj.id,), {"source_object_id": args["object_id"], "object_name": obj.name}
+
+        def delete_object(scene: Scene, args: Mapping[str, Any]):
+            scene.delete_object(args["object_id"])
+            return (), {"deleted_object_id": args["object_id"]}
+
+        def set_objects_hidden(scene: Scene, args: Mapping[str, Any]):
+            object_ids = args["object_ids"]
+            hidden = args["hidden"]
+            if (not isinstance(object_ids, list) or any(not isinstance(item, str) for item in object_ids)
+                    or type(hidden) is not bool):
+                raise OperationError("Visibility changes require object IDs and a boolean hidden state")
+            if len(set(object_ids)) != len(object_ids):
+                raise OperationError("Visibility change contains duplicate object IDs")
+            for object_id in object_ids:
+                scene._object(object_id).hidden = hidden
+            return (), {"object_ids": list(object_ids), "hidden": hidden}
+
+        def isolate_objects(scene: Scene, args: Mapping[str, Any]):
+            object_ids = args["object_ids"]
+            if (not isinstance(object_ids, list) or not object_ids
+                    or any(not isinstance(item, str) for item in object_ids)):
+                raise OperationError("Isolate requires at least one selected object")
+            if len(set(object_ids)) != len(object_ids):
+                raise OperationError("Isolate selection contains duplicate object IDs")
+            for object_id in object_ids:
+                scene._object(object_id)
+            selected = set(object_ids)
+            for object_id in object_ids:
+                parent_id = scene.objects[object_id].parent_id
+                while parent_id is not None:
+                    selected.add(parent_id)
+                    parent_id = scene.objects[parent_id].parent_id
+            for obj in scene.objects.values():
+                obj.hidden = obj.id not in selected
+            return (), {"visible_object_ids": sorted(selected), "hidden_count": len(scene.objects) - len(selected)}
+
+        def unhide_all(scene: Scene, _args: Mapping[str, Any]):
+            changed = 0
+            for obj in scene.objects.values():
+                if obj.hidden:
+                    changed += 1
+                    obj.hidden = False
+            return (), {"revealed_count": changed}
+
+        def align_objects(scene: Scene, args: Mapping[str, Any]):
+            from .viewport_render import object_bounds, translate_object_world
+
+            object_ids = args["object_ids"]
+            reference_id = args["reference_id"]
+            axes = args["axes"]
+            anchor = args["anchor"]
+            if not isinstance(object_ids, list) or not object_ids or len(object_ids) > 256:
+                raise OperationError("Choose 1-256 target objects to align")
+            if any(not isinstance(object_id, str) for object_id in object_ids):
+                raise OperationError("Alignment target IDs must be strings")
+            if len(set(object_ids)) != len(object_ids) or any(object_id not in scene.objects for object_id in object_ids):
+                raise OperationError("Alignment targets must be unique objects in the current scene")
+            if reference_id not in scene.objects or reference_id in object_ids:
+                raise OperationError("The active reference object must exist and not be an alignment target")
+            if (not isinstance(axes, list) or not axes
+                    or any(type(axis) is not int or axis not in (0, 1, 2) for axis in axes)
+                    or len(set(axes)) != len(axes)):
+                raise OperationError("Choose one or more unique world axes for alignment")
+            if anchor not in {"minimum", "center", "maximum"}:
+                raise OperationError("Alignment anchor must be minimum, center, or maximum")
+
+            selected = set(object_ids)
+            for object_id in object_ids:
+                parent_id = scene.objects[object_id].parent_id
+                while parent_id is not None:
+                    if parent_id in selected or parent_id == reference_id:
+                        raise OperationError("An alignment target cannot contain another target or the reference object")
+                    parent_id = scene.objects[parent_id].parent_id
+            parent_id = scene.objects[reference_id].parent_id
+            while parent_id is not None:
+                if parent_id in selected:
+                    raise OperationError("An alignment target cannot be an ancestor of the reference object")
+                parent_id = scene.objects[parent_id].parent_id
+
+            reference_bounds = object_bounds(scene, reference_id)
+            target_bounds = {object_id: object_bounds(scene, object_id) for object_id in object_ids}
+            anchor_index = {"minimum": 0, "center": None, "maximum": 1}[anchor]
+
+            def value(bounds, axis):
+                low, high = bounds[0][axis], bounds[1][axis]
+                return (low + high) * 0.5 if anchor_index is None else bounds[anchor_index][axis]
+
+            moved = {}
+            for object_id in object_ids:
+                delta = [0.0, 0.0, 0.0]
+                for axis in axes:
+                    delta[axis] = value(reference_bounds, axis) - value(target_bounds[object_id], axis)
+                translate_object_world(scene, object_id, tuple(delta))
+                moved[object_id] = delta
+            return (), {"reference_id": reference_id, "anchor": anchor, "axes": axes, "world_deltas": moved}
+
+        def distribute_objects(scene: Scene, args: Mapping[str, Any]):
+            from .viewport_render import object_bounds, translate_object_world
+
+            object_ids = args["object_ids"]
+            axis = args["axis"]
+            anchor = args["anchor"]
+            if not isinstance(object_ids, list) or len(object_ids) < 3 or len(object_ids) > 256:
+                raise OperationError("Select at least three objects to distribute evenly")
+            if any(not isinstance(object_id, str) for object_id in object_ids):
+                raise OperationError("Distribution target IDs must be strings")
+            if len(set(object_ids)) != len(object_ids) or any(object_id not in scene.objects for object_id in object_ids):
+                raise OperationError("Distribution targets must be unique objects in the current scene")
+            if type(axis) is not int or axis not in (0, 1, 2):
+                raise OperationError("Choose one world axis for distribution")
+            if anchor not in {"minimum", "center", "maximum"}:
+                raise OperationError("Distribution anchor must be minimum, center, or maximum")
+
+            selected = set(object_ids)
+            for object_id in object_ids:
+                parent_id = scene.objects[object_id].parent_id
+                while parent_id is not None:
+                    if parent_id in selected:
+                        raise OperationError("A distribution selection cannot contain both a parent and its child")
+                    parent_id = scene.objects[parent_id].parent_id
+
+            bounds = {object_id: object_bounds(scene, object_id) for object_id in object_ids}
+            anchor_index = {"minimum": 0, "center": None, "maximum": 1}[anchor]
+
+            def coordinate(object_id):
+                low, high = bounds[object_id][0][axis], bounds[object_id][1][axis]
+                return (low + high) * 0.5 if anchor_index is None else bounds[object_id][anchor_index][axis]
+
+            ordered = sorted(object_ids, key=lambda object_id: (coordinate(object_id), object_id))
+            first, last = coordinate(ordered[0]), coordinate(ordered[-1])
+            if last - first <= 1e-12:
+                raise OperationError("The outer selected objects have the same anchor; move them apart first")
+            step = (last - first) / (len(ordered) - 1)
+            moved = {}
+            for index, object_id in enumerate(ordered[1:-1], start=1):
+                delta = (index * step) - (coordinate(object_id) - first)
+                world_delta = [0.0, 0.0, 0.0]
+                world_delta[axis] = delta
+                translate_object_world(scene, object_id, tuple(world_delta))
+                moved[object_id] = world_delta
+            return (), {"axis": axis, "anchor": anchor, "fixed_endpoints": [ordered[0], ordered[-1]],
+                        "world_deltas": moved}
+
+        for operation_id, required, optional, handler, targets in (
+            ("create_box", {"name", "dimensions"}, set(), create_box, ()),
+            ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
+            ("create_cloth_sheet", {"name", "width", "depth"}, {"segments", "height"}, create_cloth_sheet, ()),
+            ("create_cylinder", {"name", "radius", "depth"}, {"segments"}, create_cylinder, ()),
+            ("create_cone", {"name", "radius", "depth"}, {"segments"}, create_cone, ()),
+            ("create_torus", {"name", "major_radius", "minor_radius"}, {"major_segments", "minor_segments"}, create_torus, ()),
+            ("create_capsule", {"name", "radius", "height"}, {"segments", "hemisphere_rings"}, create_capsule, ()),
+            ("create_sphere", {"name", "radius"}, {"segments", "rings"}, create_sphere, ()),
+            ("create_custom_mesh", {"name", "vertices", "faces"},
+             {"uv_maps", "active_uv_map"}, create_custom_mesh, ()),
+            ("create_line", {"name", "points", "radius"}, {"sides"}, create_line, ()),
+            ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
+            ("move_object_world", {"object_id", "delta"}, set(), move_world, ("object_id",)),
+            ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
+            ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
+            ("set_object_modifiers", {"object_id", "modifiers"}, set(), set_modifiers, ("object_id",)),
+            ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
+            ("move_vertices", {"object_id", "vertex_indices", "delta"}, set(), move_vertices, ("object_id",)),
+            ("apply_clothing_fit_geometry", {"object_id", "vertex_indices", "positions", "expected_fingerprint"},
+             {"reference_body_id"}, apply_clothing_fit_geometry, ("object_id", "reference_body_id")),
+            ("move_edges", {"object_id", "edges", "delta"}, set(), move_edges, ("object_id",)),
+            ("transform_vertices", {"object_id", "vertex_indices"},
+             {"scale_factors", "rotation_degrees"}, transform_vertices, ("object_id",)),
+            ("transform_edges", {"object_id", "edges"},
+             {"scale_factors", "rotation_degrees"}, transform_edges, ("object_id",)),
+            ("weld_vertices", {"object_id", "distance"}, set(), weld_vertices, ("object_id",)),
+            ("merge_vertices", {"object_id", "vertex_indices"}, set(), merge_vertices, ("object_id",)),
+            ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
+            ("extrude_faces", {"object_id", "face_indices", "distance"}, set(), extrude_faces, ("object_id",)),
+            ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
+            ("triangulate_faces", {"object_id", "face_indices"}, set(), triangulate_faces, ("object_id",)),
+            ("solidify_mesh", {"object_id", "thickness"}, set(), solidify_mesh, ("object_id",)),
+            ("bevel_mesh", {"object_id", "width"}, {"segments"}, bevel_mesh, ("object_id",)),
+            ("bevel_selected_edges", {"object_id", "edges", "width"}, {"segments"},
+             bevel_selected_edges, ("object_id",)),
+            ("boolean_mesh", {"target_id", "cutter_id", "operation"}, {"remove_cutter"},
+             boolean_mesh, ("target_id",)),
+            ("delete_mesh_faces", {"object_id", "face_indices"}, set(), delete_mesh_faces, ("object_id",)),
+            ("delete_mesh_vertices", {"object_id", "vertex_indices"}, set(), delete_mesh_vertices, ("object_id",)),
+            ("fill_mesh_boundary", {"object_id", "edges"}, set(), fill_mesh_boundary, ("object_id",)),
+            ("bridge_mesh_boundaries", {"object_id", "edges"}, set(), bridge_mesh_boundaries, ("object_id",)),
+            ("extrude_boundary_edges", {"object_id", "edges", "delta"}, set(), extrude_boundary_edges, ("object_id",)),
+            ("subdivide_edges", {"object_id", "edges", "segments"}, set(), subdivide_edges, ("object_id",)),
+            ("knife_cut_face", {"object_id", "face_index", "first_edge_index", "first_factor",
+                                 "second_edge_index", "second_factor"}, set(), knife_cut_face, ("object_id",)),
+            ("loop_cut", {"object_id", "seed_edges"}, {"factor"}, loop_cut, ("object_id",)),
+            ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
+            ("create_planar_uv_map", {"object_id", "map_name"}, {"axis", "projection"}, create_uv_map, ("object_id",)),
+            ("create_material", {"name"}, {"diffuse_color", "material_id"}, create_material, ()),
+            ("create_skeleton", {"name"}, {"skeleton_id"}, create_skeleton, ()),
+            ("create_avatar_skeleton", {"name"}, set(), create_avatar_skeleton, ()),
+            ("create_viewer_animation_target", set(), {"name"}, create_viewer_animation_target, ()),
+            ("create_viewer_arm_raise_clip", {"skeleton_id"}, {"name"}, create_viewer_arm_raise_clip,
+             ("skeleton_id",)),
+            ("create_viewer_walk_clip", {"skeleton_id"}, {"name"}, create_viewer_walk_clip,
+             ("skeleton_id",)),
+            ("add_bone", {"skeleton_id", "name", "head", "tail"}, {"parent_id", "bone_id"},
+             add_bone, ("skeleton_id",)),
+            ("bind_mesh_to_skeleton", {"object_id", "skeleton_id"}, set(), bind_mesh,
+             ("object_id", "skeleton_id")),
+            ("resolve_imported_skin", {"object_id", "skeleton_id", "group_map_index", "bone_ids",
+                                        "expected_fingerprint"},
+             set(), resolve_imported_skin, ("object_id", "skeleton_id")),
+            ("set_collada_bind_override", {"object_id", "skeleton_id", "joint_name", "matrix_values",
+                                             "expected_fingerprint"}, set(), set_collada_bind_override,
+             ("object_id", "skeleton_id")),
+            ("clear_collada_bind_overrides", {"object_id", "skeleton_id", "expected_fingerprint"},
+             set(), clear_collada_bind_overrides, ("object_id", "skeleton_id")),
+            ("reset_collada_bind_override_joint", {"object_id", "skeleton_id", "joint_name",
+                                                     "expected_fingerprint"}, set(),
+             reset_collada_bind_override_joint, ("object_id", "skeleton_id")),
+            ("approve_collada_bind_override", {"object_id", "skeleton_id", "expected_override_fingerprint"},
+             set(), approve_collada_bind_override, ("object_id", "skeleton_id")),
+            ("resolve_imported_skin_batch", {"skeleton_id", "assignments", "object_ids", "confirmed"},
+             set(), resolve_imported_skin_batch, ("skeleton_id", "object_ids")),
+            ("reject_imported_skin_candidate", {"object_id", "skeleton_id", "group_map_index",
+                                                 "bone_ids", "expected_fingerprint"},
+             set(), reject_imported_skin_candidate, ("object_id", "skeleton_id")),
+            ("return_imported_skin_to_unresolved", {"object_id", "skeleton_id"},
+             set(), return_imported_skin_to_unresolved, ("object_id", "skeleton_id")),
+            ("unbind_mesh_from_skeleton", {"object_id", "skeleton_id"}, set(), unbind_mesh,
+             ("object_id", "skeleton_id")),
+            ("set_vertex_bone_weight", {"object_id", "skeleton_id", "bone_id", "vertex_indices", "weight"},
+             set(), set_vertex_weight, ("object_id", "skeleton_id")),
+            ("edit_skin_weights", {"object_id", "skeleton_id", "bone_id", "vertex_indices", "mode",
+                                    "value", "strength"}, {"locked_bone_ids", "falloffs"}, edit_skin_weights,
+             ("object_id", "skeleton_id")),
+            ("edit_mirrored_skin_weights",
+             {"object_id", "skeleton_id", "bone_id", "mirror_bone_id", "vertex_pairs", "falloffs",
+              "mode", "value", "strength"}, {"locked_bone_ids"}, edit_mirrored_skin_weights,
+             ("object_id", "skeleton_id")),
+            ("restore_original_skin_weights", {"object_id", "skeleton_id"}, set(),
+             restore_original_skin_weights, ("object_id", "skeleton_id")),
+            ("paste_skin_weights", {"object_id", "skeleton_id", "vertex_weights"},
+             {"policy", "blend_amount", "locked_bone_ids"}, paste_skin_weights, ("object_id", "skeleton_id")),
+            ("apply_skin_weight_transfer",
+             {"source_id", "target_id", "method", "policy", "maximum_distance",
+              "expected_fingerprint", "vertex_weights"},
+             {"selected_vertices", "exact_correspondence", "blend_amount", "influence_limit", "locked_bone_ids"},
+             apply_skin_weight_transfer, ("target_id",)),
+            ("approve_clothing_binding_transfer",
+             {"source_id", "target_id", "skeleton_id", "method", "policy", "maximum_distance",
+              "expected_fingerprint", "vertex_weights"},
+             {"selected_vertices", "blend_amount", "influence_limit", "locked_bone_ids"},
+             approve_clothing_binding_transfer, ("target_id", "skeleton_id")),
+            ("approve_collada_geometry_transfer",
+             {"source_id", "target_id", "expected_fingerprint", "vertex_weights"},
+             {"tolerance"}, approve_collada_geometry_transfer, ("target_id",)),
+            ("auto_weight_mesh", {"object_id", "skeleton_id"}, set(), auto_weight_mesh,
+             ("object_id", "skeleton_id")),
+            ("pose_bone_translation", {"skeleton_id", "bone_id", "translation", "object_ids"},
+             set(), pose_bone_translation, ("skeleton_id", "object_ids")),
+            ("pose_bone_transform", {"skeleton_id", "bone_id", "translation", "rotation_degrees", "object_ids"},
+             set(), pose_bone_transform, ("skeleton_id", "object_ids")),
+            ("set_avatar_shape", {"skeleton_id", "values", "sex", "object_ids"},
+             {"source_xml_b64"}, set_avatar_shape, ("skeleton_id", "object_ids")),
+            ("approve_viewer_collision_baseline",
+             {"skeleton_id", "object_ids", "confirmation"}, set(),
+             approve_viewer_collision_baseline, ("skeleton_id", "object_ids")),
+            ("set_animation_frame", {"clip_id", "frame"}, set(), set_animation_frame, ("clip_id",)),
+            ("create_animation_clip", {"name"}, {"frame_rate", "clip_id"}, create_animation_clip, ()),
+            ("import_animation_clip", {"clip"}, set(), import_animation_clip, ()),
+            ("key_bone_pose", {"clip_id", "skeleton_id", "bone_id", "frame"}, set(), key_bone_pose,
+             ("skeleton_id",)),
+            ("set_animation_key_value", {"clip_id", "skeleton_id", "bone_id", "path", "component", "frame", "value"},
+             set(), set_animation_key_value, ("skeleton_id",)),
+            ("set_material_color", {"material_id", "diffuse_color"}, set(), set_material_color, ("material_id",)),
+            ("set_material_map", {"material_id", "role", "asset_id"}, set(), set_material_map, ("material_id",)),
+            ("make_cloth", {"object_id"}, {"pinned_vertices", "stiffness", "damping", "gravity", "floor_height"}, make_cloth, ("object_id",)),
+            ("simulate_cloth", {"object_id"}, {"steps"}, simulate_cloth, ("object_id",)),
+            ("transform_uv_map", {"object_id", "map_name"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_map, ("object_id",)),
+            ("set_active_uv_map", {"object_id", "map_name"}, set(), set_active_uv_map, ("object_id",)),
+            ("transform_uv_faces", {"object_id", "map_name", "face_indices"}, {"scale", "rotation_degrees", "offset", "center"}, transform_uv_faces, ("object_id",)),
+            ("set_uv_corner", {"object_id", "map_name", "face_index", "corner_index", "coordinate"}, set(), set_uv_corner, ("object_id",)),
+            ("select_uv_islands", {"object_id", "map_name", "face_indices"}, set(), select_uv_islands, ("object_id",)),
+            ("pack_uv_islands", {"object_id", "map_name", "face_indices"},
+             {"padding", "allow_rotation"}, pack_uv_islands, ("object_id",)),
+            ("set_active_object", {"object_id"}, set(), set_active_object, ()),
+            ("select_objects", {"object_ids", "active_object_id"}, set(), select_objects, ()),
+            ("select_components", {"object_id", "mode", "indices"}, set(), select_components, ()),
+            ("save_selection_set", {"name"}, set(), save_selection_set, ()),
+            ("apply_selection_set", {"name"}, set(), apply_selection_set, ()),
+            ("delete_selection_set", {"name"}, set(), delete_selection_set, ()),
+            ("invert_selection", set(), set(), invert_selection, ()),
+            ("select_connected_element", {"object_id", "face_indices"}, set(), select_connected_element, ()),
+            ("select_edge_loop", {"object_id", "edges"}, set(), select_edge_loop, ()),
+            ("select_open_boundaries", {"object_id"}, set(), select_open_boundaries, ()),
+            ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
+            ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),
+            ("assign_material", {"object_id", "material_id"}, set(), assign_material, ("object_id",)),
+            ("assign_face_material", {"object_id", "face_indices", "material_id"}, set(), assign_face_material, ("object_id",)),
+            ("duplicate_object", {"object_id", "name"}, {"offset"}, duplicate_object, ("object_id",)),
+            ("delete_object", {"object_id"}, set(), delete_object, ("object_id",)),
+            ("set_objects_hidden", {"object_ids", "hidden"}, set(), set_objects_hidden, ()),
+            ("isolate_objects", {"object_ids"}, set(), isolate_objects, ()),
+            ("unhide_all", set(), set(), unhide_all, ()),
+            ("align_objects", {"object_ids", "reference_id", "axes", "anchor"}, set(), align_objects, ("object_ids",)),
+            ("distribute_objects", {"object_ids", "axis", "anchor"}, set(), distribute_objects, ("object_ids",)),
+        ):
+            self.register_operation(operation_id, required, optional, targets, handler)

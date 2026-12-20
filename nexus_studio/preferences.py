@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Versioned, safe-default preferences for the standalone Nexus shell."""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+PREFERENCES_SCHEMA = 3
+
+DEFAULTS: dict[str, Any] = {
+    "standalone/default_display_unit": "m",
+    "standalone/auto_recovery_enabled": True,
+    "standalone/auto_recovery_interval_minutes": 5,
+    "standalone/auto_recovery_retention": 5,
+    "standalone/recent_project_limit": 10,
+    "standalone/alice_allow_separate_api_billing": False,
+    "standalone/live_mesh_viewer_port": 17655,
+    "standalone/live_mesh_target_label": "Current Aurora Viewer grid",
+}
+
+
+class Preferences:
+    """Small facade around QSettings that migrates and validates app settings."""
+
+    def __init__(self, backend):
+        self.backend = backend
+        self.migrate()
+
+    def migrate(self) -> None:
+        try:
+            version = int(self.backend.value("standalone/preferences_schema", 0))
+        except (TypeError, ValueError):
+            version = 0
+        if version < 1:
+            # Older builds stored the current unit as the only unit preference.
+            if self.backend.value("standalone/default_display_unit", None) is None:
+                old_unit = self.backend.value("standalone/display_unit", "m")
+                if old_unit not in {"m", "cm", "in"}:
+                    old_unit = "m"
+                self.backend.setValue("standalone/default_display_unit", old_unit)
+            for key, value in DEFAULTS.items():
+                if self.backend.value(key, None) is None:
+                    self.backend.setValue(key, value)
+        if version < PREFERENCES_SCHEMA:
+            for key, value in DEFAULTS.items():
+                if self.backend.value(key, None) is None:
+                    self.backend.setValue(key, value)
+            self.backend.setValue("standalone/preferences_schema", PREFERENCES_SCHEMA)
+        self._normalize()
+        self.backend.sync()
+
+    def _normalize(self) -> None:
+        unit = self.backend.value("standalone/default_display_unit", "m")
+        if unit not in {"m", "cm", "in"}:
+            self.backend.setValue("standalone/default_display_unit", "m")
+        for key, default, lower, upper in (
+            ("standalone/auto_recovery_interval_minutes", 5, 1, 60),
+            ("standalone/auto_recovery_retention", 5, 1, 20),
+            ("standalone/recent_project_limit", 10, 1, 20),
+        ):
+            try:
+                value = int(self.backend.value(key, default))
+            except (TypeError, ValueError):
+                value = default
+            self.backend.setValue(key, min(upper, max(lower, value)))
+        enabled = self.backend.value("standalone/auto_recovery_enabled", True)
+        if isinstance(enabled, str):
+            enabled = enabled.strip().casefold() not in {"false", "0", "no", "off", ""}
+        else:
+            enabled = bool(enabled)
+        self.backend.setValue("standalone/auto_recovery_enabled", enabled)
+        try:
+            port = int(self.backend.value("standalone/live_mesh_viewer_port", 17655))
+        except (TypeError, ValueError):
+            port = 17655
+        self.backend.setValue("standalone/live_mesh_viewer_port", min(65535, max(1, port)))
+        label = self.backend.value("standalone/live_mesh_target_label", "Current Aurora Viewer grid")
+        if not isinstance(label, str) or not label.strip():
+            label = "Current Aurora Viewer grid"
+        self.backend.setValue("standalone/live_mesh_target_label", label.strip()[:256])
+        api_billing = self.backend.value("standalone/alice_allow_separate_api_billing", False)
+        if isinstance(api_billing, str):
+            api_billing = api_billing.strip().casefold() not in {"false", "0", "no", "off", ""}
+        else:
+            api_billing = bool(api_billing)
+        self.backend.setValue("standalone/alice_allow_separate_api_billing", api_billing)
+
+    def value(self, key: str, default: Any = None, **kwargs):
+        return self.backend.value(key, default, **kwargs)
+
+    def setValue(self, key: str, value: Any) -> None:  # Qt-compatible spelling for the existing shell.
+        self.backend.setValue(key, value)
+
+    def remove(self, key: str) -> None:
+        self.backend.remove(key)
+
+    def sync(self) -> None:
+        self.backend.sync()

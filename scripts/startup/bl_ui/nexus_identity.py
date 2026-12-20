@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Central Nexus Studio product identity; Blender's internal version remains unchanged."""
+PRODUCT = "Nexus Studio"
+VERSION = "1.0.8"
+DESCRIPTION = "AI-Powered 3D Creation Studio"
+TAGLINE = "Imagine it. Create it. Bring it to life."
+PUBLISHER = "Aurora Systems"
+ASSISTANT = "Alice"
+EXECUTABLE = "NexusStudio.exe"
+SOURCE = "https://github.com/badwolf5213/Nexus-Studio"

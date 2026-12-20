@@ -16,14 +16,14 @@ except ImportError:
     collada = None
     np = None
 
-from aurora_standalone.collada_export import export_collada, rigged_collada_preflight
-from aurora_standalone.rigging import deformed_vertices
-from aurora_standalone.scene import Scene
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.task_control import TaskCancelled
-from aurora_standalone.universal_import import import_asset
-from aurora_standalone.viewport_render import _transform_point, _world_matrices
-from aurora_standalone.weight_reduction import (
+from nexus_studio.collada_export import export_collada, rigged_collada_preflight
+from nexus_studio.rigging import deformed_vertices
+from nexus_studio.scene import Scene
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.task_control import TaskCancelled
+from nexus_studio.universal_import import import_asset
+from nexus_studio.viewport_render import _transform_point, _world_matrices
+from nexus_studio.weight_reduction import (
     WeightReductionError, analyze_weight_reduction, apply_weight_reduction_to_export_snapshot,
 )
 
@@ -91,7 +91,7 @@ class RealFixtureExportGuardTests(unittest.TestCase):
                   / "Ruth2v4Dev_PartialLindenSkeleton (1).blend")
         if not source.is_file():
             self.skipTest("repository Ruth2 replacement fixture is unavailable")
-        from aurora_standalone.collada_export import ColladaExportError, export_collada
+        from nexus_studio.collada_export import ColladaExportError, export_collada
 
         scene = Scene()
         imported = import_asset(source, scene)

@@ -20,11 +20,11 @@ class AvatarShapePanelTests(unittest.TestCase):
     def setUp(self):
         from unittest.mock import patch
         from PySide6.QtCore import QSettings
-        from aurora_standalone.qt_app import AuroraMainWindow
+        from nexus_studio.qt_app import NexusMainWindow
         self.settings_dir = tempfile.TemporaryDirectory()
         settings = QSettings(os.path.join(self.settings_dir.name, "shape.ini"), QSettings.Format.IniFormat)
-        with patch("aurora_standalone.qt_app.QSettings", return_value=settings):
-            self.window = AuroraMainWindow()
+        with patch("nexus_studio.qt_app.QSettings", return_value=settings):
+            self.window = NexusMainWindow()
         self.window._confirm_discard = lambda: True
         self.mesh = self.window.scene.add_box("Avatar", (1, 1, 1))
         bone = self.window.scene.add_bone(
@@ -34,7 +34,7 @@ class AvatarShapePanelTests(unittest.TestCase):
         rig = next(rig for rig in self.window.scene.skeletons.values() if bone in rig.bones)
         self.window.scene.bind_mesh(self.mesh.id, rig.id)
         self.window.scene.set_vertex_weight(self.mesh.id, list(range(len(self.mesh.mesh.vertices))), bone.id, 1.0)
-        self.window.engine = __import__("aurora_standalone.operations", fromlist=["OperationEngine"]).OperationEngine(
+        self.window.engine = __import__("nexus_studio.operations", fromlist=["OperationEngine"]).OperationEngine(
             self.window.scene
         )
         self.window._refresh_rig_controls()
@@ -46,7 +46,7 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.settings_dir.cleanup()
 
     def test_shape_category_parameter_slider_and_undo(self):
-        from aurora_standalone.avatar_shape import parameter_map
+        from nexus_studio.avatar_shape import parameter_map
         self.assertGreater(self.window.avatar_shape_category.count(), 0)
         self.assertGreater(self.window.avatar_shape_parameter.count(), 0)
         self.window.avatar_shape_parameter.setCurrentIndex(
@@ -73,7 +73,7 @@ class AvatarShapePanelTests(unittest.TestCase):
     def test_collision_baseline_review_requires_visible_creator_approval(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox
-        from aurora_standalone.viewer_collision_baselines import collision_baseline_status
+        from nexus_studio.viewer_collision_baselines import collision_baseline_status
 
         rig = self.window.scene.skeletons[self.rig_id]
         self.window.scene.add_bone(rig.id, "BELLY", (0, 0, 0), (0, 0, 1),
@@ -83,7 +83,7 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertTrue(self.window.approve_collision_baseline_button.isEnabled())
         weights_before = [dict(row) for row in self.window.scene.objects[self.mesh_id].skin_binding.weights]
         transforms_before = [(bone.rest_matrix, bone.inverse_bind_matrix) for bone in rig.bones]
-        with patch("aurora_standalone.qt_app.QMessageBox.question",
+        with patch("nexus_studio.qt_app.QMessageBox.question",
                    return_value=QMessageBox.StandardButton.Yes):
             self.window.approve_viewer_collision_baseline()
         current = self.window.scene.skeletons[self.rig_id]
@@ -109,7 +109,7 @@ class AvatarShapePanelTests(unittest.TestCase):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox
         import base64
-        from aurora_standalone.avatar_shape import parse_shape_xml
+        from nexus_studio.avatar_shape import parse_shape_xml
         source_bytes = (b'<linden_genepool version="1.0"><archetype name="XML UI">'
                         b'<param id="637" value="0.5"/><param id="999001" value="2.5"/>'
                         b'<texture te="3" uuid="00000000-0000-4000-8000-000000000000"/>'
@@ -120,9 +120,9 @@ class AvatarShapePanelTests(unittest.TestCase):
             current_export = os.path.join(folder, "current.xml")
             with open(source, "wb") as stream:
                 stream.write(source_bytes)
-            with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+            with patch("nexus_studio.qt_app.QFileDialog.getOpenFileName",
                        return_value=(source, "")), \
-                 patch("aurora_standalone.qt_app.QMessageBox.question",
+                 patch("nexus_studio.qt_app.QMessageBox.question",
                        return_value=QMessageBox.StandardButton.Apply):
                 self.window.import_avatar_shape_xml()
             rig = self.window.scene.skeletons[self.rig_id]
@@ -132,12 +132,12 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.assertTrue(self.window.engine.undo())
             self.assertIsNone(self.window.scene.skeletons[self.rig_id].avatar_shape_xml_source_b64)
             self.assertTrue(self.window.engine.redo())
-            with patch("aurora_standalone.qt_app.QFileDialog.getSaveFileName",
+            with patch("nexus_studio.qt_app.QFileDialog.getSaveFileName",
                        return_value=(original_export, "")):
                 self.window.export_original_avatar_shape_xml()
             with open(original_export, "rb") as stream:
                 self.assertEqual(source_bytes, stream.read())
-            with patch("aurora_standalone.qt_app.QFileDialog.getSaveFileName",
+            with patch("nexus_studio.qt_app.QFileDialog.getSaveFileName",
                        return_value=(current_export, "")):
                 self.window.export_current_avatar_shape_xml()
             with open(current_export, "rb") as stream:

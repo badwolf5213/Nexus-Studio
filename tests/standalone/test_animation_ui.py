@@ -9,9 +9,9 @@ import unittest
 import uuid
 from types import SimpleNamespace
 
-from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationKeyframe
-from aurora_standalone.operations import OperationEngine
-from aurora_standalone.scene import Scene
+from nexus_studio.animation import AnimationClip, AnimationCurve, AnimationKeyframe
+from nexus_studio.operations import OperationEngine
+from nexus_studio.scene import Scene
 
 
 @unittest.skipUnless(importlib.util.find_spec("PySide6"), "standalone Qt dependencies are not installed")
@@ -25,13 +25,13 @@ class AnimationPanelTests(unittest.TestCase):
     def setUp(self):
         from PySide6.QtCore import QSettings
         from unittest.mock import patch
-        from aurora_standalone.qt_app import AuroraMainWindow
+        from nexus_studio.qt_app import NexusMainWindow
 
         self.settings_dir = tempfile.TemporaryDirectory()
         settings = QSettings(os.path.join(self.settings_dir.name, "motion.ini"),
                              QSettings.Format.IniFormat)
-        with patch("aurora_standalone.qt_app.QSettings", return_value=settings):
-            self.window = AuroraMainWindow()
+        with patch("nexus_studio.qt_app.QSettings", return_value=settings):
+            self.window = NexusMainWindow()
         self.window._confirm_discard = lambda: True
         mesh = self.window.scene.add_box("Test body", (1, 1, 1))
         skeleton = self.window.scene.create_skeleton("Test rig")
@@ -114,7 +114,7 @@ class AnimationPanelTests(unittest.TestCase):
         active = self.window._active_detached_mesh_preview()
         self.assertEqual(self.mesh_id, active[0])
         self.assertEqual(proposed, active[1])
-        from aurora_standalone.viewport_render import project_mesh_preview_edges
+        from nexus_studio.viewport_render import project_mesh_preview_edges
         lines = project_mesh_preview_edges(
             self.window.scene, active[0], active[1], self.window.layout.viewports[0], 640, 480,
         )
@@ -200,7 +200,7 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertIn("20,000 triangles", self.window.weight_visible_surface_only.toolTip())
 
     def test_coalesced_brush_stamps_keep_path_order_and_exact_endpoint(self):
-        from aurora_standalone.qt_app import _weight_brush_stamps
+        from nexus_studio.qt_app import _weight_brush_stamps
         samples = _weight_brush_stamps((10.0, 15.0), (110.0, 65.0), 20.0, 0.2)
         self.assertGreater(len(samples), 1)
         self.assertEqual((110.0, 65.0), samples[-1])
@@ -209,7 +209,7 @@ class AnimationPanelTests(unittest.TestCase):
 
     def _prepare_visible_paint(self, shading="solid"):
         from PySide6.QtCore import QPointF
-        from aurora_standalone.viewport_render import project_world_point
+        from nexus_studio.viewport_render import project_world_point
         self.window.scene.active_object_id = self.mesh_id
         self.window.rig_bone_combo.clear()
         self.window.rig_bone_combo.addItem("Root", self.bone_id)
@@ -240,7 +240,7 @@ class AnimationPanelTests(unittest.TestCase):
     def _force_async_visible_stroke(self):
         from unittest.mock import patch
         import threading
-        from aurora_standalone.rigging import copy_review_weight_records
+        from nexus_studio.rigging import copy_review_weight_records
         obj = self.window.scene.objects[self.mesh_id]
         child = self.window.scene.add_bone(
             self.skeleton_id, f"Async paint target {uuid.uuid4().hex[:8]}",
@@ -254,7 +254,7 @@ class AnimationPanelTests(unittest.TestCase):
         self.window._refresh_rig_controls()
         self.window.rig_bone_combo.setCurrentIndex(self.window.rig_bone_combo.findData(child.id))
         self._stroke_worker_gate = threading.Event()
-        worker_type = __import__("aurora_standalone.qt_app", fromlist=["_WeightStrokeOcclusionWorker"])
+        worker_type = __import__("nexus_studio.qt_app", fromlist=["_WeightStrokeOcclusionWorker"])
         worker_type = worker_type._WeightStrokeOcclusionWorker
         original_run = worker_type.run
 
@@ -266,7 +266,7 @@ class AnimationPanelTests(unittest.TestCase):
         worker_patcher.start()
         self.addCleanup(worker_patcher.stop)
         self.addCleanup(self._stroke_worker_gate.set)
-        patcher = patch("aurora_standalone.qt_app.MAX_SYNC_VISIBLE_STROKE_TRIANGLES", 0)
+        patcher = patch("nexus_studio.qt_app.MAX_SYNC_VISIBLE_STROKE_TRIANGLES", 0)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.window.weight_brush_strength.setValue(0.5)
@@ -277,7 +277,7 @@ class AnimationPanelTests(unittest.TestCase):
         canvas = self._prepare_visible_paint()
         self._finish_visible_preparation()
         self.assertTrue(self.window._weight_stroke["async_visibility"])
-        from aurora_standalone.qt_app import _visible_weight_vertex
+        from nexus_studio.qt_app import _visible_weight_vertex
         stroke = self.window._weight_stroke
         target = next(
             (x, y) for entries in stroke["bins"].values() for _index, x, y, _depth in entries
@@ -341,7 +341,7 @@ class AnimationPanelTests(unittest.TestCase):
         from unittest.mock import patch
         canvas = self._force_async_visible_stroke()
         before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
-        with patch("aurora_standalone.qt_app.MAX_VISIBLE_STROKE_CANDIDATES", 0), \
+        with patch("nexus_studio.qt_app.MAX_VISIBLE_STROKE_CANDIDATES", 0), \
                 patch.object(self.window, "report_error") as report:
             self._finish_visible_stroke_worker()
             self.assertTrue(report.called)
@@ -430,8 +430,8 @@ class AnimationPanelTests(unittest.TestCase):
 
     def test_motion_panel_exports_selected_clip_to_sl_anim_file(self):
         from unittest.mock import patch
-        from aurora_standalone.anim_export import build_sl_anim
-        from aurora_standalone.avatar_rig import CLASSIC_PROFILE_ID
+        from nexus_studio.anim_export import build_sl_anim
+        from nexus_studio.avatar_rig import CLASSIC_PROFILE_ID
 
         rig = self.window.scene.skeletons[self.skeleton_id]
         rig.profile_id = CLASSIC_PROFILE_ID
@@ -440,7 +440,7 @@ class AnimationPanelTests(unittest.TestCase):
         self.window.rig_skeleton_combo.setCurrentIndex(self.window.rig_skeleton_combo.findData(self.skeleton_id))
         with tempfile.TemporaryDirectory() as directory:
             destination = os.path.join(directory, "walk.anim")
-            with patch("aurora_standalone.qt_app.QFileDialog.getSaveFileName",
+            with patch("nexus_studio.qt_app.QFileDialog.getSaveFileName",
                        return_value=(destination, "Second Life Animation (*.anim)")):
                 self.window.export_sl_animation()
             with open(destination, "rb") as stream:
@@ -463,7 +463,7 @@ class AnimationPanelTests(unittest.TestCase):
             )
             self.window.bvh_target_combo.setCurrentIndex(self.window.bvh_target_combo.findData("generic"))
             self.window.bvh_sample_rate.setValue(30.0)
-            with patch("aurora_standalone.qt_app.QFileDialog.getSaveFileName",
+            with patch("nexus_studio.qt_app.QFileDialog.getSaveFileName",
                        return_value=(destination, "BioVision Hierarchy (*.bvh)")):
                 self.window.export_bvh_animation()
             parsed = read_bvh_file(destination, world_up="+z")
@@ -489,7 +489,7 @@ class AnimationPanelTests(unittest.TestCase):
 
     def test_motion_panel_imports_anim_to_explicit_viewer_target_and_plays_locally(self):
         from unittest.mock import patch
-        from aurora_standalone.anim_export import build_sl_anim
+        from nexus_studio.anim_export import build_sl_anim
 
         self.window.add_viewer_animation_target()
         target_id = self.window.motion_skeleton_combo.currentData()
@@ -501,7 +501,7 @@ class AnimationPanelTests(unittest.TestCase):
             source = os.path.join(directory, "local.anim")
             with open(source, "wb") as stream:
                 stream.write(payload)
-            with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+            with patch("nexus_studio.qt_app.QFileDialog.getOpenFileName",
                        return_value=(source, "Second Life Animation (*.anim)")):
                 self.window.import_sl_animation()
 
@@ -553,7 +553,7 @@ class AnimationPanelTests(unittest.TestCase):
             self.skeleton_id, "Mirror", (-1, 0, 0), (-1, 0, 1), root.id,
         )
         self.window._refresh_rig_controls()
-        with patch("aurora_standalone.qt_app.QInputDialog.getItem",
+        with patch("nexus_studio.qt_app.QInputDialog.getItem",
                    side_effect=[(root.name, True), (mirror.name, True)]):
             self.window.configure_weight_mirror_pair()
         self.assertEqual(mirror.id, self.window._weight_mirror_bone_pairs[(self.skeleton_id, root.id)])
@@ -561,7 +561,7 @@ class AnimationPanelTests(unittest.TestCase):
 
     def test_viewport_weight_paint_preview_cancel_commit_and_undo(self):
         from PySide6.QtCore import QPointF
-        from aurora_standalone.viewport_render import project_world_point
+        from nexus_studio.viewport_render import project_world_point
 
         obj = self.window.scene.objects[self.mesh_id]
         rig = self.window.scene.skeletons[self.skeleton_id]
@@ -652,7 +652,7 @@ class AnimationPanelTests(unittest.TestCase):
 
         self.window.preview_skin_weight_transfer()
         wait_for_preview()
-        with patch("aurora_standalone.qt_app.QMessageBox.question",
+        with patch("nexus_studio.qt_app.QMessageBox.question",
                    return_value=QMessageBox.StandardButton.Apply):
             self.window.apply_skin_weight_transfer()
         self.assertNotEqual(before, self.window.scene.objects[target.id].skin_binding.weights)
@@ -692,7 +692,7 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual(target_mesh, self.window.scene.objects[target_id].to_dict()["mesh"])
         self.assertEqual(source_weights, self.window.scene.objects[self.mesh_id].skin_binding.weights)
 
-        with patch("aurora_standalone.qt_app.QMessageBox.question",
+        with patch("nexus_studio.qt_app.QMessageBox.question",
                    return_value=QMessageBox.StandardButton.Apply):
             self.window.apply_skin_weight_transfer()
         binding = self.window.scene.objects[target_id].skin_binding
@@ -761,7 +761,7 @@ class AnimationPanelTests(unittest.TestCase):
     def test_imported_skin_map_preview_approval_and_undo(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox
-        from aurora_standalone.rigging import UnresolvedSkinData
+        from nexus_studio.rigging import UnresolvedSkinData
 
         mesh = self.window.scene.objects[self.mesh_id]
         rig = self.window.scene.skeletons[self.skeleton_id]
@@ -798,7 +798,7 @@ class AnimationPanelTests(unittest.TestCase):
         self.window._refresh_rig_controls()
 
         self.window.preview_unresolved_skin()
-        with patch("aurora_standalone.qt_app.QMessageBox.question",
+        with patch("nexus_studio.qt_app.QMessageBox.question",
                    return_value=QMessageBox.StandardButton.Yes):
             self.window.approve_unresolved_skin()
         self.assertIsNotNone(mesh.skin_binding)
@@ -817,7 +817,7 @@ class AnimationPanelTests(unittest.TestCase):
 
     def test_collada_diagnostic_pose_preview_is_temporary_and_undo_restores_it(self):
         from tests.standalone.test_collada_ruth2_import import _analytic_two_joint_dae
-        from aurora_standalone.universal_import import import_asset
+        from nexus_studio.universal_import import import_asset
 
         with tempfile.TemporaryDirectory() as directory:
             source = os.path.join(directory, "analytic-controller.dae")
@@ -856,7 +856,7 @@ class AnimationPanelTests(unittest.TestCase):
 
     def test_controller_candidate_preview_rejects_inconsistent_bind_matrices(self):
         from tests.standalone.test_collada_ruth2_import import _analytic_two_joint_dae
-        from aurora_standalone.universal_import import import_asset
+        from nexus_studio.universal_import import import_asset
         from unittest.mock import patch
 
         with tempfile.TemporaryDirectory() as directory:
@@ -898,7 +898,7 @@ class AnimationPanelTests(unittest.TestCase):
 
     def test_creator_bind_override_review_explains_scene_pose_is_not_bind_context(self):
         from tests.standalone.test_collada_ruth2_import import _analytic_two_joint_dae
-        from aurora_standalone.universal_import import import_asset
+        from nexus_studio.universal_import import import_asset
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox
 
@@ -951,7 +951,7 @@ class AnimationPanelTests(unittest.TestCase):
         self.window.save_collada_bind_override()
         self.assertTrue(self.window.collada_preview_bind_override_button.isEnabled())
         self.assertTrue(self.window.collada_approve_bind_override_button.isEnabled())
-        with patch("aurora_standalone.qt_app.QMessageBox.question",
+        with patch("nexus_studio.qt_app.QMessageBox.question",
                    return_value=QMessageBox.StandardButton.Yes):
             with patch.object(self.window, "report_error") as report_error:
                 self.window.preview_collada_bind_override()
@@ -962,7 +962,7 @@ class AnimationPanelTests(unittest.TestCase):
 
     def test_nonrigid_bind_matrix_keeps_exact_entry_and_disables_trs(self):
         from tests.standalone.test_collada_ruth2_import import _analytic_two_joint_dae
-        from aurora_standalone.universal_import import import_asset
+        from nexus_studio.universal_import import import_asset
 
         sheared = _analytic_two_joint_dae().replace(
             "1 0 0 0 0 1 0 -1 0 0 1 0",
@@ -992,7 +992,7 @@ class AnimationPanelTests(unittest.TestCase):
         from unittest.mock import patch
         from PySide6.QtCore import QItemSelectionModel, Qt
         from PySide6.QtWidgets import QMessageBox
-        from aurora_standalone.rigging import UnresolvedSkinData
+        from nexus_studio.rigging import UnresolvedSkinData
 
         rig = self.window.scene.skeletons[self.skeleton_id]
         source_map = [rig.bones[0].name]
@@ -1030,7 +1030,7 @@ class AnimationPanelTests(unittest.TestCase):
         before_preview = self.window.scene.to_dict()
         self.window.rig_pose_translation[0].setValue(0.25)
         self.assertIn("map owner missing", table.item(first_candidate_rows[0], 3).text())
-        with patch("aurora_standalone.qt_app.QMessageBox.information"):
+        with patch("nexus_studio.qt_app.QMessageBox.information"):
             self.window.preview_selected_unresolved_pairs()
         self.assertIsNotNone(self.window._unresolved_batch_preview)
         self.assertTrue(all("max 0.25 m" in item
@@ -1041,8 +1041,8 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual(before_preview, self.window.scene.to_dict())
         self.assertFalse(self.window.unresolved_batch_approve_button.isEnabled())
 
-        with patch("aurora_standalone.qt_app.QMessageBox.information"), \
-             patch("aurora_standalone.qt_app.QMessageBox.question",
+        with patch("nexus_studio.qt_app.QMessageBox.information"), \
+             patch("nexus_studio.qt_app.QMessageBox.question",
                    return_value=QMessageBox.StandardButton.Yes):
             self.window.preview_selected_unresolved_pairs()
             self.window.approve_selected_unresolved_pairs()

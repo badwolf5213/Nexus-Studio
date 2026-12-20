@@ -52,7 +52,7 @@ static int debugSRNA = 0;
 /* Optional progress tracing for diagnosing standalone generator failures on CI. */
 static void makesrna_trace(const char *stage, const char *item = nullptr)
 {
-  if (getenv("AURORA_MAKESRNA_TRACE")) {
+  if (getenv("NEXUS_MAKESRNA_TRACE")) {
     fprintf(stderr, "makesrna: %s%s%s\n", stage, item ? ": " : "", item ? item : "");
     fflush(stderr);
   }

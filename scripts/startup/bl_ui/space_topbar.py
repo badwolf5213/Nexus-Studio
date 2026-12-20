@@ -452,7 +452,7 @@ class TOPBAR_MT_file_import(Menu):
                 translate=False,
             )
         self.layout.separator()
-        self.layout.operator("wm.aurora_import_models", text="Universal Model Import...")
+        self.layout.operator("wm.nexus_import_models", text="Universal Model Import...")
 
 
 class TOPBAR_MT_file_export(Menu):
@@ -467,7 +467,7 @@ class TOPBAR_MT_file_export(Menu):
         row.operator("wm.collection_export_all")
         row.enabled = context.view_layer.has_export_collections
 
-        self.layout.operator("wm.aurora_opensim_export", text="OpenSim COLLADA (.dae)")
+        self.layout.operator("wm.nexus_opensim_export", text="OpenSim COLLADA (.dae)")
 
         self.layout.separator()
 
@@ -718,7 +718,7 @@ class TOPBAR_MT_help(Menu):
         show_developer = context.preferences.view.show_developer_ui
 
         layout.operator("wm.url_open_preset", text="Manual", icon='URL').type = 'MANUAL'
-        layout.operator("wm.aurora_update_check", text="Check for Nexus Studio Updates", icon='FILE_REFRESH').channel = 'stable'
+        layout.operator("wm.nexus_update_check", text="Check for Nexus Studio Updates", icon='FILE_REFRESH').channel = 'stable'
         layout.operator("screen.userpref_show", text="Nexus Studio Preferences...", icon='PREFERENCES')
         layout.separator()
         layout.operator("wm.url_open", text="Support").url = "https://www.blender.org/support"

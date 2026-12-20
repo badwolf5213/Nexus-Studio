@@ -8,8 +8,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from aurora_standalone import chatgpt_auth as auth
-from aurora_standalone.alice_service import (
+from nexus_studio import chatgpt_auth as auth
+from nexus_studio.alice_service import (
     AliceError, AliceService, ChatGPTWorkspaceProvider, ProviderStatus,
 )
 

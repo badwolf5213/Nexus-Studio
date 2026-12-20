@@ -16,14 +16,14 @@ except ImportError:  # Keep the base standalone suite usable without test extras
     collada = None
     np = None
 
-from aurora_standalone.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
-from aurora_standalone.rigging import Bone, SkinBinding, deformed_vertices
-from aurora_standalone.scene import Material, Scene
+from nexus_studio.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
+from nexus_studio.rigging import Bone, SkinBinding, deformed_vertices
+from nexus_studio.scene import Material, Scene
 
 
 @unittest.skipUnless(collada is not None, "install requirements-standalone-interchange-tests.txt")
 class IndependentColladaExportTests(unittest.TestCase):
-    """Read exports through pycollada, which is not used by Aurora at runtime."""
+    """Read exports through pycollada, which is not used by Nexus at runtime."""
 
     def make_scene(self, profile: str):
         scene = Scene()
@@ -122,8 +122,8 @@ class IndependentColladaExportTests(unittest.TestCase):
                   / "Ruth2v4Dev_PartialLindenSkeleton (1).blend")
         if not source.is_file():
             self.skipTest("repository Ruth2 replacement fixture is unavailable")
-        from aurora_standalone.scene import Scene
-        from aurora_standalone.universal_import import import_asset
+        from nexus_studio.scene import Scene
+        from nexus_studio.universal_import import import_asset
 
         scene = Scene()
         import_asset(source, scene)

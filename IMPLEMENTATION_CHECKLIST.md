@@ -19,15 +19,15 @@ Status key: I = implemented in source; T = tested; P = partial; N = not started;
 17. Integrated workspace: P initial sidebar only.
 18. Regression and Windows: P baseline module tests passed; new milestone tests pending; full source compile pending.
 19. Distribution: P baseline runtime preview published, new milestone not yet packaged.
-20. Avatar, Clothing and Animation Studio: P dedicated module/workspace, structural armature review, guarded BVH path, three project Action previews, local versioned skeleton packages and a confirmed checkpointed new-avatar armature setup with project skeleton record are in source. Body templates, rig migration, rigging/clothing, deformation inspection, cross-project animation defaults, Alice integration and verification remain outstanding. See AURORA_AVATAR_STUDIO.md.
-21. Live Mesh / Aurora Viewer integration: P. Aurora-owned static mesh exporter and token-authenticated loopback sender are in source with manual update controls, UVs and diffuse color. The Viewer already provides the receiver, so a separate Viewer plugin is not currently indicated. Rigged meshes, image textures, per-face materials, auto-sync, robust concave triangulation and runtime interoperability remain outstanding. No live-region operation was performed; see `AURORA_LIVE_MESH.md`.
+20. Avatar, Clothing and Animation Studio: P dedicated module/workspace, structural armature review, guarded BVH path, three project Action previews, local versioned skeleton packages and a confirmed checkpointed new-avatar armature setup with project skeleton record are in source. Body templates, rig migration, rigging/clothing, deformation inspection, cross-project animation defaults, Alice integration and verification remain outstanding. See NEXUS_AVATAR_STUDIO.md.
+21. Live Mesh / Aurora Viewer integration: P. Nexus-owned static mesh exporter and token-authenticated loopback sender are in source with manual update controls, UVs and diffuse color. The Viewer already provides the receiver, so a separate Viewer plugin is not currently indicated. Rigged meshes, image textures, per-face materials, auto-sync, robust concave triangulation and runtime interoperability remain outstanding. No live-region operation was performed; see `NEXUS_LIVE_MESH.md`.
 
-## Final development expansion · Universal Import and Updater
+## Final development expansion Â· Universal Import and Updater
 
 Status key for this expansion: **Implemented in source** means code is present; **Verification deferred** means no acceptance claim is made.
 
-- Universal Model Import: **Partially implemented**. File > Import, current-scene multi-file import, folder migration, Asset Library routing, Recovery snapshots, failed-import rollback, root transform scale/axis conversion, bounded BLEND append and per-file reports are in source. Blender-native availability depends on the engine build. Blender 4.2+ GPL importer sources for `.3ds`, `.max` and Maya ASCII `.ma` are pinned and bundled in `scripts/addons_core`; compatibility is **Verification deferred**. `.ma` integration excludes Maya bridge/MEL and `.mb` support and limits texture reads to the scene directory. STEP remains **Blocked** pending a reviewed redistributable runtime. Drag/drop, cancellation/resume, broad unit/material conversion and Alice registry integration remain incomplete. See `AURORA_UNIVERSAL_IMPORT.md`.
-- Update Manager: **Partially implemented**. Asynchronous stable/preview release discovery, source-only development discovery, version comparison, release notes and Help access are in source. Bounded release-package download with progress and pause/resume is implemented for `.aurora-update.zip` assets. Windows updater and packer sources now cover signed full/incremental packages, exact incremental base versions, file hashes, deletion manifests, protected paths, staging, replacement/deletion backups and install-error rollback. The production public key is intentionally unset; installation rejects all packages. App handoff/close integration, startup health rollback, restore UI, preferences/history and updater compilation remain incomplete. See `AURORA_UPDATER.md`.
+- Universal Model Import: **Partially implemented**. File > Import, current-scene multi-file import, folder migration, Asset Library routing, Recovery snapshots, failed-import rollback, root transform scale/axis conversion, bounded BLEND append and per-file reports are in source. Blender-native availability depends on the engine build. Blender 4.2+ GPL importer sources for `.3ds`, `.max` and Maya ASCII `.ma` are pinned and bundled in `scripts/addons_core`; compatibility is **Verification deferred**. `.ma` integration excludes Maya bridge/MEL and `.mb` support and limits texture reads to the scene directory. STEP remains **Blocked** pending a reviewed redistributable runtime. Drag/drop, cancellation/resume, broad unit/material conversion and Alice registry integration remain incomplete. See `NEXUS_UNIVERSAL_IMPORT.md`.
+- Update Manager: **Partially implemented**. Asynchronous stable/preview release discovery, source-only development discovery, version comparison, release notes and Help access are in source. Bounded release-package download with progress and pause/resume is implemented for `.nexus-update.zip` assets. Windows updater and packer sources now cover signed full/incremental packages, exact incremental base versions, file hashes, deletion manifests, protected paths, staging, replacement/deletion backups and install-error rollback. The production public key is intentionally unset; installation rejects all packages. App handoff/close integration, startup health rollback, restore UI, preferences/history and updater compilation remain incomplete. See `NEXUS_UPDATER.md`.
 - Integration review: **Verification deferred** until source inspection is complete; no runtime, GUI or build claims are made.
 - Native application artifact: **Verification deferred**. A manual GitHub Actions workflow is prepared to compile the native Windows runtime and upload a portable ZIP and checksum, without tests, installer, install or release publishing. It has not been triggered. The local Windows x64 LFS checkout encountered upstream HTTP 502; the hosted job must fetch and validate the pinned dependency. Nikki will perform runtime testing after downloading the artifact. See `BUILD_STATUS.md`.
 
@@ -39,15 +39,15 @@ Controlled Alice action execution: P. Strict structured action validation; no un
 
 GitHub read integration: P implementation; registration and live test pending. Git/LFS, publishing and write controls not implemented.
 
-## Development update · 2026-12-14
+## Development update Â· 2026-12-14
 
 T (Linux headless) assembly creation and rollback, project memory opt-in and filtered GitHub listing isolation. P overall multi-step editing and repository management. Decisions are advisory. Object protection flags remain separate.
 
-## Development update · 2026-12-15
+## Development update Â· 2026-12-15
 
 Materials / UV workflow: P. Principled material assignment and Smart UV projection controls added. No automatic texture maps, UV density tools or image assignment.
 
-## Phase 2 update · 2026-12-15
+## Phase 2 update Â· 2026-12-15
 
 Phase 2 Expansion 01: P. Module enable/disable controls, version/dependency display and per-module defaults persist locally. Declared prerequisites are enabled with dependents; disabling a prerequisite disables its enabled dependents. Stale settings expose unavailable modules and can be repaired by enabling them. No dynamic discovery, shared provider service or lazy loading yet; Blender registers built-in UI classes at startup.
 

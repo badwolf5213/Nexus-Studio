@@ -1213,9 +1213,11 @@ enum eSpace_Type : char {
   SPACE_STATUSBAR = 22,
   SPACE_SPREADSHEET = 23,
   SPACE_PROJECT = 24,
-  SPACE_AURORA = 25
+  /* Keep the legacy value stable for saved .blend screens; Nexus is its product name. */
+  SPACE_NEXUS = 25,
+  SPACE_AURORA = SPACE_NEXUS /* Serialized compatibility alias for earlier Nexus builds. */
 
-#define SPACE_TYPE_NUM (SPACE_AURORA + 1)
+#define SPACE_TYPE_NUM (SPACE_NEXUS + 1)
 };
 
 /* use for function args */

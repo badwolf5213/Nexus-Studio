@@ -10,9 +10,9 @@ import unittest
 import uuid
 from pathlib import Path
 
-from aurora_standalone.anim_export import AnimExportError, build_sl_anim, export_sl_anim
-from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationKeyframe
-from aurora_standalone.avatar_rig import create_classic_skeleton
+from nexus_studio.anim_export import AnimExportError, build_sl_anim, export_sl_anim
+from nexus_studio.animation import AnimationClip, AnimationCurve, AnimationKeyframe
+from nexus_studio.avatar_rig import create_classic_skeleton
 
 
 def _read_cstring(payload: bytes, offset: int):

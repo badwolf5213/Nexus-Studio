@@ -16,17 +16,17 @@ try:
 except ImportError:  # pragma: no cover - optional independent test parser
     collada = None
 
-from aurora_standalone.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
-from aurora_standalone.scene import Scene, SceneError
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.universal_import import import_asset
-from aurora_standalone.collada_io import _transform_matrix
-from aurora_standalone.rigging import (
+from nexus_studio.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
+from nexus_studio.scene import Scene, SceneError
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.universal_import import import_asset
+from nexus_studio.collada_io import _transform_matrix
+from nexus_studio.rigging import (
     SkinBinding, Skeleton, Bone, collada_bind_pose_report, deformed_vertices,
     compose_rigid_affine_matrix, decompose_rigid_affine_matrix,
 )
-from aurora_standalone.task_control import TaskCancelled
-from aurora_standalone.operations import OperationEngine
+from nexus_studio.task_control import TaskCancelled
+from nexus_studio.operations import OperationEngine
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "Test Files"
@@ -480,7 +480,7 @@ class Ruth2ColladaControllerImportTests(unittest.TestCase):
                 diagnostic_rig = copy.deepcopy(reopened_rig)
                 pelvis = next(bone for bone in diagnostic_rig.bones if bone.name == "PELVIS")
                 pelvis.pose_rotation_degrees = (0.0, 0.0, 15.0)
-                expected_deformed = __import__("aurora_standalone.rigging", fromlist=["deformed_vertices"])
+                expected_deformed = __import__("nexus_studio.rigging", fromlist=["deformed_vertices"])
                 expected_vertices = expected_deformed.deformed_vertices(diagnostic_rig,
                                                                           reopened_obj.skin_binding)
                 neutral_global = {}

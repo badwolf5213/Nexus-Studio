@@ -1,4 +1,4 @@
-# Aurora Nexus: binaries stored directly in Git; upstream binary/text classifications retained.
+# Nexus Studio: binaries stored directly in Git; upstream binary/text classifications retained.
 *.a -filter -diff -merge -text
 *.whl -filter -diff -merge -text
 *.egg -filter -diff -merge -text

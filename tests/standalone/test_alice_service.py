@@ -6,12 +6,12 @@ from __future__ import annotations
 import threading
 import unittest
 
-from aurora_standalone.alice_service import (
+from nexus_studio.alice_service import (
     AliceError, AliceProposal, AliceService, BillingConsentRequired,
     ProviderStatus, ProviderUnavailable, ProposalNotApproved, RequestCancelled,
 )
-from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest
-from aurora_standalone.scene import Scene
+from nexus_studio.operations import OperationEngine, OperationError, OperationRequest
+from nexus_studio.scene import Scene
 
 
 class FakeProvider:

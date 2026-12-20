@@ -8,12 +8,12 @@ import uuid
 import copy
 from pathlib import Path
 
-from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
-from aurora_standalone.operations import OperationEngine, OperationError
-from aurora_standalone.rigging import deformed_vertices
-from aurora_standalone.scene import Scene, SceneError
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.universal_import import import_asset
+from nexus_studio.animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
+from nexus_studio.operations import OperationEngine, OperationError
+from nexus_studio.rigging import deformed_vertices
+from nexus_studio.scene import Scene, SceneError
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.universal_import import import_asset
 
 
 class NativeAnimationTests(unittest.TestCase):

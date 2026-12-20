@@ -154,7 +154,7 @@ const uchar *get_color_ptr(const bTheme *btheme, int spacetype, int colorid)
           break;
         case SPACE_USERPREF:
         case SPACE_PROJECT:
-        case SPACE_AURORA:
+        case SPACE_NEXUS:
           ts = &btheme->space_preferences;
           break;
         case SPACE_CONSOLE:
@@ -224,7 +224,7 @@ const uchar *get_color_ptr(const bTheme *btheme, int spacetype, int colorid)
                    SPACE_PROPERTIES,
                    SPACE_USERPREF,
                    SPACE_PROJECT,
-                   SPACE_AURORA))
+                   SPACE_NEXUS))
           {
             cp = btheme->tui.panel_text;
           }

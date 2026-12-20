@@ -21,10 +21,10 @@ $pythonPath = $pythonCommand.Source
 & $pythonPath -c "import PySide6, numpy, mapbox_earcut, zstandard, manifold3d, PyInstaller, PIL, jwt, cryptography; print('Standalone build dependencies available')"
 if ($LASTEXITCODE -ne 0) { throw "The selected Python environment is missing standalone build dependencies." }
 
-$brand = Join-Path $repo "build_files\aurora\branding"
+$brand = Join-Path $repo "build_files\nexus_studio\branding"
 $applicationDocs = @(
     "README.md",
-    "AURORA_STANDALONE_FOUNDATION.md",
+    "NEXUS_STANDALONE_FOUNDATION.md",
     "licenses\AVATAR_SKELETON_ATTRIBUTION.md",
     "licenses\SL_AVATAR_SHAPE_ATTRIBUTION.md",
     "COPYING",
@@ -36,9 +36,9 @@ foreach ($document in $applicationDocs) {
         throw "Required in-app documentation or license notice is missing: $document"
     }
 }
-foreach ($name in @("AN_Emblem_Clean.png", "NS_Emblem_Clean.ico", "Nexus_Banner.png")) {
+foreach ($name in @("Nexus_Emblem_Clean.png", "NS_Emblem_Clean.ico", "Nexus_Banner.png")) {
     if (-not (Test-Path -LiteralPath (Join-Path $brand $name) -PathType Leaf)) {
-        throw "Required Aurora artwork is missing: $name"
+        throw "Required Nexus artwork is missing: $name"
     }
 }
 
@@ -69,11 +69,11 @@ try {
         "--icon", $icon, "--collect-all", "mapbox_earcut", "--collect-all", "manifold3d",
         "--collect-all", "cryptography", "--hidden-import", "jwt",
         "--hidden-import", "zstandard",
-        "--add-data", ((Join-Path $brand "AN_Emblem_Clean.png") + ";nexus-art"),
+        "--add-data", ((Join-Path $brand "Nexus_Emblem_Clean.png") + ";nexus-art"),
         "--add-data", ($icon + ";nexus-art"),
         "--add-data", ((Join-Path $brand "Nexus_Banner.png") + ";nexus-art"),
-        "--add-data", ((Join-Path $repo "aurora_standalone\data\avatar_shape_parameters.json") + ";aurora_standalone\data"),
-        "--add-data", ((Join-Path $repo "aurora_standalone\data\viewer_collision_baselines.json") + ";aurora_standalone\data"),
+        "--add-data", ((Join-Path $repo "nexus_studio\data\avatar_shape_parameters.json") + ";nexus_studio\data"),
+        "--add-data", ((Join-Path $repo "nexus_studio\data\viewer_collision_baselines.json") + ";nexus_studio\data"),
         "--add-data", ($buildInfo + ";.")
     )
     foreach ($document in $applicationDocs) {

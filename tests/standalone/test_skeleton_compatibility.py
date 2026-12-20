@@ -2,8 +2,8 @@ import copy
 import unittest
 import uuid
 
-from aurora_standalone.rigging import Bone, Skeleton
-from aurora_standalone.skeleton_compatibility import (
+from nexus_studio.rigging import Bone, Skeleton
+from nexus_studio.skeleton_compatibility import (
     _expected_bones,
     _reference_matrix,
     format_skeleton_compatibility_report,

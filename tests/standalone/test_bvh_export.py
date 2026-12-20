@@ -10,14 +10,14 @@ import unittest
 import uuid
 from pathlib import Path
 
-from aurora_standalone.animation import AnimationClip, AnimationCurve, AnimationKeyframe
-from aurora_standalone.bvh_export import BvhExportError, build_bvh, export_bvh
-from aurora_standalone.rigging import Bone, Skeleton
-from aurora_standalone.scene import Scene
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.task_control import TaskCancelled
-from aurora_standalone.universal_import import import_asset
-from aurora_standalone.skeleton_compatibility import (
+from nexus_studio.animation import AnimationClip, AnimationCurve, AnimationKeyframe
+from nexus_studio.bvh_export import BvhExportError, build_bvh, export_bvh
+from nexus_studio.rigging import Bone, Skeleton
+from nexus_studio.scene import Scene
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.task_control import TaskCancelled
+from nexus_studio.universal_import import import_asset
+from nexus_studio.skeleton_compatibility import (
     VIEWER_ANIMATION_PROFILE_ID, create_viewer_animation_skeleton, create_viewer_arm_raise_clip,
     create_viewer_walk_in_place_clip, viewer_bvh_animation_aliases, viewer_skeleton_reference,
 )

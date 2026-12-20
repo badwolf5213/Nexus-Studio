@@ -14,10 +14,10 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 
-from aurora_standalone.gpu_viewport import build_mesh_geometry
-from aurora_standalone.scene import Scene
-from aurora_standalone.universal_import import UniversalImportError, import_asset
-from aurora_standalone.viewport import ViewportLayout
+from nexus_studio.gpu_viewport import build_mesh_geometry
+from nexus_studio.scene import Scene
+from nexus_studio.universal_import import UniversalImportError, import_asset
+from nexus_studio.viewport import ViewportLayout
 
 
 _MODEL_SUFFIXES = frozenset({

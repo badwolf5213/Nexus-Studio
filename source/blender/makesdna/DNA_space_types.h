@@ -1333,7 +1333,7 @@ struct SpaceProject {
   /* End 'SpaceLink' header. */
 };
 
-/** Nexus Studio command and conversation editor. */
+/** Nexus Studio command and conversation editor. The SDNA name stays stable for saved screens. */
 struct SpaceAurora {
   DNA_DEFINE_CXX_METHODS(SpaceAurora)
 
@@ -1354,6 +1354,9 @@ struct SpaceAurora {
   char scroll_if_at_bottom = 0;
   char _pad1[4] = {};
 };
+
+/* Runtime source name; the serialized structure remains SpaceAurora for .blend compatibility. */
+using SpaceNexus = SpaceAurora;
 
 /** \} */
 

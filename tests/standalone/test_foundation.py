@@ -22,32 +22,32 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import zipfile
 
-from aurora_standalone.blend_file import BlendFileError, inspect_blend_file
-from aurora_standalone.blend_io import BlendImportError, _read_blend_node_maps, _rotation_degrees, import_blend
-from aurora_standalone.auto_recovery import AutoRecoveryStore
-from aurora_standalone.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
-from aurora_standalone.avatar_rig import CLASSIC_JOINTS
-from aurora_standalone.collada_io import ColladaImportError, import_collada
-from aurora_standalone.gltf_io import GltfImportError, import_gltf
-from aurora_standalone.gpu_viewport import build_mesh_buffers, build_mesh_geometry, view_projection
-from aurora_standalone.live_mesh import (
+from nexus_studio.blend_file import BlendFileError, inspect_blend_file
+from nexus_studio.blend_io import BlendImportError, _read_blend_node_maps, _rotation_degrees, import_blend
+from nexus_studio.auto_recovery import AutoRecoveryStore
+from nexus_studio.collada_export import ColladaExportError, export_collada, rigged_collada_preflight
+from nexus_studio.avatar_rig import CLASSIC_JOINTS
+from nexus_studio.collada_io import ColladaImportError, import_collada
+from nexus_studio.gltf_io import GltfImportError, import_gltf
+from nexus_studio.gpu_viewport import build_mesh_buffers, build_mesh_geometry, view_projection
+from nexus_studio.live_mesh import (
     MAGIC as LIVE_MESH_MAGIC, MAX_FRAME_BYTES as LIVE_MESH_MAX_FRAME_BYTES,
     LiveMeshClient, LiveMeshError, build_snapshot, capture_snapshot_source,
 )
-from aurora_standalone.maya_ascii_io import MayaAsciiImportError, import_maya_ascii
-from aurora_standalone.project_format import NexusFormatError, load_project, save_project
-from aurora_standalone.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
-from aurora_standalone.preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
-from aurora_standalone.obj_io import ObjFormatError, export_obj, import_obj
-from aurora_standalone.scene_project import load_scene_project, save_scene_project
-from aurora_standalone.source_documents import SourceDocument
-from aurora_standalone.scene import Material, MeshData, Scene, SceneError
-from aurora_standalone.text_geometry import _cap_triangle_faces, _ring_groups, create_text_mesh
-from aurora_standalone.stl_io import StlFormatError, export_stl, import_stl
-from aurora_standalone.three_ds_io import ThreeDSFormatError, import_3ds
-from aurora_standalone.universal_import import UniversalImportError, import_asset
-from aurora_standalone.viewport import ViewportError, ViewportLayout
-from aurora_standalone.viewport_render import (
+from nexus_studio.maya_ascii_io import MayaAsciiImportError, import_maya_ascii
+from nexus_studio.project_format import NexusFormatError, load_project, save_project
+from nexus_studio.operations import OperationEngine, OperationError, OperationRequest, RecoveryManager
+from nexus_studio.preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
+from nexus_studio.obj_io import ObjFormatError, export_obj, import_obj
+from nexus_studio.scene_project import load_scene_project, save_scene_project
+from nexus_studio.source_documents import SourceDocument
+from nexus_studio.scene import Material, MeshData, Scene, SceneError
+from nexus_studio.text_geometry import _cap_triangle_faces, _ring_groups, create_text_mesh
+from nexus_studio.stl_io import StlFormatError, export_stl, import_stl
+from nexus_studio.three_ds_io import ThreeDSFormatError, import_3ds
+from nexus_studio.universal_import import UniversalImportError, import_asset
+from nexus_studio.viewport import ViewportError, ViewportLayout
+from nexus_studio.viewport_render import (
     ViewportRenderError, pick_edge, pick_face, pick_object, pick_scene, pick_vertex,
     project_scene, projected_components_in_rect, scene_bounds,
 )
@@ -429,7 +429,7 @@ class SceneModelTests(unittest.TestCase):
             save_scene_project(
                 path, name="Source preservation", scene=Scene(),
                 assets={source.asset_id: source_bytes},
-                media_types={source.asset_id: "application/vnd.aurora.source-document"},
+                media_types={source.asset_id: "application/vnd.nexus.source-document"},
                 source_documents=(source,),
             )
             reopened = load_scene_project(path)
@@ -638,7 +638,7 @@ class LiveMeshSnapshotTests(unittest.TestCase):
 
             receiver_thread = threading.Thread(target=receiver, daemon=True)
             receiver_thread.start()
-            with patch("aurora_standalone.live_mesh.token_path", return_value=token_file):
+            with patch("nexus_studio.live_mesh.token_path", return_value=token_file):
                 client = LiveMeshClient(port_number)
                 try:
                     client.submit(snapshot)
@@ -772,7 +772,7 @@ class StandaloneBuildPreparationTests(unittest.TestCase):
         license_stager = (root / "build_files" / "standalone" / "copy_runtime_licenses.py").read_text(encoding="utf-8")
         for package in ("pyjwt", "cryptography", "cffi", "pycparser"):
             self.assertIn(f'"{package}"', license_stager)
-        for document in ("README.md", "AURORA_STANDALONE_FOUNDATION.md", "COPYING",
+        for document in ("README.md", "NEXUS_STANDALONE_FOUNDATION.md", "COPYING",
                          "doc\\license\\GPL-license.txt", "release\\license\\license.md"):
             self.assertIn(f'"{document}"', script)
         self.assertIn('"--add-data", ((Join-Path $repo $document) + ";."))', script)
@@ -832,9 +832,9 @@ class PreferencesServiceTests(unittest.TestCase):
 class DiagnosticsServiceTests(unittest.TestCase):
     def test_diagnostics_write_only_to_a_bounded_local_log_file(self):
         import logging
-        from aurora_standalone.diagnostics import configure_diagnostics
+        from nexus_studio.diagnostics import configure_diagnostics
 
-        logger = logging.getLogger("aurora_standalone")
+        logger = logging.getLogger("nexus_studio")
         previous_handlers = list(logger.handlers)
         logger.handlers = []
         try:
@@ -855,7 +855,7 @@ class DiagnosticsServiceTests(unittest.TestCase):
             logger.handlers = previous_handlers
 class AutoRecoveryStoreTests(unittest.TestCase):
     def test_snapshot_round_trip_retains_project_assets_and_prunes_old_entries(self):
-        from aurora_standalone.viewport import ViewportLayout
+        from nexus_studio.viewport import ViewportLayout
 
         with tempfile.TemporaryDirectory() as directory:
             store = AutoRecoveryStore(directory, retention=2)
@@ -893,7 +893,7 @@ class AutoRecoveryStoreTests(unittest.TestCase):
             self.assertEqual(1, len(store.entries()))
 
     def test_invalid_snapshot_is_not_registered_or_left_partial(self):
-        from aurora_standalone.viewport import ViewportLayout
+        from nexus_studio.viewport import ViewportLayout
 
         with tempfile.TemporaryDirectory() as directory:
             store = AutoRecoveryStore(directory)
@@ -905,8 +905,8 @@ class AutoRecoveryStoreTests(unittest.TestCase):
             self.assertEqual((), store.entries())
 
     def test_store_prunes_old_snapshots_to_respect_aggregate_disk_limit(self):
-        from aurora_standalone import auto_recovery
-        from aurora_standalone.viewport import ViewportLayout
+        from nexus_studio import auto_recovery
+        from nexus_studio.viewport import ViewportLayout
 
         scene = Scene()
         scene.add_box("Recovery", (1.0, 1.0, 1.0))
@@ -1470,7 +1470,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
         engine = OperationEngine(scene)
         before = scene.to_dict()
         generation = engine.generation
-        with patch("aurora_standalone.operations._pack_history_state", side_effect=MemoryError("simulated")):
+        with patch("nexus_studio.operations._pack_history_state", side_effect=MemoryError("simulated")):
             with self.assertRaisesRegex(OperationError, "undo history could not be stored"):
                 engine.execute("move_object", {"object_id": obj.id, "delta": (1, 0, 0)})
         self.assertEqual(before, scene.to_dict())
@@ -2767,7 +2767,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_bento_export_uses_per_mesh_joint_palette_not_total_skeleton_size(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         scene = Scene()
         mesh = scene.add_box("Bento hand mesh", (0.2, 0.2, 0.2))
@@ -2801,7 +2801,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_bento_profile_checks_exported_ancestor_names(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         scene = Scene()
         mesh = scene.add_box("Bento accessory", (0.1, 0.1, 0.1))
@@ -2824,7 +2824,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_fitted_mesh_profile_accepts_collision_volume_joint_and_reports_it(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         scene = Scene()
         mesh = scene.add_box("Fitted shirt", (0.2, 0.2, 0.2))
@@ -2853,7 +2853,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_fitted_report_identifies_active_shape_effects_not_weighted_by_this_mesh(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
         scene = Scene()
         mesh = scene.add_box("Fitted belly panel", (0.2, 0.2, 0.2))
         rig = scene.create_classic_avatar_skeleton("Fitted rig")
@@ -2878,7 +2878,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_fitted_mesh_does_not_require_unused_collision_bones(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         scene = Scene()
         mesh = scene.add_box("Fitted sleeve", (0.2, 0.2, 0.2))
@@ -2900,7 +2900,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_fitted_report_names_missing_shape_effect_bones_without_inventing_them(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         scene = Scene()
         mesh = scene.add_box("Fitted top", (0.2, 0.2, 0.2))
@@ -2924,7 +2924,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_fitted_preflight_rejects_invalid_collision_weights(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         scene = Scene()
         mesh = scene.add_box("Invalid fitted mesh", (0.2, 0.2, 0.2))
@@ -2942,7 +2942,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_shared_skeleton_exports_distinct_palettes_for_each_mesh(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         scene = Scene()
         body = scene.add_box("Body", (0.2, 0.2, 0.2))
@@ -2972,7 +2972,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_export_rejects_over_110_weighted_joints_without_reducing_weights(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         scene = Scene()
         mesh = scene.add_box("High-joint garment", (0.2, 0.2, 0.2))
@@ -3005,7 +3005,7 @@ class StandaloneRiggingTests(unittest.TestCase):
 
     def test_export_uses_source_inverse_bind_and_full_rest_rotation(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         scene = Scene()
         mesh = scene.add_box("Transformed rig mesh", (0.2, 0.2, 0.2))
@@ -3033,7 +3033,7 @@ class StandaloneRiggingTests(unittest.TestCase):
                          [float(value) for value in root_joint.text.split()][:8])
 
     def test_collada_export_refuses_unresolved_imported_skin_without_touching_destination(self):
-        from aurora_standalone.rigging import UnresolvedSkinData
+        from nexus_studio.rigging import UnresolvedSkinData
 
         scene = Scene()
         mesh = scene.add_box("Unresolved garment", (0.2, 0.2, 0.2))
@@ -3264,7 +3264,7 @@ class UvDiffusePreviewTests(unittest.TestCase):
     def setUpClass(cls):
         os.environ["QT_QPA_PLATFORM"] = "offscreen"
         from PySide6.QtWidgets import QApplication
-        from aurora_standalone.qt_app import UVEditorCanvas
+        from nexus_studio.qt_app import UVEditorCanvas
 
         cls.app = QApplication.instance() or QApplication([])
         cls.canvas_type = UVEditorCanvas
@@ -3285,7 +3285,7 @@ class UvDiffusePreviewTests(unittest.TestCase):
 
     def test_diffuse_preview_decodes_caches_and_reports_missing_assets(self):
         from types import SimpleNamespace
-        from aurora_standalone.scene import Material, Scene
+        from nexus_studio.scene import Material, Scene
 
         scene = Scene()
         obj = scene.add_plane("Textured plane", 1, 1)
@@ -3310,7 +3310,7 @@ class UvDiffusePreviewTests(unittest.TestCase):
     def test_uv_canvas_draws_diffuse_image_and_respects_preview_toggle(self):
         from types import SimpleNamespace
         from PySide6.QtGui import QColor, QImage
-        from aurora_standalone.scene import Material, Scene
+        from nexus_studio.scene import Material, Scene
 
         scene = Scene()
         obj = scene.add_plane("UV preview plane", 1, 1)
@@ -3340,7 +3340,7 @@ class UvDiffusePreviewTests(unittest.TestCase):
     def test_uv_canvas_can_inspect_normal_map_as_raw_image(self):
         from types import SimpleNamespace
         from PySide6.QtWidgets import QComboBox
-        from aurora_standalone.scene import Material, Scene
+        from nexus_studio.scene import Material, Scene
 
         scene = Scene()
         obj = scene.add_plane("Normal map inspection", 1, 1)
@@ -3391,17 +3391,17 @@ class DesktopShellWiringTests(unittest.TestCase):
         cls.settings_dir.cleanup()
 
     def _new_window(self, settings=None):
-        from aurora_standalone.qt_app import AuroraMainWindow
+        from nexus_studio.qt_app import NexusMainWindow
 
         if settings is None:
             type(self).settings_counter += 1
             path = Path(type(self).settings_dir.name) / f"session-{type(self).settings_counter}.ini"
             settings = type(self).qsettings_class(str(path), type(self).qsettings_class.Format.IniFormat)
-        with patch("aurora_standalone.qt_app.QSettings", return_value=settings):
-            return AuroraMainWindow()
+        with patch("nexus_studio.qt_app.QSettings", return_value=settings):
+            return NexusMainWindow()
 
     def test_main_window_docks_and_nexus_project_round_trip(self):
-        from aurora_standalone.scene_project import load_scene_project
+        from nexus_studio.scene_project import load_scene_project
         window = self._new_window()
         # Context actions mark scene selection dirty; this wiring test does not
         # exercise the interactive discard confirmation.
@@ -3419,7 +3419,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                              "Knife Cut", "Loop Cut"}
                             <= quick_access)
             toolbars = window.findChildren(self.toolbar_class)
-            self.assertEqual(["AuroraQuickAccessToolbar"], [toolbar.objectName() for toolbar in toolbars])
+            self.assertEqual(["NexusQuickAccessToolbar"], [toolbar.objectName() for toolbar in toolbars])
             self.assertTrue(all(toolbar.orientation() == self.qt.Orientation.Horizontal for toolbar in toolbars))
             self.assertIn("QMenuBar::item:selected", window.styleSheet())
             self.assertIn("QMenu::item:selected", window.styleSheet())
@@ -3450,9 +3450,9 @@ class DesktopShellWiringTests(unittest.TestCase):
             menu_actions["Edit as Editable Poly (Polygon Level)"].trigger()
             self.assertEqual("face", window.scene.selection_mode)
             self.assertEqual("Modify", window.command_tabs.tabText(window.command_tabs.currentIndex()))
-            self.assertEqual("UVMap_Aurora", window.uv_map_name.text())
+            self.assertEqual("UVMap_Nexus", window.uv_map_name.text())
             self.assertGreaterEqual(window.command_dock.minimumWidth(), 220)
-            with patch("aurora_standalone.qt_app.QInputDialog.getText", return_value=("House Parts", True)):
+            with patch("nexus_studio.qt_app.QInputDialog.getText", return_value=("House Parts", True)):
                 window.create_selection_set_for_object(obj.id)
             self.assertEqual([obj.id], window.scene.selection_sets["House Parts"]["object_ids"])
             obj.mesh.uv_maps["UVMap"] = [[(0.0, 0.0)] * len(face) for face in obj.mesh.faces]
@@ -3521,7 +3521,7 @@ class DesktopShellWiringTests(unittest.TestCase):
 
     def test_fitted_preflight_ui_exposes_collision_and_shape_limitations(self):
         import uuid
-        from aurora_standalone.rigging import Bone, SkinBinding
+        from nexus_studio.rigging import Bone, SkinBinding
 
         window = self._new_window()
         try:
@@ -3537,7 +3537,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             )
             window.scene.active_object_id = mesh.id
             label = "Second Life Fitted Mesh (collision-volume joints)"
-            with patch("aurora_standalone.qt_app.QInputDialog.getItem", return_value=(label, True)):
+            with patch("nexus_studio.qt_app.QInputDialog.getItem", return_value=(label, True)):
                 report = window.preflight_active_rig()
             self.assertIsNotNone(report)
             tooltip = window.rig_status.toolTip()
@@ -3590,7 +3590,7 @@ class DesktopShellWiringTests(unittest.TestCase):
     def test_cpu_texture_triangle_maps_image_to_uv_corners(self):
         from PySide6.QtCore import QPointF
         from PySide6.QtGui import QColor, QImage, QPainter
-        from aurora_standalone.qt_app import _paint_textured_triangle, _texture_transform_for_triangle
+        from nexus_studio.qt_app import _paint_textured_triangle, _texture_transform_for_triangle
 
         points = [(4.0, 4.0), (36.0, 4.0), (4.0, 36.0)]
         uvs = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)]
@@ -3616,8 +3616,8 @@ class DesktopShellWiringTests(unittest.TestCase):
     def test_cpu_fallback_shows_embedded_diffuse_texture_on_uv_mapped_mesh(self):
         from PySide6.QtCore import QBuffer, QIODevice
         from PySide6.QtGui import QColor, QImage, QPainter
-        from aurora_standalone.scene import Material
-        from aurora_standalone.viewport_render import project_scene
+        from nexus_studio.scene import Material
+        from nexus_studio.viewport_render import project_scene
 
         window = self._new_window()
         try:
@@ -3671,7 +3671,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                 texture_image = QImage(8, 8, QImage.Format.Format_RGBA8888)
                 texture_image.fill(QColor("#8b4b24"))
                 self.assertTrue(texture_image.save(str(texture_path), "PNG"))
-                with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                with patch("nexus_studio.qt_app.QFileDialog.getOpenFileName",
                            return_value=(str(texture_path), "")):
                     window.load_material_map()
 
@@ -3707,7 +3707,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_alice_connection_intro_hides_after_workspace_signin(self):
-        from aurora_standalone.alice_service import ProviderStatus
+        from nexus_studio.alice_service import ProviderStatus
         window = self._new_window()
         try:
             with patch.object(window._chatgpt_provider, "status", return_value=ProviderStatus(
@@ -3724,7 +3724,7 @@ class DesktopShellWiringTests(unittest.TestCase):
 
     def test_separately_billed_api_requires_preference_and_per_request_confirmation(self):
         from PySide6.QtWidgets import QMessageBox
-        from aurora_standalone.alice_service import ProviderStatus
+        from nexus_studio.alice_service import ProviderStatus
 
         window = self._new_window()
         window.alice_composer.setPlainText("Explain this model")
@@ -3733,7 +3733,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         )
         try:
             with patch.object(window.alice_service, "status", return_value=api_status), \
-                    patch("aurora_standalone.qt_app.QMessageBox.question") as confirm, \
+                    patch("nexus_studio.qt_app.QMessageBox.question") as confirm, \
                     patch.object(window._alice_pool, "start") as start:
                 window.settings.setValue("standalone/alice_allow_separate_api_billing", False)
                 window.send_alice_message()
@@ -3773,7 +3773,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             return QDialog.DialogCode.Accepted
 
         try:
-            with patch("aurora_standalone.qt_app.QDialog.exec", new=inspect_dialog):
+            with patch("nexus_studio.qt_app.QDialog.exec", new=inspect_dialog):
                 window.show_alice_account_settings()
             self.assertEqual(1, observed["combos"])
             self.assertIn("Continue with ChatGPT", observed["buttons"])
@@ -3788,8 +3788,8 @@ class DesktopShellWiringTests(unittest.TestCase):
 
     def test_fake_alice_provider_runs_off_thread_and_applies_reviewed_undoable_action(self):
         from PySide6.QtWidgets import QMessageBox
-        from aurora_standalone.alice_service import AliceProposal, ProviderStatus
-        from aurora_standalone.operations import OperationRequest
+        from nexus_studio.alice_service import AliceProposal, ProviderStatus
+        from nexus_studio.operations import OperationRequest
 
         class FakeProvider:
             provider_id = "ui-fake"
@@ -3826,7 +3826,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
             self.assertIsNone(window._alice_request_worker)
             self.assertTrue(window.alice_apply_button.isEnabled())
-            with patch("aurora_standalone.qt_app.QMessageBox.question",
+            with patch("nexus_studio.qt_app.QMessageBox.question",
                        return_value=QMessageBox.StandardButton.Apply):
                 window.apply_alice_proposal()
             self.assertEqual(["Reviewed Block"], [obj.name for obj in window.scene.objects.values()])
@@ -3839,8 +3839,8 @@ class DesktopShellWiringTests(unittest.TestCase):
 
     def test_classic_material_maps_assign_replace_remove_undo_and_save(self):
         from PySide6.QtGui import QColor, QImage
-        from aurora_standalone.scene import Material
-        from aurora_standalone.scene_project import load_scene_project
+        from nexus_studio.scene import Material
+        from nexus_studio.scene_project import load_scene_project
 
         window = self._new_window()
         try:
@@ -3860,7 +3860,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                 write_png(first, (128, 128, 128, 255))
                 write_png(second, (220, 220, 220, 255))
                 window.material_map_role.setCurrentIndex(window.material_map_role.findData("bump"))
-                with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                with patch("nexus_studio.qt_app.QFileDialog.getOpenFileName",
                            side_effect=[(str(first), ""), (str(second), "")]):
                     window.load_material_map()
                     first_id = window.scene.materials[material.id].texture_maps["bump"]
@@ -3881,7 +3881,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                     self.assertIsNotNone(window._run("set_material_map", {
                         "material_id": material.id, "role": role, "asset_id": second_id,
                     }))
-                with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                with patch("nexus_studio.qt_app.QFileDialog.getOpenFileName",
                            return_value=(str(folder / "missing.png"), "")), \
                      patch.object(window, "report_error") as report_error:
                     window.load_material_map()
@@ -3985,7 +3985,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_material_picker_selects_objects_and_faces_by_material(self):
-        from aurora_standalone.scene import Material
+        from nexus_studio.scene import Material
 
         window = self._new_window()
         window._confirm_discard = lambda: True
@@ -4014,7 +4014,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_classic_map_ui_rejects_malformed_image_without_scene_change(self):
-        from aurora_standalone.scene import Material
+        from nexus_studio.scene import Material
 
         window = self._new_window()
         try:
@@ -4026,7 +4026,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 invalid = Path(directory) / "invalid.png"
                 invalid.write_bytes(b"not an image")
-                with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                with patch("nexus_studio.qt_app.QFileDialog.getOpenFileName",
                            return_value=(str(invalid), "")), \
                      patch.object(window, "report_error") as report_error:
                     window.load_material_map()
@@ -4162,7 +4162,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_automatic_recovery_worker_restores_unsaved_scene(self):
-        from aurora_standalone.auto_recovery import AutoRecoveryStore
+        from nexus_studio.auto_recovery import AutoRecoveryStore
 
         window = self._new_window()
         window._confirm_discard = lambda: True
@@ -4181,7 +4181,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                 window.scene.add_box("Later unsaved object", (1.0, 1.0, 1.0))
                 labels = [f"{entry.display_name}  [{index + 1}]"
                           for index, entry in enumerate(entries)]
-                with patch("aurora_standalone.qt_app.QInputDialog.getItem",
+                with patch("nexus_studio.qt_app.QInputDialog.getItem",
                            return_value=(labels[0], True)):
                     window.recover_automatic_snapshot()
                 self.assertEqual(["Unsaved recovered object"],
@@ -4194,7 +4194,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_model_import_runs_off_thread_then_commits_as_one_undoable_change(self):
-        from aurora_standalone.qt_app import QFileDialog
+        from nexus_studio.qt_app import QFileDialog
 
         window = self._new_window()
         window._confirm_discard = lambda: True
@@ -4205,7 +4205,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                 source = Path(directory) / "triangle.obj"
                 source.write_text("o Imported\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", encoding="utf-8")
                 with patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")), \
-                     patch("aurora_standalone.qt_app.QMessageBox.information"):
+                     patch("nexus_studio.qt_app.QMessageBox.information"):
                     window.import_model()
                     deadline = time.monotonic() + 5
                     while window._import_worker is not None and time.monotonic() < deadline:
@@ -4223,8 +4223,8 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_import_result_is_discarded_if_user_changes_projects_during_parse(self):
-        from aurora_standalone.qt_app import QFileDialog
-        from aurora_standalone.universal_import import UniversalImportResult
+        from nexus_studio.qt_app import QFileDialog
+        from nexus_studio.universal_import import UniversalImportResult
 
         window = self._new_window()
         window._confirm_discard = lambda: True
@@ -4241,7 +4241,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 source = Path(directory) / "slow.obj"
                 source.write_text("ignored by test importer", encoding="utf-8")
-                with patch("aurora_standalone.qt_app.import_asset", side_effect=slow_import), \
+                with patch("nexus_studio.qt_app.import_asset", side_effect=slow_import), \
                      patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")):
                     window.import_model()
                     self.assertTrue(entered.wait(3), "import worker did not start")
@@ -4265,7 +4265,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_model_export_stages_and_publishes_off_thread(self):
-        from aurora_standalone.qt_app import QFileDialog
+        from nexus_studio.qt_app import QFileDialog
 
         window = self._new_window()
         window._confirm_discard = lambda: True
@@ -4285,14 +4285,14 @@ class DesktopShellWiringTests(unittest.TestCase):
                 self.assertFalse(errors)
                 self.assertTrue(target.is_file())
                 self.assertIn("o Exported", target.read_text(encoding="utf-8"))
-                self.assertFalse(list(Path(directory).glob(".aurora-export-*")))
+                self.assertFalse(list(Path(directory).glob(".nexus-export-*")))
         finally:
             window.close()
             window.deleteLater()
             self.app.processEvents()
 
     def test_model_export_worker_publishes_obj_material_library_and_textures(self):
-        from aurora_standalone.qt_app import QFileDialog
+        from nexus_studio.qt_app import QFileDialog
 
         window = self._new_window()
         errors = []
@@ -4317,14 +4317,14 @@ class DesktopShellWiringTests(unittest.TestCase):
                 self.assertFalse(errors)
                 self.assertTrue(target.is_file())
                 self.assertTrue(target.with_suffix(".mtl").is_file())
-                self.assertEqual([payload], [item.read_bytes() for item in Path(directory).glob("AuroraTexture_*.png")])
+                self.assertEqual([payload], [item.read_bytes() for item in Path(directory).glob("NexusTexture_*.png")])
         finally:
             window.close()
             window.deleteLater()
             self.app.processEvents()
 
     def test_export_publication_failure_restores_existing_file_set(self):
-        from aurora_standalone.qt_app import _ExportWorker
+        from nexus_studio.qt_app import _ExportWorker
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -4343,15 +4343,15 @@ class DesktopShellWiringTests(unittest.TestCase):
                     raise OSError("simulated sidecar publication error")
                 return real_replace(source, destination)
 
-            with patch("aurora_standalone.qt_app.os.replace", side_effect=fail_on_texture_publish):
+            with patch("nexus_studio.qt_app.os.replace", side_effect=fail_on_texture_publish):
                 with self.assertRaisesRegex(OSError, "simulated sidecar"):
                     _ExportWorker._publish(staging, target)
             self.assertEqual("original DAE", target.read_text(encoding="utf-8"))
             self.assertEqual("original texture", sidecar.read_text(encoding="utf-8"))
-            self.assertFalse(list(root.glob(".aurora-export-backup-*")))
+            self.assertFalse(list(root.glob(".nexus-export-backup-*")))
 
     def test_export_cancellation_during_publication_restores_existing_file_set(self):
-        from aurora_standalone.qt_app import _ExportCancelled, _ExportWorker
+        from nexus_studio.qt_app import _ExportCancelled, _ExportWorker
 
         cancel = threading.Event()
         with tempfile.TemporaryDirectory() as directory:
@@ -4372,12 +4372,12 @@ class DesktopShellWiringTests(unittest.TestCase):
                     cancel.set()
                 return result
 
-            with patch("aurora_standalone.qt_app.os.replace", side_effect=cancel_after_first_install):
+            with patch("nexus_studio.qt_app.os.replace", side_effect=cancel_after_first_install):
                 with self.assertRaises(_ExportCancelled):
                     _ExportWorker._publish(staging, target, cancel)
             self.assertEqual("old DAE", target.read_text(encoding="utf-8"))
             self.assertEqual("old texture", sidecar.read_text(encoding="utf-8"))
-            self.assertFalse(list(root.glob(".aurora-export-backup-*")))
+            self.assertFalse(list(root.glob(".nexus-export-backup-*")))
 
     def test_viewport_transform_gizmos_apply_validated_object_operations(self):
         from PySide6.QtCore import QPointF
@@ -4565,7 +4565,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             window.scene.set_object_selection([obj.id], obj.id)
             canvas = window._canvases[window.layout.active_viewport_id]
             menu = Mock()
-            with patch("aurora_standalone.qt_app.pick_scene", return_value=None), \
+            with patch("nexus_studio.qt_app.pick_scene", return_value=None), \
                     patch.object(window, "object_context_menu", return_value=menu) as make_menu:
                 window.show_viewport_context_menu(canvas, QPoint(10, 10))
             make_menu.assert_called_once_with(obj.id)
@@ -4980,7 +4980,7 @@ class BlendInspectorTests(unittest.TestCase):
         with self.assertRaises(BlendFileError):
             inspect_blend_file("missing.blend", max_blocks=0)
         with self.assertRaisesRegex(BlendFileError, "Could not open"):
-            inspect_blend_file(Path(tempfile.gettempdir()) / "aurora-missing.blend")
+            inspect_blend_file(Path(tempfile.gettempdir()) / "nexus-missing.blend")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "sample.blend"
             path.write_bytes(_minimal_blend())
@@ -5240,7 +5240,7 @@ class BlendImportTests(unittest.TestCase):
 
 class UniversalStandaloneImportTests(unittest.TestCase):
     def test_staged_import_rejects_existing_identifier_collision_without_mutation(self):
-        from aurora_standalone.universal_import import UniversalImportResult, _commit_import
+        from nexus_studio.universal_import import UniversalImportResult, _commit_import
 
         target = Scene()
         existing = target.add_box("Keep this object", (1, 1, 1))
@@ -5591,7 +5591,7 @@ class ColladaImportTests(unittest.TestCase):
                 assets={"copper-image": png}, media_types={"copper-image": "image/png"},
             )
             text = dae.read_text(encoding="utf-8")
-            texture_name = next(bundle.glob("AuroraTexture_*.png")).name
+            texture_name = next(bundle.glob("NexusTexture_*.png")).name
             dae.write_text(text.replace(texture_name, "../outside.png"), encoding="utf-8")
             imported_scene = Scene()
             result = import_collada(dae, imported_scene)
@@ -5623,7 +5623,7 @@ class ColladaImportTests(unittest.TestCase):
                 models / "house.dae", scene, (obj.id,),
                 assets={"image": png}, media_types={"image": "image/png"},
             )
-            sidecar = next(models.glob("AuroraTexture_*.png"))
+            sidecar = next(models.glob("NexusTexture_*.png"))
             sidecar.rename(textures / sidecar.name)
             dae.write_text(
                 dae.read_text(encoding="utf-8").replace(sidecar.name, f"../textures/{sidecar.name}"),
@@ -5669,7 +5669,7 @@ class ColladaImportTests(unittest.TestCase):
             self.assertFalse(path.exists())
 
     def test_high_poly_safety_limits_are_raised_for_scene_import(self):
-        from aurora_standalone import collada_io
+        from nexus_studio import collada_io
         self.assertEqual(2 * 1024 * 1024 * 1024, collada_io.MAX_DAE_BYTES)
         self.assertEqual(10_000_000, collada_io.MAX_DAE_VERTICES)
         self.assertEqual(10_000_000, collada_io.MAX_DAE_POLYGONS)

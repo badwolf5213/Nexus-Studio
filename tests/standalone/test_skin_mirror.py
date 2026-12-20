@@ -6,9 +6,9 @@ from __future__ import annotations
 import copy
 import unittest
 
-from aurora_standalone.operations import OperationEngine
-from aurora_standalone.scene import Scene, SceneError
-from aurora_standalone.skin_mirror import match_mirrored_vertices
+from nexus_studio.operations import OperationEngine
+from nexus_studio.scene import Scene, SceneError
+from nexus_studio.skin_mirror import match_mirrored_vertices
 
 
 class SkinMirrorTests(unittest.TestCase):
