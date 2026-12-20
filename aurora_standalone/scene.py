@@ -2145,6 +2145,26 @@ class Scene:
         controller.creator_bind_override = None
         self.validate()
 
+    def reset_collada_bind_override_joint(self, object_id: str, skeleton_id: str,
+                                          joint_name: str, expected_fingerprint: str) -> dict[str, Any]:
+        """Remove one creator entry, returning that joint to its immutable source matrix."""
+        obj = self._object(object_id)
+        controller = obj.collada_skin_controller
+        if controller is None or obj.skin_binding is not None or controller.creator_bind_override is None:
+            raise SceneError("A draft COLLADA bind override is required to reset one joint")
+        review = self.collada_bind_override_review(object_id, skeleton_id)
+        if review["context_fingerprint"] != expected_fingerprint or review["stale"]:
+            raise SceneError("Controller or skeleton changed; refresh before resetting an override")
+        if controller.creator_bind_override["approved"]:
+            raise SceneError("Approved overrides are immutable; use Undo to return the controller to draft state")
+        if joint_name not in controller.creator_bind_override["inverse_bind_matrices"]:
+            raise SceneError("The selected joint has no creator-authored override to reset")
+        del controller.creator_bind_override["inverse_bind_matrices"][joint_name]
+        if not controller.creator_bind_override["inverse_bind_matrices"]:
+            controller.creator_bind_override = None
+        self.validate()
+        return self.collada_bind_override_review(object_id, skeleton_id)
+
     def approve_collada_bind_override(self, object_id: str, skeleton_id: str,
                                       expected_override_fingerprint: str) -> dict[str, Any]:
         """Commit a fully reviewed creator override as a per-mesh binding."""

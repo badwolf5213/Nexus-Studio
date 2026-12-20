@@ -20,7 +20,10 @@ from aurora_standalone.scene import Scene, SceneError
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.universal_import import import_asset
 from aurora_standalone.collada_io import _transform_matrix
-from aurora_standalone.rigging import SkinBinding, Skeleton, Bone, collada_bind_pose_report, deformed_vertices
+from aurora_standalone.rigging import (
+    SkinBinding, Skeleton, Bone, collada_bind_pose_report, deformed_vertices,
+    compose_rigid_affine_matrix, decompose_rigid_affine_matrix,
+)
 from aurora_standalone.task_control import TaskCancelled
 from aurora_standalone.operations import OperationEngine
 
@@ -356,6 +359,35 @@ class ColladaSkinningValidationTests(unittest.TestCase):
         rig = next(rig for rig in scene.skeletons.values()
                    if rig.profile_id == "collada_controller_import")
         return scene, obj, rig
+
+    def test_creator_transform_trs_decomposition_recomposes_rigid_matrix_without_loss(self):
+        translation = (1.25, -2.5, 3.75)  # meters in the supported Z-up controller basis
+        rotation = (23.0, -41.0, 67.0)  # intrinsic XYZ Euler degrees
+        matrix = compose_rigid_affine_matrix(translation, rotation)
+        decomposed_translation, decomposed_rotation = decompose_rigid_affine_matrix(matrix)
+        rebuilt = compose_rigid_affine_matrix(decomposed_translation, decomposed_rotation)
+        for original_row, rebuilt_row in zip(matrix, rebuilt):
+            for original, actual in zip(original_row, rebuilt_row):
+                self.assertAlmostEqual(original, actual, delta=1e-9)
+        self.assertEqual(translation, decomposed_translation)
+        self.assertAlmostEqual(rotation[0], decomposed_rotation[0], places=8)
+        self.assertAlmostEqual(rotation[1], decomposed_rotation[1], places=8)
+        self.assertAlmostEqual(rotation[2], decomposed_rotation[2], places=8)
+
+    def test_creator_transform_trs_refuses_scale_shear_reflection_and_gimbal_lock(self):
+        rigid = compose_rigid_affine_matrix((0.0, 0.0, 0.0), (10.0, 20.0, 30.0))
+        scaled = [list(row) for row in rigid]
+        scaled[0][0] *= 1.1
+        sheared = [list(row) for row in rigid]
+        sheared[0][1] += 0.1
+        reflected = [list(row) for row in rigid]
+        for row in range(3):
+            reflected[row][0] *= -1.0
+        for matrix in (scaled, sheared, reflected,
+                       compose_rigid_affine_matrix((0, 0, 0), (10, 90, 20))):
+            with self.subTest(matrix=matrix):
+                with self.assertRaisesRegex(ValueError, "use exact matrix entry"):
+                    decompose_rigid_affine_matrix(matrix)
 
     def test_analytic_controller_identity_translation_rotation_and_blended_weights(self):
         scene, obj, rig = self._import_analytic()

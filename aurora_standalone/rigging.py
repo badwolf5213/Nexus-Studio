@@ -752,6 +752,67 @@ def _matrix_multiply(a, b):
                        for column in range(4)) for row in range(4))
 
 
+def decompose_rigid_affine_matrix(matrix, *, tolerance: float = 1e-7):
+    """Return translation and intrinsic XYZ Euler angles only for lossless rigid matrices.
+
+    Matrices use four rows with column-vector transforms. Scale, shear,
+    reflections, perspective, and Euler gimbal lock are deliberately rejected
+    so callers can retain exact matrix entry for those cases.
+    """
+    checked = Bone._validated_matrix(matrix, "COLLADA bind transform")
+    if (not isinstance(tolerance, (int, float)) or isinstance(tolerance, bool)
+            or not math.isfinite(tolerance) or not 0 < tolerance <= 1e-4):
+        raise RiggingError("Rigid transform tolerance must be finite and in (0, 1e-4]")
+    linear = tuple(tuple(checked[row][column] for column in range(3)) for row in range(3))
+    for row in range(3):
+        for other in range(row):
+            dot = sum(linear[row][column] * linear[other][column] for column in range(3))
+            if abs(dot) > tolerance:
+                raise RiggingError("Matrix contains shear or nonorthogonal axes; use exact matrix entry")
+    for row in range(3):
+        norm = sum(linear[row][column] ** 2 for column in range(3))
+        if abs(norm - 1.0) > tolerance:
+            raise RiggingError("Matrix contains scale; use exact matrix entry to preserve it")
+    determinant = _determinant3(checked)
+    if abs(determinant - 1.0) > tolerance:
+        raise RiggingError("Matrix contains a reflection or non-rigid basis; use exact matrix entry")
+    sy = max(-1.0, min(1.0, -linear[2][0]))
+    y = math.asin(sy)
+    cy = math.cos(y)
+    if abs(cy) <= max(1e-8, tolerance):
+        raise RiggingError("Euler XYZ decomposition is ambiguous at gimbal lock; use exact matrix entry")
+    x = math.atan2(linear[2][1], linear[2][2])
+    z = math.atan2(linear[1][0], linear[0][0])
+    translation = tuple(checked[row][3] for row in range(3))
+    rotation = tuple(math.degrees(value) for value in (x, y, z))
+    recomposed = compose_rigid_affine_matrix(translation, rotation)
+    if max(abs(checked[row][column] - recomposed[row][column])
+           for row in range(4) for column in range(4)) > tolerance:
+        raise RiggingError("Matrix cannot be recomposed losslessly as rigid TRS; use exact matrix entry")
+    return translation, rotation
+
+
+def compose_rigid_affine_matrix(translation, rotation_euler_xyz_degrees):
+    """Compose a column-vector rigid affine matrix from meters and XYZ degrees."""
+    if (not isinstance(translation, (tuple, list)) or len(translation) != 3
+            or not isinstance(rotation_euler_xyz_degrees, (tuple, list))
+            or len(rotation_euler_xyz_degrees) != 3):
+        raise RiggingError("Rigid transform translation and XYZ rotation must each contain three values")
+    values = [*translation, *rotation_euler_xyz_degrees]
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+           for value in values):
+        raise RiggingError("Rigid transform values must be finite numbers")
+    x, y, z = (math.radians(float(value)) for value in rotation_euler_xyz_degrees)
+    sx, cx, sy, cy, sz, cz = math.sin(x), math.cos(x), math.sin(y), math.cos(y), math.sin(z), math.cos(z)
+    matrix = (
+        (cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx, float(translation[0])),
+        (sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx, float(translation[1])),
+        (-sy, cy * sx, cy * cx, float(translation[2])),
+        (0.0, 0.0, 0.0, 1.0),
+    )
+    return Bone._validated_matrix(matrix, "composed COLLADA bind transform")
+
+
 def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControllerData,
                              bone_ids: list[str], *, tolerance: float = 1e-4,
                              inverse_bind_overrides: Mapping[str, list[float]] | None = None) -> dict[str, Any]:

@@ -1141,6 +1141,14 @@ class OperationEngine:
             )
             return (), {"object_id": args["object_id"], "overrides_cleared": True}
 
+        def reset_collada_bind_override_joint(scene: Scene, args: Mapping[str, Any]):
+            report = scene.reset_collada_bind_override_joint(
+                args["object_id"], args["skeleton_id"], args["joint_name"], args["expected_fingerprint"]
+            )
+            return (), {"object_id": args["object_id"], "joint_name": args["joint_name"],
+                        "overrides_remaining": report["override_count"],
+                        "provenance": report["provenance"]}
+
         def approve_collada_bind_override(scene: Scene, args: Mapping[str, Any]):
             report = scene.approve_collada_bind_override(
                 args["object_id"], args["skeleton_id"], args["expected_override_fingerprint"]
@@ -1705,6 +1713,9 @@ class OperationEngine:
              ("object_id", "skeleton_id")),
             ("clear_collada_bind_overrides", {"object_id", "skeleton_id", "expected_fingerprint"},
              set(), clear_collada_bind_overrides, ("object_id", "skeleton_id")),
+            ("reset_collada_bind_override_joint", {"object_id", "skeleton_id", "joint_name",
+                                                     "expected_fingerprint"}, set(),
+             reset_collada_bind_override_joint, ("object_id", "skeleton_id")),
             ("approve_collada_bind_override", {"object_id", "skeleton_id", "expected_override_fingerprint"},
              set(), approve_collada_bind_override, ("object_id", "skeleton_id")),
             ("resolve_imported_skin_batch", {"skeleton_id", "assignments", "object_ids", "confirmed"},

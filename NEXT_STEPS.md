@@ -71,3 +71,7 @@ Continue afterward with FBX, MAX, Maya Binary, STEP and USD backends, plus the k
 ## COLLADA bind override next step
 
 Keep the creator-authored matrix workflow explicitly distinct from source recovery. The synthetic path is validated through save/reopen and independent export parsing. Both Ruth2 DAE controllers remain at 0/103 source checks and blocked. Do not enter or approve matrices for the Ruth2 assets without creator-supplied authoritative values and a separate deformation reference. Next evidence needed: documented bind data from their authoring context and an independent pose result. Viewer/grid acceptance remains outstanding.
+
+## Creator bind editor follow-up
+
+The bind editor now offers explicitly labeled, rigid-only TRS controls and exact raw-matrix fallback. Do not broaden decomposition to non-rigid matrices without a lossless parameter model for scale/shear/reflection and independently validated export semantics. Keep Ruth2 overrides empty until the creator provides authoritative matrices.

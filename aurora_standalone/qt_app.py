@@ -54,7 +54,10 @@ from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
-from .rigging import SkinBinding, Skeleton, deformed_vertices, transform_provenance_summary
+from .rigging import (
+    SkinBinding, Skeleton, decompose_rigid_affine_matrix, compose_rigid_affine_matrix,
+    deformed_vertices, transform_provenance_summary,
+)
 from .avatar_shape import (
     REFERENCE_ID, MAX_SHAPE_XML_BYTES, export_shape_xml, parameter_map, parse_shape_xml,
     shape_parameters, shape_compatibility, evaluate_parameter_drivers,
@@ -4832,23 +4835,54 @@ class AuroraMainWindow(QMainWindow):
         self.collada_bind_override_details.setReadOnly(True)
         self.collada_bind_override_details.setMaximumHeight(120)
         unresolved_form.addRow("Per-joint source mismatches", self.collada_bind_override_details)
+        self.collada_bind_source_matrix = QPlainTextEdit()
+        self.collada_bind_source_matrix.setReadOnly(True)
+        self.collada_bind_source_matrix.setMaximumHeight(78)
+        unresolved_form.addRow("Immutable source inverse bind", self.collada_bind_source_matrix)
         self.collada_bind_override_matrix = QPlainTextEdit()
         self.collada_bind_override_matrix.setPlaceholderText(
             "Enter 16 finite row-major inverse-bind values (four rows) for the selected joint."
         )
         self.collada_bind_override_matrix.setMaximumHeight(96)
         unresolved_form.addRow("Creator matrix override", self.collada_bind_override_matrix)
+        self.collada_bind_transform_info = QLabel(
+            "TRS is available only when decomposition and recomposition preserve the rigid matrix exactly."
+        )
+        self.collada_bind_transform_info.setWordWrap(True)
+        unresolved_form.addRow("Transform editor space", self.collada_bind_transform_info)
+        self.collada_bind_transform_fields = []
+        transform_row = QHBoxLayout()
+        for label, is_rotation in (("Tx (m)", False), ("Ty (m)", False), ("Tz (m)", False),
+                                   ("Rx (°)", True), ("Ry (°)", True), ("Rz (°)", True)):
+            field = QDoubleSpinBox()
+            field.setRange(-36000.0 if is_rotation else -1_000_000.0,
+                           36000.0 if is_rotation else 1_000_000.0)
+            field.setDecimals(12)
+            field.setSingleStep(1.0 if is_rotation else 0.01)
+            field.setToolTip("Intrinsic XYZ Euler degrees" if is_rotation else "Meters in COLLADA controller space")
+            field.setEnabled(False)
+            self.collada_bind_transform_fields.append(field)
+            transform_row.addWidget(QLabel(label))
+            transform_row.addWidget(field)
+        self.collada_apply_bind_trs_button = QPushButton("Apply Explicit TRS to Matrix")
+        self.collada_apply_bind_trs_button.setEnabled(False)
+        self.collada_apply_bind_trs_button.clicked.connect(self.apply_collada_bind_trs_to_matrix)
+        unresolved_form.addRow(transform_row)
+        unresolved_form.addRow(self.collada_apply_bind_trs_button)
         bind_override_buttons = QHBoxLayout()
         self.collada_save_bind_override_button = QPushButton("Save Joint Override")
         self.collada_save_bind_override_button.clicked.connect(self.save_collada_bind_override)
         self.collada_preview_bind_override_button = QPushButton("Preview Override")
         self.collada_preview_bind_override_button.clicked.connect(self.preview_collada_bind_override)
+        self.collada_reset_bind_override_button = QPushButton("Reset Selected Joint")
+        self.collada_reset_bind_override_button.clicked.connect(self.reset_collada_bind_override_joint)
         self.collada_approve_bind_override_button = QPushButton("Approve Overrides and Bind")
         self.collada_approve_bind_override_button.clicked.connect(self.approve_collada_bind_override)
         self.collada_clear_bind_override_button = QPushButton("Clear Overrides")
         self.collada_clear_bind_override_button.clicked.connect(self.clear_collada_bind_overrides)
         for button in (self.collada_save_bind_override_button,
                        self.collada_preview_bind_override_button,
+                       self.collada_reset_bind_override_button,
                        self.collada_approve_bind_override_button,
                        self.collada_clear_bind_override_button):
             bind_override_buttons.addWidget(button)
@@ -6587,13 +6621,18 @@ class AuroraMainWindow(QMainWindow):
                          and obj.unresolved_skin.source_linkage == "controller_instance"
                          and bone.name in controller.joint_names)
         for button_name in ("collada_save_bind_override_button", "collada_preview_bind_override_button",
-                            "collada_approve_bind_override_button", "collada_clear_bind_override_button"):
+                            "collada_reset_bind_override_button", "collada_approve_bind_override_button",
+                            "collada_clear_bind_override_button"):
             button = getattr(self, button_name, None)
             if button is not None:
                 button.setEnabled(False)
         self.collada_bind_override_matrix.setEnabled(available)
         if not available:
             self.collada_bind_override_details.clear()
+            self.collada_bind_source_matrix.clear()
+            for field in self.collada_bind_transform_fields:
+                field.setEnabled(False)
+            self.collada_apply_bind_trs_button.setEnabled(False)
             self.collada_bind_override_status.setText(
                 "Select an unresolved COLLADA controller and one of its joints. Source matrices remain read-only."
             )
@@ -6605,16 +6644,47 @@ class AuroraMainWindow(QMainWindow):
             return
         record = controller.creator_bind_override
         values = (record["inverse_bind_matrices"].get(bone.name) if record else None)
+        source_values = controller.inverse_bind_matrices[controller.joint_names.index(bone.name)]
+        source_formatted = "\n".join(
+            " ".join(f"{float(source_values[row * 4 + column]):.9g}" for column in range(4))
+            for row in range(4)
+        )
+        if self.collada_bind_source_matrix.toPlainText() != source_formatted:
+            self.collada_bind_source_matrix.setPlainText(source_formatted)
         if values is None:
-            values = controller.inverse_bind_matrices[controller.joint_names.index(bone.name)]
+            values = source_values
         formatted = "\n".join(" ".join(f"{float(values[row * 4 + column]):.9g}" for column in range(4))
                               for row in range(4))
         if self.collada_bind_override_matrix.toPlainText() != formatted:
             self.collada_bind_override_matrix.setPlainText(formatted)
         editable = not (record and record["approved"])
         self.collada_bind_override_matrix.setEnabled(editable)
+        try:
+            translation, rotation = decompose_rigid_affine_matrix(
+                tuple(tuple(float(values[row * 4 + column]) for column in range(4)) for row in range(4))
+            )
+            if any(abs(value) > 1_000_000.0 for value in translation):
+                raise ValueError("translation exceeds the numeric editor range; use exact matrix entry")
+            for field, value in zip(self.collada_bind_transform_fields, (*translation, *rotation)):
+                field.setValue(value)
+                field.setEnabled(editable)
+            self.collada_apply_bind_trs_button.setEnabled(editable)
+            self.collada_bind_transform_info.setText(
+                "Lossless rigid transform controls: COLLADA controller space, Z-up, meters; "
+                "column-vector matrix displayed row-major; intrinsic XYZ Euler angles in degrees."
+            )
+        except ValueError as exc:
+            for field in self.collada_bind_transform_fields:
+                field.setEnabled(False)
+            self.collada_apply_bind_trs_button.setEnabled(False)
+            self.collada_bind_transform_info.setText(
+                f"TRS editing unavailable ({exc}). Exact matrix entry remains available and preserves all components."
+            )
         self.collada_save_bind_override_button.setEnabled(editable)
         self.collada_clear_bind_override_button.setEnabled(bool(record and not obj.skin_binding))
+        self.collada_reset_bind_override_button.setEnabled(
+            bool(record and not record["approved"] and bone.name in record["inverse_bind_matrices"])
+        )
         self.collada_preview_bind_override_button.setEnabled(
             bool(review["override_count"] and not review["stale"] and review["effective_report"]["valid"])
         )
@@ -6647,6 +6717,20 @@ class AuroraMainWindow(QMainWindow):
                 "Enter each reviewed 4x4 inverse-bind matrix explicitly; no correction is generated from residuals."
             )
         self.collada_bind_override_status.setText(message)
+
+    def apply_collada_bind_trs_to_matrix(self):
+        try:
+            values = [field.value() for field in self.collada_bind_transform_fields]
+            matrix = compose_rigid_affine_matrix(values[:3], values[3:])
+            self.collada_bind_override_matrix.setPlainText(
+                "\n".join(" ".join(f"{matrix[row][column]:.12g}" for column in range(4))
+                         for row in range(4))
+            )
+            self.collada_bind_transform_info.setText(
+                "TRS composed into the creator matrix editor only. Source data is unchanged; press Save Joint Override to store the draft."
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            self.report_error(f"Could not compose bind transform: {exc}")
 
     def save_collada_bind_override(self):
         try:
@@ -6754,6 +6838,23 @@ class AuroraMainWindow(QMainWindow):
             self._refresh_collada_bind_override_controls()
         except (KeyError, ValueError, TypeError) as exc:
             self.report_error(f"Could not clear creator bind overrides: {exc}")
+
+    def reset_collada_bind_override_joint(self):
+        self._cancel_unresolved_skin_preview()
+        try:
+            object_id = self.unresolved_mesh_combo.currentData()
+            skeleton_id = self.rig_skeleton_combo.currentData()
+            bone_id = self.rig_bone_combo.currentData()
+            rig = self.scene.skeletons[skeleton_id]
+            bone = next(item for item in rig.bones if item.id == bone_id)
+            review = self.scene.collada_bind_override_review(object_id, skeleton_id)
+            self._run("reset_collada_bind_override_joint", {
+                "object_id": object_id, "skeleton_id": skeleton_id, "joint_name": bone.name,
+                "expected_fingerprint": review["context_fingerprint"],
+            })
+            self._refresh_collada_bind_override_controls()
+        except (KeyError, ValueError, TypeError, StopIteration) as exc:
+            self.report_error(f"Could not reset selected creator bind override: {exc}")
 
     def _unresolved_skin_choices(self):
         object_id = self.unresolved_mesh_combo.currentData()
