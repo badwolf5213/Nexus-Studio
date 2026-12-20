@@ -18,6 +18,7 @@ from .avatar_shape import REFERENCE_ID as AVATAR_SHAPE_REFERENCE_ID
 from .avatar_shape import evaluate_parameter_drivers, parameter_map, parameter_catalog
 from .scene import Scene, SceneError, SceneObject
 from .rigging import SkinBinding
+from .collada_roundtrip import controller_data_fingerprint, editable_geometry_fingerprint
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
 from .task_control import ProgressCallback, check_cancelled, report_progress
 
@@ -484,6 +485,101 @@ def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str
     }
 
 
+def _unchanged_controller_source_document(scene: Scene, obj: SceneObject,
+                                          assets: Mapping[str, bytes] | None,
+                                          target_profile: str) -> bytes | None:
+    """Return the exact attached DAE only for a reviewed, unchanged source controller."""
+    metadata = obj.source_metadata or {}
+    controller = obj.collada_skin_controller
+    binding = obj.skin_binding
+    if (target_profile != "opensim_custom" or controller is None or binding is None
+            or controller.creator_bind_override is not None
+            or binding.inverse_bind_overrides is not None or assets is None
+            or not isinstance(metadata, dict) or metadata.get("format") != "collada"):
+        return None
+    source_id = metadata.get("source_document_asset_id")
+    if (metadata.get("source_document_object_count") != 1
+            or not isinstance(source_id, str) or not source_id.startswith("source:")
+            or controller.source_document_asset_id != source_id):
+        return None
+    try:
+        payload = assets.get(source_id)
+        if not isinstance(payload, bytes) or hashlib.sha256(payload).hexdigest() != source_id[7:]:
+            return None
+        if metadata.get("source_geometry_fingerprint") != editable_geometry_fingerprint(scene, obj):
+            return None
+        if metadata.get("source_controller_fingerprint") != controller_data_fingerprint(controller):
+            return None
+        if not _collada_controller_review_approved(scene, obj):
+            return None
+        if binding.mesh_to_skeleton_matrix is not None:
+            return None
+        rig = scene.skeletons[binding.skeleton_id]
+        if any(bone.pose_translation != (0.0, 0.0, 0.0)
+               or bone.pose_rotation_degrees != (0.0, 0.0, 0.0) for bone in rig.bones):
+            return None
+        if rig.avatar_shape_values:
+            return None
+        # The approval gate validates the persisted decision against the
+        # current candidate. Here the active weights must also still equal
+        # the controller's own indexed rows; any creator edit falls through
+        # to the regular exporter.
+        group_map_index = next((index for index, record_id in enumerate(
+            obj.unresolved_skin.group_map_record_ids or ()) if record_id == controller.controller_id), None)
+        if group_map_index is None:
+            return None
+        group_map = obj.unresolved_skin.group_maps[group_map_index]
+        by_name = {bone.name.casefold(): bone.id for bone in rig.bones}
+        mapping = [by_name.get(name.casefold()) for name in group_map]
+        if any(item is None for item in mapping):
+            return None
+        palette_by_id = {bone.id: bone.name for bone in rig.bones}
+        for vertex_index, pairs in enumerate(controller.vertex_weight_indices):
+            expected = {}
+            for joint_index, weight_index in pairs:
+                name = controller.joint_names[joint_index]
+                expected[name] = expected.get(name, 0.0) + controller.weight_values[weight_index]
+            total = sum(expected.values())
+            if total:
+                expected = {name: value / total for name, value in expected.items() if value > 0.0}
+            actual = {palette_by_id[bone_id]: value for bone_id, value in binding.weights[vertex_index].items()}
+            if set(expected) != set(actual) or any(
+                    not math.isclose(expected[name], actual[name], rel_tol=1e-7, abs_tol=1e-8)
+                    for name in expected):
+                return None
+        return payload
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
+
+
+def _write_exact_source_document(path: str | os.PathLike[str], payload: bytes, *,
+                                 cancel_event=None) -> Path:
+    target = Path(path).expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", prefix=f".{target.name}.", suffix=".tmp",
+                                         dir=target.parent, delete=False) as stream:
+            temporary = stream.name
+            for offset in range(0, len(payload), 1024 * 1024):
+                check_cancelled(cancel_event)
+                stream.write(payload[offset:offset + 1024 * 1024])
+            stream.flush()
+            os.fsync(stream.fileno())
+        check_cancelled(cancel_event)
+        os.replace(temporary, target)
+        temporary = None
+        return target
+    except (OSError, MemoryError) as exc:
+        raise ColladaExportError(f"Could not preserve unchanged source COLLADA document: {exc}") from exc
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+
+
 def _identity_matrix_values() -> str:
     return "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"
 
@@ -595,6 +691,18 @@ def export_collada(
                 f"{NLG_COLLADA_MAX_POLYGON_CORNERS:,} corners; triangulate or split the oversized polygon first"
             )
         objects.append(obj)
+    # An explicitly reviewed, untouched imported skin controller can be
+    # preserved byte-for-byte. This avoids re-authoring a valid source
+    # controller from incomplete scene-level bind context. Any edit, pose,
+    # unsupported profile, or stale provenance falls through to the normal
+    # exporter and its existing checks.
+    if len(objects) == 1:
+        source_document = _unchanged_controller_source_document(
+            scene, scene.objects[objects[0].id], assets, target_profile
+        )
+        if source_document is not None:
+            check_cancelled(cancel_event)
+            return _write_exact_source_document(path, source_document, cancel_event=cancel_event)
     try:
         world_matrices = _world_matrices(scene)
     except (ViewportRenderError, KeyError, OverflowError, ValueError) as exc:

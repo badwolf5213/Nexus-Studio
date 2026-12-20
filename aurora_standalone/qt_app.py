@@ -6703,6 +6703,12 @@ class AuroraMainWindow(QMainWindow):
                 f"source inverse-bind t={item.get('inverse_bind_translation', 'unavailable')}; "
                 f"product t={item.get('bind_product_translation', 'unavailable')}"
             )
+        if source["valid"] and source.get("active_visual_scene_residual_max", 0.0) > source["tolerance"]:
+            details.append(
+                "Controller inverse-bind matrices define the bind context. The active visual-scene pose differs "
+                f"(max residual {source['active_visual_scene_residual_max']:.6g}); this is informational and "
+                "does not require a creator-authored correction."
+            )
         self.collada_bind_override_details.setPlainText("\n".join(details))
         if review["stale"]:
             message = "STALE creator data: clear these overrides and review the changed source/geometry/skeleton again."

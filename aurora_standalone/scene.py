@@ -1995,6 +1995,19 @@ class Scene:
         binding = SkinBinding(skeleton_id, list(obj.mesh.vertices), weights,
                               copy.deepcopy(weights), "user_approved_import")
         binding.source_weights = copy.deepcopy(weights)
+        if (obj.collada_skin_controller is not None and unresolved.source_linkage == "controller_instance"
+                and obj.collada_skin_controller.bind_shape_matrix is not None):
+            controller = obj.collada_skin_controller
+            from .rigging import _inverse_affine_matrix
+            mapping_by_name = {bone.name: bone.id for bone in rig.bones}
+            binding.controller_bind_globals = {
+                mapping_by_name[name]: _inverse_affine_matrix(
+                    tuple(tuple(float(controller.inverse_bind_matrices[index][row * 4 + column])
+                                for column in range(4)) for row in range(4)),
+                    f"COLLADA inverse bind for {name!r}")
+                for index, name in enumerate(controller.joint_names)
+                if name in mapping_by_name
+            }
         try:
             binding.validate(len(obj.mesh.vertices), valid_bones)
         except RiggingError as exc:
@@ -2304,7 +2317,10 @@ class Scene:
         if not bind_report["valid"]:
             names = ", ".join(bind_report["mismatched_joints"][:5]) or bind_report["worst_joint"]
             details = bind_report.get("largest_joint_residuals", [])
-            worst_detail = details[0] if details else None
+            mismatches = bind_report.get("mismatched_joint_details", [])
+            worst_detail = mismatches[0] if mismatches else (details[0] if details else None)
+            reason_summary = (", ".join(worst_detail.get("failure_reasons", []))
+                              if worst_detail else "unresolved palette or bind data")
             input_summary = ""
             if worst_detail and worst_detail.get("joint") == bind_report["worst_joint"]:
                 def vector_text(values):
@@ -2317,9 +2333,9 @@ class Scene:
                     f"{worst_detail['bind_product_linear_residual']:.6g}"
                 )
             raise SceneError(
-                f"COLLADA rest/inverse-bind matrices do not cancel within "
-                f"{bind_report['tolerance']:g} (maximum residual "
-                f"{bind_report['matrix_residual_max']:.6g} at {bind_report['worst_joint']}); "
+                f"COLLADA controller bind data is invalid ({reason_summary}) "
+                f"(maximum controller-bind residual {bind_report['matrix_residual_max']:.6g} at "
+                f"{bind_report['worst_joint']}); "
                 f"diagnostic deformation is blocked. Review: {names}{input_summary}"
             )
         mapping = [by_name[name].id for name in controller.joint_names]
@@ -2338,6 +2354,15 @@ class Scene:
             binding.binding_origin = "creator_authored_override"
             binding.validate(len(obj.mesh.vertices), {item.id for item in rig.bones})
         preview_rig = copy.deepcopy(rig)
+        if override_matrices:
+            from .rigging import _inverse_affine_matrix
+            binding.controller_bind_globals = {
+                by_name[name].id: _inverse_affine_matrix(
+                    tuple(tuple(float(override_matrices.get(name, controller.inverse_bind_matrices[index])[
+                                              row * 4 + column]) for column in range(4))
+                          for row in range(4)), f"COLLADA inverse bind for {name!r}")
+                for index, name in enumerate(controller.joint_names)
+            }
         preview_bone = next(item for item in preview_rig.bones if item.id == bone_id)
         if (not isinstance(pose_rotation_degrees, (tuple, list)) or len(pose_rotation_degrees) != 3
                 or not isinstance(pose_translation, (tuple, list)) or len(pose_translation) != 3):

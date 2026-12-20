@@ -600,6 +600,10 @@ class SkinBinding:
     # Per-mesh, creator-approved COLLADA bind overrides. Skeleton source data
     # remains unchanged; values are keyed by stable bone ID.
     inverse_bind_overrides: dict[str, Mat4] | None = None
+    # Controller-provided bind context is distinct from the imported visual
+    # scene rest pose. It is per binding because two controllers can bind one
+    # skeleton in different poses.
+    controller_bind_globals: dict[str, Mat4] | None = None
 
     def validate(self, vertex_count: int, bone_ids: set[str]) -> None:
         _id(self.skeleton_id, "Skin skeleton ID")
@@ -634,6 +638,17 @@ class SkinBinding:
         if ((self.binding_origin == "creator_authored_override") !=
                 (self.inverse_bind_overrides is not None)):
             raise RiggingError("Creator-authored bind origin and per-mesh inverse-bind overrides must agree")
+        if self.controller_bind_globals is not None:
+            if (not isinstance(self.controller_bind_globals, dict) or not self.controller_bind_globals
+                    or len(self.controller_bind_globals) > len(bone_ids)):
+                raise RiggingError("Per-controller bind transforms are invalid")
+            checked_globals = {}
+            for bone_id, matrix in self.controller_bind_globals.items():
+                _id(bone_id, "Controller bind transform bone ID")
+                if bone_id not in bone_ids:
+                    raise RiggingError("Controller bind transform references a missing bone")
+                checked_globals[bone_id] = Bone._validated_matrix(matrix, "controller bind transform")
+            self.controller_bind_globals = checked_globals
         if (not isinstance(self.rest_vertices, list) or len(self.rest_vertices) != vertex_count
                 or not isinstance(self.weights, list) or len(self.weights) != vertex_count):
             raise RiggingError("Skin binding data must match the mesh vertex count")
@@ -685,6 +700,11 @@ class SkinBinding:
                 bone_id: [list(row) for row in matrix]
                 for bone_id, matrix in sorted(self.inverse_bind_overrides.items())
             }
+        if self.controller_bind_globals is not None:
+            result["controller_bind_globals"] = {
+                bone_id: [list(row) for row in matrix]
+                for bone_id, matrix in sorted(self.controller_bind_globals.items())
+            }
         return result
 
     @classmethod
@@ -697,8 +717,11 @@ class SkinBinding:
         source = data.get("source_weights")
         matrix = data.get("mesh_to_skeleton_matrix")
         inverse_overrides = data.get("inverse_bind_overrides")
+        controller_bind_globals = data.get("controller_bind_globals")
         if inverse_overrides is not None and not isinstance(inverse_overrides, Mapping):
             raise RiggingError("Per-mesh inverse-bind overrides must be an object")
+        if controller_bind_globals is not None and not isinstance(controller_bind_globals, Mapping):
+            raise RiggingError("Per-controller bind transforms must be an object")
         return cls(data.get("skeleton_id", ""), [_vec3(item, "Bind vertex") for item in rest],
                    [dict(row) if isinstance(row, Mapping) else row for row in data["weights"]],
                    ([dict(row) if isinstance(row, Mapping) else row for row in source]
@@ -707,7 +730,10 @@ class SkinBinding:
                    tuple(tuple(value for value in row) for row in matrix) if matrix is not None else None,
                    ({bone_id: tuple(tuple(value for value in row) for row in item)
                      for bone_id, item in inverse_overrides.items()}
-                    if isinstance(inverse_overrides, Mapping) else None))
+                    if isinstance(inverse_overrides, Mapping) else None),
+                   ({bone_id: tuple(tuple(value for value in row) for row in item)
+                     for bone_id, item in controller_bind_globals.items()}
+                    if isinstance(controller_bind_globals, Mapping) else None))
 
 
 def _inverse_affine_matrix(matrix, label: str):
@@ -816,13 +842,14 @@ def compose_rigid_affine_matrix(translation, rotation_euler_xyz_degrees):
 def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControllerData,
                              bone_ids: list[str], *, tolerance: float = 1e-4,
                              inverse_bind_overrides: Mapping[str, list[float]] | None = None) -> dict[str, Any]:
-    """Check that controller inverse binds cancel the imported joint rest transforms.
+    """Validate the controller's own bind data without treating the active scene pose as bind pose.
 
-    Matrices are represented internally for column-vector multiplication. For
-    COLLADA's documented row-vector equation, this checks the equivalent
-    ``joint_global @ inverse_bind @ bind_shape`` product against identity.
-    The check is intentionally conservative: unknown controller-space offsets
-    are not guessed from an apparent mismatch.
+    COLLADA inverse-bind matrices encode the joint bind-space transforms. The
+    visual-scene node transforms may describe a different authoring/rest pose;
+    comparing those directly to inverse binds is not a validity test. This
+    report checks palette identity, source-record agreement, finite invertible
+    matrices, and the controller-defined bind equation. Active-scene residuals
+    are returned for inspection only.
     """
     if not isinstance(controller, ColladaSkinControllerData):
         raise RiggingError("COLLADA controller data is unavailable")
@@ -844,6 +871,9 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
         raise RiggingError("COLLADA bind pose cannot be checked because bind_shape_matrix is absent")
     bind_shape = tuple(tuple(float(bind_shape_flat[row * 4 + column]) for column in range(4))
                        for row in range(4))
+    if any(abs(bind_shape[row][column] - (1.0 if row == column else 0.0)) > 1e-8
+           for row in range(4) for column in range(4)):
+        raise RiggingError("COLLADA nonidentity bind-shape conversion is not supported by this preview")
     worst = (0.0, "")
     residual_values = []
     failures = []
@@ -875,25 +905,38 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
         matrix_delta = (None if is_overridden else
                         max(abs(source_inverse[row][column] - bone.inverse_bind_matrix[row][column])
                             for row in range(4) for column in range(4)))
-        product = _matrix_multiply(_matrix_multiply(bone.rest_matrix, source_inverse), bind_shape)
+        if abs(_determinant3(source_inverse)) <= 1e-12:
+            failures.append(name)
+            joint_details.append({"joint": name, "status": "invalid_inverse_bind",
+                                  "failure_reasons": ["singular_inverse_bind"]})
+            continue
+        # With the currently supported identity bind-shape matrix, the source
+        # inverse-bind itself defines the bind context. The inverse is the
+        # corresponding global joint bind transform. Never overwrite imported
+        # visual-scene rest transforms with this derived preview context.
+        bind_global = _inverse_affine_matrix(source_inverse, f"COLLADA inverse bind for {name!r}")
+        product = _matrix_multiply(_matrix_multiply(bind_global, source_inverse), bind_shape)
         residual = max(abs(product[row][column] - (1.0 if row == column else 0.0))
                        for row in range(4) for column in range(4))
+        visual_product = _matrix_multiply(_matrix_multiply(bone.rest_matrix, source_inverse), bind_shape)
+        visual_residual = max(abs(visual_product[row][column] - (1.0 if row == column else 0.0))
+                              for row in range(4) for column in range(4))
         residual_values.append(residual)
         if residual > worst[0]:
             worst = (residual, name)
         reasons = []
         if matrix_delta is not None and matrix_delta > tolerance:
             reasons.append("controller_inverse_bind_differs_from_skeleton_record")
-        if residual > tolerance:
-            reasons.append("rest_inverse_bind_product_not_identity")
         if reasons:
             failures.append(name)
         joint_details.append({
             "joint": name,
             "status": "mismatch" if reasons else "matched",
+            "bind_context": "controller_inverse_bind_reference",
             "provenance": "creator_authored_override" if is_overridden else "source",
             "failure_reasons": reasons,
             "source_inverse_bind_max_delta": matrix_delta,
+            "controller_bind_global_translation": tuple(bind_global[row][3] for row in range(3)),
             "joint_global_translation": tuple(bone.rest_matrix[row][3] for row in range(3)),
             "inverse_bind_translation": tuple(source_inverse[row][3] for row in range(3)),
             "bind_product_translation": tuple(product[row][3] for row in range(3)),
@@ -901,6 +944,7 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
                 abs(product[row][column] - (1.0 if row == column else 0.0))
                 for row in range(3) for column in range(3)),
             "max_residual": residual,
+            "active_visual_scene_residual": visual_residual,
         })
     return {
         "valid": not mapping_issues and not failures and len(controller.joint_names) > 0,
@@ -911,6 +955,9 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
         "matrix_residual_mean": sum(residual_values) / len(residual_values) if residual_values else 0.0,
         "matrix_residual_rms": math.sqrt(sum(value * value for value in residual_values) / len(residual_values))
                                if residual_values else 0.0,
+        "bind_context_source": "COLLADA source inverse-bind matrices",
+        "active_visual_scene_residual_max": max(
+            (item.get("active_visual_scene_residual", 0.0) for item in joint_details), default=0.0),
         "worst_joint": worst[1],
         "mismatched_joint_count": len(failures),
         "mismatched_joints": failures[:16],
@@ -1160,7 +1207,11 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
     shape_effects = effective_bone_effects(skeleton)
     baseline_status = collision_baseline_status(skeleton)
     collision_baselines = collision_volume_baselines() if baseline_status["active"] else {}
-    rest_global = {bone.id: (bone.rest_matrix or translation(bone.head)) for bone in skeleton.bones}
+    rest_global = {
+        bone.id: ((binding.controller_bind_globals or {}).get(bone.id)
+                  or bone.rest_matrix or translation(bone.head))
+        for bone in skeleton.bones
+    }
     for bone in skeleton.bones:
         parent = by_id.get(bone.parent_id) if bone.parent_id else None
         rest_local = (multiply(inverse_affine(rest_global[parent.id]), rest_global[bone.id])

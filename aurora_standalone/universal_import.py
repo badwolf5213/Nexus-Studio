@@ -178,6 +178,13 @@ def import_asset(
                     controller = staged.objects[object_id].collada_skin_controller
                     if controller is not None:
                         controller.source_document_asset_id = source_asset_id
+                        from .collada_roundtrip import (
+                            controller_data_fingerprint, editable_geometry_fingerprint,
+                        )
+                        metadata["source_geometry_fingerprint"] = editable_geometry_fingerprint(
+                            staged, staged.objects[object_id])
+                        metadata["source_controller_fingerprint"] = controller_data_fingerprint(controller)
+                        metadata["source_document_object_count"] = len(result.object_ids)
             return _commit_import(scene, staged, result)
         if extension == ".ma":
             result = import_maya_ascii(source, staged)

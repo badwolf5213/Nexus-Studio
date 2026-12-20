@@ -803,15 +803,18 @@ class AnimationPanelTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             source = os.path.join(directory, "mismatched-controller.dae")
-            malformed_bind = _analytic_two_joint_dae().replace(
-                "0 1 0 -1 0 0 1 0", "0 1 0 -0.5 0 0 1 0"
-            )
+            malformed_bind = _analytic_two_joint_dae()
             with open(source, "w", encoding="utf-8") as stream:
                 stream.write(malformed_bind)
             result = import_asset(source, self.window.scene)
         obj = self.window.scene.objects[result.object_ids[0]]
         rig = next(rig for rig in self.window.scene.skeletons.values()
                    if rig.profile_id == "collada_controller_import")
+        child = next(bone for bone in rig.bones if bone.name == "Child")
+        child.inverse_bind_matrix = ((1.0, 0.0, 0.0, 0.0),
+                                     (0.0, 1.0, 0.0, -0.5),
+                                     (0.0, 0.0, 1.0, 0.0),
+                                     (0.0, 0.0, 0.0, 1.0))
         self.window.scene.active_object_id = obj.id
         self.window.scene.selected_object_ids = [obj.id]
         self.window.engine = OperationEngine(self.window.scene)
@@ -822,12 +825,12 @@ class AnimationPanelTests(unittest.TestCase):
         )
         original = list(obj.mesh.vertices)
         controller_before = obj.collada_skin_controller.to_dict()
-        child = next(bone for bone in rig.bones if bone.name == "Child")
         self.window.rig_bone_combo.setCurrentIndex(self.window.rig_bone_combo.findData(child.id))
         with patch.object(self.window, "report_error") as report_error:
             self.window.preview_unresolved_skin()
         report_error.assert_called_once()
-        self.assertIn("rest/inverse-bind matrices do not cancel", report_error.call_args.args[0])
+        self.assertIn("controller_inverse_bind_differs_from_skeleton_record",
+                      report_error.call_args.args[0])
         self.assertIsNone(self.window._unresolved_skin_preview_state)
         self.assertEqual(original, obj.mesh.vertices)
         self.assertEqual(controller_before, obj.collada_skin_controller.to_dict())
@@ -835,7 +838,7 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual([], obj.unresolved_skin.review_decisions)
         self.assertEqual(controller_before, obj.collada_skin_controller.to_dict())
 
-    def test_creator_bind_override_review_shows_joint_mismatch_and_requires_preview(self):
+    def test_creator_bind_override_review_explains_scene_pose_is_not_bind_context(self):
         from tests.standalone.test_collada_ruth2_import import _analytic_two_joint_dae
         from aurora_standalone.universal_import import import_asset
         from unittest.mock import patch
@@ -861,7 +864,8 @@ class AnimationPanelTests(unittest.TestCase):
         )
         child = next(item for item in rig.bones if item.name == "Child")
         self.window.rig_bone_combo.setCurrentIndex(self.window.rig_bone_combo.findData(child.id))
-        self.assertIn("Child: mismatch; residual", self.window.collada_bind_override_details.toPlainText())
+        self.assertIn("Controller inverse-bind matrices define the bind context",
+                      self.window.collada_bind_override_details.toPlainText())
         self.assertTrue(self.window.collada_bind_source_matrix.isReadOnly())
         self.assertIn("-0.25", self.window.collada_bind_source_matrix.toPlainText())
         self.assertIn("meters", self.window.collada_bind_transform_info.text())
