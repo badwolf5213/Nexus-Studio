@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
+import xml.etree.ElementTree as ElementTree
 
 try:
     import collada
@@ -305,6 +306,238 @@ class Ruth2ColladaControllerImportTests(unittest.TestCase):
                 self.assertEqual(len(obj.mesh.vertices), len(parsed.controllers[0].joint_index))
                 self.assertEqual(len(obj.collada_skin_controller.vertex_weight_indices),
                                  len(parsed.controllers[0].joint_index))
+
+    @unittest.skipUnless(collada is not None, "install requirements-standalone-interchange-tests.txt")
+    def test_real_ruth2_edited_controller_uses_normal_export_path(self):
+        """Exercise serializer output after one editable weight-row change per real controller."""
+        import numpy as np
+
+        namespace = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
+        for filename in DAES:
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory:
+                source_path = FIXTURES / filename
+                fixture_bytes = source_path.read_bytes()
+                scene = Scene()
+                imported = import_asset(source_path, scene)
+                obj = scene.objects[imported.object_ids[0]]
+                rig = next(item for item in scene.skeletons.values()
+                           if item.profile_id == "collada_controller_import")
+                controller = obj.collada_skin_controller
+                source_controller_data = controller.to_dict()
+                bone_by_name = {bone.name.casefold(): bone for bone in rig.bones}
+                mapping = [bone_by_name[name.casefold()].id for name in obj.unresolved_skin.group_maps[0]]
+                candidate, report = scene.unresolved_skin_candidate(obj.id, rig.id, 0, mapping)
+                scene.resolve_unresolved_skin(obj.id, rig.id, 0, mapping, report["fingerprint"])
+                binding = obj.skin_binding
+                original_rows = copy.deepcopy(binding.weights)
+                original_geometry = list(binding.rest_vertices)
+                vertex_index = next(index for index, row in enumerate(binding.weights) if len(row) == 2)
+                edited_bone = next(iter(binding.weights[vertex_index]))
+                before_weight = binding.weights[vertex_index][edited_bone]
+                target_weight = before_weight + 0.01 if before_weight <= 0.98 else before_weight - 0.01
+                engine = OperationEngine(scene)
+                engine.execute("edit_skin_weights", {
+                    "object_id": obj.id, "skeleton_id": rig.id, "bone_id": edited_bone,
+                    "vertex_indices": [vertex_index], "mode": "replace", "value": target_weight,
+                    "strength": 1.0,
+                })
+                edited_rows = copy.deepcopy(binding.weights)
+                self.assertNotEqual(original_rows[vertex_index], edited_rows[vertex_index])
+                self.assertTrue(all(original_rows[index] == edited_rows[index]
+                                    for index in range(len(original_rows)) if index != vertex_index))
+                self.assertAlmostEqual(1.0, sum(edited_rows[vertex_index].values()), delta=1e-12)
+                self.assertLessEqual(len(edited_rows[vertex_index]), 4)
+                self.assertEqual(source_controller_data, controller.to_dict())
+                self.assertEqual(original_rows, binding.source_weights)
+
+                project = Path(directory) / "edited.nexus"
+                save_scene_project(project, name="Edited Ruth2 controller", scene=scene,
+                                   assets=imported.assets, media_types=imported.media_types,
+                                   source_documents=imported.source_documents)
+                reopened = load_scene_project(project)
+                reopened_scene = reopened.scene
+                reopened_obj = reopened_scene.objects[obj.id]
+                reopened_rig = reopened_scene.skeletons[rig.id]
+                self.assertEqual(edited_rows, reopened_obj.skin_binding.weights)
+                self.assertEqual(source_controller_data, reopened_obj.collada_skin_controller.to_dict())
+                attached_source_id = reopened_obj.source_metadata["source_document_asset_id"]
+                attached_assets = {attached_source_id: reopened.metadata.read_asset(attached_source_id)}
+
+                output_path = Path(directory) / "edited.dae"
+                export_collada(output_path, reopened_scene, (obj.id,), assets=attached_assets,
+                               target_profile="opensim_custom")
+                self.assertNotEqual(fixture_bytes, output_path.read_bytes(),
+                                    "edited controller must bypass byte-preserving source passthrough")
+                exported_doc = collada.Collada(str(output_path))
+                self.assertEqual(1, len(exported_doc.controllers))
+                exported_controller = exported_doc.controllers[0]
+                exported_names = [str(name) for name in exported_controller.joint_matrices]
+                self.assertEqual(controller.joint_names, exported_names)
+                self.assertEqual(103, len(exported_names))
+
+                for name, source_matrix in zip(controller.joint_names, controller.inverse_bind_matrices):
+                    np.testing.assert_allclose(
+                        exported_controller.joint_matrices[name], np.asarray(source_matrix).reshape((4, 4)),
+                        rtol=0.0, atol=1e-6,
+                    )
+
+                expected_rows = reopened_obj.skin_binding.weights
+                exported_palette = np.asarray(exported_controller.weight_joints.data).reshape(-1)
+                exported_values = np.asarray(exported_controller.weights.data, dtype=float).reshape(-1)
+                max_weight_error = 0.0
+                name_by_id = {bone.id: bone.name for bone in reopened_rig.bones}
+                for index, expected in enumerate(expected_rows):
+                    expected_by_name = {name_by_id[bone_id]: weight for bone_id, weight in expected.items()}
+                    actual = {}
+                    for joint_index, weight_index in zip(exported_controller.joint_index[index],
+                                                         exported_controller.weight_index[index]):
+                        name = str(exported_palette[int(joint_index)])
+                        actual[name] = actual.get(name, 0.0) + float(exported_values[int(weight_index)])
+                    self.assertEqual(set(expected_by_name), set(actual))
+                    max_weight_error = max(max_weight_error,
+                                           max(abs(expected_by_name[name] - actual[name])
+                                               for name in expected_by_name))
+                self.assertLessEqual(max_weight_error, 5e-8)
+                self.assertGreater(abs(expected_rows[vertex_index][edited_bone]
+                                        - original_rows[vertex_index][edited_bone]), 0.009)
+
+                output_root = ElementTree.parse(output_path).getroot()
+                output_visual = output_root.find(".//c:visual_scene", namespace)
+                output_joint_locals = {}
+                output_joint_parents = {}
+                output_joint_ids = {}
+
+                def collect_joint_nodes(node, parent_sid=None, parent_matrix=np.identity(4)):
+                    node_type = node.get("type")
+                    current_sid = node.get("sid") if node_type == "JOINT" else parent_sid
+                    current_matrix = parent_matrix
+                    if node_type == "JOINT":
+                        matrix_node = node.find("c:matrix", namespace)
+                        local_matrix = np.asarray([float(value) for value in matrix_node.text.split()]).reshape((4, 4))
+                        current_matrix = parent_matrix @ local_matrix
+                        output_joint_locals[current_sid] = local_matrix
+                        output_joint_parents[current_sid] = parent_sid
+                        output_joint_ids[node.get("id")] = current_sid
+                    for child in node.findall("c:node", namespace):
+                        collect_joint_nodes(child, current_sid, current_matrix)
+
+                for node in output_visual.findall("c:node", namespace):
+                    collect_joint_nodes(node)
+                expected_parents = {
+                    bone.name: (next((parent.name for parent in reopened_rig.bones
+                                      if parent.id == bone.parent_id), None))
+                    for bone in reopened_rig.bones if bone.name in set(controller.joint_names)
+                }
+                self.assertEqual(set(controller.joint_names), set(output_joint_locals))
+                self.assertEqual(expected_parents, output_joint_parents)
+                controller_instance = output_root.find(".//c:instance_controller", namespace)
+                skeleton_refs = [item.text.strip().lstrip("#")
+                                 for item in controller_instance.findall("c:skeleton", namespace)]
+                self.assertTrue(skeleton_refs)
+                self.assertTrue(all(reference in output_joint_ids for reference in skeleton_refs))
+
+                actual_positions = [tuple(map(float, point))
+                                    for primitive in exported_doc.geometries[0].primitives
+                                    for point in primitive.vertex[primitive.vertex_index].reshape((-1, 3))]
+                expected_positions = [original_geometry[index]
+                                      for face in reopened_obj.mesh.faces for index in face]
+                self.assertEqual(len(expected_positions), len(actual_positions))
+                np.testing.assert_allclose(actual_positions, expected_positions, rtol=0.0, atol=2e-6)
+                actual_uvs = [tuple(map(float, uv))
+                              for primitive in exported_doc.geometries[0].primitives
+                              for uv in primitive.texcoordset[0][primitive.texcoord_indexset[0]].reshape((-1, 2))]
+                expected_uvs = [uv for face in reopened_obj.mesh.uv_maps["UVMap"] for uv in face]
+                self.assertEqual(len(expected_uvs), len(actual_uvs))
+                np.testing.assert_allclose(actual_uvs, expected_uvs, rtol=0.0, atol=1e-6)
+                self.assertEqual(len(scene.materials), len(exported_doc.materials))
+                self.assertEqual(sorted(material.name for material in scene.materials.values()),
+                                 sorted(material.name for material in exported_doc.materials))
+                material_nodes = {
+                    item.get("symbol"): item.get("target", "").lstrip("#")
+                    for item in controller_instance.findall(
+                        "c:bind_material/c:technique_common/c:instance_material", namespace)
+                }
+                materials_by_id = {
+                    item.get("id"): item.get("name")
+                    for item in output_root.findall("c:library_materials/c:material", namespace)
+                }
+                actual_material_faces = Counter()
+                for primitive in exported_doc.geometries[0].primitives:
+                    actual_material_faces[materials_by_id[material_nodes[primitive.material]]] += len(primitive)
+                expected_material_faces = Counter(
+                    scene.materials[material_id].name for material_id in reopened_obj.mesh.face_material_ids
+                    if material_id is not None
+                )
+                self.assertEqual(expected_material_faces, actual_material_faces)
+
+                diagnostic_rig = copy.deepcopy(reopened_rig)
+                pelvis = next(bone for bone in diagnostic_rig.bones if bone.name == "PELVIS")
+                pelvis.pose_rotation_degrees = (0.0, 0.0, 15.0)
+                expected_deformed = __import__("aurora_standalone.rigging", fromlist=["deformed_vertices"])
+                expected_vertices = expected_deformed.deformed_vertices(diagnostic_rig,
+                                                                          reopened_obj.skin_binding)
+                neutral_global = {}
+
+                def unposed_global(name):
+                    if name in neutral_global:
+                        return neutral_global[name]
+                    parent = output_joint_parents[name]
+                    local = output_joint_locals[name]
+                    matrix = unposed_global(parent) @ local if parent else local
+                    neutral_global[name] = matrix
+                    return matrix
+
+                for name in controller.joint_names:
+                    unposed_global(name)
+                output_inverse_binds = {name: np.asarray(matrix, dtype=float)
+                                        for name, matrix in exported_controller.joint_matrices.items()}
+                neutral_bind_errors = [float(np.max(np.abs(neutral_global[name] @ output_inverse_binds[name]
+                                                            - np.identity(4))))
+                                       for name in controller.joint_names]
+                self.assertLessEqual(max(neutral_bind_errors), 1e-6)
+                output_global = {}
+
+                def posed_global(name, parent_name=None):
+                    if name in output_global:
+                        return output_global[name]
+                    parent = output_joint_parents[name]
+                    local = output_joint_locals[name]
+                    if name == "PELVIS":
+                        angle = np.radians(15.0)
+                        rotation = np.asarray([[np.cos(angle), -np.sin(angle), 0.0, 0.0],
+                                               [np.sin(angle), np.cos(angle), 0.0, 0.0],
+                                               [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]])
+                        local = local @ rotation
+                    matrix = posed_global(parent) @ local if parent else local
+                    output_global[name] = matrix
+                    return matrix
+
+                for name in controller.joint_names:
+                    posed_global(name)
+                independently_deformed = []
+                for index, point in enumerate(original_geometry):
+                    expected_point = np.zeros(3)
+                    for bone_id, weight in expected_rows[index].items():
+                        name = name_by_id[bone_id]
+                        matrix = output_global[name] @ output_inverse_binds[name]
+                        expected_point += (matrix @ np.asarray((*point, 1.0)))[:3] * weight
+                    independently_deformed.append(expected_point)
+                np.testing.assert_allclose(independently_deformed, expected_vertices, rtol=0.0, atol=1e-5)
+
+                self.assertTrue(engine.undo())
+                self.assertEqual(original_rows, scene.objects[obj.id].skin_binding.weights)
+                self.assertEqual(source_controller_data,
+                                 scene.objects[obj.id].collada_skin_controller.to_dict())
+                self.assertTrue(engine.redo())
+                self.assertEqual(edited_rows, scene.objects[obj.id].skin_binding.weights)
+                engine.execute("restore_original_skin_weights", {
+                    "object_id": obj.id, "skeleton_id": rig.id,
+                })
+                self.assertEqual(original_rows, scene.objects[obj.id].skin_binding.weights)
+                self.assertEqual(source_controller_data,
+                                 scene.objects[obj.id].collada_skin_controller.to_dict())
+                self.assertTrue(engine.undo())
+                self.assertEqual(edited_rows, scene.objects[obj.id].skin_binding.weights)
 
     def test_real_ruth2_geometry_uv_and_material_round_trip_is_independently_parseable(self):
         for filename in DAES:

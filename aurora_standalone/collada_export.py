@@ -231,21 +231,36 @@ def _profile_errors(rig, palette, target_profile: str) -> list[str]:
     return []
 
 
-def _mesh_joint_palette(rig, binding, target_profile: str, object_name: str):
+def _mesh_joint_palette(rig, binding, target_profile: str, object_name: str,
+                        preserve_joint_names: list[str] | None = None):
     by_id = {bone.id: bone for bone in rig.bones}
     used_ids = {bone_id for row in binding.weights for bone_id, weight in row.items() if weight > 0.0}
     missing = used_ids - by_id.keys()
     if missing:
         raise ColladaExportError(f"{object_name}: weights reference missing joints")
-    palette = [bone for bone in rig.bones if bone.id in used_ids]
-    exported_ids = set(used_ids)
+    if preserve_joint_names is not None:
+        by_name = {bone.name: bone for bone in rig.bones}
+        if len(set(preserve_joint_names)) != len(preserve_joint_names):
+            raise ColladaExportError(f"{object_name}: reviewed source joint palette contains duplicate names")
+        if any(name not in by_name for name in preserve_joint_names):
+            raise ColladaExportError(f"{object_name}: reviewed source joint palette no longer resolves to this skeleton")
+        palette = [by_name[name] for name in preserve_joint_names]
+        if not used_ids.issubset({bone.id for bone in palette}):
+            raise ColladaExportError(
+                f"{object_name}: edited weights reference joints outside the reviewed source palette; "
+                "review an explicit skeleton mapping before export"
+            )
+    else:
+        palette = [bone for bone in rig.bones if bone.id in used_ids]
+    exported_ids = set(used_ids) | {bone.id for bone in palette}
     for bone in palette:
         parent_id = bone.parent_id
         while parent_id is not None and parent_id not in exported_ids:
             exported_ids.add(parent_id)
             parent_id = by_id[parent_id].parent_id
     exported_bones = [bone for bone in rig.bones if bone.id in exported_ids]
-    controls = [bone.name for bone in palette if not bone.use_deform or bone.is_control]
+    controls = [bone.name for bone in rig.bones
+                if bone.id in used_ids and (not bone.use_deform or bone.is_control)]
     if controls:
         raise ColladaExportError(
             f"{object_name}: control/non-deforming joints carry skin weights ({', '.join(controls)}); "
@@ -728,21 +743,50 @@ def export_collada(
         if data is None:
             continue
         rig, binding = data
-        palette, palette_index, _counts, _maximum = _mesh_joint_palette(rig, binding, target_profile, obj.name)
+        preserve_joint_names = None
+        source_controller = scene.objects[obj.id].collada_skin_controller
+        source_metadata = scene.objects[obj.id].source_metadata or {}
+        if (target_profile == "opensim_custom" and source_controller is not None
+                and isinstance(source_metadata, dict)
+                and source_metadata.get("source_controller_fingerprint")
+                == controller_data_fingerprint(source_controller)
+                and _collada_controller_review_approved(scene, scene.objects[obj.id])):
+            preserve_joint_names = list(source_controller.joint_names)
+        palette, palette_index, _counts, _maximum = _mesh_joint_palette(
+            rig, binding, target_profile, obj.name, preserve_joint_names=preserve_joint_names)
+        controller_bind_globals = None
+        if preserve_joint_names is not None:
+            if binding.controller_bind_globals is None:
+                raise ColladaExportError(
+                    f"{obj.name}: reviewed source joint palette has no verified controller bind context"
+                )
+            controller_bind_globals = dict(binding.controller_bind_globals)
         if rig.id not in {entry["rig"].id for entry in rig_entries}:
             rig_index = len(rig_entries)
             entry = {"rig": rig, "index": rig_index,
                      "joint_ids": {bone.id: f"joint-{rig_index}-{index}" for index, bone in enumerate(rig.bones)},
-                     "required_ids": set()}
+                     "required_ids": set(), "controller_bind_globals": controller_bind_globals}
             rig_entries.append(entry)
         else:
             entry = next(item for item in rig_entries if item["rig"].id == rig.id)
+            existing_context = entry["controller_bind_globals"]
+            if ((existing_context is None) != (controller_bind_globals is None)
+                    or (existing_context is not None and existing_context != controller_bind_globals)):
+                raise ColladaExportError(
+                    f"{obj.name}: meshes sharing a skeleton have incompatible controller bind contexts"
+                )
         by_id = {bone.id: bone for bone in rig.bones}
         for bone in palette:
             cursor = bone
             while cursor is not None and cursor.id not in entry["required_ids"]:
                 entry["required_ids"].add(cursor.id)
                 cursor = by_id.get(cursor.parent_id) if cursor.parent_id else None
+        if (entry["controller_bind_globals"] is not None
+                and any(bone_id not in entry["controller_bind_globals"]
+                        for bone_id in entry["required_ids"])):
+            raise ColladaExportError(
+                f"{obj.name}: controller bind context is incomplete for the exported joint hierarchy"
+            )
         rig_by_object[obj.id] = (entry, binding, palette, palette_index)
 
     asset_payloads = assets or {}
@@ -994,9 +1038,14 @@ def export_collada(
 
                 def write_joint(bone):
                     joint_id = joint_ids[bone.id]
-                    global_rest = _rest_global(bone)
+                    global_rest = (rig_entry["controller_bind_globals"].get(bone.id)
+                                   if rig_entry["controller_bind_globals"] is not None else None)
+                    global_rest = global_rest or _rest_global(bone)
                     parent = by_id.get(bone.parent_id) if bone.parent_id else None
-                    local_rest = (_multiply_matrix(_inverse_affine(_rest_global(parent)), global_rest)
+                    parent_global = None
+                    if parent is not None and rig_entry["controller_bind_globals"] is not None:
+                        parent_global = rig_entry["controller_bind_globals"].get(parent.id)
+                    local_rest = (_multiply_matrix(_inverse_affine(parent_global or _rest_global(parent)), global_rest)
                                   if parent else global_rest)
                     stream.write(
                         f'<node id="{joint_id}" sid="{_xml(bone.name)}" name="{_xml(bone.name)}" type="JOINT">'
