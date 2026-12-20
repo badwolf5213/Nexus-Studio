@@ -14,6 +14,7 @@ from aurora_standalone.anim_import import AnimImportError, import_sl_anim
 from aurora_standalone.operations import OperationEngine, OperationError
 from aurora_standalone.scene import Scene
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
+from aurora_standalone.universal_import import import_asset
 from aurora_standalone.skeleton_compatibility import (
     create_viewer_animation_skeleton,
     create_viewer_arm_raise_clip,
@@ -106,6 +107,72 @@ class SecondLifeAnimationImportTests(unittest.TestCase):
         self.assertAlmostEqual(0.25, imported.source_metadata["ease_out_seconds"], places=6)
         self.assertEqual("secondlife_viewer_animation_133_6ecec638",
                          imported.source_metadata["target_profile"])
+
+    def test_imported_anim_uses_motion_preview_evaluator_without_retargeting_dae_mesh(self):
+        fixture = Path(__file__).resolve().parents[2] / "Test Files" / "Ruth2v4Body.dae"
+        if not fixture.is_file():
+            self.skipTest("read-only Ruth2v4Body.dae fixture is unavailable")
+        scene = Scene()
+        imported_dae = import_asset(fixture, scene)
+        self.assertEqual(1, len(imported_dae.object_ids))
+        body = scene.objects[imported_dae.object_ids[0]]
+        self.assertIsNone(body.skin_binding)
+        self.assertIsNotNone(body.collada_skin_controller)
+        self.assertNotEqual("approved", body.collada_skin_controller.review_status)
+        original_vertices = list(body.mesh.vertices)
+        original_controller = body.collada_skin_controller.to_dict()
+        imported_rig = next(rig for rig in scene.skeletons.values()
+                            if rig.id != self.rig.id) if self.rig.id in scene.skeletons else next(
+                                iter(scene.skeletons.values()))
+        imported_rig_pose = [(bone.pose_translation, bone.pose_rotation_degrees)
+                             for bone in imported_rig.bones]
+
+        target = create_viewer_animation_skeleton()
+        scene.skeletons[target.id] = target
+        self.assertNotEqual(imported_rig.id, target.id)
+        self.assertEqual([], target.bound_object_ids())
+        source_clip = create_viewer_walk_in_place_clip(target, name="Generated local playback regression")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "generated.anim"
+            export_sl_anim(path, source_clip, target, target.id, priority=2, loop=True)
+            imported_clip = import_sl_anim(path.read_bytes(), target, frame_rate=24.0)
+        engine = OperationEngine(scene)
+        result = engine.execute("import_animation_clip", {"clip": imported_clip.to_dict()})
+        clip_id = result.details["clip_id"]
+        preview_state = engine.begin_animation_preview(clip_id)
+
+        for frame in (1, 7, 13, 19, 25):
+            changed_vertices = engine.preview_animation_frame(clip_id, frame)
+            self.assertEqual(0, changed_vertices)
+            active_target = scene.skeletons[target.id]
+            bones = {bone.name: bone for bone in active_target.bones}
+            if frame == 1:
+                self.assertAlmostEqual(0.0, bones["mHipLeft"].pose_rotation_degrees[1], places=5)
+            elif frame == 7:
+                self.assertAlmostEqual(22.0, bones["mHipLeft"].pose_rotation_degrees[1], delta=0.01)
+                self.assertAlmostEqual(-22.0, bones["mHipRight"].pose_rotation_degrees[1], delta=0.01)
+                self.assertAlmostEqual(28.0, bones["mKneeRight"].pose_rotation_degrees[1], delta=0.01)
+                self.assertGreater(bones["mPelvis"].pose_translation[2], 0.011)
+            elif frame == 13:
+                self.assertAlmostEqual(0.0, bones["mHipLeft"].pose_rotation_degrees[1], delta=0.01)
+            elif frame == 19:
+                self.assertAlmostEqual(-22.0, bones["mHipLeft"].pose_rotation_degrees[1], delta=0.01)
+                self.assertAlmostEqual(28.0, bones["mKneeLeft"].pose_rotation_degrees[1], delta=0.01)
+            else:
+                self.assertAlmostEqual(0.0, bones["mHipLeft"].pose_rotation_degrees[1], places=5)
+                self.assertAlmostEqual((0.0, 0.0, 0.0), bones["mPelvis"].pose_translation)
+            self.assertEqual(original_vertices, body.mesh.vertices)
+            self.assertEqual(original_controller, body.collada_skin_controller.to_dict())
+            self.assertEqual(imported_rig_pose, [(bone.pose_translation, bone.pose_rotation_degrees)
+                                                 for bone in scene.skeletons[imported_rig.id].bones])
+
+        engine.restore_animation_preview(preview_state)
+        self.assertEqual(original_vertices, body.mesh.vertices)
+        self.assertEqual(original_controller, body.collada_skin_controller.to_dict())
+        self.assertEqual([], scene.skeletons[target.id].bound_object_ids())
+        self.assertEqual((0.0, 0.0, 0.0),
+                         next(bone for bone in scene.skeletons[target.id].bones
+                              if bone.name == "mHipLeft").pose_rotation_degrees)
 
     def test_rejects_imported_dae_or_generic_skeleton_without_mutation(self):
         ordinary = self.scene.create_skeleton("Imported DAE-like rig")

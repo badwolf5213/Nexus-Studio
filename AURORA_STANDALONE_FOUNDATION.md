@@ -4,7 +4,7 @@
 
 Motion can import a bounded subset of Second Life version 1.0 `.anim` files into native animation clips on an explicitly selected, unmodified canonical Viewer animation skeleton. The target remains separate from imported DAE controller skeletons. Joint names must exactly match that pinned 133-joint target; no aliases, guessed retargeting, or mesh binding are performed. Rotation tracks and Viewer pelvis position tracks are evaluated by the existing local frame/playback path. Viewer priority, loop/ease values, hand-pose value and joint priorities are preserved as source metadata, but native preview does not simulate Viewer blending, easing, hand poses or IK constraints; files with constraints are rejected because they cannot be represented faithfully.
 
-This is local skeleton-pose playback evidence only. There was no supplied `.anim` fixture; synthetic test bytes came from the existing exporter and were independently read by the bundled Viewer-derived decoder. No DAE mesh deformation, Second Life Viewer playback, NLG playback, or broad `.anim` compatibility is established.
+The production playback path is covered at multiple timestamps through the same `OperationEngine` preview calls used by Motion. A read-only import of `Ruth2v4Body.dae` remains unbound and unchanged while the canonical skeleton pose updates and restores; its source controller is not retargeted. There was no supplied `.anim` fixture; test bytes came from the existing exporter and were independently read by the bundled Viewer-derived decoder. This does not establish DAE mesh deformation, Second Life Viewer playback, NLG playback, or broad `.anim` compatibility.
 
 ## COLLADA skin-controller import and creator review - source implemented (2026-12-19)
 
