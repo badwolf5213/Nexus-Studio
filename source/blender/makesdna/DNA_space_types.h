@@ -1333,7 +1333,7 @@ struct SpaceProject {
   /* End 'SpaceLink' header. */
 };
 
-/** Aurora Nexus command and conversation editor. */
+/** Nexus Studio command and conversation editor. */
 struct SpaceAurora {
   DNA_DEFINE_CXX_METHODS(SpaceAurora)
 

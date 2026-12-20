@@ -112,9 +112,9 @@ class TOPBAR_MT_editor_menus(Menu):
 
         # Allow calling this menu directly (this might not be a header area).
         if getattr(context.area, "show_menus", False):
-            layout.menu("TOPBAR_MT_blender", text="Aurora Nexus")
+            layout.menu("TOPBAR_MT_blender", text="Nexus Studio")
         else:
-            layout.menu("TOPBAR_MT_blender", text="Aurora Nexus")
+            layout.menu("TOPBAR_MT_blender", text="Nexus Studio")
 
         layout.menu("TOPBAR_MT_file")
         layout.menu("TOPBAR_MT_edit")
@@ -129,7 +129,7 @@ class TOPBAR_MT_editor_menus(Menu):
 
 
 class TOPBAR_MT_blender(Menu):
-    bl_label = "Aurora Nexus"
+    bl_label = "Nexus Studio"
 
     def draw(self, _context):
         layout = self.layout
@@ -718,8 +718,8 @@ class TOPBAR_MT_help(Menu):
         show_developer = context.preferences.view.show_developer_ui
 
         layout.operator("wm.url_open_preset", text="Manual", icon='URL').type = 'MANUAL'
-        layout.operator("wm.aurora_update_check", text="Check for Aurora Nexus Updates", icon='FILE_REFRESH').channel = 'stable'
-        layout.operator("screen.userpref_show", text="Aurora Nexus Preferences...", icon='PREFERENCES')
+        layout.operator("wm.aurora_update_check", text="Check for Nexus Studio Updates", icon='FILE_REFRESH').channel = 'stable'
+        layout.operator("screen.userpref_show", text="Nexus Studio Preferences...", icon='PREFERENCES')
         layout.separator()
         layout.operator("wm.url_open", text="Support").url = "https://www.blender.org/support"
         layout.operator("wm.url_open", text="User Communities").url = "https://www.blender.org/community/"

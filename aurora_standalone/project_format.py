@@ -305,7 +305,7 @@ def load_project(path: str | os.PathLike[str]) -> NexusProject:
             if not isinstance(manifest, dict) or not isinstance(scene, dict):
                 raise NexusFormatError("Project manifest and scene must be JSON objects")
             if manifest.get("format") != FORMAT_ID:
-                raise NexusFormatError("File is not an Aurora Nexus project")
+                raise NexusFormatError("File is not a Nexus Studio project")
             if manifest.get("format_version") != FORMAT_VERSION:
                 raise NexusFormatError(f"Unsupported .nexus format version: {manifest.get('format_version')!r}")
             if manifest.get("scene_member") != SCENE_MEMBER:

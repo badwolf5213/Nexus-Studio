@@ -12,7 +12,7 @@ class STATUSBAR_HT_header(Header):
     def draw(self, _context):
         layout = self.layout
 
-        # In Aurora Nexus the product version belongs in the status bar. Keep
+        # In Nexus Studio the product version belongs in the status bar. Keep
         # Blender's technical version available in About and diagnostics.
         view = _context.preferences.view
         if hasattr(view, "show_statusbar_version") and view.show_statusbar_version:

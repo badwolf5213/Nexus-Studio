@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Verified local project snapshots and protected milestones for Aurora Nexus."""
+"""Verified local project snapshots and protected milestones for Nexus Studio."""
 import hashlib
 import json
 import os

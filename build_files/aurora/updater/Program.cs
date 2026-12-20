@@ -38,8 +38,8 @@ internal static class Program
         catch (Exception ex)
         {
             Log("FAILED: " + ex.Message);
-            MessageBox.Show("Aurora Nexus update was not applied.\n\n" + ex.Message,
-                "Aurora Nexus Update", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("Nexus Studio update was not applied.\n\n" + ex.Message,
+                "Nexus Studio Update", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -50,7 +50,7 @@ internal static class Program
             throw new InvalidOperationException("No production update signing identity is configured.");
         var install = Path.GetFullPath(options.InstallDirectory);
         if (!string.Equals(options.RestartExecutable, "AuroraNexus.exe", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("Only the Aurora Nexus launcher may be restarted.");
+            throw new InvalidDataException("Only the Nexus Studio launcher may be restarted.");
         ValidateInstall(install);
         var installedVersion = FileVersionInfo.GetVersionInfo(Path.Combine(install, "AuroraNexus.exe")).ProductVersion;
         if (!TryVersion(installedVersion, out var current) || !TryVersion(options.Version, out var candidate) ||
@@ -68,7 +68,7 @@ internal static class Program
                     try { executable = process.MainModule?.FileName; }
                     catch { throw new InvalidOperationException("Cannot verify application shutdown. Close other modeling processes before updating."); }
                     if (executable is not null && string.Equals(Path.GetDirectoryName(executable), install, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Aurora Nexus is still running. Close all instances before updating.");
+                        throw new InvalidOperationException("Nexus Studio is still running. Close all instances before updating.");
                 }
         var stagingRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Aurora Systems", "Aurora Nexus", "updates");
@@ -208,7 +208,7 @@ internal static class Program
             files.Add(new ManifestFile(path, size, hash));
         }
         if (files.Count == 0 || expanded > MaxExpandedBytes) throw new InvalidDataException("Update file set is empty or too large.");
-        if (!seen.Contains("AuroraNexus.exe")) throw new InvalidDataException("Update package does not contain the Aurora Nexus executable.");
+        if (!seen.Contains("AuroraNexus.exe")) throw new InvalidDataException("Update package does not contain the Nexus Studio executable.");
         var deleted = new List<string>();
         var deleteSeen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (root.TryGetProperty("delete", out var deleteNode))
@@ -282,7 +282,7 @@ internal static class Program
             throw new InvalidDataException("Installation directory is unsafe.");
         EnsureNoReparsePoints(root!, install);
         var executable = Path.Combine(install, "AuroraNexus.exe");
-        if (!File.Exists(executable)) throw new InvalidDataException("Aurora Nexus installation was not found at the selected directory.");
+        if (!File.Exists(executable)) throw new InvalidDataException("Nexus Studio installation was not found at the selected directory.");
         if ((File.GetAttributes(install) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException("Installation path may not be a symbolic link or reparse point.");
     }
@@ -352,8 +352,8 @@ internal static class Program
             var expected = Path.Combine(install, "AuroraNexus.exe");
             if (string.IsNullOrEmpty(executable) || !string.Equals(Path.GetFullPath(executable), expected,
                     StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Requested process is not Aurora Nexus from this installation.");
-            if (!process.WaitForExit(120_000)) throw new TimeoutException("Aurora Nexus did not close within two minutes.");
+                throw new InvalidDataException("Requested process is not Nexus Studio from this installation.");
+            if (!process.WaitForExit(120_000)) throw new TimeoutException("Nexus Studio did not close within two minutes.");
         }
         catch (ArgumentException) { }
     }
@@ -388,7 +388,7 @@ internal static class Program
             string Require(string key) => values.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
                 ? value : throw new ArgumentException("Missing updater argument " + key + ".");
             if (!int.TryParse(values.GetValueOrDefault("--pid", "0"), out var processId) || processId < 0)
-                throw new ArgumentException("Invalid Aurora Nexus process identifier.");
+                throw new ArgumentException("Invalid Nexus Studio process identifier.");
             var version = Require("--version");
             if (!Regex.IsMatch(version, @"^\d+\.\d+\.\d+(?:-alpha\.\d+)?$")) throw new ArgumentException("Invalid update version.");
             return new Options(Require("--install-dir"), Require("--package"), version,

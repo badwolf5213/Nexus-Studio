@@ -34,7 +34,7 @@ else:
 try:
     nexus, exporter, ai, studio, modeling, preflight = modules
     assert bpy.ops.wm.nexus_about.get_rna_type()
-    assert ("Aurora Nexus " + nexus.brand.VERSION) in nexus.info() and bpy.app.version_string in nexus.info()
+    assert ("Nexus Studio " + nexus.brand.VERSION) in nexus.info() and bpy.app.version_string in nexus.info()
     assert ai.VIEW3D_OT_aurora_ai_ask.bl_label == "Ask Alice"
     with __import__("tempfile").TemporaryDirectory() as folder:
         with patch.object(nexus, "_profile_path", return_value=Path(folder) / "alice.json"):

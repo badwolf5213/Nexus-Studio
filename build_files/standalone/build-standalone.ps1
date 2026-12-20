@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$Python = "python",
-    [string]$OutputRoot = (Join-Path $env:TEMP ("AuroraNexus-Standalone-Test-" + (Get-Date -Format "yyyyMMdd-HHmmss")))
+    [string]$OutputRoot = (Join-Path $env:TEMP ("NexusStudio-Standalone-Test-" + (Get-Date -Format "yyyyMMdd-HHmmss")))
 )
 
 $ErrorActionPreference = "Stop"
@@ -36,15 +36,15 @@ foreach ($document in $applicationDocs) {
         throw "Required in-app documentation or license notice is missing: $document"
     }
 }
-foreach ($name in @("AN_Emblem.png", "AN_Logo.png")) {
+foreach ($name in @("AN_Emblem_Clean.png", "NS_Emblem_Clean.ico", "Nexus_Banner.png")) {
     if (-not (Test-Path -LiteralPath (Join-Path $brand $name) -PathType Leaf)) {
         throw "Required Aurora artwork is missing: $name"
     }
 }
 
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("AuroraNexus-PyInstaller-" + [guid]::NewGuid().ToString("N"))
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ("NexusStudio-PyInstaller-" + [guid]::NewGuid().ToString("N"))
 $stage = Join-Path $work "stage"
-$icon = Join-Path $work "AN_Emblem.ico"
+$icon = Join-Path $brand "NS_Emblem_Clean.ico"
 $buildInfo = Join-Path $work "nexus-build-info.json"
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
@@ -62,19 +62,16 @@ try {
         [System.Text.UTF8Encoding]::new($false)
     )
 
-    & $pythonPath -c "from PIL import Image; from pathlib import Path; im=Image.open(r'$($brand.Replace("'", "''"))\AN_Emblem.png').convert('RGBA'); im.save(r'$($icon.Replace("'", "''"))', format='ICO', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $icon)) { throw "Could not create the Windows executable icon." }
-
     $args = @(
         "-m", "PyInstaller", "--noconfirm", "--clean", "--onedir", "--windowed",
-        "--name", "AuroraNexus", "--paths", $repo,
+        "--name", "NexusStudio", "--paths", $repo,
         "--distpath", $stage, "--workpath", (Join-Path $work "work"), "--specpath", $work,
         "--icon", $icon, "--collect-all", "mapbox_earcut", "--collect-all", "manifold3d",
         "--collect-all", "cryptography", "--hidden-import", "jwt",
         "--hidden-import", "zstandard",
-        "--add-data", ((Join-Path $brand "AN_Emblem.png") + ";nexus-art"),
+        "--add-data", ((Join-Path $brand "AN_Emblem_Clean.png") + ";nexus-art"),
         "--add-data", ($icon + ";nexus-art"),
-        "--add-data", ((Join-Path $brand "AN_Logo.png") + ";nexus-art"),
+        "--add-data", ((Join-Path $brand "Nexus_Banner.png") + ";nexus-art"),
         "--add-data", ((Join-Path $repo "aurora_standalone\data\avatar_shape_parameters.json") + ";aurora_standalone\data"),
         "--add-data", ((Join-Path $repo "aurora_standalone\data\viewer_collision_baselines.json") + ";aurora_standalone\data"),
         "--add-data", ($buildInfo + ";.")
@@ -88,26 +85,26 @@ try {
     finally { Pop-Location }
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
 
-    $app = Join-Path $stage "AuroraNexus"
+    $app = Join-Path $stage "NexusStudio"
     $licenseDestination = Join-Path $app "licenses"
     & $pythonPath (Join-Path $PSScriptRoot "copy_runtime_licenses.py") $repo $licenseDestination
     if ($LASTEXITCODE -ne 0) { throw "Could not stage all required license notices." }
 
     New-Item -ItemType Directory -Path $output -Force | Out-Null
-    $warningReport = Join-Path $work "work\AuroraNexus\warn-AuroraNexus.txt"
+    $warningReport = Join-Path $work "work\NexusStudio\warn-NexusStudio.txt"
     if (Test-Path -LiteralPath $warningReport) {
         $diagnostics = Join-Path $output "build-diagnostics"
         New-Item -ItemType Directory -Path $diagnostics -Force | Out-Null
         Copy-Item -LiteralPath $warningReport -Destination $diagnostics
     }
-    Move-Item -LiteralPath $app -Destination (Join-Path $output "AuroraNexus")
+    Move-Item -LiteralPath $app -Destination (Join-Path $output "NexusStudio")
     @"
-Aurora Nexus standalone test build
+Nexus Studio standalone test build
 
-Run AuroraNexus\AuroraNexus.exe. This is an unpackaged development build, not an installer or release.
-Runtime dependency notices are in AuroraNexus\licenses.
+Run NexusStudio\NexusStudio.exe. This is an unpackaged development build, not an installer or release.
+Runtime dependency notices are in NexusStudio\licenses.
 "@ | Set-Content -LiteralPath (Join-Path $output "README.txt") -Encoding UTF8
-    Write-Host "Standalone test build ready: $(Join-Path $output 'AuroraNexus\AuroraNexus.exe')"
+    Write-Host "Standalone test build ready: $(Join-Path $output 'NexusStudio\NexusStudio.exe')"
     Write-Host "No Blender runtime is bundled or invoked by this standalone entry point."
 }
 finally {

@@ -348,7 +348,7 @@ def validate_shape_xml_source(encoded: str | None, *, parse: bool = True) -> Non
 
 
 def export_shape_xml(values: dict[str, float], source_xml_b64: str | None = None,
-                     archetype_name: str = "Aurora Nexus Shape",
+                     archetype_name: str = "Nexus Studio Shape",
                      sex: str | None = None) -> bytes:
     """Write current values while retaining unrelated imported XML records."""
     sex = sex or _shape_sex(values)

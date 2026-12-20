@@ -4,7 +4,7 @@
 #endif
 [Setup]
 AppId={{70EFBD7B-05CE-446C-BA85-128D4C01C5F4}
-AppName=Aurora Nexus
+AppName=Nexus Studio
 AppVersion={#AppVersion}
 AppPublisher=Aurora Systems
 AppPublisherURL=https://github.com/badwolf5213/Aurora-Nexus
@@ -14,8 +14,8 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputPath}
-OutputBaseFilename=AuroraNexus-{#AppVersion}-Windows-x64-Setup
-SetupIconFile={#StagePath}\nexus-art\AuroraNexus.ico
+OutputBaseFilename=NexusStudio-{#AppVersion}-Windows-x64-Setup
+SetupIconFile={#StagePath}\nexus-art\NS_Emblem_Clean.ico
 WizardImageFile={#StagePath}\nexus-art\installer-banner.bmp
 Compression=lzma2
 SolidCompression=yes
@@ -24,12 +24,12 @@ CloseApplications=no
 RestartApplications=no
 [Tasks]
 Name: manualapikey; Description: "Optionally configure a separately billed OpenAI API key"; Flags: unchecked
-Name: desktopicon; Description: "Create an Aurora Nexus desktop shortcut"; Flags: unchecked
+Name: desktopicon; Description: "Create a Nexus Studio desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#StagePath}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 [Icons]
-Name: "{group}\Aurora Nexus"; Filename: "{app}\AuroraNexus.exe"; WorkingDir: "{app}"
-Name: "{autodesktop}\Aurora Nexus"; Filename: "{app}\AuroraNexus.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{group}\Nexus Studio"; Filename: "{app}\AuroraNexus.exe"; WorkingDir: "{app}"
+Name: "{autodesktop}\Nexus Studio"; Filename: "{app}\AuroraNexus.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 [Run]
 Filename: "{app}\AuroraNexus.exe"; Parameters: "--configure-alice"; StatusMsg: "Configure Alice (optional)..."; Tasks: manualapikey; Flags: runasoriginaluser waituntilterminated skipifsilent
-Filename: "{app}\AuroraNexus.exe"; Description: "Launch Aurora Nexus"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\AuroraNexus.exe"; Description: "Launch Nexus Studio"; Flags: nowait postinstall skipifsilent

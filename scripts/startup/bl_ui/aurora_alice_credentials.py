@@ -57,7 +57,7 @@ def _write_secret(target, value):
                   ("TargetAlias",wintypes.LPWSTR),("UserName",wintypes.LPWSTR)]
     raw=value.encode("utf-8")
     buffer=(ctypes.c_ubyte*len(raw)).from_buffer_copy(raw) if raw else None
-    item=_WriteCredential(0,1,target,None,wintypes.FILETIME(),len(raw),buffer,2,0,None,None,"Aurora Nexus")
+    item=_WriteCredential(0,1,target,None,wintypes.FILETIME(),len(raw),buffer,2,0,None,None,"Nexus Studio")
     lib.CredWriteW.argtypes=(ctypes.POINTER(_WriteCredential),wintypes.DWORD)
     lib.CredWriteW.restype=wintypes.BOOL
     if not lib.CredWriteW(ctypes.byref(item),0):

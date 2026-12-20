@@ -2111,7 +2111,7 @@ class AuroraMainWindow(QMainWindow):
         super().__init__()
         # Child size hints must not prevent restoring narrow user workspaces.
         self.setMinimumSize(580, 480)
-        self.setWindowTitle("Aurora Nexus — Standalone Modeling")
+        self.setWindowTitle("Nexus Studio — 3D Modeling")
         self.resize(1500, 940)
         self.log_directory = Path(QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppDataLocation
@@ -2129,6 +2129,7 @@ class AuroraMainWindow(QMainWindow):
         self.dirty = False
         self._suspend_refresh = False
         self._last_generated_create_name = "Object"
+        # Keep the established settings key so the product rename preserves preferences.
         self.settings = Preferences(QSettings("Aurora Systems", "Aurora Nexus"))
         recovery_root = Path(QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.AppDataLocation
@@ -3465,7 +3466,7 @@ class AuroraMainWindow(QMainWindow):
         layout.addWidget(line_group)
         text_group = QGroupBox("3D Text")
         text_form = QFormLayout(text_group)
-        self.text_content = QLineEdit("Aurora Nexus")
+        self.text_content = QLineEdit("Nexus Studio")
         self.text_object_name = QLineEdit("3D Text")
         self.text_height = self._number(2.0, 0.001, 100_000.0)
         self.text_depth = self._number(0.1, 0.001, 100_000.0)
@@ -8210,7 +8211,7 @@ class AuroraMainWindow(QMainWindow):
         self.alice_connection_status = title
         layout.addWidget(title)
         explanation = QLabel(
-            "Continue with ChatGPT to authorize an account and workspace using Aurora Nexus's existing browser sign-in. "
+            "Continue with ChatGPT to authorize an account and workspace using Nexus Studio's existing browser sign-in. "
             "The standalone app keeps tokens in Windows-protected storage and never falls back to separately billed API usage. "
             "Manual API setup remains a separate, optional provider and is not enabled here."
         )
@@ -8301,7 +8302,7 @@ class AuroraMainWindow(QMainWindow):
         outer.addWidget(status)
         outer.addWidget(QLabel(
             "Continue with ChatGPT opens the system browser. Choose the account and workspace there, "
-            "then authorize Aurora Nexus. Adding another account keeps existing profiles available."
+            "then authorize Nexus Studio. Adding another account keeps existing profiles available."
         ))
         accounts = QComboBox()
         try:
@@ -8692,7 +8693,7 @@ class AuroraMainWindow(QMainWindow):
         reset_workspace.setToolTip("Restore the default panel arrangement and a usable window size")
         reset_workspace.triggered.connect(self.reset_workspace)
         help_menu = self.menuBar().addMenu("Help")
-        about_action = help_menu.addAction("About Aurora Nexus…")
+        about_action = help_menu.addAction("About Nexus Studio…")
         about_action.triggered.connect(self.show_about_dialog)
 
     def _recent_project_paths(self) -> list[str]:
@@ -8869,7 +8870,7 @@ class AuroraMainWindow(QMainWindow):
 
     def show_preferences(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Aurora Nexus Preferences")
+        dialog.setWindowTitle("Nexus Studio Preferences")
         dialog.resize(500, 360)
         outer = QVBoxLayout(dialog)
         pages = QTabWidget(dialog)
@@ -8962,11 +8963,11 @@ class AuroraMainWindow(QMainWindow):
 
     def show_about_dialog(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("About Aurora Nexus")
+        dialog.setWindowTitle("About Nexus Studio")
         dialog.setWindowIcon(self.windowIcon())
         dialog.resize(680, 520)
         layout = QVBoxLayout(dialog)
-        heading = QLabel("Aurora Nexus — Standalone Modeling")
+        heading = QLabel("Nexus Studio — 3D Modeling")
         heading.setStyleSheet("font-size: 18px; font-weight: 700; color: #53c8ba")
         layout.addWidget(heading)
         docs_root = Path(__file__).resolve().parents[1]
@@ -8990,7 +8991,7 @@ class AuroraMainWindow(QMainWindow):
             f"Qt: {qVersion()}\n\n"
             f"Persistent log folder: {self.log_directory}\n"
             "Local logs rotate at 2 MiB with three backups and omit scene contents and credentials.\n\n"
-            "Aurora Nexus owns this standalone scene, viewport, modeling and .nexus project implementation.\n"
+            "Nexus Studio owns this standalone scene, viewport, modeling and .nexus project implementation.\n"
             "Developed by Aurora Systems. Imagine it. Create it. Bring it to life."
         )
         detail_view = QTextBrowser(dialog)
@@ -11603,7 +11604,7 @@ class AuroraMainWindow(QMainWindow):
     def open_project(self):
         self._cancel_unresolved_skin_preview()
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open Aurora Project", self._dialog_start_path(), "Aurora Nexus Project (*.nexus)"
+            self, "Open Nexus Studio Project", self._dialog_start_path(), "Nexus Studio Project (*.nexus)"
         )
         if not path:
             return False
@@ -11692,7 +11693,7 @@ class AuroraMainWindow(QMainWindow):
         self._cancel_unresolved_skin_preview()
         path, _ = QFileDialog.getSaveFileName(
             self, "Save Aurora Project", self._dialog_start_path("Untitled.nexus"),
-            "Aurora Nexus Project (*.nexus)"
+            "Nexus Studio Project (*.nexus)"
         )
         if not path:
             return False
@@ -11771,7 +11772,7 @@ class AuroraMainWindow(QMainWindow):
     def _update_window_title(self):
         title = self.project_path.name if self.project_path else "Untitled"
         marker = " *" if self.dirty else ""
-        self.setWindowTitle(f"Aurora Nexus \u2014 {title}{marker}")
+        self.setWindowTitle(f"Nexus Studio \u2014 {title}{marker}")
 
     def update_status(self):
         if hasattr(self, "layout"):
@@ -11780,13 +11781,13 @@ class AuroraMainWindow(QMainWindow):
             view = active.view_type.title() if active else "No view"
             view_count = 1 if self.layout.maximized_viewport_id else self.layout.visible_count
             self.statusBar().showMessage(
-                f"Aurora Nexus Standalone  |  {len(self.scene.objects)} objects  |  {view}  |  "
+                f"Nexus Studio  |  {len(self.scene.objects)} objects  |  {view}  |  "
                 f"{view_count} view(s)"
             )
 
     def report_error(self, message: str):
         self.statusBar().showMessage(message, 10000)
-        QMessageBox.warning(self, "Aurora Nexus", message)
+        QMessageBox.warning(self, "Nexus Studio", message)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -11803,21 +11804,21 @@ def main(argv: list[str] | None = None) -> int:
         try:
             import ctypes
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                "AuroraSystems.AuroraNexus"
+                "AuroraSystems.NexusStudio"
             )
         except (AttributeError, OSError):
             pass
     application = QApplication(argv if argv is not None else sys.argv)
-    application.setApplicationName("Aurora Nexus")
+    application.setApplicationName("Nexus Studio")
     application.setOrganizationName("Aurora Systems")
     log_directory = Path(QStandardPaths.writableLocation(
         QStandardPaths.StandardLocation.AppDataLocation
     )) / "logs"
     logger, _ = configure_diagnostics(log_directory)
     install_exception_logging(logger)
-    logger.info("Aurora Nexus standalone session started; platform=%s python=%s Qt=%s",
+    logger.info("Nexus Studio standalone session started; platform=%s python=%s Qt=%s",
                 sys.platform, platform.python_version(), qVersion())
-    application.aboutToQuit.connect(lambda: logger.info("Aurora Nexus standalone session ended"))
+    application.aboutToQuit.connect(lambda: logger.info("Nexus Studio standalone session ended"))
     branding_candidates = tuple(filter(None, (
         Path(getattr(sys, "_MEIPASS")) / "nexus-art"
         if getattr(sys, "_MEIPASS", None) else None,
@@ -11825,15 +11826,15 @@ def main(argv: list[str] | None = None) -> int:
         Path(__file__).resolve().parents[1] / "build_files" / "aurora" / "branding",
     )))
     branding_dir = next((directory for directory in branding_candidates
-                         if (directory / "AN_Emblem.png").is_file()), None)
+                         if (directory / "AN_Emblem_Clean.png").is_file()), None)
     splash = None
     if branding_dir is not None:
-        icon_file = branding_dir / "AN_Emblem.ico"
+        icon_file = branding_dir / "NS_Emblem_Clean.ico"
         if not icon_file.is_file():
-            icon_file = branding_dir / "AN_Emblem.png"
+            icon_file = branding_dir / "AN_Emblem_Clean.png"
         icon = QIcon(str(icon_file))
         application.setWindowIcon(icon)
-        logo = QPixmap(str(branding_dir / "AN_Logo.png"))
+        logo = QPixmap(str(branding_dir / "Nexus_Banner.png"))
         if not logo.isNull():
             splash_pixmap = QPixmap(1400, 560)
             splash_pixmap.fill(QColor("#090c16"))

@@ -1,4 +1,4 @@
-# Aurora Nexus Modeling and Alice quickstart
+# Nexus Studio Modeling and Alice quickstart
 
 The current source defines a native command editor with six horizontal sections and a separate resizable Alice editor area. This C++ editor is absent from the upstream-runtime preview build; its native compile and graphical behavior remain unverified. See [AURORA_MODELING_INTERFACE.md](AURORA_MODELING_INTERFACE.md).
 

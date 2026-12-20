@@ -198,7 +198,7 @@ static const EnumPropertyItem rna_enum_space_type_items_data[] = {
     {SPACE_AURORA,
      "AURORA",
      ICON_PROPERTIES,
-     "Aurora Nexus",
+     "Nexus Studio",
      "Aurora command panel and Alice conversation"},
 };
 
@@ -9630,10 +9630,10 @@ static void rna_def_space_aurora(BlenderRNA *brna)
       {2, "HIERARCHY", ICON_OUTLINER, "Hierarchy", "Manage parents, pivots and transforms"},
       {3, "MOTION", ICON_KEY_HLT, "Motion", "Animation and rigging tools"},
       {4, "DISPLAY", ICON_HIDE_OFF, "Display", "Visibility and viewport display controls"},
-      {5, "UTILITIES", ICON_PREFERENCES, "Utilities", "Aurora Nexus creation utilities"},
+      {5, "UTILITIES", ICON_PREFERENCES, "Utilities", "Nexus Studio creation utilities"},
   };
   static const EnumPropertyItem editor_modes[] = {
-      {0, "COMMAND", 0, "Command Panel", "Aurora Nexus modeling command panel"},
+      {0, "COMMAND", 0, "Command Panel", "Nexus Studio modeling command panel"},
       {1, "ALICE", ICON_EVENT_A, "Alice", "Alice conversation and creation status"},
       {2, "SCENE_EXPLORER", ICON_OUTLINER, "Scene Explorer", "Reopen the collapsed Scene Explorer"},
   };
@@ -9641,8 +9641,8 @@ static void rna_def_space_aurora(BlenderRNA *brna)
   rna_space_aurora_trace("register struct");
   rna::StructBuilder srna = rna::add_struct(brna, "SpaceAurora", "Space");
   rna_space_aurora_trace("set SDNA");
-  srna.sdna("SpaceAurora").label("Aurora Nexus").description(
-      "Native Aurora Nexus command and conversation editor");
+  srna.sdna("SpaceAurora").label("Nexus Studio").description(
+      "Native Nexus Studio command and conversation editor");
   rna_space_aurora_trace("define active_tab");
   rna::EnumPropertyBuilder active_tab = srna.add_enum("active_tab");
   rna_space_aurora_trace("active_tab add_enum complete");

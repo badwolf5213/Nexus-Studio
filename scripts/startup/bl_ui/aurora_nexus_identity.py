@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Central Aurora Nexus product identity; Blender's internal version remains unchanged."""
-PRODUCT = "Aurora Nexus"
+"""Central Nexus Studio product identity; Blender's internal version remains unchanged."""
+PRODUCT = "Nexus Studio"
 VERSION = "1.0.8"
 DESCRIPTION = "AI-Powered 3D Creation Studio"
 TAGLINE = "Imagine it. Create it. Bring it to life."

@@ -3407,7 +3407,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         # exercise the interactive discard confirmation.
         window._confirm_discard = lambda: True
         try:
-            self.assertIn("Aurora Nexus", window.windowTitle())
+            self.assertIn("Nexus Studio", window.windowTitle())
             self.assertEqual("Command Panel", window.command_dock.windowTitle())
             self.assertEqual("Scene Explorer", window.explorer_dock.windowTitle())
             self.assertEqual("Alice", window.alice_dock.windowTitle())
@@ -4106,7 +4106,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             with patch.object(self.dialog_class, "exec", new=inspect_dialog):
                 window.show_about_dialog()
             copied = self.app.clipboard().text()
-            self.assertIn("Aurora Nexus", copied)
+            self.assertIn("Nexus Studio", copied)
             self.assertIn("Standalone development build", copied)
             self.assertIn("Persistent log folder:", copied)
             self.assertIn("Local logs rotate at 2 MiB", copied)

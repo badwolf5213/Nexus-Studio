@@ -1,4 +1,4 @@
-# Aurora Nexus native modeling interface
+# Nexus Studio native modeling interface
 
 ## Architecture
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Workspace integration and docked modeling command panels for Aurora Nexus."""
+"""Workspace integration and docked modeling command panels for Nexus Studio."""
 import json
 import math
 
@@ -793,7 +793,7 @@ _COMMAND_TABS = (
 class WM_OT_aurora_command_tab(Operator):
     bl_idname = "wm.aurora_command_tab"
     bl_label = "Show Command Panel Tab"
-    bl_description = "Switch the horizontal Aurora Nexus command panel tab"
+    bl_description = "Switch the horizontal Nexus Studio command panel tab"
     tab: EnumProperty(items=tuple((key, label, "Show the %s command tools" % label, icon, index)
                                   for index, (key, label, icon) in enumerate(_COMMAND_TABS)))
 
@@ -837,7 +837,7 @@ class VIEW3D_PT_aurora_command(Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "Command"
-    bl_label = "Aurora Nexus Command Panel"
+    bl_label = "Nexus Studio Command Panel"
 
     @classmethod
     def poll(cls, context):
@@ -943,7 +943,7 @@ class AURORA_HT_header(Header):
 class AURORA_PT_command(Panel):
     bl_space_type = 'AURORA'
     bl_region_type = 'WINDOW'
-    bl_label = "Aurora Nexus Command Panel"
+    bl_label = "Nexus Studio Command Panel"
 
     @classmethod
     def poll(cls, context):

@@ -27,7 +27,7 @@ DISCOVERY = ISSUER + "/.well-known/openid-configuration"
 TOKEN = ISSUER + "/api/accounts/oauth/token"
 SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 PLAN = "chatgpt.tokens.use.direct"
-APP = "Aurora Nexus"
+APP = "Nexus Studio"
 
 class AuthError(RuntimeError):
     pass
@@ -49,7 +49,7 @@ def _open(req, timeout=30):
         if code == "3p_delegated_access_policy_denied":
             raise AuthError(
                 "Your organization or ChatGPT workspace blocks this third-party app through its delegated-access policy. "
-                "Ask the workspace administrator to review third-party app/delegated access permissions for Aurora Nexus "
+                "Ask the workspace administrator to review third-party app/delegated access permissions for Nexus Studio "
                 "and confirm your account is allowed to use the ChatGPT plan. Buying API credits does not change this policy. "
                 "No API fallback was attempted."
             ) from None
@@ -207,7 +207,7 @@ def _callback(server_state, verifier, nonce, host, client):
             self.send_header("Content-Type","text/plain; charset=utf-8")
             self.send_header("Cache-Control","no-store")
             self.end_headers()
-            self.wfile.write(b"Return to Aurora Nexus to see the connection result. You may close this tab.")
+            self.wfile.write(b"Return to Nexus Studio to see the connection result. You may close this tab.")
     with http.server.HTTPServer(("127.0.0.1",0),Handler) as server:
         server.timeout=1
         redirect="http://127.0.0.1:%d/auth/callback"%server.server_port

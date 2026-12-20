@@ -1,11 +1,11 @@
-# Aurora Nexus Live Mesh
+# Nexus Studio Live Mesh
 
 ## Requirement
 
-Live Mesh is a required Blender-free workflow between Aurora Nexus, the local
+Live Mesh is a required Blender-free workflow between Nexus Studio, the local
 Aurora Viewer, and the user's virtual world. Preview updates are local to the
 Viewer until the user separately chooses Viewer upload or placement actions.
-Aurora Nexus must never contact a live region as part of mesh preview.
+Nexus Studio must never contact a live region as part of mesh preview.
 
 ## Implementation status
 

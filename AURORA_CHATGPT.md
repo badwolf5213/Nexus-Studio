@@ -1,8 +1,8 @@
-# Aurora Nexus ChatGPT Workspace Sign-in
+# Nexus Studio ChatGPT Workspace Sign-in
 
 ## Standalone migration status - 2026-12-17
 
-Nikki confirmed that the Blender-based Aurora Nexus application successfully completed ChatGPT workspace sign-in and plan inference. This is verified Aurora Nexus behavior and remains Alice's preferred sign-in path. The earlier standalone review incorrectly described this proven flow as unsupported and removed it from the available UI; that wording and behavior are corrected in this increment.
+Nikki confirmed that the Blender-based Nexus Studio application successfully completed ChatGPT workspace sign-in and plan inference. This is verified Nexus Studio behavior and remains Alice's preferred sign-in path. The earlier standalone review incorrectly described this proven flow as unsupported and removed it from the available UI; that wording and behavior are corrected in this increment.
 
 `aurora_standalone/chatgpt_auth.py` is a Blender-independent port of the existing flow. It retains browser authorization with PKCE, state and nonce validation, signed ID-token verification, account/workspace profiles, plan-scope checks, token refresh, and sign-out. `ChatGPTWorkspaceProvider` connects it to the standalone Alice provider boundary. Tokens remain in the existing Windows DPAPI-protected session format under the standalone application's local data directory; credentials are not written to QSettings, `.nexus` projects, logs, diagnostics, or preference exports. The standalone app uses its own protected session store and asks the user to sign in there; it does not copy credentials from the Blender configuration directory.
 

@@ -660,7 +660,7 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                 with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", prefix=f".{mtl_path.name}.",
                                                  suffix=".tmp", dir=staging, delete=False) as mtl_stream:
                     mtl_temp = mtl_stream.name
-                    mtl_stream.write("# Aurora Nexus Wavefront material library\n\n")
+                    mtl_stream.write("# Nexus Studio Wavefront material library\n\n")
                     mtl_stream.write("\n".join(material_lines))
                     mtl_stream.flush()
                     os.fsync(mtl_stream.fileno())
@@ -690,7 +690,7 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                     Path(image_temp).unlink(missing_ok=True)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", prefix=f".{target.name}.", suffix=".tmp", dir=staging, delete=False) as stream:
             temporary = stream.name
-            stream.write("# Aurora Nexus Wavefront OBJ export; hierarchy is not included\n")
+            stream.write("# Nexus Studio Wavefront OBJ export; hierarchy is not included\n")
             if ordered_material_ids:
                 stream.write(f"mtllib {shlex.quote(staged_target.with_suffix('.mtl').name)}\n")
             for obj in objects:

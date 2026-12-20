@@ -290,7 +290,7 @@ class ChatGPTWorkspaceProvider:
             self.credential_root,
             [{"role": "user", "content": prompt}],
             "",
-            "You are Alice, Aurora Nexus's 3D creation assistant. Answer clearly. "
+            "You are Alice, Nexus Studio's 3D creation assistant. Answer clearly. "
             "Do not claim to modify the scene; this standalone provider adapter "
             "does not yet translate responses into scene operations.",
         )

@@ -1,5 +1,22 @@
 # Test results
 
+## Nexus Studio product rename and artwork wiring (2026-12-20)
+
+The standalone UI and native source labels now use the name Nexus Studio. The
+standalone development build loads `AN_Emblem_Clean.png`, `Nexus_Banner.png`,
+and the exact owner-provided `NS_Emblem_Clean.ico`; existing preferences,
+credential targets, project files, repository paths, and internal package
+identifiers retain their compatibility names. The old window-title and About
+assertions were updated. A fresh one-folder development build completed at
+`%TEMP%\NexusStudio-LocalDev-BrandReview-20261220\NexusStudio\NexusStudio.exe`
+and launched with the visible title `Nexus Studio ? Untitled`. The bundled ICO
+SHA-256 matches the source exactly:
+`9E259F059BD59E7A3B71A2D411FC88AABD47C9D0369573CDFD477B26BEB63E8B`. The
+standalone test suite was not rerun. The separate artwork renderer could not
+run because `cairosvg` is absent from the available Python environment; the
+development build does not call that renderer. No claim is made here about
+the splash screen's visual appearance.
+
 ## Local Second Life `.anim` import and playback slice (2026-12-20)
 
 Motion now imports supported version 1.0 Second Life `.anim` data onto the separately selected, unchanged 133-joint canonical Viewer animation skeleton (pinned Viewer revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`). Joint names resolve exactly against that target; the importer rejects generic/imported DAE rigs, edited canonical targets, unknown joints, malformed/truncated/trailing data, and IK constraint records that the native clip model cannot evaluate. Rotation keys and supported `mPelvis` positions become native curves; duration, priority, loop/ease fields, hand pose and per-joint priorities are preserved as metadata. The existing Motion playback controls evaluate the imported clip locally on the canonical skeleton. This does not retarget a DAE mesh controller or apply Viewer blending/easing/IK runtime behavior.

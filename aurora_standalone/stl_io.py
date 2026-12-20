@@ -246,7 +246,7 @@ def export_stl(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
     try:
         with tempfile.NamedTemporaryFile("wb", prefix=f".{target.name}.", suffix=".tmp", dir=target.parent, delete=False) as stream:
             temporary = stream.name
-            header = b"Aurora Nexus binary STL export".ljust(80, b"\0")
+            header = b"Nexus Studio binary STL export".ljust(80, b"\0")
             stream.write(header + struct.pack("<I", triangle_count))
             completed = 0
             for obj in objects:

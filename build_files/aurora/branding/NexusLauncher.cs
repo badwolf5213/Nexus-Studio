@@ -7,8 +7,8 @@ using System.Text;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Collections.Generic;
-[assembly: AssemblyTitle("Aurora Nexus")]
-[assembly: AssemblyProduct("Aurora Nexus")]
+[assembly: AssemblyTitle("Nexus Studio")]
+[assembly: AssemblyProduct("Nexus Studio")]
 [assembly: AssemblyDescription("AI-Powered 3D Creation Studio")]
 [assembly: AssemblyCompany("Aurora Systems")]
 [assembly: AssemblyVersion("1.0.0.0")]
@@ -34,11 +34,11 @@ internal static class NexusLauncher {
         var title = new StringBuilder(2048);
         GetWindowText(hwnd,title,title.Capacity);
         string value = title.ToString();
-        string branded = value.Replace("Blender Info Log", "Aurora Nexus Info Log")
-                              .Replace("Blender File View", "Aurora Nexus File View");
+        string branded = value.Replace("Blender Info Log", "Nexus Studio Info Log")
+                              .Replace("Blender File View", "Nexus Studio File View");
         int engine = branded.LastIndexOf("Blender ", StringComparison.Ordinal);
         if(engine >= 0 && engine + 8 < branded.Length && Char.IsDigit(branded[engine+8]))
-            branded = branded.Substring(0,engine) + "Aurora Nexus " + version;
+            branded = branded.Substring(0,engine) + "Nexus Studio " + version;
         if(branded != value) SetWindowText(hwnd,branded);
         if(applyIcon) {
             if(small != IntPtr.Zero) SendMessage(hwnd,0x80,IntPtr.Zero,small);
@@ -46,8 +46,8 @@ internal static class NexusLauncher {
         }
     }
     static void WatchWindow(Process child, string root) {
-        IntPtr big = LoadImage(IntPtr.Zero, Path.Combine(root,"nexus-art","AuroraNexus.ico"), 1, 32, 32, 0x10);
-        IntPtr small = LoadImage(IntPtr.Zero, Path.Combine(root,"nexus-art","AuroraNexus.ico"), 1, 16, 16, 0x10);
+        IntPtr big = LoadImage(IntPtr.Zero, Path.Combine(root,"nexus-art","NS_Emblem_Clean.ico"), 1, 32, 32, 0x10);
+        IntPtr small = LoadImage(IntPtr.Zero, Path.Combine(root,"nexus-art","NS_Emblem_Clean.ico"), 1, 16, 16, 0x10);
         string version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
         var brandedWindows = new HashSet<IntPtr>();
         try {
@@ -132,7 +132,7 @@ internal static class NexusLauncher {
             }
         } catch(Exception ex) {
             if(capture) File.WriteAllText(log, ex.ToString());
-            Console.Error.WriteLine("Aurora Nexus launch failed: " + ex.Message); return 1;
+            Console.Error.WriteLine("Nexus Studio launch failed: " + ex.Message); return 1;
         }
     }
 }

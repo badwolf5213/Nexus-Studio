@@ -6,7 +6,7 @@ Avatar Studio includes separate source/editable weight layers, five validated pa
 
 The UV Editor supports direct UV-face picking, Shift add/remove, Select All/Clear, and Select/Move/Rotate/Scale tools with live drag preview and one-step undoable commits. Move supports free, U and V axes. Material selection now displays its diffuse swatch and includes Select Objects/Faces Using Material. The offscreen regression suite verifies these flows; visual desktop acceptance and packaged-runtime review remain pending.
 
-# Aurora Nexus Module Status
+# Nexus Studio Module Status
 
 ## COLLADA skin-controller import - source implemented (2026-12-19)
 

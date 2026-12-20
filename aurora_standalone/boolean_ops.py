@@ -60,7 +60,7 @@ def _to_manifold(mesh: MeshData, map_names: list[str], position_transform, rever
     except ImportError as exc:
         raise SceneError(
             "Mesh Boolean support requires the pinned manifold3d dependency. "
-            "Install requirements-standalone-ui.txt and restart Aurora Nexus."
+            "Install requirements-standalone-ui.txt and restart Nexus Studio."
         ) from exc
 
     source = _triangles(mesh)
@@ -143,7 +143,7 @@ def boolean_mesh(
     except ImportError as exc:
         raise SceneError(
             "Mesh Boolean support requires the pinned manifold3d dependency. "
-            "Install requirements-standalone-ui.txt and restart Aurora Nexus."
+            "Install requirements-standalone-ui.txt and restart Nexus Studio."
         ) from exc
 
     from .viewport_render import _world_matrices

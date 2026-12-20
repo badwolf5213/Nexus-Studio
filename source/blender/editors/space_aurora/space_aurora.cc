@@ -6,7 +6,7 @@
 /** \file
  * \ingroup spaurora
  *
- * Native Aurora Nexus editor. The window region is a panel host, not a View3D
+ * Native Nexus Studio editor. The window region is a panel host, not a View3D
  * canvas. Python panels in this region reuse Aurora's existing modeling tools.
  */
 
@@ -37,7 +37,7 @@ namespace blender {
 
 static SpaceLink *aurora_create(const ScrArea * /*area*/, const Scene * /*scene*/)
 {
-  SpaceAurora *space = MEM_new<SpaceAurora>("Aurora Nexus space");
+  SpaceAurora *space = MEM_new<SpaceAurora>("Nexus Studio space");
   space->spacetype = SPACE_AURORA;
 
   ARegion *header = BKE_area_region_new();
@@ -121,7 +121,7 @@ void ED_spacetype_aurora()
 {
   std::unique_ptr<SpaceType> st = std::make_unique<SpaceType>();
   st->spaceid = SPACE_AURORA;
-  STRNCPY_UTF8(st->name, "Aurora Nexus");
+  STRNCPY_UTF8(st->name, "Nexus Studio");
   st->struct_size = sizeof(SpaceAurora);
   st->create = aurora_create;
   st->free = aurora_free;

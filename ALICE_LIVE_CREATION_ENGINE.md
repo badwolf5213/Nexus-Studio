@@ -6,7 +6,7 @@
 
 The rest of this roadmap describes the legacy Blender-hosted Alice implementation and its limits. It must not be treated as standalone capability or migrated by importing Blender modules.
 
-This document expands the Alice section of the Aurora Nexus roadmap. Source state is reconciled with `space_aurora_ai.py` and `aurora_alice_actions.py`. **Implemented in source** does not mean runtime verified. The testing, build, and release holds remain active.
+This document expands the Alice section of the Nexus Studio roadmap. Source state is reconciled with `space_aurora_ai.py` and `aurora_alice_actions.py`. **Implemented in source** does not mean runtime verified. The testing, build, and release holds remain active.
 
 ## Current source state
 

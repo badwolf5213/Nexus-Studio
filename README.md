@@ -1,19 +1,19 @@
-# Aurora Nexus
+# Nexus Studio
 
 <p align="center">
-  <img src="build_files/aurora/branding/AN_Emblem.png" alt="Aurora Nexus emblem" width="150">
+  <img src="build_files/aurora/branding/AN_Emblem_Clean.png" alt="Nexus Studio emblem" width="150">
 </p>
 <p align="center">
-  <img src="build_files/aurora/branding/AN_Logo.png" alt="Aurora Nexus â€” Imagine it. Create it. Bring it to life." width="520">
+  <img src="build_files/aurora/branding/Nexus_Banner.png" alt="Nexus Studio â€” Imagine it. Create it. Bring it to life." width="520">
 </p>
 
 **Imagine it. Create it. Bring it to life.**
 
-Aurora Nexus is an AI-assisted 3D creation studio in development by **Aurora Systems** for virtual-world creators, builders, merchants, and artists.
+Nexus Studio is an AI-assisted 3D creation studio in development by **Aurora Systems** for virtual-world creators, builders, merchants, and artists.
 
 ## Standalone direction
 
-Aurora Nexus is being redesigned as a **standalone application**. The target application owns its interface, scene and project data, viewport, modeling tools, and native `.nexus` project format. It must run without installing, bundling, linking, or calling Blender.
+Nexus Studio is being redesigned as a **standalone application**. The target application owns its interface, scene and project data, viewport, modeling tools, and native `.nexus` project format. It must run without installing, bundling, linking, or calling Blender.
 
 The repository's `Nexus-Development` branch contains the standalone prototype. The legacy application on `main` remains a temporary feature and behavior reference during migration; it is not the runtime for the standalone app.
 
@@ -44,11 +44,11 @@ The standalone DAE reader now supports large static meshes and COLLADA triangles
 
 The owner-provided artwork in `build_files/aurora/branding` is canonical:
 
-- `AN_Emblem.png` â€” application, window, and interface icon.
-- `AN_Logo.png` â€” full wordmark and tagline for startup and larger presentations.
-- `AN_Logo.jpg` â€” alternate supplied copy.
+- `AN_Emblem_Clean.png` ? raster application and interface icon source.
+- `NS_Emblem_Clean.ico` ? exact Windows application icon.
+- `Nexus_Banner.png` ? Nexus Studio wordmark and startup banner.
 
-The application uses the emblem for its icon and the full logo for its startup screen. See [AURORA_BRANDING.md](AURORA_BRANDING.md).
+The app copies the ICO without conversion, derives raster sizes from the clean emblem PNG, and uses the banner on its startup screen. See [AURORA_BRANDING.md](AURORA_BRANDING.md).
 
 ## Run the standalone shell from source
 
@@ -81,8 +81,8 @@ See [AURORA_STANDALONE_FOUNDATION.md](AURORA_STANDALONE_FOUNDATION.md) for archi
 
 Development of the standalone prototype is on `Nexus-Development`. Existing features should remain in the legacy application until their standalone replacements are implemented and validated. See [the development branch](https://github.com/badwolf5213/Aurora-Nexus/tree/Nexus-Development) for current source.
 
-This repository includes code inherited from Blender as well as Aurora-specific work and third-party components. Preserve existing notices and follow the applicable license for each part; consult the repository license files and [Blender's licensing information](https://www.blender.org/about/license/). Aurora Nexus is an independent project, not an official Blender Foundation product.
+This repository includes code inherited from Blender as well as Aurora-specific work and third-party components. Preserve existing notices and follow the applicable license for each part; consult the repository license files and [Blender's licensing information](https://www.blender.org/about/license/). Nexus Studio is an independent project, not an official Blender Foundation product.
 
 ---
 
-**Aurora Nexus | Developed by Aurora Systems**
+**Nexus Studio | Developed by Aurora Systems**

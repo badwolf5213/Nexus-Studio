@@ -1,5 +1,13 @@
 # Repository migration
 
+## Current product identity
+
+The application is now **Nexus Studio**, developed by Aurora Systems with
+Alice. Current standalone and native UI branding uses the owner-provided
+`AN_Emblem_Clean.png`, `NS_Emblem_Clean.ico`, and `Nexus_Banner.png`. Existing
+data keys and dated records keep their original identifiers and historical
+wording where needed.
+
 ## Ruth2 skin-map resolution workflow - source update (2026-12-18)
 
 Preserved raw indexed weights and candidate detached group maps for Ruth2 instead of treating those weighted meshes as static-only. Added a user-reviewed map-to-bone binding flow with preview and undoable approval; `.nexus` retains the original indexed data. DAE export now blocks unresolved skin rather than emitting misleading static output. This resolves the data-loss path and enables explicit binding, but does not identify the original Ruth2 map ownership automatically or establish Avastar/Bento equivalence. Current test and GUI status is in `TEST_RESULTS.md`.
@@ -47,7 +55,7 @@ Cloth now has a persisted object setup, vertex pinning, a bounded mass-spring dr
 
 ## Standalone product direction and Live Mesh requirement — 2026-12-16
 
-The target is a standalone Aurora Nexus application that does not require or call Blender at runtime, with an Aurora-owned, closely 3ds Max-inspired interface, selectable one-to-four viewport layouts, native `.nexus` projects, and Universal Model Import retaining `.blend` support without Blender. All existing Aurora features must be retained through migration. Live Mesh is a must-have; its Aurora-owned static sender is now partially implemented, while Viewer-runtime interoperability, rigging, and non-diffuse map transfer remain outstanding. See [AURORA_LIVE_MESH.md](AURORA_LIVE_MESH.md) and [AURORA_STANDALONE_FOUNDATION.md](AURORA_STANDALONE_FOUNDATION.md).
+The target is a standalone Nexus Studio application that does not require or call Blender at runtime, with an Aurora-owned, closely 3ds Max-inspired interface, selectable one-to-four viewport layouts, native `.nexus` projects, and Universal Model Import retaining `.blend` support without Blender. All existing Aurora features must be retained through migration. Live Mesh is a must-have; its Aurora-owned static sender is now partially implemented, while Viewer-runtime interoperability, rigging, and non-diffuse map transfer remain outstanding. See [AURORA_LIVE_MESH.md](AURORA_LIVE_MESH.md) and [AURORA_STANDALONE_FOUNDATION.md](AURORA_STANDALONE_FOUNDATION.md).
 
 ### Live Mesh source milestone — 2026-12-16
 
@@ -424,3 +432,10 @@ This user-reported in-world result applies to this exact BVH only. It is distinc
 ## Local `.anim` playback slice (2026-12-20)
 
 Added Motion-panel import and local playback for supported Second Life `.anim` tracks on the separate pinned canonical Viewer skeleton. Exact joint-name resolution and target validation prevent accidental use with imported DAE controller rigs. A production playback regression samples five times through the same OperationEngine preview calls used by Motion: expected canonical walk poses change and return to neutral while a read-only imported `Ruth2v4Body.dae` remains unresolved, unbound, and unchanged. No `.anim` fixture was available; animation bytes are Aurora-generated. Focused tests: 50 passed; full standalone suite: 478 passed, with zero failures or skips. This is separate from user-authored file validation, desktop visual review, Viewer runtime, and NLG playback; none of those are claimed.
+# Current product identity
+
+The application is now **Nexus Studio**, developed by Aurora Systems with
+Alice. The current standalone UI and native source branding use this name and
+the updated `AN_Emblem_Clean.png` / `Nexus_Banner.png` artwork. Existing data
+keys and dated history remain under their original identifiers for
+compatibility and accurate historical records.

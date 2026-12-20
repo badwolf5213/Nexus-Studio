@@ -35,7 +35,7 @@ assert config.is_relative_to(user_root), (config, user_root)
 assert "Aurora Nexus" in str(user_root)
 art = Path(os.environ["BLENDER_CUSTOM_SPLASH"]).parent
 assert (art / "splash.png").is_file()
-assert (art / "AuroraNexus.ico").is_file()
+assert (art / "NS_Emblem_Clean.ico").is_file()
 theme = art / "Aurora_Midnight.xml"
 assert theme.is_file()
 if bpy.ops.script.execute_preset.poll():

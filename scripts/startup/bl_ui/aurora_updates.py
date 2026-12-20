@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Aurora Nexus update discovery and fail-closed package staging."""
+"""Nexus Studio update discovery and fail-closed package staging."""
 import json
 import hashlib
 import os
@@ -213,7 +213,7 @@ def _download_file(url, name, expected_size, digest, version, directory, cancel,
 class WM_OT_aurora_update_download(Operator):
     bl_idname = "wm.aurora_update_download"
     bl_label = "Download Signed Update Package"
-    bl_description = "Download a published Aurora Nexus update package; installation remains signature-gated"
+    bl_description = "Download a published Nexus Studio update package; installation remains signature-gated"
     url: bpy.props.StringProperty(options={'HIDDEN'})
     asset_name: bpy.props.StringProperty(options={'HIDDEN'})
     expected_size: bpy.props.StringProperty(options={'HIDDEN'})
@@ -234,11 +234,11 @@ class WM_OT_aurora_update_download(Operator):
                 Path(self.asset_name).name != self.asset_name or "/" in self.asset_name or "\\" in self.asset_name or
                 expected_size <= 0 or expected_size > MAX_UPDATE_BYTES or
                 not re.fullmatch(r"\d+\.\d+\.\d+(?:-alpha\.\d+)?", self.version)):
-            self.report({'ERROR'}, "Only bounded Aurora Nexus signed update packages can be downloaded.")
+            self.report({'ERROR'}, "Only bounded Nexus Studio signed update packages can be downloaded.")
             return {'CANCELLED'}
         directory = bpy.utils.user_resource('CONFIG', path="aurora_nexus/updates", create=True)
         if not directory:
-            self.report({'ERROR'}, "Could not create the Aurora Nexus update cache.")
+            self.report({'ERROR'}, "Could not create the Nexus Studio update cache.")
             return {'CANCELLED'}
         with _download_lock:
             if _download_worker is not None and _download_worker.is_alive():
@@ -306,7 +306,7 @@ class WM_OT_aurora_update_cancel_download(Operator):
 
 class WM_OT_aurora_update_check(Operator):
     bl_idname = "wm.aurora_update_check"
-    bl_label = "Check for Aurora Nexus Updates"
+    bl_label = "Check for Nexus Studio Updates"
     channel: EnumProperty(items=(
         ("stable", "Stable", "Published stable releases"),
         ("preview", "Preview", "Published preview and alpha releases"),
@@ -364,7 +364,7 @@ class WM_OT_aurora_update_check(Operator):
 
 class WM_OT_aurora_update_install(Operator):
     bl_idname = "wm.aurora_update_install"
-    bl_label = "Update Aurora Nexus"
+    bl_label = "Update Nexus Studio"
     bl_description = "Install only a package with a trusted Aurora release signature"
 
     def execute(self, _context):
@@ -376,7 +376,7 @@ class VIEW3D_PT_aurora_updates(Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "Utilities"
-    bl_label = "Aurora Nexus Updates"
+    bl_label = "Nexus Studio Updates"
     bl_options = {'DEFAULT_CLOSED'}
 
     @classmethod

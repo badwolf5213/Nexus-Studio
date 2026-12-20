@@ -1012,7 +1012,7 @@ def export_collada(
             temporary = stream.name
             stream.write('<?xml version="1.0" encoding="utf-8"?>\n')
             stream.write('<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">\n')
-            stream.write('<asset><contributor><authoring_tool>Aurora Nexus</authoring_tool></contributor>'
+            stream.write('<asset><contributor><authoring_tool>Nexus Studio</authoring_tool></contributor>'
                          f'<created>{exported_at}</created><modified>{exported_at}</modified>'
                          '<unit name="meter" meter="1"/><up_axis>Z_UP</up_axis></asset>\n')
             stream.write('<library_effects>\n')

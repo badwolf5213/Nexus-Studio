@@ -1,4 +1,4 @@
-# Aurora Nexus Avatar, Clothing and Animation Studio
+# Nexus Studio Avatar, Clothing and Animation Studio
 
 This document tracks the Avatar Studio source work. Source implementation does not mean runtime verification or OpenSimulator compatibility certification. The existing Blender animation system, Aurora rigged/fitted COLLADA exporter and read-only rig preflight remain the underlying systems.
 

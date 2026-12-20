@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Small persistent registry for optional Aurora Nexus interface modules."""
+"""Small persistent registry for optional Nexus Studio interface modules."""
 import json
 import os
 from pathlib import Path
@@ -93,7 +93,7 @@ def _enable_dependencies(module, values):
 
 def set_enabled(module, value):
     if module not in MODULES:
-        raise ValueError("Unknown Aurora Nexus module.")
+        raise ValueError("Unknown Nexus Studio module.")
     values = _stored_settings()
     if value:
         values[module] = True
@@ -114,7 +114,7 @@ def set_enabled(module, value):
 
 def reset(module):
     if module not in MODULES:
-        raise ValueError("Unknown Aurora Nexus module.")
+        raise ValueError("Unknown Nexus Studio module.")
     values = settings()
     values[module] = DEFAULTS[module]
     set_enabled(module, values[module])

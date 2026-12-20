@@ -41,7 +41,7 @@ text = text.replace(workspace_tabs, workspace_tabs + '''
 start = text.index("class TOPBAR_MT_file_export(Menu):")
 point = text.index("        self.layout.separator()", start)
 text = text[:point] + '        self.layout.operator("wm.aurora_opensim_export", text="OpenSim COLLADA (.dae)")\n\n' + text[point:]
-text = text.replace('layout.menu("TOPBAR_MT_blender", text="", icon=\'BLENDER\')', 'layout.menu("TOPBAR_MT_blender", text="Aurora Nexus")').replace('layout.menu("TOPBAR_MT_blender", text="Blender")', 'layout.menu("TOPBAR_MT_blender", text="Aurora Nexus")').replace('class TOPBAR_MT_blender(Menu):\n    bl_label = "Blender"', 'class TOPBAR_MT_blender(Menu):\n    bl_label = "Aurora Nexus"').replace('layout.operator("wm.splash_about")', 'layout.operator("wm.nexus_about")')
+text = text.replace('layout.menu("TOPBAR_MT_blender", text="", icon=\'BLENDER\')', 'layout.menu("TOPBAR_MT_blender", text="Nexus Studio")').replace('layout.menu("TOPBAR_MT_blender", text="Blender")', 'layout.menu("TOPBAR_MT_blender", text="Nexus Studio")').replace('class TOPBAR_MT_blender(Menu):\n    bl_label = "Blender"', 'class TOPBAR_MT_blender(Menu):\n    bl_label = "Nexus Studio"').replace('layout.operator("wm.splash_about")', 'layout.operator("wm.nexus_about")')
 text, count = re.subn(
     r'(?m)^(\s*)layout\.menu\("TOPBAR_MT_file"\)\s*$',
     r'\1layout.menu("TOPBAR_MT_aurora_modeling", text="Modeling")\n\1layout.menu("TOPBAR_MT_file")',

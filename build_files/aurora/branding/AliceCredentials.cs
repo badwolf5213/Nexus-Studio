@@ -62,7 +62,7 @@ internal static class AliceCredentials {
     internal static int Configure() {
         Application.EnableVisualStyles();
         using(var form=new Form()) {
-            form.Text="Aurora Nexus - Connect Alice";
+            form.Text="Nexus Studio - Connect Alice";
             form.StartPosition=FormStartPosition.CenterScreen;
             form.ClientSize=new Size(540,255);
             form.FormBorderStyle=FormBorderStyle.FixedDialog;

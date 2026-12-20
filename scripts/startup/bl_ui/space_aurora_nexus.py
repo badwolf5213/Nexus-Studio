@@ -47,7 +47,7 @@ def local_profile():
 
 class WM_OT_nexus_about(Operator):
     bl_idname = "wm.nexus_about"
-    bl_label = "About Aurora Nexus"
+    bl_label = "About Nexus Studio"
 
     def invoke(self, context, _event):
         return context.window_manager.invoke_props_dialog(self, width=560)

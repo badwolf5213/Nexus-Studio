@@ -6,19 +6,19 @@ import cairosvg
 from PIL import Image, ImageOps
 src, out = map(Path, sys.argv[1:])
 out.mkdir(parents=True, exist_ok=True)
-icon_source = Image.open(src / "AN_Emblem.png").convert("RGBA")
-logo_source = Image.open(src / "AN_Logo.png").convert("RGBA")
-shutil.copy2(src / "AN_Emblem.png", out / "AN_Emblem.png")
-shutil.copy2(src / "AN_Logo.png", out / "AN_Logo.png")
+icon_source = Image.open(src / "AN_Emblem_Clean.png").convert("RGBA")
+logo_source = Image.open(src / "Nexus_Banner.png").convert("RGBA")
+shutil.copy2(src / "AN_Emblem_Clean.png", out / "AN_Emblem_Clean.png")
+shutil.copy2(src / "NS_Emblem_Clean.ico", out / "NS_Emblem_Clean.ico")
+shutil.copy2(src / "Nexus_Banner.png", out / "Nexus_Banner.png")
 
-# AN_Emblem.png is the authoritative app/interface mark. Keep its transparent
+# AN_Emblem_Clean.png is the authoritative app/interface mark. Keep its transparent
 # edges and use the same source for every raster size and the Windows icon.
 for size in (16, 24, 32, 48, 64, 128, 256, 512, 1024):
     icon_source.resize((size, size), Image.Resampling.LANCZOS).save(out / f"logo-{size}.png")
 icon_source.resize((1024, 1024), Image.Resampling.LANCZOS).save(out / "logo-mono.png")
-icon_source.resize((256, 256), Image.Resampling.LANCZOS).save(out / "AuroraNexus.ico", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
 
-# AN_Logo.png is the authoritative full wordmark and startup splash art.
+# Nexus_Banner.png is the authoritative full wordmark and startup splash art.
 wordmark = Image.new("RGBA", (1600, 420), (0, 0, 0, 0))
 wordmark_copy = ImageOps.contain(logo_source, wordmark.size, Image.Resampling.LANCZOS)
 wordmark.alpha_composite(wordmark_copy, ((wordmark.width-wordmark_copy.width)//2,
@@ -34,4 +34,4 @@ alice_svg = (src / "alice.svg").read_text(encoding="utf-8")
 cairosvg.svg2png(bytestring=alice_svg.encode("utf-8"), write_to=str(out/"alice.png"), output_width=512, output_height=512)
 with Image.open(out/"splash.png") as im:
     im.convert("RGB").resize((164,314), Image.Resampling.LANCZOS).save(out/"installer-banner.bmp")
-print("PASS: rendered AN_Emblem icon sizes/ICO and AN_Logo wordmark/splash")
+print("PASS: rendered Nexus Studio emblem raster sizes, preserved NS_Emblem_Clean.ico, and built banner wordmark/splash")
