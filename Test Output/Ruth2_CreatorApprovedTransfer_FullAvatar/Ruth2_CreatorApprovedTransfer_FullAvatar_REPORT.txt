@@ -1,0 +1,123 @@
+Aurora Nexus - full-avatar creator-approved DAE-to-Blender transfer candidate
+
+{
+  "approval": {
+    "controller_to_own_geometry_explicitly_approved": true,
+    "detached_transfer_review_and_approval_persisted": true,
+    "max_correspondence_residual_m": 5.010255556880949e-06,
+    "tolerance_m": 1e-05,
+    "vertex_order": "verified_identity",
+    "vertices": 10708
+  },
+  "limitations": "Creator-approved transfer is not proof of original Blender weight-map ownership. No NLG/viewer acceptance claimed.",
+  "output": {
+    "dae": "Ruth2_CreatorApprovedTransfer_FullAvatar.dae",
+    "dae_sha256": "3D78068041FCEE35544D90E9DFD58D61ED3D2EA804F25265F5120E31A536D7F0",
+    "project": "Ruth2_CreatorApprovedTransfer_FullAvatar.nexus",
+    "project_sha256": "5FCF4391D1633CB4A81A259E0B068562AEF525AB7175FF69BE394275C6BD900B"
+  },
+  "provenance": {
+    "approval_fingerprint": "c36a19a51cf47ab93712a15be7b8ff77bb11a23f191b330608c91bcc141eac66",
+    "controller_source_arrays_unchanged": true,
+    "detached_blender_weight_map_ownership": "not_resolved_or_modified",
+    "maximum_correspondence_residual_m": 5.010255556880949e-06,
+    "mesh_to_skeleton_matrix": [
+      [
+        -6.172899544041133e-13,
+        -1.0000000000000002,
+        -4.7622311537929e-10,
+        -2.9614486584092405e-10
+      ],
+      [
+        1.0000000000000002,
+        -6.170092215960641e-13,
+        2.7020114332691505e-11,
+        -3.1969532642919244e-11
+      ],
+      [
+        -2.7020114132219543e-11,
+        -4.762231355584897e-10,
+        1.0,
+        1.695104234741701e-08
+      ],
+      [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "method": "exact_verified_controller_geometry",
+    "source_binding_fingerprint": "4f8732ce4779104f2b36e2c13dfa705ae1a2527d53997d942e97fdaf5009172b",
+    "source_controller_fingerprint": "ea184dfafede0b07e3af0f5094b34fc6e845dae5aa3d395f043347c410a238d0",
+    "source_controller_id": "Avatar_Ruth2v4-skin",
+    "source_document_asset_id": "source:734d5885cc26e6a63c3943331302cf11e81c1f4b6ea4d43dd75268a2e94d3f99",
+    "source_geometry_id": "Ruth2v4-mesh",
+    "source_object_id": "3300e299-f859-40e6-a60f-857c4b0ed2ff",
+    "status": "approved",
+    "target_vertex_count": 10708,
+    "target_weight_layer": "creator_approved_transfer",
+    "tolerance_m": 1e-05,
+    "vertex_order": "verified_identity",
+    "weight_source_layer": "approved_DAE_controller_skin_binding"
+  },
+  "source_files": {
+    "Ruth2v4.dae_sha256": "734D5885CC26E6A63C3943331302CF11E81C1F4B6EA4D43DD75268A2E94D3F99",
+    "Ruth2v4Dev.blend_sha256": "706B22E597A53B064E03EF02865471F4A271D603C268EDB7474BEF36532037A0"
+  },
+  "source_preservation": {
+    "Blender_target_had_unresolved_weight_layer": false,
+    "note": "Ruth2v4Dev.blend target contains no armature and no unresolved weight layer; no candidate weights were substituted.",
+    "source_Blender_attachment_present": true,
+    "source_DAE_attachment_sha256": "734D5885CC26E6A63C3943331302CF11E81C1F4B6EA4D43DD75268A2E94D3F99",
+    "source_controller_metadata_in_project": true
+  },
+  "status": "Prepared for Nikki review; not uploaded; no NLG acceptance claimed",
+  "target_mesh": "Ruth2v4",
+  "validation": {
+    "UV_corner_records_match_by_vertex_rounded_1e-6": true,
+    "controllers": 1,
+    "geometries": 1,
+    "geometry_max_abs_component_difference_m": 4.999771118230356e-06,
+    "geometry_tolerance_m": 1e-05,
+    "inverse_bind_max_abs_difference": 9.063720689539423e-07,
+    "inverse_bind_tolerance": 2e-06,
+    "material_face_counts_match": true,
+    "maximum_influences": 4,
+    "maximum_weight_sum_error": 4.470348358154297e-08,
+    "palette_count": 103,
+    "palette_order_matches_source": true,
+    "pycollada_version": "0.9.3",
+    "required_joint_plus_ancestor_nodes": 103,
+    "skeleton_references": [
+      "#joint-0-0",
+      "#joint-0-1",
+      "#joint-0-2",
+      "#joint-0-3",
+      "#joint-0-4",
+      "#joint-0-5",
+      "#joint-0-6",
+      "#joint-0-7",
+      "#joint-0-8",
+      "#joint-0-9",
+      "#joint-0-10",
+      "#joint-0-11",
+      "#joint-0-55",
+      "#joint-0-56",
+      "#joint-0-57",
+      "#joint-0-58",
+      "#joint-0-74",
+      "#joint-0-75",
+      "#joint-0-76",
+      "#joint-0-77",
+      "#joint-0-93",
+      "#joint-0-94",
+      "#joint-0-95",
+      "#joint-0-98",
+      "#joint-0-99",
+      "#joint-0-100"
+    ],
+    "weight_max_difference_vs_reopened_editable_transfer": 3.014273963763969e-08,
+    "weight_tolerance": 5e-08
+  }
+}

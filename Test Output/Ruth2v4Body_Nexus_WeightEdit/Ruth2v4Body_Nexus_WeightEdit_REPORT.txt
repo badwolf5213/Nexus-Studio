@@ -1,0 +1,19 @@
+Nexus-produced Ruth2 body edited-controller test
+
+Source: Ruth2v4Body.dae
+Source SHA-256: 4BE763DC8886C444B2BDBBA2560DA6E95FB4B70FBB4A51FBD30F4A310EAD2695
+Output: Ruth2v4Body_Nexus_WeightEdit.dae
+Output SHA-256: 85A387A26CBF190608DEC0EC99AC1B6B4DD002D5B305B23AC71CAB11E723E536
+Nexus project: Ruth2v4Body_WeightEdit.nexus
+
+Binding was explicitly reviewed and approved for this DAE controller and its own source geometry. One deterministic Replace edit used the normal weight-edit operation. Vertex index: 2. Weight row before: {"NECK": 0.840371, "mFaceRoot": 0.159629}. Weight row after: {"NECK": 0.850371, "mFaceRoot": 0.149629}. New row sum 1; 2 influences.
+
+Independent validation (pycollada 0.9.3 and raw XML):
+- Palette names/order: exact, 103 joints. Hierarchy parent map and skeleton roots resolved to the same root-joint set: exact.
+- Inverse-bind matrices: maximum absolute difference 0 (limit 1e-6).
+- Untouched per-vertex rows versus source DAE: maximum influence difference 1.01328e-06 (limit 2e-6); all row indices present. The source-to-Nexus normalized baseline difference is 1.03954e-06.
+- Edited row versus reopened editable Nexus row: maximum difference 3.15094e-09 (limit 5e-8); normalized and <=4 influences.
+- Geometry corner positions: maximum absolute difference 0 (limit 2e-6). UV corner values: 0 (limit 1e-6). Material names and primitive face counts: exact (mat_neck: 144; mat_shorts: 2072; mat_sleeves: 3436; mat_stockings: 2992; mat_tank: 3694).
+- Save/reopen retained edited weights, source-weight baseline, controller record, and attached source bytes. Export differs from source bytes, confirming use of the normal edited serializer. Exactly one DAE is in this folder.
+
+Purpose: Nikki can upload this DAE to test edited rigged DAE acceptance and deformation in NLG. Nexus-produced output has not been uploaded or accepted in-world.

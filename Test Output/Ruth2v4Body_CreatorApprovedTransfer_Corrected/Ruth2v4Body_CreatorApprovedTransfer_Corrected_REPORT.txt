@@ -1,0 +1,42 @@
+Aurora Nexus - corrected creator-approved DAE-to-Blender transfer candidate
+
+STATUS: Prepared for Nikki review. NOT uploaded to NLG; no NLG acceptance is claimed.
+
+Source files
+- Ruth2v4Body.dae - SHA-256 4BE763DC8886C444B2BDBBA2560DA6E95FB4B70FBB4A51FBD30F4A310EAD2695
+- Ruth2v4Dev.blend - SHA-256 706B22E597A53B064E03EF02865471F4A271D603C268EDB7474BEF36532037A0
+
+Workflow and provenance
+- Imported the Body DAE and unrigged Blender geometry. Explicitly reviewed and approved the DAE controller binding to its own geometry.
+- Verified 6,227 ordered vertices and matching polygon partition; explicitly previewed and approved the transfer to Blender mesh Ruth2v4Body.
+- Binding origin is creator_approved_transfer, method exact_verified_controller_geometry. The DAE controller weights are an editable creator-approved transferred layer; this does not recover or establish original Blender map ownership.
+- Saved and reopened the .nexus project before export. No separate weight edit was applied.
+- Source controller arrays and both source attachments remain unchanged and byte-identical.
+
+Corrected export
+- DAE: Ruth2v4Body_CreatorApprovedTransfer_Corrected.dae; SHA-256 009A944F0FB70A63901EF1E832FD7B596440164683D1BBF9572BE650631A2946.
+- Project: Ruth2v4Body_CreatorApprovedTransfer_Corrected.nexus; SHA-256 D4E4E62AE6BA6E0CDB2A6D5144C8365C1B106753957AEFE060F9DC621FE74252.
+- Normal OpenSim Custom serializer was used; this is not source-byte passthrough.
+- Geometry is transformed from Blender local coordinates into the reviewed DAE controller geometry frame before serialization. The full 103-name source palette and source controller bind-global hierarchy are preserved.
+
+Independent validation: pycollada 0.9.3 plus raw COLLADA XML
+- One controller, 6,227 vertices, 103 palette names in source order, and 26 skeleton references. All palette and skeleton references resolve; all vertex joint indices are within the palette and every vertex has at most four influences.
+- Controller geometry reference resolves. Bind-shape is identity. Unit is meter and up-axis is Z_UP. No controller-instance transform was added.
+- Inverse-bind matrices match the NLG-accepted export exactly (max component difference 0). Exported joint-global bind transforms match the saved controller bind context on all 103 bones within 4.7511e-9 (test tolerance 1e-7).
+- Geometry: output positions differ from ordered source DAE positions by at most 5.0068e-6 m. This is within the reviewed source-to-Blender correspondence tolerance 1e-5 m; the previous failed output differed by up to 0.686895795 m in direct coordinates.
+- Weights match the reopened transferred editable layer within 2.99695e-8. Compared with raw source DAE values, maximum difference is 1.01328e-6 from per-row normalization (tolerance 2e-6); all output rows are normalized. No unrelated edit was made.
+- Compared with the previously accepted output, only its separate vertex-2 weight edit differs; the corrected transfer intentionally does not include that edit.
+- UV assignments by vertex match within 1e-6 rounding. Material names and face assignments match. The two referenced PNG texture sidecars are in this folder.
+
+Numerical diagnostic pose comparison
+- Independent file-based linear-blend-skinning evaluation with a 15-degree L_LOWER_ARM pose: accepted versus corrected neutral-result maximum difference 5.0068e-6 m; posed-result maximum difference 5.0077e-6 m; pose-displacement maximum difference 7.3385e-8 m, mean Euclidean difference 1.7253e-9 m, RMS Euclidean difference 7.6776e-9 m.
+- The same diagnostic on the failed export differed from the accepted pose displacement by up to 4.102812 m (mean 0.199925 m; RMS 0.820279 m). This is independent parser/math evidence, not Viewer/NLG behavior verification.
+
+Preservation and limitations
+- The four source fixture hashes and previously accepted DAE hashes remain unchanged. The failed candidate DAE and .nexus project are preserved; only its report now records failed NLG acceptance.
+- Ruth2v4Dev.blend has no armature. This transfer does not prove ownership of any detached Blender weight map; the partial-fixture 775/6,227 candidate-map difference remains unresolved.
+- Corrected candidate has not been uploaded. Nikki must test this exact file before any NLG acceptance can be stated.
+
+Supporting texture sidecars (retain beside the DAE)
+- AuroraTexture_2b4698b0703f218e652d39cefd5b9819902a223d6341e86f8f2202b74f6b9d82.png - SHA-256 2B4698B0703F218E652D39CEFD5B9819902A223D6341E86F8F2202B74F6B9D82 (508960 bytes)
+- AuroraTexture_c1cc8581526eb6c0452e976b5a27655a6f89a06067214c5219921a13f13c6c06.png - SHA-256 C1CC8581526EB6C0452E976B5A27655A6F89A06067214C5219921A13F13C6C06 (737595 bytes)

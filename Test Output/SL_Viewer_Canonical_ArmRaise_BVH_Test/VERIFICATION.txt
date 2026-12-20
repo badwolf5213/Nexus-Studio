@@ -1,0 +1,20 @@
+Canonical Second Life Viewer BVH target verification
+
+Target source: Second Life Viewer revision 6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7
+Skeleton source: https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_skeleton.xml
+BVH loader: https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/llcharacter/llbvhloader.cpp
+Upload preview alias handoff: https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/llfloaterbvhpreview.cpp
+
+Output BVH: SL_Viewer_Canonical_ArmRaise.bvh
+Output BVH SHA-256: A0AAAE5D8D11087D22A363AC2ADF14E8BA931FC5C3DED7E9ECFAE44D5943A8FB
+Authoring project: SL_Viewer_Canonical_ArmRaise.nexus
+Project SHA-256: 631F5D646DBD696CFF802643098DE52BF2E8EBE250AC8DF7EC8514589EF8DD30
+
+Independent parser: pybvh read_bvh_file, separate from the Nexus exporter.
+Hierarchy: 133 unique Viewer bone joints; exactly one ROOT named hip, the Viewer alias of mPelvis; 132 child joints; all parent links match the pinned Viewer hierarchy. The 26 separate collision-volume records are excluded.
+Motion: 24 fps, 1/24 s frame time, 50 BVH frames including the Viewer reference/terminal convention, 2.0 seconds of animation.
+Sample checks: neutral frame 0; bilateral raised pose at frame 25; return-to-neutral frame 49. Independent FK confirms both mapped hand joints rise at frame 25 and return to within 1e-6 BVH units of their neutral coordinates at frame 49.
+Coordinate handling: offsets and root motion use the pinned Viewer BVH/avatar cyclic basis conversion; offsets are in inches.
+Persistence: the .nexus project was reopened before export; skeleton and clip dictionaries matched the authored values exactly.
+Mesh relation: this animation target is separate and unbound. It is not derived from, retargeted to, or substituted for the accepted Ruth2 DAE controller skeleton.
+Evidence boundary: source and parser validation only. No Second Life Viewer or Northern Lights Grid runtime upload/playback test has occurred.

@@ -1,0 +1,45 @@
+Incident follow-up
+- Exact failed DAE: SHA-256 0EFAC6C11F4659D570BBC1A0CEB580D117EC7429BC92AE6B26D0318EEEDDD0B0. The file is preserved unchanged.
+- Confirmed exporter defect: the target mesh retained its Blender-local vertex coordinates after a verified quarter-turn correspondence, while source-controller inverse binds were kept in the DAE controller frame. Its positions differ directly from Ruth2v4Body.dae by up to 0.686895795 m. The transferred binding's mesh-to-skeleton transform was not applied to exported positions.
+- The export also omitted the source controller bind-global hierarchy context: only 25 joint names/nodes and 23 skeleton references were emitted instead of the reviewed 103-name source palette and 26 references. On the 25 common joints, failed versus NLG-accepted output hierarchy globals differed by as much as 1.68072524 (matrix component). This was part of the same exporter path failing to carry over the source controller context.
+- Palette pruning alone is not established as the deformation cause: all 25 nonzero-weight names were retained, indexed weight rows resolve by name, and no weight rows were reordered semantically. The old output did omit the remaining 78 zero-weight palette names. The corrected path retains the complete source palette to match the known-good export.
+- Independent parsed skinning under a 15-degree L_LOWER_ARM diagnostic pose: failed versus accepted output pose-displacement max difference 4.10281201 m, mean Euclidean difference 0.199925 m, RMS Euclidean difference 0.820279 m. This is file-derived analytical skinning, not a viewer test.
+- No DAE/weight source file was changed by this diagnosis. The corrected exporter now applies the verified target-to-controller coordinate conversion, carries the approved controller bind globals, and preserves its source palette. See the separate corrected-candidate folder and project regression records.
+
+-Aurora Nexus --- creator-approved DAE-to-Blender transfer test candidate
+
+STATUS: FAILED NLG ACCEPTANCE (Nikki user report). Do not re-upload or reuse this candidate. Nikki reported a sharply distorted arm in the upload preview and grossly elongated limb geometry while worn.
+
+Source files
+- Ruth2v4Body.dae SHA-256: 4BE763DC8886C444B2BDBBA2560DA6E95FB4B70FBB4A51FBD30F4A310EAD2695
+- Ruth2v4Dev.blend SHA-256: 706B22E597A53B064E03EF02865471F4A271D603C268EDB7474BEF36532037A0
+
+Approval and transfer
+- Explicitly reviewed and approved Ruth2v4Body.dae controller-to-its-own-geometry binding.
+- Previewed and explicitly approved transfer to the matching Ruth2v4Body mesh from the unrigged Ruth2v4Dev.blend.
+- Provenance: creator_approved_transfer / exact_verified_controller_geometry; source controller Avatar_Ruth2v4Body-skin; source geometry Ruth2v4Body-mesh.
+- Controller data and attachment remain separately preserved. This is a creator-approved transferred weight layer, not recovered original Blender map ownership.
+- Correspondence: 6,227 vertices, verified source order, polygon partition passed, maximum component residual 5.0231146036e-06 m (limit 1e-5 m). Neutral preview displacement: 0.0 m.
+
+Save/reopen and export
+- Saved and reopened Ruth2v4Body_CreatorApprovedTransfer.nexus (SHA-256 2239CC4BB2B00D680613BA93ABCDCD2FF6C0AC0216350758504744048D64E2A7).
+- Exported with the normal OpenSim Custom edited/new-binding serializer: Ruth2v4Body_CreatorApprovedTransfer.dae (SHA-256 0EFAC6C11F4659D570BBC1A0CEB580D117EC7429BC92AE6B26D0318EEEDDD0B0). The output is not the unchanged-source passthrough.
+- Supporting texture files emitted by the exporter are listed below; keep them alongside the DAE.
+
+Independent verification (pycollada 0.9.3 and raw COLLADA XML)
+- One controller; source palette has 103 names, 25 have nonzero weights, and output palette contains exactly those 25 names in source order. All required hierarchy ancestors/references resolve.
+- Inverse-bind max absolute difference: 0 (tolerance 2.0e-06); controller instance reference resolves.
+- All 6,227 output positions exactly match the reopened Blender target (max component difference 0 m). Against source DAE ordered geometry after the verified correspondence transform: max component residual 5.0231146036e-06 m; mean/RMS Euclidean residual 1.77039729695e-06 / 2.36359184634e-06 m.
+- Weight rows match the reopened transferred editable layer within 2.99694717931e-08 (limit 5e-8); all rows normalized and at most four influences.
+- Compared directly with raw source controller values, 1,726 rows differ due to row normalization. Max/mean/RMS per-row maximum weight differences: 1.01327896118e-06 / 7.75137969152e-08 / 1.69769202962e-07; max source raw row-sum error was 1.43051147461e-06. Source tolerance: 2e-6. Raw source controller arrays and attachment remain unchanged.
+- UV corner records match the transferred Blender mesh within 1e-6 rounding; material names and face assignments match.
+
+Preservation and scope
+- Both fixture hashes after processing match the hashes above; embedded DAE and Blender source attachments match original bytes. Previously accepted output folders were not touched.
+- Ruth2v4Dev.blend has no armature and no approved original weights for this body. No detached Blender candidate map was selected or modified; the 775/6,227 difference against partial-fixture candidate maps remains an ownership non-proof.
+- No NLG/Viewer acceptance is claimed for this candidate. Nikki can review and perform that test.
+
+Supporting textures
+- AuroraTexture_2b4698b0703f218e652d39cefd5b9819902a223d6341e86f8f2202b74f6b9d82.png --- SHA-256 2B4698B0703F218E652D39CEFD5B9819902A223D6341E86F8F2202B74F6B9D82 (508960 bytes)
+- AuroraTexture_c1cc8581526eb6c0452e976b5a27655a6f89a06067214c5219921a13f13c6c06.png --- SHA-256 C1CC8581526EB6C0452E976B5A27655A6F89A06067214C5219921A13F13C6C06 (737595 bytes)
+
