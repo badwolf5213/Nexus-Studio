@@ -48,6 +48,9 @@ class WeightTransferPreview:
     deformation_rms: float
     creates_binding: bool = False
     proposed_vertices: tuple[tuple[float, float, float], ...] = ()
+    binding_matrix: tuple[tuple[float, ...], ...] | None = None
+    correspondence_report: dict[str, Any] | None = None
+    controller_geometry_transfer: bool = False
 
     def report(self) -> dict[str, Any]:
         return {
@@ -60,7 +63,327 @@ class WeightTransferPreview:
             "over_influence_vertices": self.over_influence_vertices,
             "deformation_max": self.deformation_max, "deformation_mean": self.deformation_mean,
             "deformation_rms": self.deformation_rms,
+            **({"correspondence": copy.deepcopy(self.correspondence_report)}
+               if self.correspondence_report is not None else {}),
         }
+
+
+def _matrix_product(a, b):
+    return tuple(tuple(sum(a[row][k] * b[k][column] for k in range(4))
+                       for column in range(4)) for row in range(4))
+
+
+def _identity_matrix():
+    return ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
+            (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+
+
+def _fit_rigid_correspondence(source_points, target_points):
+    """Deterministically fit source-local -> target-local proper rigid transform."""
+    if len(source_points) != len(target_points) or len(source_points) < 3:
+        raise SceneError("Exact controller transfer requires equal vertex counts and three non-collinear vertices")
+    try:
+        import numpy as np
+    except ImportError as exc:
+        raise SceneError("NumPy is required to verify exact controller geometry correspondence") from exc
+    try:
+        source = np.asarray(source_points, dtype=np.float64)
+        target = np.asarray(target_points, dtype=np.float64)
+        source_center, target_center = source.mean(axis=0), target.mean(axis=0)
+        covariance = (source - source_center).T @ (target - target_center)
+        left, _singular, right = np.linalg.svd(covariance)
+    except (ValueError, np.linalg.LinAlgError) as exc:
+        raise SceneError("Exact rigid correspondence could not be evaluated safely") from exc
+    rotation_array = right.T @ np.diag((1.0, 1.0, np.linalg.det(right.T @ left.T))) @ left.T
+    if abs(float(np.linalg.det(rotation_array)) - 1.0) > 1e-8:
+        raise SceneError("Geometry correspondence requires reflection or a non-rigid transform; transfer is blocked")
+    translation = target_center - rotation_array @ source_center
+    rotation = tuple(tuple(float(rotation_array[row, column]) for column in range(3))
+                     for row in range(3))
+    translation = tuple(float(value) for value in translation)
+    matrix = tuple(tuple(rotation[row]) + (translation[row],) for row in range(3)) + (
+        (0.0, 0.0, 0.0, 1.0),)
+    return matrix
+
+
+def _verify_polygon_partition(source_faces, target_faces, *, cancel_event=None):
+    """Verify a triangular controller geometry is a triangulation of target polygons."""
+    if not source_faces or not target_faces or any(len(face) != 3 for face in source_faces):
+        raise SceneError("Exact controller transfer requires triangular controller geometry and target polygons")
+    vertex_faces: dict[int, set[int]] = {}
+    for face_index, face in enumerate(target_faces):
+        for vertex_index in face:
+            vertex_faces.setdefault(vertex_index, set()).add(face_index)
+    counts = [0] * len(target_faces)
+    seen = set()
+    for triangle_index, triangle in enumerate(source_faces):
+        if triangle_index % 512 == 0:
+            _check_cancel(cancel_event)
+        key = tuple(sorted(triangle))
+        if key in seen:
+            raise SceneError("Controller geometry contains duplicate triangles; topology correspondence is ambiguous")
+        seen.add(key)
+        candidates = (vertex_faces.get(triangle[0], set()) & vertex_faces.get(triangle[1], set())
+                      & vertex_faces.get(triangle[2], set()))
+        if len(candidates) != 1:
+            raise SceneError("Controller triangles do not map uniquely to Blender polygon topology")
+        counts[next(iter(candidates))] += 1
+    if any(count != len(face) - 2 for count, face in zip(counts, target_faces)):
+        raise SceneError("Controller triangulation does not preserve Blender polygon boundaries")
+
+
+def preview_collada_geometry_transfer(scene: Scene, source_id: str, target_id: str, *,
+                                      tolerance: float = 1e-5,
+                                      cancel_event=None) -> WeightTransferPreview:
+    """Preview a DAE controller bind for proven, ordered matching Blender geometry.
+
+    This route is deliberately limited to identity world transforms, an explicitly
+    approved COLLADA controller, and a clean unbound Blender mesh. It does not use
+    or approve any detached Blender group-map candidate.
+    """
+    if not math.isfinite(tolerance) or not 0 < tolerance <= 1e-3:
+        raise SceneError("Controller correspondence tolerance must be finite and at most 0.001 m")
+    source, target = scene.objects.get(source_id), scene.objects.get(target_id)
+    if source is None or target is None or source.mesh is None or target.mesh is None:
+        raise SceneError("Choose a COLLADA controller mesh and a Blender mesh")
+    if (target.skin_binding is not None or target.unresolved_skin is not None
+            or target.collada_skin_controller is not None):
+        raise SceneError("Target must be an unbound Blender mesh without unresolved imported weight maps")
+    controller, source_binding = source.collada_skin_controller, source.skin_binding
+    if controller is None or source_binding is None or source.unresolved_skin is None:
+        raise SceneError("Source must be an explicitly approved COLLADA skin controller")
+    from .collada_export import _collada_controller_review_approved
+    if not _collada_controller_review_approved(scene, source):
+        raise SceneError("Review and approve the DAE controller's own geometry binding first")
+    if source_binding.skeleton_id not in scene.skeletons:
+        raise SceneError("Approved controller skeleton is missing")
+    rig = scene.skeletons[source_binding.skeleton_id]
+    by_name = {bone.name: bone.id for bone in rig.bones}
+    palette_ids = [by_name.get(name) for name in controller.joint_names]
+    if (len(palette_ids) != len(controller.joint_names) or any(value is None for value in palette_ids)
+            or set(source_binding.controller_bind_globals or {}) != set(palette_ids)):
+        raise SceneError("Controller joint palette or bind context is incomplete for this skeleton")
+    if len(source.mesh.vertices) != len(target.mesh.vertices):
+        raise SceneError("Controller and Blender mesh vertex counts differ; exact transfer is blocked")
+    _check_cancel(cancel_event)
+    _verify_polygon_partition(source.mesh.faces, target.mesh.faces, cancel_event=cancel_event)
+    source_points, target_points = source.mesh.vertices, target.mesh.vertices
+    transform = _fit_rigid_correspondence(source_points, target_points)
+    mapped = [_transform_point(transform, point) for point in source_points]
+    _check_cancel(cancel_event)
+    distances = [math.dist(first, second) for first, second in zip(mapped, target_points)]
+    maximum = max((abs(first[axis] - second[axis]) for first, second in zip(mapped, target_points)
+                   for axis in range(3)), default=0.0)
+    mean = sum(abs(first[axis] - second[axis]) for first, second in zip(mapped, target_points)
+               for axis in range(3)) / max(1, 3 * len(mapped))
+    maximum_vertex_distance = max(distances, default=0.0)
+    if maximum > tolerance:
+        raise SceneError(
+            f"Ordered geometry mismatch: maximum component residual {maximum:.9g} m exceeds {tolerance:.9g} m"
+        )
+    identity = _identity_matrix()
+    world = _world_matrices(scene)
+    for object_id, role in ((source_id, "DAE controller"), (target_id, "Blender target")):
+        if any(abs(world[object_id][row][column] - identity[row][column]) > 1e-8
+               for row in range(4) for column in range(4)):
+            raise SceneError(f"{role} has a nonidentity object/parent transform; explicit transform review is required")
+    inverse_correspondence = _inverse_affine_matrix(transform, "Verified controller-to-Blender geometry transform")
+    binding_matrix = _matrix_product(source_binding.mesh_to_skeleton_matrix or identity,
+                                     inverse_correspondence)
+    if len(source_binding.weights) != len(target.mesh.vertices):
+        raise SceneError("Approved controller weight rows do not match its source geometry")
+    rows = copy.deepcopy(source_binding.weights)
+    for vertex_index, row in enumerate(rows):
+        if vertex_index % 1024 == 0:
+            _check_cancel(cancel_event)
+        total = sum(row.values())
+        if not row or any(not math.isfinite(value) or value < 0 for value in row.values()) \
+                or not math.isclose(total, 1.0, rel_tol=1e-6, abs_tol=1e-6):
+            raise SceneError(f"Approved source controller has an invalid normalized weight row at vertex {vertex_index}")
+    binding = SkinBinding(rig.id, list(target.mesh.vertices), rows, None,
+                          "creator_approved_transfer", binding_matrix,
+                          controller_bind_globals=copy.deepcopy(source_binding.controller_bind_globals))
+    try:
+        binding.validate(len(target.mesh.vertices), {bone.id for bone in rig.bones})
+        deformed = deformed_vertices(rig, binding, cancel_event=cancel_event)
+    except (RiggingError, ValueError, KeyError) as exc:
+        raise SceneError(f"Controller bind context cannot safely deform this Blender mesh: {exc}") from exc
+    differences = [math.dist(before, after) for before, after in zip(target.mesh.vertices, deformed)]
+    max_delta = max(differences, default=0.0)
+    mean_delta = sum(differences) / max(1, len(differences))
+    rms_delta = math.sqrt(sum(value * value for value in differences) / max(1, len(differences)))
+    from .collada_roundtrip import controller_data_fingerprint
+    controller_fingerprint = controller_data_fingerprint(controller)
+    payload = {
+        "source": source.to_dict(), "target": target.to_dict(), "skeleton": rig.to_dict(),
+        "controller_fingerprint": controller_fingerprint,
+        "geometry_transform": binding_matrix, "correspondence_tolerance": tolerance,
+        "max_correspondence_residual": maximum, "vertex_order": "identity",
+        "topology": "dae_triangle_partition_matches_blender_polygons",
+    }
+    fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                         allow_nan=False).encode("utf-8")).hexdigest()
+    report = {"classification": "creator_review_required_exact_ordered_geometry",
+              "vertex_count": len(rows), "vertex_order": "verified_identity",
+              "source_geometry_id": controller.geometry_id,
+              "controller_id": controller.controller_id,
+              "joint_count": len(controller.joint_names),
+              "joint_palette": list(controller.joint_names),
+              "polygon_partition": "verified DAE triangles map uniquely to Blender polygons",
+              "maximum_component_residual_m": maximum,
+              "maximum_vertex_distance_m": maximum_vertex_distance,
+              "mean_component_residual_m": mean,
+              "tolerance_m": tolerance,
+              "coordinate_transform_source_to_blender": [list(row) for row in transform],
+              "mesh_to_skeleton_matrix": [list(row) for row in binding_matrix],
+              "blender_detached_weight_map_ownership": "unchanged_unresolved_or_absent",
+              "source_weight_layer": "approved_DAE_controller_editable_layer",
+              "source_controller_fingerprint": controller_fingerprint}
+    return WeightTransferPreview(
+        source_id, target_id, rig.id, "verified_controller_geometry", "replace", fingerprint,
+        {index: copy.deepcopy(row) for index, row in enumerate(rows)},
+        tuple(distances), (), min(distances) if distances else None, mean, maximum, len(rows),
+        4, sum(len(row) > 4 for row in rows), tolerance, 1.0, None,
+        tuple(range(len(rows))), (), max_delta, mean_delta, rms_delta, True,
+        tuple(tuple(float(value) for value in point) for point in deformed),
+        binding_matrix, report, True,
+    )
+
+
+def compare_collada_controller_to_unresolved_maps(scene: Scene, controller_id: str,
+                                                  target_id: str, *,
+                                                  geometry_tolerance: float = 1e-5,
+                                                  weight_tolerance: float = 2e-6) -> dict[str, Any]:
+    """Read-only comparison; never establishes ownership or changes a binding."""
+    source, target = scene.objects.get(controller_id), scene.objects.get(target_id)
+    if (source is None or target is None or source.collada_skin_controller is None
+            or target.unresolved_skin is None or target.mesh is None):
+        raise SceneError("Comparison requires a COLLADA controller and unresolved Blender weight maps")
+    controller, unresolved = source.collada_skin_controller, target.unresolved_skin
+    if len(source.mesh.vertices) != len(target.mesh.vertices):
+        raise SceneError("Controller and unresolved Blender mesh vertex counts differ")
+    _verify_polygon_partition(source.mesh.faces, target.mesh.faces)
+    transform = _fit_rigid_correspondence(source.mesh.vertices, target.mesh.vertices)
+    residual = max((abs(_transform_point(transform, first)[axis] - second[axis])
+                    for first, second in zip(source.mesh.vertices, target.mesh.vertices)
+                    for axis in range(3)), default=0.0)
+    if residual > geometry_tolerance:
+        raise SceneError(f"Controller and unresolved Blender geometry differ by {residual:.9g} m")
+    if len(controller.vertex_weight_indices) != len(target.mesh.vertices):
+        raise SceneError("Controller row count does not match unresolved Blender geometry")
+    if (any(index >= len(controller.joint_names) or weight >= len(controller.weight_values)
+            for row in controller.vertex_weight_indices for index, weight in row)):
+        raise SceneError("Controller contains an invalid weight index")
+    dae_rows = []
+    for pairs in controller.vertex_weight_indices:
+        row: dict[str, float] = {}
+        for joint_index, weight_index in pairs:
+            name = controller.joint_names[joint_index]
+            row[name] = row.get(name, 0.0) + controller.weight_values[weight_index]
+        dae_rows.append(row)
+    candidate_reports = []
+    for map_index, names in enumerate(unresolved.group_maps):
+        if names != controller.joint_names:
+            continue
+        mismatch_count = 0
+        max_difference = 0.0
+        total_difference = 0.0
+        compared = 0
+        for dae_row, raw in zip(dae_rows, unresolved.indexed_weights):
+            blender_row: dict[str, float] = {}
+            for group_index, value in raw.items():
+                if type(group_index) is not int or not 0 <= group_index < len(names):
+                    continue
+                name = names[group_index]
+                blender_row[name] = blender_row.get(name, 0.0) + value
+            keys = set(dae_row) | set(blender_row)
+            differences = [abs(dae_row.get(name, 0.0) - blender_row.get(name, 0.0)) for name in keys]
+            if any(value > weight_tolerance for value in differences) or set(dae_row) != set(blender_row):
+                mismatch_count += 1
+            max_difference = max(max_difference, max(differences, default=0.0))
+            total_difference += sum(differences)
+            compared += 1
+        candidate_reports.append({
+            "candidate_index": map_index, "candidate_record_id": (
+                unresolved.group_map_record_ids[map_index]
+                if unresolved.group_map_record_ids and map_index < len(unresolved.group_map_record_ids)
+                else None),
+            "rows_compared": compared, "mismatching_vertices": mismatch_count,
+            "maximum_absolute_joint_weight_difference": max_difference,
+            "mean_absolute_joint_weight_difference": total_difference / max(1, compared),
+            "tolerance": weight_tolerance,
+            "ownership_conclusion": "not_established",
+        })
+    return {"classification": "read_only_geometry_and_weight_comparison",
+            "source_controller_id": controller.controller_id,
+            "source_geometry_id": controller.geometry_id,
+            "target_object_id": target.id,
+            "vertex_count": len(target.mesh.vertices),
+            "vertex_order": "verified_identity",
+            "maximum_geometry_component_residual_m": residual,
+            "geometry_tolerance_m": geometry_tolerance,
+            "candidate_maps": candidate_reports,
+            "ownership_conclusion": "candidate weights do not establish original map ownership"}
+
+
+def commit_collada_geometry_transfer(scene: Scene, *, source_id: str, target_id: str,
+                                     expected_fingerprint: str, vertex_weights: dict,
+                                     tolerance: float = 1e-5) -> int:
+    """Revalidate and atomically apply a creator-approved DAE-to-Blender bind."""
+    preview = preview_collada_geometry_transfer(scene, source_id, target_id, tolerance=tolerance)
+    if preview.fingerprint != expected_fingerprint or preview.vertex_weights != vertex_weights:
+        raise SceneError("Controller geometry transfer preview is stale; review it again")
+    source, target = scene.objects[source_id], scene.objects[target_id]
+    binding = SkinBinding(preview.skeleton_id, list(target.mesh.vertices),
+                          [dict(vertex_weights[index]) for index in range(len(target.mesh.vertices))],
+                          None, "creator_approved_transfer", preview.binding_matrix,
+                          controller_bind_globals=copy.deepcopy(
+                              source.skin_binding.controller_bind_globals))
+    rig = scene.skeletons[preview.skeleton_id]
+    binding.validate(len(target.mesh.vertices), {bone.id for bone in rig.bones})
+    old_binding, old_vertices = target.skin_binding, target.mesh.vertices
+    old_ids, old_alias = list(rig.mesh_object_ids), rig.mesh_object_id
+    old_metadata = copy.deepcopy(target.source_metadata)
+    try:
+        target.skin_binding = binding
+        if target.id not in rig.mesh_object_ids:
+            rig.mesh_object_ids.append(target.id)
+        if rig.mesh_object_id is None:
+            rig.mesh_object_id = target.id
+        target.mesh.vertices = deformed_vertices(rig, binding)
+        from .collada_roundtrip import controller_data_fingerprint
+        controller = source.collada_skin_controller
+        source_binding_fingerprint = hashlib.sha256(json.dumps(
+            source.skin_binding.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")).hexdigest()
+        target.source_metadata = copy.deepcopy(target.source_metadata or {})
+        target.source_metadata["creator_approved_collada_transfer"] = {
+            "status": "approved", "source_object_id": source.id,
+            "source_controller_id": controller.controller_id,
+            "source_geometry_id": controller.geometry_id,
+            "source_document_asset_id": controller.source_document_asset_id,
+            "source_controller_fingerprint": controller_data_fingerprint(controller),
+            "source_binding_fingerprint": source_binding_fingerprint,
+            "approval_fingerprint": preview.fingerprint,
+            "target_vertex_count": len(target.mesh.vertices),
+            "vertex_order": "verified_identity", "method": "exact_verified_controller_geometry",
+            "maximum_correspondence_residual_m": preview.correspondence_report[
+                "maximum_component_residual_m"],
+            "tolerance_m": tolerance,
+            "mesh_to_skeleton_matrix": [list(row) for row in preview.binding_matrix],
+            "weight_source_layer": "approved_DAE_controller_skin_binding",
+            "target_weight_layer": "creator_approved_transfer",
+            "controller_source_arrays_unchanged": True,
+            "detached_blender_weight_map_ownership": "not_resolved_or_modified",
+        }
+        target.mesh.validate()
+        scene.validate()
+    except Exception:
+        target.skin_binding, target.mesh.vertices = old_binding, old_vertices
+        rig.mesh_object_ids, rig.mesh_object_id = old_ids, old_alias
+        target.source_metadata = old_metadata
+        raise
+    return len(vertex_weights)
 
 
 def _point_box_distance_squared(point, low, high):

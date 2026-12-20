@@ -49,7 +49,10 @@ from .anim_export import AnimExportError, export_sl_anim
 from .bvh_export import BvhExportError, export_bvh
 from .alice_service import AliceError, AliceProposal, AliceService, ChatGPTWorkspaceProvider, redact_error
 from .diagnostics import configure_diagnostics, install_exception_logging
-from .collada_export import EXPORT_PROFILES, export_collada, rigged_collada_preflight
+from .collada_export import (
+    EXPORT_PROFILES, export_collada, rigged_collada_preflight,
+    _collada_controller_review_approved,
+)
 from .obj_io import export_obj
 from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
@@ -82,7 +85,9 @@ from .weight_reduction import (
 )
 from .skin_transfer import (
     _TriangleTree,
+    compare_collada_controller_to_unresolved_maps,
     preview_clothing_binding_transfer as build_clothing_binding_preview,
+    preview_collada_geometry_transfer as build_collada_geometry_preview,
     preview_weight_transfer as build_weight_transfer_preview,
 )
 from .weight_occlusion import (
@@ -496,7 +501,11 @@ class _WeightTransferWorker(QRunnable):
             scene = Scene.from_dict(self.scene_data)
             parameters = dict(self.parameters)
             creates_binding = parameters.pop("create_binding", False)
-            preview_builder = build_clothing_binding_preview if creates_binding else build_weight_transfer_preview
+            controller_geometry_transfer = parameters.pop("controller_geometry_transfer", False)
+            if controller_geometry_transfer:
+                preview_builder = build_collada_geometry_preview
+            else:
+                preview_builder = build_clothing_binding_preview if creates_binding else build_weight_transfer_preview
             preview = preview_builder(
                 scene, **parameters, cancel_event=self.cancel_event,
                 progress=lambda done, total, phase: self.signals.progress.emit(
@@ -5076,6 +5085,8 @@ class AuroraMainWindow(QMainWindow):
         self.weight_transfer_method = QComboBox()
         self.weight_transfer_method.addItem("Nearest surface", "nearest_surface")
         self.weight_transfer_method.addItem("Nearest vertex", "nearest_vertex")
+        self.weight_transfer_method.addItem(
+            "Exact verified DAE controller → Blender geometry", "verified_controller_geometry")
         transfer_form.addRow("Method", self.weight_transfer_method)
         self.weight_transfer_policy = QComboBox()
         self.weight_transfer_policy.addItem("Replace target weights", "replace")
@@ -6597,11 +6608,34 @@ class AuroraMainWindow(QMainWindow):
         else:
             ownership_text = (" Ownership evidence: MISSING. Name matches and plausible deformation do not prove "
                               "which detached map originally belonged to this mesh.")
+        controller_comparison_text = ""
+        if unresolved.source_linkage != "controller_instance" and type(map_index) is int:
+            for controller_obj in self.scene.objects.values():
+                if controller_obj.collada_skin_controller is None:
+                    continue
+                try:
+                    comparison = compare_collada_controller_to_unresolved_maps(
+                        self.scene, controller_obj.id, obj.id)
+                except (ValueError, TypeError, KeyError):
+                    continue
+                matching = next((item for item in comparison["candidate_maps"]
+                                 if item["candidate_index"] == map_index), None)
+                if matching is not None:
+                    controller_comparison_text = (
+                        f" Read-only comparison with DAE controller {controller_obj.name!r}: "
+                        f"geometry order verified at max component residual "
+                        f"{comparison['maximum_geometry_component_residual_m']:.6g} m; "
+                        f"{matching['mismatching_vertices']:,}/{matching['rows_compared']:,} weight rows differ "
+                        f"(max joint-weight difference "
+                        f"{matching['maximum_absolute_joint_weight_difference']:.6g}). "
+                        "This establishes a data comparison only, not original map ownership or approval."
+                    )
+                    break
         self.unresolved_skin_status.setText(
             f"{unresolved.reason}{link_text} Candidate {map_index + 1} ({candidate['source_weight_map_id'] if candidate else 'unknown'}) "
             f"has {matched}/{len(names)} exact bone-name matches and {len(used_indices)} weighted group indices "
             f"across {weighted_vertices:,} vertices.{ownership_text}{source_ids}{evidence_text}"
-            f"{duplicate_warning}{decision_text}{repeated_set_text}"
+            f"{duplicate_warning}{decision_text}{repeated_set_text}{controller_comparison_text}"
         )
         self._refresh_collada_bind_override_controls()
 
@@ -7518,7 +7552,8 @@ class AuroraMainWindow(QMainWindow):
         if selected_skeleton_id and target is not None and target.mesh is not None and target.unresolved_skin is None:
             compatible = [obj for obj in self.scene.objects.values()
                           if obj.id != target.id and obj.skin_binding is not None
-                          and obj.unresolved_skin is None
+                          and (obj.unresolved_skin is None
+                               or _collada_controller_review_approved(self.scene, obj))
                           and obj.skin_binding.skeleton_id == selected_skeleton_id]
         for obj in sorted(compatible, key=lambda item: item.name.casefold()):
             self.weight_transfer_source.addItem(obj.name, obj.id)
@@ -7574,7 +7609,8 @@ class AuroraMainWindow(QMainWindow):
         if (target is None or source is None or source.skin_binding is None
                 or (target.skin_binding is not None and target.skin_binding.skeleton_id != skeleton_id)
                 or source.skin_binding.skeleton_id != skeleton_id or target.unresolved_skin is not None
-                or source.unresolved_skin is not None):
+                or (source.unresolved_skin is not None
+                    and not _collada_controller_review_approved(self.scene, source))):
             self.report_error("Choose a confirmed source and a compatible target. New clothing uses the selected skeleton.")
             return
         selected_vertices = None
@@ -7588,6 +7624,10 @@ class AuroraMainWindow(QMainWindow):
                   for row in range(self.weight_transfer_locked.count())
                   if self.weight_transfer_locked.item(row).checkState() == Qt.CheckState.Checked]
         method, policy = self.weight_transfer_method.currentData(), self.weight_transfer_policy.currentData()
+        controller_geometry_transfer = method == "verified_controller_geometry"
+        if controller_geometry_transfer and not create_binding:
+            self.report_error("Exact DAE-to-Blender correspondence is only available for an unbound Blender mesh.")
+            return
         parameters = {
             "source_id": source.id, "target_id": target.id, "method": method, "policy": policy,
             "maximum_distance": self.weight_transfer_max_distance.value(),
@@ -7595,6 +7635,15 @@ class AuroraMainWindow(QMainWindow):
             "blend_amount": self.weight_transfer_blend.value(),
             "influence_limit": 4, "locked_bone_ids": locked,
         }
+        if controller_geometry_transfer:
+            parameters.pop("method", None)
+            parameters.pop("policy", None)
+            parameters.pop("maximum_distance", None)
+            parameters.pop("blend_amount", None)
+            parameters.pop("influence_limit", None)
+            parameters.pop("locked_bone_ids", None)
+            parameters["controller_geometry_transfer"] = True
+            parameters["tolerance"] = 1e-5
         if create_binding:
             parameters["skeleton_id"] = skeleton_id
             parameters["create_binding"] = True
@@ -7695,6 +7744,15 @@ class AuroraMainWindow(QMainWindow):
         report = preview.report()
         source = self.scene.objects[preview.source_id]
         target = self.scene.objects[preview.target_id]
+        correspondence = report.get("correspondence")
+        correspondence_text = ""
+        if correspondence is not None:
+            correspondence_text = (
+                f" Verified ordered vertices/topology: {correspondence['vertex_count']:,} vertices, "
+                f"{correspondence['maximum_component_residual_m']:.6g} m maximum component residual "
+                f"within {correspondence['tolerance_m']:.6g} m; "
+                f"{correspondence['joint_count']} source joints. No Blender candidate map was selected."
+            )
         self.weight_transfer_report.setText(
             f"Detached preview: {source.name} -> {target.name}; {preview.method.replace('_', ' ')}; "
             f"{report['affected_vertices']:,} vertices affected, {report['unmatched_vertices']:,} unmatched. "
@@ -7703,7 +7761,7 @@ class AuroraMainWindow(QMainWindow):
             f"{report['over_influence_vertices']:,} vertices exceed the {report['influence_limit']} influence warning threshold. "
             f"Current-pose deformation delta max/mean/RMS: {report['deformation_max']:.5g} / "
             f"{report['deformation_mean']:.5g} / {report['deformation_rms']:.5g} m. "
-            "Review, then choose Apply Preview to approve one undoable transfer."
+            f"{correspondence_text} Review, then choose Apply Preview to approve one undoable transfer."
         )
         self.weight_transfer_apply_button.setEnabled(True)
         self.weight_transfer_cancel_button.setEnabled(True)
@@ -7731,7 +7789,15 @@ class AuroraMainWindow(QMainWindow):
                      "expected_fingerprint": preview.fingerprint,
                      "vertex_weights": preview.vertex_weights})
         try:
-            operation = "approve_clothing_binding_transfer" if creates_binding else "apply_skin_weight_transfer"
+            controller_geometry_transfer = preview.controller_geometry_transfer
+            operation = ("approve_collada_geometry_transfer" if controller_geometry_transfer else
+                         "approve_clothing_binding_transfer" if creates_binding else
+                         "apply_skin_weight_transfer")
+            if controller_geometry_transfer:
+                args = {"source_id": preview.source_id, "target_id": preview.target_id,
+                        "expected_fingerprint": preview.fingerprint,
+                        "vertex_weights": preview.vertex_weights,
+                        "tolerance": parameters.get("tolerance", 1e-5)}
             result = self.engine.execute(operation, args)
             self._weight_transfer_preview = None
             self.weight_transfer_heatmap_toggle.setChecked(False)

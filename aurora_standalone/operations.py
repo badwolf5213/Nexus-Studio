@@ -1296,6 +1296,20 @@ class OperationEngine:
                         "skeleton_id": args["skeleton_id"], "transferred_vertices": count,
                         "binding_origin": "creator_approved_transfer"}
 
+        def approve_collada_geometry_transfer(scene: Scene, args: Mapping[str, Any]):
+            from .skin_transfer import commit_collada_geometry_transfer
+
+            count = commit_collada_geometry_transfer(
+                scene, source_id=args["source_id"], target_id=args["target_id"],
+                expected_fingerprint=args["expected_fingerprint"],
+                vertex_weights=args["vertex_weights"], tolerance=args.get("tolerance", 1e-5),
+            )
+            return (), {"source_id": args["source_id"], "target_id": args["target_id"],
+                        "transferred_vertices": count,
+                        "binding_origin": "creator_approved_transfer",
+                        "source": "explicitly reviewed DAE controller",
+                        "blender_weight_map_ownership": "unchanged"}
+
         def auto_weight_mesh(scene: Scene, args: Mapping[str, Any]):
             binding = scene._object(args["object_id"]).skin_binding
             if binding is None or binding.skeleton_id != args["skeleton_id"]:
@@ -1750,6 +1764,9 @@ class OperationEngine:
               "expected_fingerprint", "vertex_weights"},
              {"selected_vertices", "blend_amount", "influence_limit", "locked_bone_ids"},
              approve_clothing_binding_transfer, ("target_id", "skeleton_id")),
+            ("approve_collada_geometry_transfer",
+             {"source_id", "target_id", "expected_fingerprint", "vertex_weights"},
+             {"tolerance"}, approve_collada_geometry_transfer, ("target_id",)),
             ("auto_weight_mesh", {"object_id", "skeleton_id"}, set(), auto_weight_mesh,
              ("object_id", "skeleton_id")),
             ("pose_bone_translation", {"skeleton_id", "bone_id", "translation", "object_ids"},

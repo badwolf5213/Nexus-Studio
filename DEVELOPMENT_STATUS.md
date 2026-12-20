@@ -372,3 +372,11 @@ Static integration review confirmed the importer and updater panels are included
 ## Approved COLLADA controller weight editing - 2026-12-20
 
 Explicitly approved DAE controller weights are now editable through the normal paint/numeric/copy-paste operations. Original controller data and source weights remain immutable; stale source fingerprints fail closed. Both NLG-tested Ruth2 DAE fixtures pass edited normal export, save/reopen, independent parse and numerical checks. Detailed coverage and limitations are in `TEST_RESULTS.md`. Nikki reports that both exact Nexus-produced edited-controller DAEs, the Body and full-avatar outputs, uploaded and worked rigged in NLG. This is user-reported NLG acceptance, distinct from parser/numerical checks. No interactive desktop review was performed.
+
+## Creator-approved DAE-to-Blender rig transfer - 2026-12-20
+
+Added a verified ordered-geometry transfer from an explicitly approved DAE controller to an unbound Blender mesh. The verified pairs in unrigged `Ruth2v4Dev.blend` are `Ruth2v4.dae` -> `Ruth2v4` (10,708 vertices) and `Ruth2v4Body.dae` -> `Ruth2v4Body` (6,227 vertices). Maximum coordinate-component residuals are `5.0103e-6 m` and `5.0231e-6 m`; both pass the `1e-5 m` threshold. Neutral deformation is zero. Nonidentity object/parent transforms and targets with unresolved imported Blender weights remain blocked.
+
+The Avatar weight-transfer UI has an exact verified controller-to-Blender mode and reports topology, vertex order, residual, and palette evidence before explicit approval. The approval is undoable and saved in `.nexus` with source controller and attachment provenance. Normal edited DAE export was independently parsed with `pycollada`; per-mesh palettes contain 97 actually weighted joints, weight error <=`5e-8`, inverse-bind difference <=`2e-6`, geometry <=`2e-6`, UV <=`1e-6`, and materials/face assignments match. This new cross-source output has not been reported uploaded to NLG.
+
+Binding Review also displays read-only DAE-to-detached-map row comparisons. For Body candidates 0 and 1, 775/6,227 rows differ with maximum joint-weight difference `0.1815635235`. All 18 partial-fixture meshes remain unresolved. No ownership conclusion changed.

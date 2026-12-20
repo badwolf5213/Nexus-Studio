@@ -119,6 +119,21 @@ The COLLADA import state described in earlier text above has since advanced: bot
 
 Current validation supersedes the earlier static-only DAE import note: each DAE's arrays are parsed into a `.nexus` controller-owned record as well as retained in the unchanged hash-addressed source attachment. Test cases compare names, inverse-bind matrices, weight arrays, and ordered per-vertex index pairs with independent `pycollada` results, then verify the approved body DAE structure after export. Focused controller tests: **9 passed**; combined focused import and binding tests: **20 passed**; offscreen Avatar review regression: **1 passed**; full suite: **443 passed, 0 failed, 0 skipped**. `compileall` and `git diff --check` passed. There was no desktop visual, Viewer, OpenSim, or grid acceptance.
 
+## Creator-approved DAE-to-Blender transfer evidence - 2026-12-20
+
+The exact ordered geometry relationships support a creator-reviewed transfer from each DAE's own approved controller to the corresponding clean, unrigged mesh in `Ruth2v4Dev.blend`:
+
+| DAE controller | Blender mesh | Ordered vertices | Blender polygon faces | Max component residual | Topology check |
+| --- | --- | ---: | ---: | ---: | --- |
+| `Ruth2v4.dae` | `Ruth2v4` | 10,708 | 10,726 | `5.0103e-6 m` | All DAE triangles map uniquely to the Blender polygon partition |
+| `Ruth2v4Body.dae` | `Ruth2v4Body` | 6,227 | 6,182 | `5.0231e-6 m` | All DAE triangles map uniquely to the Blender polygon partition |
+
+The measured proper rigid local transform is approximately `(x,y,z) -> (y,-x,z)`. The transfer validates the source controller's explicit own-geometry approval, palette names and complete controller bind context. It computes target mesh-to-skeleton conversion from that coordinate relationship. The action remains preview-only until creator approval, records `creator_approved_transfer`, is undoable, and persists in `.nexus`. It is deliberately unavailable for the partial-skeleton Body target because that Blender mesh still has unresolved imported maps.
+
+For the partial Blender Body, a read-only source-weight comparison of the DAE against matching-name detached candidates 0 and 1 still finds **775/6,227** differing rows and max absolute joint-weight difference `0.1815635235`. This supports a data comparison only. It does not establish which map originally belonged to the Blender mesh. The other 16 possible maps and all 18 mesh/map association sets remain unresolved.
+
+The normal OpenSim Custom export of the approved transferred Blender mesh independently parses with `pycollada==0.9.3`. Per-mesh palette pruning retains 97 weighted joints from the 103-joint source armature; all used joints and required ancestors remain represented. Weight error is <=`5e-8`, inverse-bind difference <=`2e-6`, geometry <=`2e-6`, UV <=`1e-6`, and material names/face assignments match. This is local parser/math validation only. No new cross-source transfer output has NLG acceptance.
+
 ## Controller deformation bind-pose validation - 2026-12-19
 
 The controller review gained a non-approving **Preview Diagnostic Pose** action and a numeric neutral-bind gate. The selected source palette joint is temporarily rotated 15 degrees only if each imported joint global, source inverse bind, and bind-shape matrix cancel to identity within `1e-4`. Restore Preview or Undo cancels the temporary display. Controller arrays, unresolved state, source attachment and project history remain unchanged.
