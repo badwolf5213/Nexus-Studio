@@ -835,6 +835,52 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual([], obj.unresolved_skin.review_decisions)
         self.assertEqual(controller_before, obj.collada_skin_controller.to_dict())
 
+    def test_creator_bind_override_review_shows_joint_mismatch_and_requires_preview(self):
+        from tests.standalone.test_collada_ruth2_import import _analytic_two_joint_dae
+        from aurora_standalone.universal_import import import_asset
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+
+        damaged = _analytic_two_joint_dae().replace(
+            "1 0 0 0 0 1 0 -1 0 0 1 0",
+            "1 0 0 0 0 1 0 -0.25 0 0 1 0", 1,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "creator-bind-review.dae")
+            with open(source, "w", encoding="utf-8") as stream:
+                stream.write(damaged)
+            result = import_asset(source, self.window.scene)
+        obj = self.window.scene.objects[result.object_ids[0]]
+        rig = next(item for item in self.window.scene.skeletons.values()
+                   if item.profile_id == "collada_controller_import")
+        self.window.engine = OperationEngine(self.window.scene)
+        self.window._refresh_rig_controls()
+        self.window.rig_skeleton_combo.setCurrentIndex(self.window.rig_skeleton_combo.findData(rig.id))
+        self.window.unresolved_mesh_combo.setCurrentIndex(
+            self.window.unresolved_mesh_combo.findData(obj.id)
+        )
+        child = next(item for item in rig.bones if item.name == "Child")
+        self.window.rig_bone_combo.setCurrentIndex(self.window.rig_bone_combo.findData(child.id))
+        self.assertIn("Child: mismatch; residual", self.window.collada_bind_override_details.toPlainText())
+        self.assertFalse(self.window.collada_approve_bind_override_button.isEnabled())
+
+        self.window.collada_bind_override_matrix.setPlainText(
+            "1 0 0 0\n0 1 0 -1\n0 0 1 0\n0 0 0 1"
+        )
+        with patch.object(self.window, "report_error") as report_error:
+            self.window.save_collada_bind_override()
+        report_error.assert_not_called()
+        self.assertTrue(self.window.collada_preview_bind_override_button.isEnabled())
+        self.assertTrue(self.window.collada_approve_bind_override_button.isEnabled())
+        with patch("aurora_standalone.qt_app.QMessageBox.question",
+                   return_value=QMessageBox.StandardButton.Yes):
+            with patch.object(self.window, "report_error") as report_error:
+                self.window.preview_collada_bind_override()
+                self.window.approve_collada_bind_override()
+            report_error.assert_not_called()
+        self.assertEqual("creator_authored_override",
+                         self.window.scene.objects[obj.id].skin_binding.binding_origin)
+
     def test_creator_selected_multi_mesh_skin_preview_cancel_and_approval(self):
         from unittest.mock import patch
         from PySide6.QtCore import QItemSelectionModel, Qt

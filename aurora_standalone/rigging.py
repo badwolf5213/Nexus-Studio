@@ -53,6 +53,9 @@ class ColladaSkinControllerData:
     source_document_asset_id: str | None = None
     review_status: str = "blocked"
     review_blockers: list[str] = field(default_factory=list)
+    # Separate creator-authored matrices are never written over the imported
+    # source inverse-bind records above.
+    creator_bind_override: dict[str, Any] | None = None
 
     def validate(self, vertex_count: int) -> None:
         if (not isinstance(self.controller_id, str) or not self.controller_id or len(self.controller_id) > 512
@@ -121,11 +124,51 @@ class ColladaSkinControllerData:
             raise RiggingError("COLLADA controller review blockers are invalid")
         if self.review_status == "ready_for_creator_review" and self.review_blockers:
             raise RiggingError("A review-ready COLLADA controller cannot have blocking issues")
+        if self.creator_bind_override is not None:
+            record = self.creator_bind_override
+            required = {"version", "provenance", "skeleton_id", "source_fingerprint",
+                        "skeleton_fingerprint", "inverse_bind_matrices", "approved",
+                        "approval_fingerprint"}
+            if not isinstance(record, dict) or set(record) != required or record.get("version") != 1:
+                raise RiggingError("Creator COLLADA bind override has an unsupported or malformed schema")
+            if record.get("provenance") != "creator_authored":
+                raise RiggingError("COLLADA bind override provenance must be creator-authored")
+            _id(record.get("skeleton_id"), "COLLADA bind override skeleton ID")
+            for key in ("source_fingerprint", "skeleton_fingerprint"):
+                value = record.get(key)
+                if (not isinstance(value, str) or len(value) != 64
+                        or any(char not in "0123456789abcdef" for char in value)):
+                    raise RiggingError(f"COLLADA bind override {key} is invalid")
+            matrices = record.get("inverse_bind_matrices")
+            if (not isinstance(matrices, dict) or not matrices or len(matrices) > len(self.joint_names)
+                    or set(matrices) - set(self.joint_names)):
+                raise RiggingError("COLLADA bind override must contain a nonempty subset of palette joints")
+            for name, matrix_values in matrices.items():
+                if (not isinstance(matrix_values, list) or len(matrix_values) != 16
+                        or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                               or not math.isfinite(value) for value in matrix_values)):
+                    raise RiggingError(f"COLLADA bind override for {name!r} is malformed or nonfinite")
+                if any(abs(matrix_values[index] - expected) > 1e-8
+                       for index, expected in zip((12, 13, 14, 15), (0.0, 0.0, 0.0, 1.0))):
+                    raise RiggingError(f"COLLADA bind override for {name!r} is not affine")
+                matrix = tuple(tuple(float(matrix_values[row * 4 + column]) for column in range(4))
+                               for row in range(4))
+                if abs(_determinant3(matrix)) <= 1e-12:
+                    raise RiggingError(f"COLLADA bind override for {name!r} is singular")
+            if type(record.get("approved")) is not bool:
+                raise RiggingError("COLLADA bind override approval state is invalid")
+            approval_fingerprint = record.get("approval_fingerprint")
+            if record["approved"]:
+                if (not isinstance(approval_fingerprint, str) or len(approval_fingerprint) != 64
+                        or any(char not in "0123456789abcdef" for char in approval_fingerprint)):
+                    raise RiggingError("Approved COLLADA bind overrides must be fingerprinted")
+            elif approval_fingerprint is not None:
+                raise RiggingError("Unapproved COLLADA bind overrides cannot carry an approval fingerprint")
 
     def to_dict(self) -> dict[str, Any]:
         self.validate(len(self.vertex_weight_indices))
-        return {
-            "version": 1,
+        result = {
+            "version": 2 if self.creator_bind_override is not None else 1,
             "controller_id": self.controller_id,
             "geometry_id": self.geometry_id,
             "joint_names": list(self.joint_names),
@@ -138,18 +181,26 @@ class ColladaSkinControllerData:
             "review_status": self.review_status,
             "review_blockers": list(self.review_blockers),
         }
+        if self.creator_bind_override is not None:
+            result["creator_bind_override"] = copy.deepcopy(self.creator_bind_override)
+        return result
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "ColladaSkinControllerData":
-        expected = {"version", "controller_id", "geometry_id", "joint_names", "inverse_bind_matrices",
-                    "weight_values", "vertex_weight_indices", "bind_shape_matrix", "skeleton_refs",
-                    "source_document_asset_id", "review_status", "review_blockers"}
-        if not isinstance(data, Mapping) or set(data) != expected or data.get("version") != 1:
+        expected_v1 = {"version", "controller_id", "geometry_id", "joint_names", "inverse_bind_matrices",
+                       "weight_values", "vertex_weight_indices", "bind_shape_matrix", "skeleton_refs",
+                       "source_document_asset_id", "review_status", "review_blockers"}
+        expected_v2 = expected_v1 | {"creator_bind_override"}
+        if (not isinstance(data, Mapping)
+                or (data.get("version") == 1 and set(data) != expected_v1)
+                or (data.get("version") == 2 and set(data) != expected_v2)
+                or data.get("version") not in {1, 2}):
             raise RiggingError("COLLADA controller data has an unsupported or malformed schema")
         result = cls(data["controller_id"], data["geometry_id"], data["joint_names"],
                      data["inverse_bind_matrices"], data["weight_values"],
                      data["vertex_weight_indices"], data["bind_shape_matrix"], data["skeleton_refs"],
-                     data["source_document_asset_id"], data["review_status"], data["review_blockers"])
+                     data["source_document_asset_id"], data["review_status"], data["review_blockers"],
+                     copy.deepcopy(data.get("creator_bind_override")))
         result.validate(len(result.vertex_weight_indices)
                         if isinstance(result.vertex_weight_indices, list) else -1)
         return result
@@ -546,11 +597,15 @@ class SkinBinding:
     # system.  Identity is the historic Nexus convention and remains the
     # default for older projects/importers.
     mesh_to_skeleton_matrix: tuple[tuple[float, ...], ...] | None = None
+    # Per-mesh, creator-approved COLLADA bind overrides. Skeleton source data
+    # remains unchanged; values are keyed by stable bone ID.
+    inverse_bind_overrides: dict[str, Mat4] | None = None
 
     def validate(self, vertex_count: int, bone_ids: set[str]) -> None:
         _id(self.skeleton_id, "Skin skeleton ID")
         if self.binding_origin not in {"unknown", "manual", "source_confirmed",
-                                        "user_approved_import", "creator_approved_transfer"}:
+                                        "user_approved_import", "creator_approved_transfer",
+                                        "creator_authored_override"}:
             raise RiggingError("Skin binding origin is invalid")
         if self.mesh_to_skeleton_matrix is not None:
             matrix = self.mesh_to_skeleton_matrix
@@ -565,6 +620,20 @@ class SkinBinding:
                 raise RiggingError("Mesh-to-skeleton bind transform must be affine")
             _inverse_affine_matrix(matrix, "Mesh-to-skeleton bind transform")
             self.mesh_to_skeleton_matrix = matrix
+        if self.inverse_bind_overrides is not None:
+            if (not isinstance(self.inverse_bind_overrides, dict) or not self.inverse_bind_overrides
+                    or len(self.inverse_bind_overrides) > len(bone_ids)):
+                raise RiggingError("Per-mesh inverse-bind overrides are invalid")
+            checked_overrides = {}
+            for bone_id, matrix in self.inverse_bind_overrides.items():
+                _id(bone_id, "Inverse-bind override bone ID")
+                if bone_id not in bone_ids:
+                    raise RiggingError("Per-mesh inverse-bind override references a missing bone")
+                checked_overrides[bone_id] = Bone._validated_matrix(matrix, "creator inverse-bind override")
+            self.inverse_bind_overrides = checked_overrides
+        if ((self.binding_origin == "creator_authored_override") !=
+                (self.inverse_bind_overrides is not None)):
+            raise RiggingError("Creator-authored bind origin and per-mesh inverse-bind overrides must agree")
         if (not isinstance(self.rest_vertices, list) or len(self.rest_vertices) != vertex_count
                 or not isinstance(self.weights, list) or len(self.weights) != vertex_count):
             raise RiggingError("Skin binding data must match the mesh vertex count")
@@ -611,6 +680,11 @@ class SkinBinding:
             result["binding_origin"] = self.binding_origin
         if self.mesh_to_skeleton_matrix is not None:
             result["mesh_to_skeleton_matrix"] = [list(row) for row in self.mesh_to_skeleton_matrix]
+        if self.inverse_bind_overrides is not None:
+            result["inverse_bind_overrides"] = {
+                bone_id: [list(row) for row in matrix]
+                for bone_id, matrix in sorted(self.inverse_bind_overrides.items())
+            }
         return result
 
     @classmethod
@@ -622,12 +696,18 @@ class SkinBinding:
             raise RiggingError("Skin binding must contain rest vertices")
         source = data.get("source_weights")
         matrix = data.get("mesh_to_skeleton_matrix")
+        inverse_overrides = data.get("inverse_bind_overrides")
+        if inverse_overrides is not None and not isinstance(inverse_overrides, Mapping):
+            raise RiggingError("Per-mesh inverse-bind overrides must be an object")
         return cls(data.get("skeleton_id", ""), [_vec3(item, "Bind vertex") for item in rest],
                    [dict(row) if isinstance(row, Mapping) else row for row in data["weights"]],
                    ([dict(row) if isinstance(row, Mapping) else row for row in source]
                     if isinstance(source, list) else None),
                    data.get("binding_origin", "unknown"),
-                   tuple(tuple(value for value in row) for row in matrix) if matrix is not None else None)
+                   tuple(tuple(value for value in row) for row in matrix) if matrix is not None else None,
+                   ({bone_id: tuple(tuple(value for value in row) for row in item)
+                     for bone_id, item in inverse_overrides.items()}
+                    if isinstance(inverse_overrides, Mapping) else None))
 
 
 def _inverse_affine_matrix(matrix, label: str):
@@ -673,7 +753,8 @@ def _matrix_multiply(a, b):
 
 
 def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControllerData,
-                             bone_ids: list[str], *, tolerance: float = 1e-4) -> dict[str, Any]:
+                             bone_ids: list[str], *, tolerance: float = 1e-4,
+                             inverse_bind_overrides: Mapping[str, list[float]] | None = None) -> dict[str, Any]:
     """Check that controller inverse binds cancel the imported joint rest transforms.
 
     Matrices are represented internally for column-vector multiplication. For
@@ -691,6 +772,10 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
         raise RiggingError("COLLADA bind check tolerance must be finite and between 0 and 0.1")
     if len(bone_ids) != len(controller.joint_names):
         raise RiggingError("COLLADA palette mapping does not match the joint-name list")
+    if inverse_bind_overrides is not None and (
+            not isinstance(inverse_bind_overrides, Mapping)
+            or set(inverse_bind_overrides) - set(controller.joint_names)):
+        raise RiggingError("Creator inverse-bind overrides do not match controller joint names")
     bones = {bone.id: bone for bone in skeleton.bones}
     by_name = {bone.name.casefold(): bone for bone in skeleton.bones}
     bind_shape_flat = controller.bind_shape_matrix
@@ -718,10 +803,17 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
                 "inverse_bind_source": bone.inverse_bind_source,
             })
             continue
-        source_inverse = tuple(tuple(float(inverse_flat[row * 4 + column]) for column in range(4))
+        is_overridden = inverse_bind_overrides is not None and name in inverse_bind_overrides
+        selected_flat = inverse_bind_overrides[name] if is_overridden else inverse_flat
+        if (not isinstance(selected_flat, (tuple, list)) or len(selected_flat) != 16
+                or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                       or not math.isfinite(value) for value in selected_flat)):
+            raise RiggingError(f"Effective inverse-bind matrix for {name!r} is malformed or nonfinite")
+        source_inverse = tuple(tuple(float(selected_flat[row * 4 + column]) for column in range(4))
                                for row in range(4))
-        matrix_delta = max(abs(source_inverse[row][column] - bone.inverse_bind_matrix[row][column])
-                           for row in range(4) for column in range(4))
+        matrix_delta = (None if is_overridden else
+                        max(abs(source_inverse[row][column] - bone.inverse_bind_matrix[row][column])
+                            for row in range(4) for column in range(4)))
         product = _matrix_multiply(_matrix_multiply(bone.rest_matrix, source_inverse), bind_shape)
         residual = max(abs(product[row][column] - (1.0 if row == column else 0.0))
                        for row in range(4) for column in range(4))
@@ -729,7 +821,7 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
         if residual > worst[0]:
             worst = (residual, name)
         reasons = []
-        if matrix_delta > tolerance:
+        if matrix_delta is not None and matrix_delta > tolerance:
             reasons.append("controller_inverse_bind_differs_from_skeleton_record")
         if residual > tolerance:
             reasons.append("rest_inverse_bind_product_not_identity")
@@ -738,6 +830,7 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
         joint_details.append({
             "joint": name,
             "status": "mismatch" if reasons else "matched",
+            "provenance": "creator_authored_override" if is_overridden else "source",
             "failure_reasons": reasons,
             "source_inverse_bind_max_delta": matrix_delta,
             "joint_global_translation": tuple(bone.rest_matrix[row][3] for row in range(3)),
@@ -760,8 +853,14 @@ def collada_bind_pose_report(skeleton: Skeleton, controller: ColladaSkinControll
         "worst_joint": worst[1],
         "mismatched_joint_count": len(failures),
         "mismatched_joints": failures[:16],
+        "mismatched_joint_names": list(failures),
+        "mismatched_joint_details": [item for item in joint_details
+                                     if item.get("status") != "matched"],
         "mapping_issue_count": len(mapping_issues),
         "mapping_issues": mapping_issues[:16],
+        "creator_override_joint_count": sum(
+            1 for name in controller.joint_names
+            if inverse_bind_overrides is not None and name in inverse_bind_overrides),
         "largest_joint_residuals": sorted(
             joint_details,
             key=lambda item: float(item.get("max_residual", float("inf"))),
@@ -1050,9 +1149,9 @@ def deformed_vertices(skeleton: Skeleton, binding: SkinBinding, *, cancel_event=
 
     skin_matrices = {}
     for bone in skeleton.bones:
-        skin_matrices[bone.id] = multiply(
-            posed_global[bone.id], bone.inverse_bind_matrix or inverse_affine(rest_global[bone.id])
-        )
+        inverse_bind = ((binding.inverse_bind_overrides or {}).get(bone.id)
+                        or bone.inverse_bind_matrix or inverse_affine(rest_global[bone.id]))
+        skin_matrices[bone.id] = multiply(posed_global[bone.id], inverse_bind)
     mesh_to_skeleton = binding.mesh_to_skeleton_matrix or (
         (1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
         (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))

@@ -1125,6 +1125,28 @@ class OperationEngine:
             )
             return (), {"object_id": args["object_id"], "skeleton_id": args["skeleton_id"], **report}
 
+        def set_collada_bind_override(scene: Scene, args: Mapping[str, Any]):
+            report = scene.set_collada_bind_override(
+                args["object_id"], args["skeleton_id"], args["joint_name"],
+                args["matrix_values"], args["expected_fingerprint"],
+            )
+            return (), {"object_id": args["object_id"], "joint_name": args["joint_name"],
+                        "provenance": "creator_authored", "override_count": report["override_count"],
+                        "joint_count": report["joint_count"],
+                        "effective_valid": report["effective_report"]["valid"]}
+
+        def clear_collada_bind_overrides(scene: Scene, args: Mapping[str, Any]):
+            scene.clear_collada_bind_overrides(
+                args["object_id"], args["skeleton_id"], args["expected_fingerprint"]
+            )
+            return (), {"object_id": args["object_id"], "overrides_cleared": True}
+
+        def approve_collada_bind_override(scene: Scene, args: Mapping[str, Any]):
+            report = scene.approve_collada_bind_override(
+                args["object_id"], args["skeleton_id"], args["expected_override_fingerprint"]
+            )
+            return (), report
+
         def resolve_imported_skin_batch(scene: Scene, args: Mapping[str, Any]):
             if args["confirmed"] is not True:
                 raise OperationError("Batch skin binding requires explicit creator confirmation")
@@ -1678,6 +1700,13 @@ class OperationEngine:
             ("resolve_imported_skin", {"object_id", "skeleton_id", "group_map_index", "bone_ids",
                                         "expected_fingerprint"},
              set(), resolve_imported_skin, ("object_id", "skeleton_id")),
+            ("set_collada_bind_override", {"object_id", "skeleton_id", "joint_name", "matrix_values",
+                                             "expected_fingerprint"}, set(), set_collada_bind_override,
+             ("object_id", "skeleton_id")),
+            ("clear_collada_bind_overrides", {"object_id", "skeleton_id", "expected_fingerprint"},
+             set(), clear_collada_bind_overrides, ("object_id", "skeleton_id")),
+            ("approve_collada_bind_override", {"object_id", "skeleton_id", "expected_override_fingerprint"},
+             set(), approve_collada_bind_override, ("object_id", "skeleton_id")),
             ("resolve_imported_skin_batch", {"skeleton_id", "assignments", "object_ids", "confirmed"},
              set(), resolve_imported_skin_batch, ("skeleton_id", "object_ids")),
             ("reject_imported_skin_candidate", {"object_id", "skeleton_id", "group_map_index",

@@ -67,3 +67,7 @@ The latest source increment adds profile-aware Classic/Bento/Fitted/OpenSim DAE 
 4. **Real acceptance.** Run desktop Avatar UI review and an authorized target viewer/grid DAE deformation check. Offscreen tests do not establish visual or in-world behavior.
 
 Continue afterward with FBX, MAX, Maya Binary, STEP and USD backends, plus the known Blender feature-fidelity gaps. Keep original source attachments as recovery only, not as functional support claims.
+
+## COLLADA bind override next step
+
+Keep the creator-authored matrix workflow explicitly distinct from source recovery. The synthetic path is validated through save/reopen and independent export parsing. Both Ruth2 DAE controllers remain at 0/103 source checks and blocked. Do not enter or approve matrices for the Ruth2 assets without creator-supplied authoritative values and a separate deformation reference. Next evidence needed: documented bind data from their authoring context and an independent pose result. Viewer/grid acceptance remains outstanding.

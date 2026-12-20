@@ -17,6 +17,7 @@ from .avatar_rig import CLASSIC_JOINTS, CLASSIC_PROFILE_ID, MAX_CLASSIC_JOINTS
 from .avatar_shape import REFERENCE_ID as AVATAR_SHAPE_REFERENCE_ID
 from .avatar_shape import evaluate_parameter_drivers, parameter_map, parameter_catalog
 from .scene import Scene, SceneError, SceneObject
+from .rigging import SkinBinding
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
 from .task_control import ProgressCallback, check_cancelled, report_progress
 
@@ -383,7 +384,9 @@ def _collada_controller_review_approved(scene: Scene, obj: SceneObject) -> bool:
             or controller_meta.get("status") != "parsed_unbound"):
         return False
     if (controller is None or controller.review_status != "ready_for_creator_review"
-            or binding is None or binding.binding_origin != "user_approved_import"
+            or binding is None or binding.binding_origin not in {
+                "user_approved_import", "creator_authored_override"
+            }
             or unresolved is None or binding.skeleton_id not in scene.skeletons
             or len(controller.vertex_weight_indices) != len(obj.mesh.vertices)
             or controller.geometry_id != controller_meta.get("source_geometry_id")
@@ -401,9 +404,29 @@ def _collada_controller_review_approved(scene: Scene, obj: SceneObject) -> bool:
     candidate_id = candidates[0].get("candidate_id")
     latest = next((item for item in reversed(unresolved.review_decisions)
                    if item.get("candidate_id") == candidate_id), None)
-    return bool(latest and latest.get("decision") == "approved"
-                and latest.get("skeleton_id") == binding.skeleton_id
-                and candidates[0].get("review_status") == "approved")
+    if not (latest and latest.get("decision") == "approved"
+            and latest.get("skeleton_id") == binding.skeleton_id
+            and candidates[0].get("review_status") == "approved"):
+        return False
+    override = controller.creator_bind_override
+    if override is None:
+        return (binding.binding_origin == "user_approved_import"
+                and binding.inverse_bind_overrides is None)
+    if binding.binding_origin != "creator_authored_override":
+        return False
+    try:
+        review = scene.collada_bind_override_review(obj.id, binding.skeleton_id)
+    except (KeyError, ValueError, TypeError):
+        return False
+    if not review["approved"] or not override["approved"]:
+        return False
+    rig = scene.skeletons[binding.skeleton_id]
+    expected = {
+        bone.id: tuple(tuple(float(override["inverse_bind_matrices"][bone.name][row * 4 + column])
+                             for column in range(4)) for row in range(4))
+        for bone in rig.bones if bone.name in override["inverse_bind_matrices"]
+    }
+    return binding.inverse_bind_overrides == expected
 
 
 def rigged_collada_preflight(scene: Scene, obj: SceneObject, target_profile: str = "sl_classic") -> dict[str, object]:
@@ -502,10 +525,11 @@ def _rest_global(bone):
     return bone.rest_matrix or _translation_matrix(bone.head)
 
 
-def _inverse_bind_values(bone) -> str:
+def _inverse_bind_values(bone, binding: SkinBinding) -> str:
     # Imported source bind matrices take precedence; synthesized fallback uses
     # the complete rest transform rather than translating away only the head.
-    matrix = bone.inverse_bind_matrix or _inverse_affine(_rest_global(bone))
+    matrix = ((binding.inverse_bind_overrides or {}).get(bone.id)
+              or bone.inverse_bind_matrix or _inverse_affine(_rest_global(bone)))
     return _matrix_values(matrix)
 
 
@@ -796,7 +820,7 @@ def export_collada(
                     bind_source = f"bind-matrices-{object_index}"
                     weight_source = f"weights-{object_index}"
                     joint_names = " ".join(_xml(bone.name) for bone in palette)
-                    inverse_binds = " ".join(_inverse_bind_values(bone) for bone in palette)
+                    inverse_binds = " ".join(_inverse_bind_values(bone, binding) for bone in palette)
                     weights_by_value: dict[float, int] = {}
                     packed_weights = []
                     packed_counts = []

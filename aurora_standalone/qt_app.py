@@ -4823,6 +4823,36 @@ class AuroraMainWindow(QMainWindow):
         )
         self.unresolved_skin_status.setWordWrap(True)
         unresolved_form.addRow(self.unresolved_skin_status)
+        self.collada_bind_override_status = QLabel(
+            "Source controller matrices are read-only. Creator overrides are a separate, unapproved record."
+        )
+        self.collada_bind_override_status.setWordWrap(True)
+        unresolved_form.addRow("Bind-space validation", self.collada_bind_override_status)
+        self.collada_bind_override_details = QPlainTextEdit()
+        self.collada_bind_override_details.setReadOnly(True)
+        self.collada_bind_override_details.setMaximumHeight(120)
+        unresolved_form.addRow("Per-joint source mismatches", self.collada_bind_override_details)
+        self.collada_bind_override_matrix = QPlainTextEdit()
+        self.collada_bind_override_matrix.setPlaceholderText(
+            "Enter 16 finite row-major inverse-bind values (four rows) for the selected joint."
+        )
+        self.collada_bind_override_matrix.setMaximumHeight(96)
+        unresolved_form.addRow("Creator matrix override", self.collada_bind_override_matrix)
+        bind_override_buttons = QHBoxLayout()
+        self.collada_save_bind_override_button = QPushButton("Save Joint Override")
+        self.collada_save_bind_override_button.clicked.connect(self.save_collada_bind_override)
+        self.collada_preview_bind_override_button = QPushButton("Preview Override")
+        self.collada_preview_bind_override_button.clicked.connect(self.preview_collada_bind_override)
+        self.collada_approve_bind_override_button = QPushButton("Approve Overrides and Bind")
+        self.collada_approve_bind_override_button.clicked.connect(self.approve_collada_bind_override)
+        self.collada_clear_bind_override_button = QPushButton("Clear Overrides")
+        self.collada_clear_bind_override_button.clicked.connect(self.clear_collada_bind_overrides)
+        for button in (self.collada_save_bind_override_button,
+                       self.collada_preview_bind_override_button,
+                       self.collada_approve_bind_override_button,
+                       self.collada_clear_bind_override_button):
+            bind_override_buttons.addWidget(button)
+        unresolved_form.addRow(bind_override_buttons)
         unresolved_buttons = QHBoxLayout()
         self.unresolved_preview_button = QPushButton("Preview Candidate")
         self.unresolved_preview_button.clicked.connect(self.preview_unresolved_skin)
@@ -4880,6 +4910,7 @@ class AuroraMainWindow(QMainWindow):
         add_bone_button.clicked.connect(self.add_rig_bone)
         bone_form.addRow(add_bone_button)
         self.rig_bone_combo = QComboBox()
+        self.rig_bone_combo.currentIndexChanged.connect(self._refresh_collada_bind_override_controls)
         bone_form.addRow("Pose / weight bone", self.rig_bone_combo)
         layout.addWidget(bone_group)
 
@@ -6461,6 +6492,7 @@ class AuroraMainWindow(QMainWindow):
                     )
                 else:
                     self.unresolved_skin_status.setText("No unresolved weighted meshes are waiting for a group-map decision.")
+            self._refresh_collada_bind_override_controls()
             del map_blocker
             return
         rig = self.scene.skeletons.get(self.rig_skeleton_combo.currentData())
@@ -6539,6 +6571,189 @@ class AuroraMainWindow(QMainWindow):
             f"across {weighted_vertices:,} vertices.{ownership_text}{source_ids}{evidence_text}"
             f"{duplicate_warning}{decision_text}{repeated_set_text}"
         )
+        self._refresh_collada_bind_override_controls()
+
+    def _refresh_collada_bind_override_controls(self, *_args):
+        if not hasattr(self, "collada_bind_override_status"):
+            return
+        object_id = self.unresolved_mesh_combo.currentData()
+        skeleton_id = self.rig_skeleton_combo.currentData()
+        bone_id = self.rig_bone_combo.currentData() if hasattr(self, "rig_bone_combo") else None
+        obj = self.scene.objects.get(object_id)
+        rig = self.scene.skeletons.get(skeleton_id)
+        controller = obj.collada_skin_controller if obj else None
+        bone = next((item for item in rig.bones if item.id == bone_id), None) if rig else None
+        available = bool(controller and obj.unresolved_skin and obj.skin_binding is None and bone
+                         and obj.unresolved_skin.source_linkage == "controller_instance"
+                         and bone.name in controller.joint_names)
+        for button_name in ("collada_save_bind_override_button", "collada_preview_bind_override_button",
+                            "collada_approve_bind_override_button", "collada_clear_bind_override_button"):
+            button = getattr(self, button_name, None)
+            if button is not None:
+                button.setEnabled(False)
+        self.collada_bind_override_matrix.setEnabled(available)
+        if not available:
+            self.collada_bind_override_details.clear()
+            self.collada_bind_override_status.setText(
+                "Select an unresolved COLLADA controller and one of its joints. Source matrices remain read-only."
+            )
+            return
+        try:
+            review = self.scene.collada_bind_override_review(obj.id, rig.id)
+        except (KeyError, ValueError, TypeError) as exc:
+            self.collada_bind_override_status.setText(f"Bind override review unavailable: {exc}")
+            return
+        record = controller.creator_bind_override
+        values = (record["inverse_bind_matrices"].get(bone.name) if record else None)
+        if values is None:
+            values = controller.inverse_bind_matrices[controller.joint_names.index(bone.name)]
+        formatted = "\n".join(" ".join(f"{float(values[row * 4 + column]):.9g}" for column in range(4))
+                              for row in range(4))
+        if self.collada_bind_override_matrix.toPlainText() != formatted:
+            self.collada_bind_override_matrix.setPlainText(formatted)
+        editable = not (record and record["approved"])
+        self.collada_bind_override_matrix.setEnabled(editable)
+        self.collada_save_bind_override_button.setEnabled(editable)
+        self.collada_clear_bind_override_button.setEnabled(bool(record and not obj.skin_binding))
+        self.collada_preview_bind_override_button.setEnabled(
+            bool(review["override_count"] and not review["stale"] and review["effective_report"]["valid"])
+        )
+        self.collada_approve_bind_override_button.setEnabled(
+            bool(not obj.skin_binding and review["override_count"] > 0 and not review["missing_joints"]
+                 and review["effective_report"]["valid"] and not review["stale"] and not review["approved"])
+        )
+        source = review["source_report"]
+        effective = review["effective_report"]
+        details = []
+        for item in source["mismatched_joint_details"]:
+            details.append(
+                f"{item['joint']}: {item.get('status', 'unknown')}; "
+                f"residual {item.get('max_residual', 'unavailable')}; "
+                f"joint global t={item.get('joint_global_translation', 'unavailable')}; "
+                f"source inverse-bind t={item.get('inverse_bind_translation', 'unavailable')}; "
+                f"product t={item.get('bind_product_translation', 'unavailable')}"
+            )
+        self.collada_bind_override_details.setPlainText("\n".join(details))
+        if review["stale"]:
+            message = "STALE creator data: clear these overrides and review the changed source/geometry/skeleton again."
+        else:
+            message = (
+                f"Source bind: {source['checked_joint_count']-source['mismatched_joint_count']}/"
+                f"{source['joint_count']} pass. Creator-authored overrides: {review['override_count']}/"
+                f"{review['joint_count']} total joints; {review['required_override_count']} source failures; "
+                f"{len(review['missing_joints'])} required overrides still missing; effective neutral residual "
+                f"{effective['matrix_residual_max']:.6g} (limit {effective['tolerance']:.6g}). "
+                f"State: {'approved, creator-authored' if review['approved'] else 'unapproved; export blocked'}. "
+                "Enter each reviewed 4x4 inverse-bind matrix explicitly; no correction is generated from residuals."
+            )
+        self.collada_bind_override_status.setText(message)
+
+    def save_collada_bind_override(self):
+        try:
+            object_id = self.unresolved_mesh_combo.currentData()
+            skeleton_id = self.rig_skeleton_combo.currentData()
+            bone_id = self.rig_bone_combo.currentData()
+            obj, rig = self.scene.objects[object_id], self.scene.skeletons[skeleton_id]
+            bone = next(item for item in rig.bones if item.id == bone_id)
+            review = self.scene.collada_bind_override_review(object_id, skeleton_id)
+            tokens = self.collada_bind_override_matrix.toPlainText().replace(",", " ").split()
+            values = [float(token) for token in tokens]
+            if len(values) != 16:
+                raise ValueError("Enter exactly 16 finite matrix values in row-major order.")
+            self._run("set_collada_bind_override", {
+                "object_id": object_id, "skeleton_id": skeleton_id, "joint_name": bone.name,
+                "matrix_values": values, "expected_fingerprint": review["context_fingerprint"],
+            })
+            self._refresh_collada_bind_override_controls()
+        except (KeyError, ValueError, TypeError, StopIteration) as exc:
+            self.report_error(f"Could not save creator bind override: {exc}")
+
+    def preview_collada_bind_override(self):
+        self._cancel_unresolved_skin_preview()
+        try:
+            object_id = self.unresolved_mesh_combo.currentData()
+            bone_id = self.rig_bone_combo.currentData()
+            review = self.scene.collada_bind_override_review(
+                object_id, self.rig_skeleton_combo.currentData()
+            )
+            result = self.scene.collada_controller_diagnostic_preview(
+                object_id, bone_id, use_creator_bind_overrides=True,
+                pose_rotation_degrees=(0.0, 0.0, 15.0),
+            )
+            obj = self.scene.objects[object_id]
+            original, preview = list(obj.mesh.vertices), list(result["vertices"])
+            self._unresolved_skin_preview_state = (
+                self.scene, object_id, original, preview,
+                f"creator-bind:{review['override_fingerprint']}",
+            )
+            self._unresolved_skin_preview_fingerprint = review["override_fingerprint"]
+            obj.mesh.vertices = preview
+            for canvas in self._canvases.values():
+                canvas.update()
+            self.collada_bind_override_status.setText(
+                f"DETACHED creator-authored preview; no binding or source data changed. "
+                f"{result['moved_vertices']:,}/{result['vertex_count']:,} vertices moved; "
+                f"max/mean/RMS {result['max_displacement']:.6g} / "
+                f"{result['mean_displacement']:.6g} / {result['rms_displacement']:.6g} m."
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            self.report_error(f"Could not preview creator bind overrides: {exc}")
+
+    def approve_collada_bind_override(self):
+        state = self._unresolved_skin_preview_state
+        if (state is None or state[0] is not self.scene or not state[4].startswith("creator-bind:")
+                or state[4].removeprefix("creator-bind:") != self._unresolved_skin_preview_fingerprint):
+            self.report_error("Preview the complete creator-authored bind override before approval.")
+            return
+        object_id = self.unresolved_mesh_combo.currentData()
+        skeleton_id = self.rig_skeleton_combo.currentData()
+        preview_fingerprint = self._unresolved_skin_preview_fingerprint
+        # The viewport preview temporarily replaces displayed vertices. Restore
+        # the immutable rest geometry before recomputing the stale-data hash.
+        self._cancel_unresolved_skin_preview()
+        try:
+            review = self.scene.collada_bind_override_review(object_id, skeleton_id)
+            if review["override_fingerprint"] != preview_fingerprint:
+                raise ValueError("Bind matrices changed after preview; preview again.")
+            if not review["effective_report"]["valid"] or review["missing_joints"]:
+                raise ValueError("Every source-failing joint needs a valid creator-authored override before approval.")
+        except (KeyError, ValueError, TypeError) as exc:
+            self._cancel_unresolved_skin_preview()
+            self.report_error(f"Cannot approve bind override: {exc}")
+            return
+        name = self.scene.objects[object_id].name
+        if QMessageBox.question(
+                self, "Approve Creator Bind Overrides",
+                f"Bind {name!r} using {review['override_count']} creator-authored inverse-bind matrices?\n\n"
+                "These matrices are not recovered source data and do not establish Viewer compatibility. "
+                "The original controller matrices and attached DAE remain unchanged. This operation is undoable.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
+            self._cancel_unresolved_skin_preview()
+            return
+        result = self._run("approve_collada_bind_override", {
+            "object_id": object_id, "skeleton_id": skeleton_id,
+            "expected_override_fingerprint": review["override_fingerprint"],
+        })
+        if result:
+            self.collada_bind_override_status.setText(
+                "Creator-authored bind override approved and bound. Source matrices remain separate; "
+                "export uses the reviewed per-mesh override. Use Undo to revert."
+            )
+
+    def clear_collada_bind_overrides(self):
+        self._cancel_unresolved_skin_preview()
+        try:
+            object_id = self.unresolved_mesh_combo.currentData()
+            skeleton_id = self.rig_skeleton_combo.currentData()
+            review = self.scene.collada_bind_override_review(object_id, skeleton_id)
+            self._run("clear_collada_bind_overrides", {
+                "object_id": object_id, "skeleton_id": skeleton_id,
+                "expected_fingerprint": review["context_fingerprint"],
+            })
+            self._refresh_collada_bind_override_controls()
+        except (KeyError, ValueError, TypeError) as exc:
+            self.report_error(f"Could not clear creator bind overrides: {exc}")
 
     def _unresolved_skin_choices(self):
         object_id = self.unresolved_mesh_combo.currentData()

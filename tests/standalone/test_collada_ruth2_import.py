@@ -22,6 +22,7 @@ from aurora_standalone.universal_import import import_asset
 from aurora_standalone.collada_io import _transform_matrix
 from aurora_standalone.rigging import SkinBinding, Skeleton, Bone, collada_bind_pose_report, deformed_vertices
 from aurora_standalone.task_control import TaskCancelled
+from aurora_standalone.operations import OperationEngine
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "Test Files"
@@ -218,7 +219,7 @@ class Ruth2ColladaControllerImportTests(unittest.TestCase):
                 with self.assertRaisesRegex(ColladaExportError, "creator approval"):
                     rigged_collada_preflight(scene, obj)
 
-    def test_real_body_explicit_review_approval_unlocks_rigged_export(self):
+    def test_real_body_source_bind_mismatch_stays_blocked_without_creator_override(self):
         source = FIXTURES / "Ruth2v4Body.dae"
         scene = Scene()
         imported = import_asset(source, scene)
@@ -229,49 +230,13 @@ class Ruth2ColladaControllerImportTests(unittest.TestCase):
         bone_ids = [bone_ids_by_name.get(name.casefold()) for name in obj.unresolved_skin.group_maps[0]]
         _binding, report = scene.unresolved_skin_candidate(obj.id, skeleton.id, 0, bone_ids)
         self.assertTrue(report["evidence"]["eligible_for_explicit_approval"])
-        scene.resolve_unresolved_skin(obj.id, skeleton.id, 0, bone_ids, report["fingerprint"])
-        self.assertEqual("user_approved_import", obj.skin_binding.binding_origin)
+        with self.assertRaisesRegex(SceneError, "source bind matrices fail"):
+            scene.resolve_unresolved_skin(obj.id, skeleton.id, 0, bone_ids, report["fingerprint"])
+        self.assertIsNone(obj.skin_binding)
         self.assertEqual(original_controller, obj.collada_skin_controller.to_dict())
-        with tempfile.TemporaryDirectory() as directory:
-            project = Path(directory) / "reviewed-ruth2-body.nexus"
-            save_scene_project(project, name="Explicit DAE controller review", scene=scene,
-                               assets=imported.assets, media_types=imported.media_types,
-                               source_documents=imported.source_documents)
-            reopened = load_scene_project(project)
-            scene = reopened.scene
-            obj = scene.objects[obj.id]
-            self.assertEqual("user_approved_import", obj.skin_binding.binding_origin)
-            self.assertEqual(original_controller, obj.collada_skin_controller.to_dict())
-            ready = rigged_collada_preflight(scene, obj, "opensim_custom")
-            self.assertEqual(len(obj.mesh.vertices), ready["vertex_count"])
-            output = Path(directory) / "reviewed-ruth2-body.dae"
-            export_collada(output, scene, (obj.id,), target_profile="opensim_custom")
-            parsed = collada.Collada(str(output))
-            self.assertEqual(1, len(parsed.controllers))
-            exported = parsed.controllers[0]
-            self.assertEqual(len(obj.mesh.vertices), len(exported.vcounts))
-            rig = scene.skeletons[obj.skin_binding.skeleton_id]
-            bone_names = {bone.id: bone.name for bone in rig.bones}
-            imported_controller = obj.collada_skin_controller
-            source_matrices = dict(zip(imported_controller.joint_names,
-                                       imported_controller.inverse_bind_matrices))
-            self.assertEqual(set(exported.joint_matrices),
-                             {bone_names[bone_id] for row in obj.skin_binding.weights for bone_id in row})
-            for name, matrix in exported.joint_matrices.items():
-                import numpy as np
-                np.testing.assert_allclose(matrix, np.asarray(source_matrices[name]).reshape((4, 4)), atol=1e-6)
-            exported_names = exported.weight_joints.data.reshape(-1).tolist()
-            exported_values = exported.weights.data.reshape(-1)
-            for vertex, weights in enumerate(obj.skin_binding.weights):
-                actual = {}
-                for joint_index, weight_index in zip(exported.joint_index[vertex],
-                                                     exported.weight_index[vertex]):
-                    name = exported_names[int(joint_index)]
-                    actual[name] = actual.get(name, 0.0) + float(exported_values[int(weight_index)])
-                expected = {bone_names[bone_id]: weight for bone_id, weight in weights.items()}
-                self.assertEqual(set(expected), set(actual))
-                for name, value in expected.items():
-                    self.assertAlmostEqual(value, actual[name], delta=1e-6)
+        self.assertEqual(103, scene.collada_bind_override_review(obj.id, skeleton.id)["required_override_count"])
+        with self.assertRaises(ColladaExportError):
+            rigged_collada_preflight(scene, obj, "opensim_custom")
 
     def test_real_ruth2_geometry_uv_and_material_round_trip_is_independently_parseable(self):
         for filename in DAES:
@@ -457,6 +422,153 @@ class ColladaSkinningValidationTests(unittest.TestCase):
         )
         self.assertEqual([(1.0, 6.0, 3.0)], deformed_vertices(conversion_rig, converted_binding))
 
+    @unittest.skipUnless(collada is not None, "install requirements-standalone-interchange-tests.txt")
+    def test_creator_authored_bind_override_is_per_joint_undoable_and_export_gated(self):
+        damaged = _analytic_two_joint_dae().replace(
+            "1 0 0 0 0 1 0 -1 0 0 1 0",
+            "1 0 0 0 0 1 0 -0.25 0 0 1 0", 1,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "creator-bind-review.dae"
+            source.write_text(damaged, encoding="utf-8")
+            scene = Scene()
+            imported = import_asset(source, scene)
+            obj = scene.objects[imported.object_ids[0]]
+            rig = next(item for item in scene.skeletons.values()
+                       if item.profile_id == "collada_controller_import")
+            child = next(item for item in rig.bones if item.name == "Child")
+            original_controller = copy.deepcopy(obj.collada_skin_controller.to_dict())
+            original_weights = copy.deepcopy(obj.unresolved_skin.raw_weight_records)
+            source_id = obj.collada_skin_controller.source_document_asset_id
+            original_attachment = imported.assets[source_id]
+            engine = OperationEngine(scene)
+
+            initial = scene.collada_bind_override_review(obj.id, rig.id)
+            self.assertEqual(["Child"], initial["source_report"]["mismatched_joint_names"])
+            self.assertEqual(["Child"], initial["missing_joints"])
+            with self.assertRaises(ColladaExportError):
+                rigged_collada_preflight(scene, obj, "opensim_custom")
+
+            # The creator enters the value. Nexus never derives it from residuals.
+            values = [1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, 0, 0, 1]
+            engine.execute("set_collada_bind_override", {
+                "object_id": obj.id, "skeleton_id": rig.id, "joint_name": "Child",
+                "matrix_values": values, "expected_fingerprint": initial["context_fingerprint"],
+            })
+            draft = scene.collada_bind_override_review(obj.id, rig.id)
+            self.assertEqual("creator_authored", draft["provenance"])
+            self.assertFalse(draft["approved"])
+            self.assertTrue(draft["effective_report"]["valid"])
+            self.assertEqual([], draft["missing_joints"])
+            current_source_controller = obj.collada_skin_controller.to_dict()
+            current_source_controller.pop("creator_bind_override", None)
+            current_source_controller["version"] = 1
+            self.assertEqual(original_controller, current_source_controller)
+            self.assertEqual(original_weights, obj.unresolved_skin.raw_weight_records)
+            self.assertEqual(original_attachment, imported.assets[source_id])
+            with self.assertRaises(ColladaExportError):
+                rigged_collada_preflight(scene, obj, "opensim_custom")
+
+            self.assertTrue(engine.undo())
+            self.assertIsNone(scene.objects[obj.id].collada_skin_controller.creator_bind_override)
+            self.assertTrue(engine.redo())
+            obj = scene.objects[obj.id]
+            draft = scene.collada_bind_override_review(obj.id, rig.id)
+
+            preview = scene.collada_controller_diagnostic_preview(
+                obj.id, child.id, use_creator_bind_overrides=True,
+                pose_rotation_degrees=(0.0, 0.0, 90.0),
+            )
+            expected = [(1.0, 1.5, 0.0), (1.0, 3.0, 0.0), (0.0, 1.0, 0.0)]
+            for expected_point, actual_point in zip(expected, preview["vertices"]):
+                for expected_value, actual_value in zip(expected_point, actual_point):
+                    self.assertAlmostEqual(expected_value, actual_value, places=8)
+            self.assertEqual("creator_authored_override", preview["bind_provenance"])
+            self.assertIsNone(obj.skin_binding)
+            cancelled = __import__("threading").Event()
+            cancelled.set()
+            with self.assertRaises(TaskCancelled):
+                scene.collada_controller_diagnostic_preview(
+                    obj.id, child.id, use_creator_bind_overrides=True, cancel_event=cancelled,
+                )
+            self.assertIsNone(obj.skin_binding)
+
+            engine.execute("approve_collada_bind_override", {
+                "object_id": obj.id, "skeleton_id": rig.id,
+                "expected_override_fingerprint": draft["override_fingerprint"],
+            })
+            self.assertTrue(scene.collada_bind_override_review(obj.id, rig.id)["approved"])
+            self.assertEqual("creator_authored_override", obj.skin_binding.binding_origin)
+            self.assertIn(child.id, obj.skin_binding.inverse_bind_overrides)
+            self.assertTrue(engine.undo())
+            self.assertIsNone(scene.objects[obj.id].skin_binding)
+            self.assertFalse(scene.collada_bind_override_review(obj.id, rig.id)["approved"])
+            self.assertTrue(engine.redo())
+            obj, rig = scene.objects[obj.id], scene.skeletons[rig.id]
+            self.assertTrue(scene.collada_bind_override_review(obj.id, rig.id)["approved"])
+            self.assertEqual(original_weights, obj.unresolved_skin.raw_weight_records)
+            self.assertEqual(original_attachment, imported.assets[source_id])
+            rigged_collada_preflight(scene, obj, "opensim_custom")
+
+            project = Path(directory) / "creator-bind-review.nexus"
+            save_scene_project(project, name="Creator bind override", scene=scene,
+                               assets=imported.assets, media_types=imported.media_types,
+                               source_documents=imported.source_documents)
+            reopened_project = load_scene_project(project)
+            reopened = reopened_project.scene
+            reopened_obj, reopened_rig = reopened.objects[obj.id], reopened.skeletons[rig.id]
+            reopened_source_controller = reopened_obj.collada_skin_controller.to_dict()
+            reopened_source_controller.pop("creator_bind_override", None)
+            reopened_source_controller["version"] = 1
+            self.assertEqual(original_controller, reopened_source_controller)
+            persisted = reopened.collada_bind_override_review(reopened_obj.id, reopened_rig.id)
+            self.assertTrue(persisted["approved"])
+            self.assertEqual("creator_authored", persisted["provenance"])
+            self.assertEqual(original_attachment, reopened_project.metadata.read_asset(source_id))
+            rigged_collada_preflight(reopened, reopened_obj, "opensim_custom")
+
+            output = Path(directory) / "creator-bind-export.dae"
+            export_collada(output, reopened, (reopened_obj.id,), target_profile="opensim_custom")
+            exported = collada.Collada(str(output)).controllers[0]
+            expected_child = [1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, 0, 0, 1]
+            import numpy as np
+            np.testing.assert_allclose(exported.joint_matrices["Child"],
+                                       np.asarray(expected_child).reshape((4, 4)), atol=1e-7)
+            self.assertEqual(original_weights, reopened_obj.unresolved_skin.raw_weight_records)
+
+    def test_creator_bind_override_stale_context_and_malformed_values_are_rejected(self):
+        damaged = _analytic_two_joint_dae().replace(
+            "1 0 0 0 0 1 0 -1 0 0 1 0",
+            "1 0 0 0 0 1 0 -0.25 0 0 1 0", 1,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "stale-bind-review.dae"
+            source.write_text(damaged, encoding="utf-8")
+            scene = Scene()
+            imported = import_asset(source, scene)
+        obj = scene.objects[imported.object_ids[0]]
+        rig = next(item for item in scene.skeletons.values()
+                   if item.profile_id == "collada_controller_import")
+        review = scene.collada_bind_override_review(obj.id, rig.id)
+        original_matrices = copy.deepcopy(obj.collada_skin_controller.inverse_bind_matrices)
+        with self.assertRaisesRegex(SceneError, "exactly 16"):
+            scene.set_collada_bind_override(obj.id, rig.id, "Child", [1.0] * 15,
+                                            review["context_fingerprint"])
+        scene.set_collada_bind_override(
+            obj.id, rig.id, "Child",
+            [1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 1, 0, 0, 0, 0, 1],
+            review["context_fingerprint"],
+        )
+        override_fingerprint = scene.collada_bind_override_review(obj.id, rig.id)["override_fingerprint"]
+        obj.mesh.vertices[0] = (obj.mesh.vertices[0][0] + 0.1, *obj.mesh.vertices[0][1:])
+        stale = scene.collada_bind_override_review(obj.id, rig.id)
+        self.assertTrue(stale["stale"])
+        with self.assertRaisesRegex(SceneError, "changed after review"):
+            scene.approve_collada_bind_override(obj.id, rig.id, override_fingerprint)
+        self.assertIsNone(obj.skin_binding)
+        self.assertEqual(original_matrices, obj.collada_skin_controller.inverse_bind_matrices)
+        self.assertFalse(stale["approved"])
+
     def test_invalid_bind_matrices_and_cancelled_preview_are_rejected_without_mutation(self):
         scene, obj, rig = self._import_analytic()
         child = next(bone for bone in rig.bones if bone.name == "Child")
@@ -497,9 +609,14 @@ class ColladaSkinningValidationTests(unittest.TestCase):
                 report = collada_bind_pose_report(
                     rig, obj.collada_skin_controller, [bone.id for bone in rig.bones]
                 )
+                override_review = scene.collada_bind_override_review(obj.id, rig.id)
                 self.assertFalse(report["valid"])
                 self.assertEqual(103, report["checked_joint_count"])
                 self.assertEqual(103, report["mismatched_joint_count"])
+                self.assertEqual(103, override_review["required_override_count"])
+                self.assertEqual(103, len(override_review["missing_joints"]))
+                self.assertEqual(0, override_review["override_count"])
+                self.assertFalse(override_review["approved"])
                 self.assertGreater(report["matrix_residual_max"], report["tolerance"])
                 self.assertEqual("R_LOWER_ARM", report["worst_joint"])
                 worst = report["largest_joint_residuals"][0]

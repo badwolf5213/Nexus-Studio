@@ -2008,9 +2008,216 @@ class Scene:
                              object_id, skeleton_id, group_map_index, bone_ids),
                          "evidence": candidate}
 
+    def _collada_bind_context(self, object_id: str, skeleton_id: str) -> tuple[str, str]:
+        obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        controller = obj.collada_skin_controller
+        if controller is None or obj.unresolved_skin is None \
+                or obj.unresolved_skin.source_linkage != "controller_instance":
+            raise SceneError("Select an unresolved COLLADA controller with its own weight rows")
+        source_controller = controller.to_dict()
+        source_controller.pop("creator_bind_override", None)
+        source_controller["version"] = 1
+        source_payload = {
+            "object_id": obj.id, "attachment": controller.source_document_asset_id,
+            "controller": source_controller, "mesh": obj.mesh.to_dict(),
+            "transform": [obj.position, obj.rotation_degrees, obj.scale, obj.parent_id],
+        }
+        skeleton_payload = {
+            "skeleton_id": rig.id,
+            "bones": [{"id": bone.id, "name": bone.name, "parent_id": bone.parent_id,
+                       "rest_matrix": bone.rest_matrix, "inverse_bind_matrix": bone.inverse_bind_matrix,
+                       "inverse_bind_source": bone.inverse_bind_source,
+                       "rest_transform_source": bone.rest_transform_source,
+                       "use_deform": bone.use_deform} for bone in rig.bones],
+        }
+        def digest(value):
+            return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                              allow_nan=False).encode("utf-8")).hexdigest()
+        return digest(source_payload), digest(skeleton_payload)
+
+    @staticmethod
+    def _collada_bind_override_hash(source_fingerprint: str, skeleton_fingerprint: str,
+                                    matrices: Mapping[str, list[float]]) -> str:
+        payload = {"source": source_fingerprint, "skeleton": skeleton_fingerprint,
+                   "matrices": {name: list(matrices[name]) for name in sorted(matrices)}}
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                          allow_nan=False).encode("utf-8")).hexdigest()
+
+    def collada_bind_override_review(self, object_id: str, skeleton_id: str) -> dict[str, Any]:
+        """Read-only source/effective bind report for a creator-authored override."""
+        obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        controller = obj.collada_skin_controller
+        if controller is None or obj.unresolved_skin is None \
+                or obj.unresolved_skin.source_linkage != "controller_instance":
+            raise SceneError("Select an unresolved COLLADA skin controller")
+        matches = [item for item in self.skeletons.values()
+                   if item.profile_id == "collada_controller_import"
+                   and [bone.name for bone in item.bones] == controller.joint_names]
+        if len(matches) != 1 or matches[0].id != rig.id:
+            raise SceneError("Controller skeleton is missing, changed, or ambiguous")
+        try:
+            source_fingerprint, skeleton_fingerprint = self._collada_bind_context(object_id, skeleton_id)
+            source_report = collada_bind_pose_report(
+                rig, controller, [bone.id for bone in rig.bones]
+            )
+        except RiggingError as exc:
+            raise SceneError(f"COLLADA bind review data is invalid: {exc}") from exc
+        record = controller.creator_bind_override
+        stale = bool(record and (record["skeleton_id"] != skeleton_id
+                                 or record["source_fingerprint"] != source_fingerprint
+                                 or record["skeleton_fingerprint"] != skeleton_fingerprint))
+        matrices = record["inverse_bind_matrices"] if record and not stale else {}
+        try:
+            effective_report = collada_bind_pose_report(
+                rig, controller, [bone.id for bone in rig.bones],
+                inverse_bind_overrides=matrices,
+            )
+        except RiggingError as exc:
+            raise SceneError(f"Creator-authored bind override is invalid: {exc}") from exc
+        override_hash = self._collada_bind_override_hash(
+            source_fingerprint, skeleton_fingerprint, matrices
+        )
+        required_overrides = set(source_report["mismatched_joint_names"])
+        approved = bool(record and not stale and record["approved"]
+                        and record["approval_fingerprint"] == override_hash
+                        and effective_report["valid"])
+        return {
+            "source_report": source_report, "effective_report": effective_report,
+            "source_fingerprint": source_fingerprint,
+            "skeleton_fingerprint": skeleton_fingerprint,
+            "context_fingerprint": hashlib.sha256(
+                (source_fingerprint + skeleton_fingerprint).encode("ascii")
+            ).hexdigest(),
+            "override_fingerprint": override_hash,
+            "override_count": len(matrices), "joint_count": len(controller.joint_names),
+            "required_override_count": len(required_overrides),
+            "missing_joints": [name for name in controller.joint_names
+                               if name in required_overrides and name not in matrices],
+            "stale": stale, "approved": approved,
+            "provenance": record.get("provenance") if record else None,
+        }
+
+    def set_collada_bind_override(self, object_id: str, skeleton_id: str, joint_name: str,
+                                  matrix_values: list[float], expected_fingerprint: str) -> dict[str, Any]:
+        obj = self._object(object_id)
+        controller = obj.collada_skin_controller
+        if controller is None or obj.skin_binding is not None:
+            raise SceneError("Bind overrides can only be authored for an unresolved COLLADA controller")
+        review = self.collada_bind_override_review(object_id, skeleton_id)
+        if review["context_fingerprint"] != expected_fingerprint:
+            raise SceneError("Controller, geometry, or skeleton changed; refresh the bind review")
+        if review["stale"]:
+            raise SceneError("Existing bind overrides are stale; clear them before authoring new matrices")
+        if joint_name not in controller.joint_names:
+            raise SceneError("Selected joint is not in the controller palette")
+        if controller.creator_bind_override and controller.creator_bind_override["approved"]:
+            raise SceneError("Approved overrides are immutable; return the binding to unresolved before editing")
+        if not isinstance(matrix_values, list) or len(matrix_values) != 16:
+            raise SceneError("Enter exactly 16 row-major finite inverse-bind values")
+        flat = [_number(value, "Creator inverse-bind matrix value") for value in matrix_values]
+        matrix = tuple(tuple(flat[row * 4 + column] for column in range(4)) for row in range(4))
+        try:
+            checked = Bone._validated_matrix(matrix, f"creator inverse-bind override for {joint_name}")
+        except RiggingError as exc:
+            raise SceneError(str(exc)) from exc
+        record = copy.deepcopy(controller.creator_bind_override)
+        if record is None:
+            record = {"version": 1, "provenance": "creator_authored", "skeleton_id": skeleton_id,
+                      "source_fingerprint": review["source_fingerprint"],
+                      "skeleton_fingerprint": review["skeleton_fingerprint"],
+                      "inverse_bind_matrices": {}, "approved": False, "approval_fingerprint": None}
+        record["inverse_bind_matrices"][joint_name] = [value for row in checked for value in row]
+        controller.creator_bind_override = record
+        self.validate()
+        return self.collada_bind_override_review(object_id, skeleton_id)
+
+    def clear_collada_bind_overrides(self, object_id: str, skeleton_id: str,
+                                     expected_fingerprint: str) -> None:
+        obj = self._object(object_id)
+        controller = obj.collada_skin_controller
+        if controller is None or controller.creator_bind_override is None:
+            raise SceneError("There are no creator-authored bind overrides to clear")
+        review = self.collada_bind_override_review(object_id, skeleton_id)
+        if review["context_fingerprint"] != expected_fingerprint:
+            raise SceneError("Controller or skeleton changed; refresh before clearing overrides")
+        if obj.skin_binding is not None:
+            raise SceneError("Return the approved binding to unresolved before clearing overrides")
+        controller.creator_bind_override = None
+        self.validate()
+
+    def approve_collada_bind_override(self, object_id: str, skeleton_id: str,
+                                      expected_override_fingerprint: str) -> dict[str, Any]:
+        """Commit a fully reviewed creator override as a per-mesh binding."""
+        obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        controller, unresolved = obj.collada_skin_controller, obj.unresolved_skin
+        if controller is None or unresolved is None or obj.skin_binding is not None:
+            raise SceneError("Only an unresolved COLLADA controller can receive bind override approval")
+        review = self.collada_bind_override_review(object_id, skeleton_id)
+        if review["stale"] or review["override_fingerprint"] != expected_override_fingerprint:
+            raise SceneError("Bind override changed after review; refresh and preview it again")
+        if review["missing_joints"]:
+            raise SceneError(
+                f"Creator bind overrides are incomplete: {len(review['missing_joints'])} of "
+                f"{review['joint_count']} joints still use source matrices"
+            )
+        if not review["effective_report"]["valid"]:
+            report = review["effective_report"]
+            raise SceneError(
+                f"Creator bind overrides do not establish a neutral bind for every joint; "
+                f"maximum residual {report['matrix_residual_max']:.6g} at {report['worst_joint']}"
+            )
+        maps = [index for index, values in enumerate(unresolved.group_maps)
+                if values == controller.joint_names]
+        if (len(maps) != 1 or unresolved.group_map_record_ids is None
+                or unresolved.group_map_record_ids[maps[0]] != controller.controller_id):
+            raise SceneError("Controller-owned weight rows or palette provenance changed")
+        bone_ids = [bone.id for bone in rig.bones]
+        binding, candidate = self.unresolved_skin_candidate(obj.id, rig.id, maps[0], bone_ids)
+        matrices = controller.creator_bind_override["inverse_bind_matrices"]
+        binding.inverse_bind_overrides = {
+            bone.id: tuple(tuple(float(matrices[bone.name][row * 4 + column])
+                                 for column in range(4)) for row in range(4))
+            for bone in rig.bones if bone.name in matrices
+        }
+        binding.binding_origin = "creator_authored_override"
+        binding.validate(len(obj.mesh.vertices), {bone.id for bone in rig.bones})
+        old_binding = obj.skin_binding
+        old_mesh_ids, old_alias = list(rig.mesh_object_ids), rig.mesh_object_id
+        old_decisions = list(unresolved.review_decisions)
+        old_record = copy.deepcopy(controller.creator_bind_override)
+        try:
+            controller.creator_bind_override["approved"] = True
+            controller.creator_bind_override["approval_fingerprint"] = expected_override_fingerprint
+            obj.skin_binding = binding
+            if rig.mesh_object_id is None:
+                rig.mesh_object_id = obj.id
+            if obj.id not in rig.mesh_object_ids:
+                rig.mesh_object_ids.append(obj.id)
+            unresolved.review_decisions.append({
+                "candidate_id": candidate["candidate_id"], "decision": "approved",
+                "skeleton_id": rig.id, "fingerprint": candidate["fingerprint"],
+                "evidence": {"binding": "creator_approved_import",
+                             "bind_override_provenance": "creator_authored",
+                             "bind_override_fingerprint": expected_override_fingerprint},
+            })
+            self.validate()
+        except Exception:
+            controller.creator_bind_override = old_record
+            obj.skin_binding = old_binding
+            rig.mesh_object_ids, rig.mesh_object_id = old_mesh_ids, old_alias
+            unresolved.review_decisions = old_decisions
+            raise
+        return {"object_id": obj.id, "skeleton_id": rig.id,
+                "binding_origin": binding.binding_origin,
+                "bind_override_provenance": "creator_authored",
+                "override_joint_count": len(matrices),
+                "source_inverse_bind_unchanged": True,
+                "geometry_unchanged": True}
+
     def collada_controller_diagnostic_preview(self, object_id: str, bone_id: str, *,
                                               pose_rotation_degrees=(0.0, 0.0, 15.0),
                                               pose_translation=(0.0, 0.0, 0.0),
+                                              use_creator_bind_overrides: bool = False,
                                               cancel_event=None) -> dict[str, Any]:
         """Evaluate an unapproved DAE controller on a detached skeleton copy.
 
@@ -2058,9 +2265,19 @@ class Scene:
         bone = by_name.get(next((item.name for item in rig.bones if item.id == bone_id), ""))
         if bone is None or bone.name not in controller.joint_names or not bone.use_deform:
             raise SceneError("Select a deform joint from this controller's verified palette")
+        override_record = controller.creator_bind_override
+        override_matrices = {}
+        if use_creator_bind_overrides:
+            review = self.collada_bind_override_review(obj.id, rig.id)
+            if review["stale"]:
+                raise SceneError("Creator bind override is stale after a source, geometry, or skeleton change")
+            if not override_record or not override_record["inverse_bind_matrices"]:
+                raise SceneError("No creator-authored bind overrides are available to preview")
+            override_matrices = override_record["inverse_bind_matrices"]
         try:
             bind_report = collada_bind_pose_report(
-                rig, controller, [by_name[name].id for name in controller.joint_names]
+                rig, controller, [by_name[name].id for name in controller.joint_names],
+                inverse_bind_overrides=override_matrices,
             )
         except RiggingError as exc:
             raise SceneError(f"COLLADA bind-pose data cannot be checked: {exc}") from exc
@@ -2092,6 +2309,14 @@ class Scene:
             )
         except (KeyError, ValueError, RiggingError) as exc:
             raise SceneError(f"Controller weights cannot be evaluated safely: {exc}") from exc
+        if override_matrices:
+            binding.inverse_bind_overrides = {
+                by_name[name].id: tuple(tuple(float(values[row * 4 + column])
+                                             for column in range(4)) for row in range(4))
+                for name, values in override_matrices.items()
+            }
+            binding.binding_origin = "creator_authored_override"
+            binding.validate(len(obj.mesh.vertices), {item.id for item in rig.bones})
         preview_rig = copy.deepcopy(rig)
         preview_bone = next(item for item in preview_rig.bones if item.id == bone_id)
         if (not isinstance(pose_rotation_degrees, (tuple, list)) or len(pose_rotation_degrees) != 3
@@ -2124,6 +2349,9 @@ class Scene:
             "pose_rotation_degrees": rotation,
             "pose_translation": translation,
             "bind_report": bind_report,
+            "bind_provenance": "creator_authored_override" if override_matrices else "source",
+            "override_fingerprint": (self.collada_bind_override_review(obj.id, rig.id)["override_fingerprint"]
+                                      if override_matrices else None),
             "vertex_count": len(vertices),
             "moved_vertices": sum(value > 1e-8 for value in distances),
             "max_displacement": max(distances, default=0.0),
@@ -2146,7 +2374,7 @@ class Scene:
             "object_name": obj.name,
             "mesh": obj.mesh.to_dict(),
             "unresolved": unresolved.to_dict(),
-            "collada_skin_controller": (obj.collada_skin_controller.to_dict()
+            "collada_skin_controller": (self._collada_controller_source_dict(obj.collada_skin_controller)
                                         if obj.collada_skin_controller is not None else None),
             "skeleton": rig.to_dict(),
             "group_map_index": group_map_index,
@@ -2154,6 +2382,13 @@ class Scene:
         }
         return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
                                         allow_nan=False).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _collada_controller_source_dict(controller: ColladaSkinControllerData) -> dict[str, Any]:
+        result = controller.to_dict()
+        result.pop("creator_bind_override", None)
+        result["version"] = 1
+        return result
 
     def unresolved_skin_diagnostics(self, object_id: str, skeleton_id: str) -> dict[str, Any]:
         """Describe ownership evidence and per-map safety without inferring a binding."""
@@ -2355,6 +2590,21 @@ class Scene:
                                 bone_ids: list[str | None], expected_fingerprint: str) -> dict[str, Any]:
         """Apply a user-approved source group map to an imported mesh."""
         obj, rig = self._object(object_id), self._skeleton(skeleton_id)
+        if obj.unresolved_skin and obj.unresolved_skin.source_linkage == "controller_instance":
+            controller = obj.collada_skin_controller
+            if controller is None:
+                raise SceneError("COLLADA source controller data is missing")
+            if controller.creator_bind_override is not None:
+                raise SceneError("Use the separate creator bind-override approval workflow")
+            try:
+                bind_report = collada_bind_pose_report(rig, controller, bone_ids)
+            except RiggingError as exc:
+                raise SceneError(f"COLLADA source bind data cannot be verified: {exc}") from exc
+            if not bind_report["valid"]:
+                raise SceneError(
+                    "COLLADA source bind matrices fail the neutral-pose check; author and approve a separate "
+                    "bind override before binding"
+                )
         if obj.skin_binding is not None:
             raise SceneError("Mesh is already bound to a skeleton")
         if object_id in rig.bound_object_ids():
