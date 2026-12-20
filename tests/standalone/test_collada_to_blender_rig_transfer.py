@@ -9,7 +9,11 @@ from xml.etree import ElementTree
 import collada
 import numpy as np
 
-from aurora_standalone.collada_export import export_collada, rigged_collada_preflight
+from aurora_standalone.collada_export import (
+    ColladaExportError,
+    export_collada,
+    rigged_collada_preflight,
+)
 from aurora_standalone.operations import OperationEngine
 from aurora_standalone.scene import Scene, SceneError
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
@@ -96,6 +100,24 @@ class ColladaToBlenderRigTransferTests(unittest.TestCase):
                 self.assertTrue(rigged_collada_preflight(scene, target, "opensim_custom")[
                     "structural_checks_passed"])
 
+                # A nontrivial pose remains equivalent after mapping the
+                # transferred target result back to the DAE controller frame.
+                from aurora_standalone.rigging import deformed_vertices
+                from aurora_standalone.viewport_render import _transform_point
+                arm = next(bone for bone in rig.bones if bone.name == "L_LOWER_ARM")
+                arm.pose_rotation_degrees = (0.0, 0.0, 15.0)
+                source_pose = deformed_vertices(rig, source.skin_binding)
+                target_pose_in_controller = [
+                    _transform_point(target.skin_binding.mesh_to_skeleton_matrix, point)
+                    for point in deformed_vertices(rig, target.skin_binding)
+                ]
+                pose_residual = max(
+                    abs(source_pose[index][axis] - target_pose_in_controller[index][axis])
+                    for index in range(len(source_pose)) for axis in range(3)
+                )
+                self.assertLessEqual(pose_residual, 1e-5)
+                arm.pose_rotation_degrees = (0.0, 0.0, 0.0)
+
                 engine.undo()
                 self.assertIsNone(scene.objects[target.id].skin_binding)
                 self.assertEqual(target_before, scene.objects[target.id].to_dict())
@@ -127,6 +149,18 @@ class ColladaToBlenderRigTransferTests(unittest.TestCase):
                 self.assertEqual(blend_document.sha256,
                                  reopened.metadata.assets[blend_document.asset_id].sha256)
 
+                original_mesh_to_skeleton = restored_target.skin_binding.mesh_to_skeleton_matrix
+                changed_matrix = [list(row) for row in original_mesh_to_skeleton]
+                changed_matrix[0][3] += 0.001
+                restored_target.skin_binding.mesh_to_skeleton_matrix = tuple(
+                    tuple(row) for row in changed_matrix)
+                stale_export = Path(folder) / "must-not-export-stale-controller-frame.dae"
+                with self.assertRaisesRegex(ColladaExportError, "does not match"):
+                    export_collada(stale_export, reopened_scene, (target.id,), assets=attached,
+                                   target_profile="opensim_custom")
+                self.assertFalse(stale_export.exists())
+                restored_target.skin_binding.mesh_to_skeleton_matrix = original_mesh_to_skeleton
+
                 output = Path(folder) / "transferred.dae"
                 export_collada(output, reopened_scene, (target.id,), assets=attached,
                                target_profile="opensim_custom")
@@ -139,8 +173,10 @@ class ColladaToBlenderRigTransferTests(unittest.TestCase):
                 expected_rows = restored_target.skin_binding.weights
                 used_names = {name_by_id[bone_id] for row in expected_rows for bone_id in row}
                 output_names = [str(name) for name in exported.weight_joints.data.reshape(-1)]
-                self.assertEqual([name for name in source_names if name in used_names], output_names)
-                self.assertLessEqual(len(output_names), len(source_names))
+                # Keep the reviewed source palette order, including unused
+                # source joints, for the transferred controller's export.
+                self.assertEqual(source_names, output_names)
+                self.assertEqual(103, len(output_names))
                 max_weight_error = 0.0
                 values = np.asarray(exported.weights.data, dtype=float).reshape(-1)
                 palette = np.asarray(exported.weight_joints.data).reshape(-1)
@@ -156,6 +192,13 @@ class ColladaToBlenderRigTransferTests(unittest.TestCase):
                                            max(abs(expected_by_name[name] - actual[name])
                                                for name in expected_by_name))
                 self.assertLessEqual(max_weight_error, 5e-8)
+                output_positions = np.asarray(
+                    output_doc.geometries[0].sourceById["positions-0"].data, dtype=float
+                )
+                source_positions = np.asarray(restored_source.mesh.vertices, dtype=float)
+                self.assertEqual(source_positions.shape, output_positions.shape)
+                source_frame_geometry_error = float(np.max(np.abs(output_positions - source_positions)))
+                self.assertLessEqual(source_frame_geometry_error, 1e-5)
                 self.assertLessEqual(max(
                     abs(float(exported.joint_matrices[name][row, column])
                         - float(np.asarray(source_controller.inverse_bind_matrices[
@@ -178,19 +221,43 @@ class ColladaToBlenderRigTransferTests(unittest.TestCase):
                                   if bone.id in required_ids}
                 self.assertTrue(required_names.issubset(joint_names_in_xml),
                                 f"Missing palette or hierarchy joints: {required_names - joint_names_in_xml}")
-                expected_position_uv = Counter(
-                    tuple(round(value, 6) for value in restored_target.mesh.vertices[vertex])
-                    + tuple(round(value, 6) for value in restored_target.mesh.uv_maps["UVMap"][face_index][corner])
+
+                exported_globals = {}
+
+                def visit_joint(node, parent_global):
+                    local = np.eye(4)
+                    for transform in node:
+                        if transform.tag.endswith("}matrix") and transform.text:
+                            local = local @ np.fromstring(transform.text, sep=" ").reshape((4, 4))
+                    global_matrix = parent_global @ local
+                    if node.get("type") == "JOINT":
+                        exported_globals[node.get("name")] = global_matrix
+                    for child in node.findall("c:node", {"c": "http://www.collada.org/2005/11/COLLADASchema"}):
+                        visit_joint(child, global_matrix)
+
+                for root_node in xml.findall(
+                        ".//{http://www.collada.org/2005/11/COLLADASchema}visual_scene/"
+                        "{http://www.collada.org/2005/11/COLLADASchema}node"):
+                    visit_joint(root_node, np.eye(4))
+                for bone in reopened_scene.skeletons[rig.id].bones:
+                    expected_global = restored_target.skin_binding.controller_bind_globals[bone.id]
+                    self.assertLessEqual(
+                        float(np.max(np.abs(exported_globals[bone.name] - np.asarray(expected_global)))),
+                        1e-7,
+                        f"Exported bind hierarchy differs for {bone.name}",
+                    )
+                expected_uv_by_vertex = Counter(
+                    (vertex, *tuple(round(value, 6) for value in
+                                    restored_target.mesh.uv_maps["UVMap"][face_index][corner]))
                     for face_index, face in enumerate(restored_target.mesh.faces)
                     for corner, vertex in enumerate(face))
-                actual_position_uv = Counter(
-                    tuple(round(float(value), 6) for value in point)
-                    + tuple(round(float(value), 6) for value in uv)
+                actual_uv_by_vertex = Counter(
+                    (int(vertex), *tuple(round(float(value), 6) for value in uv))
                     for primitive in output_doc.geometries[0].primitives
-                    for point, uv in zip(
-                        primitive.vertex[primitive.vertex_index].reshape((-1, 3)),
+                    for vertex, uv in zip(
+                        primitive.vertex_index,
                         primitive.texcoordset[0][primitive.texcoord_indexset[0]].reshape((-1, 2))))
-                self.assertEqual(expected_position_uv, actual_position_uv)
+                self.assertEqual(expected_uv_by_vertex, actual_uv_by_vertex)
                 ns = {"c": "http://www.collada.org/2005/11/COLLADASchema"}
                 root = ElementTree.parse(output).getroot()
                 instance = root.find(".//c:instance_controller", ns)

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import datetime, timezone
 from html import escape
 import math
@@ -567,6 +568,137 @@ def _unchanged_controller_source_document(scene: Scene, obj: SceneObject,
         return None
 
 
+def _creator_approved_collada_transfer_export_context(
+    scene: Scene,
+    obj: SceneObject,
+    binding: SkinBinding,
+    assets: Mapping[str, bytes] | None,
+    world_matrices: Mapping[str, tuple[tuple[float, ...], ...]],
+) -> tuple[tuple[tuple[float, ...], ...], list[str]] | None:
+    """Validate and return the source-geometry conversion for a reviewed DAE transfer.
+
+    A controller-to-Blender transfer can have a real local-coordinate rotation
+    even while both object world transforms are identity. Its weights and
+    inverse binds remain in the source controller frame. Export must therefore
+    put the copied target geometry back into that same frame and retain the
+    reviewed source palette. Otherwise vertices and inverse binds describe
+    different coordinate spaces.
+    """
+    metadata = obj.source_metadata or {}
+    transfer = metadata.get("creator_approved_collada_transfer") if isinstance(metadata, dict) else None
+    if binding.binding_origin != "creator_approved_transfer" and transfer is None:
+        return None
+    if (binding.binding_origin != "creator_approved_transfer" or not isinstance(transfer, dict)
+            or transfer.get("status") != "approved"
+            or transfer.get("method") != "exact_verified_controller_geometry"):
+        raise ColladaExportError(
+            f"{obj.name}: creator-approved COLLADA transfer provenance is missing or unsupported; "
+            "review the DAE-to-Blender binding again"
+        )
+    source_id = transfer.get("source_object_id")
+    source = scene.objects.get(source_id) if isinstance(source_id, str) else None
+    controller = source.collada_skin_controller if source is not None else None
+    source_binding = source.skin_binding if source is not None else None
+    if (source is None or source.mesh is None or controller is None or source_binding is None
+            or source.unresolved_skin is None or binding.skeleton_id != source_binding.skeleton_id
+            or binding.controller_bind_globals is None
+            or binding.controller_bind_globals != source_binding.controller_bind_globals
+            or transfer.get("source_controller_id") != controller.controller_id
+            or transfer.get("source_geometry_id") != controller.geometry_id
+            or transfer.get("source_controller_fingerprint") != controller_data_fingerprint(controller)):
+        raise ColladaExportError(
+            f"{obj.name}: transferred controller, skeleton, or bind context is stale or inconsistent"
+        )
+    if not _collada_controller_review_approved(scene, source):
+        raise ColladaExportError(f"{obj.name}: the source DAE controller approval is no longer valid")
+    try:
+        source_binding_fingerprint = hashlib.sha256(json.dumps(
+            source_binding.to_dict(), sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")).hexdigest()
+    except (TypeError, ValueError, SceneError) as exc:
+        raise ColladaExportError(f"{obj.name}: source controller binding is malformed: {exc}") from exc
+    if transfer.get("source_binding_fingerprint") != source_binding_fingerprint:
+        raise ColladaExportError(f"{obj.name}: source controller binding changed after transfer approval")
+
+    source_asset_id = transfer.get("source_document_asset_id")
+    if (not isinstance(source_asset_id, str) or not source_asset_id.startswith("source:")
+            or controller.source_document_asset_id != source_asset_id
+            or source.source_metadata.get("source_document_asset_id") != source_asset_id
+            or assets is None or not isinstance(assets.get(source_asset_id), bytes)
+            or hashlib.sha256(assets[source_asset_id]).hexdigest() != source_asset_id[7:]):
+        raise ColladaExportError(f"{obj.name}: original DAE source attachment is missing or stale")
+    if (source.source_metadata.get("source_geometry_fingerprint")
+            != editable_geometry_fingerprint(scene, source)):
+        raise ColladaExportError(f"{obj.name}: source controller geometry changed after transfer approval")
+
+    identity = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0),
+                (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
+    if (any(abs(world_matrices[object_id][row][column] - identity[row][column]) > 1e-8
+            for object_id in (source.id, obj.id)
+            for row in range(4) for column in range(4))):
+        raise ColladaExportError(
+            f"{obj.name}: transferred source/target object transforms changed; apply or review transforms "
+            "before exporting this controller-space transfer"
+        )
+    if (controller.bind_shape_matrix is None or len(controller.bind_shape_matrix) != 16
+            or any(abs(float(value) - expected) > 1e-8
+                   for value, expected in zip(controller.bind_shape_matrix,
+                                              (1.0, 0.0, 0.0, 0.0,
+                                               0.0, 1.0, 0.0, 0.0,
+                                               0.0, 0.0, 1.0, 0.0,
+                                               0.0, 0.0, 0.0, 1.0)))):
+        raise ColladaExportError(
+            f"{obj.name}: nonidentity or unknown source bind-shape conversion is not supported for transfer export"
+        )
+    if source_binding.mesh_to_skeleton_matrix is not None and any(
+            abs(source_binding.mesh_to_skeleton_matrix[row][column] - identity[row][column]) > 1e-8
+            for row in range(4) for column in range(4)):
+        raise ColladaExportError(
+            f"{obj.name}: source controller has an additional mesh-to-skeleton transform that this transfer "
+            "export has not validated"
+        )
+    if len(source.mesh.vertices) != len(binding.rest_vertices):
+        raise ColladaExportError(f"{obj.name}: transferred source/target geometry correspondence is stale")
+
+    from .rigging import _inverse_affine_matrix
+    from .skin_transfer import _fit_rigid_correspondence, _verify_polygon_partition
+    try:
+        _verify_polygon_partition(source.mesh.faces, obj.mesh.faces)
+        source_to_target = _fit_rigid_correspondence(source.mesh.vertices, binding.rest_vertices)
+        geometry_to_controller = _inverse_affine_matrix(
+            source_to_target, "Verified DAE-controller to Blender geometry correspondence"
+        )
+    except (SceneError, ValueError, TypeError, OverflowError) as exc:
+        raise ColladaExportError(f"{obj.name}: exact controller geometry correspondence failed: {exc}") from exc
+    tolerance = transfer.get("tolerance_m")
+    if (isinstance(tolerance, bool) or not isinstance(tolerance, (int, float))
+            or not math.isfinite(tolerance) or not 0 < tolerance <= 1e-3):
+        raise ColladaExportError(f"{obj.name}: stored controller transfer tolerance is invalid")
+    residual = max((abs(_transform_point(source_to_target, source_point)[axis] - target_point[axis])
+                    for source_point, target_point in zip(source.mesh.vertices, binding.rest_vertices)
+                    for axis in range(3)), default=0.0)
+    if residual > tolerance:
+        raise ColladaExportError(
+            f"{obj.name}: source/target geometry residual {residual:.9g} m exceeds reviewed "
+            f"tolerance {tolerance:.9g} m"
+        )
+    if binding.mesh_to_skeleton_matrix is None or max(
+            abs(binding.mesh_to_skeleton_matrix[row][column] - geometry_to_controller[row][column])
+            for row in range(4) for column in range(4)) > 1e-7:
+        raise ColladaExportError(
+            f"{obj.name}: stored mesh-to-skeleton matrix does not match the verified controller geometry frame"
+        )
+    if len(set(controller.joint_names)) != len(controller.joint_names):
+        raise ColladaExportError(f"{obj.name}: source DAE controller palette has duplicate names")
+    rig = scene.skeletons.get(binding.skeleton_id)
+    rig_names = {bone.name for bone in rig.bones} if rig is not None else set()
+    if (rig is None or any(name not in rig_names for name in controller.joint_names)
+            or any(bone.inverse_bind_matrix is None for bone in rig.bones
+                   if bone.name in controller.joint_names)):
+        raise ColladaExportError(f"{obj.name}: source controller palette or inverse-bind data is incomplete")
+    return geometry_to_controller, list(controller.joint_names)
+
+
 def _write_exact_source_document(path: str | os.PathLike[str], payload: bytes, *,
                                  cancel_event=None) -> Path:
     target = Path(path).expanduser().resolve()
@@ -736,6 +868,18 @@ def export_collada(
             raise ColladaExportError(f"{obj.name}: world transform is not finite and invertible")
         world_reflections[obj.id] = determinant < 0.0
 
+    transfer_export_contexts = {}
+    for obj in objects:
+        binding = obj.skin_binding
+        if binding is None:
+            continue
+        transfer = (obj.source_metadata or {}).get("creator_approved_collada_transfer")
+        if binding.binding_origin == "creator_approved_transfer" or transfer is not None:
+            context = _creator_approved_collada_transfer_export_context(
+                scene, obj, binding, assets, world_matrices
+            )
+            transfer_export_contexts[obj.id] = context
+
     rig_entries = []
     rig_by_object = {}
     for object_index, obj in enumerate(objects):
@@ -746,7 +890,10 @@ def export_collada(
         preserve_joint_names = None
         source_controller = scene.objects[obj.id].collada_skin_controller
         source_metadata = scene.objects[obj.id].source_metadata or {}
-        if (target_profile == "opensim_custom" and source_controller is not None
+        transfer_context = transfer_export_contexts.get(obj.id)
+        if transfer_context is not None:
+            preserve_joint_names = transfer_context[1]
+        elif (target_profile == "opensim_custom" and source_controller is not None
                 and isinstance(source_metadata, dict)
                 and source_metadata.get("source_controller_fingerprint")
                 == controller_data_fingerprint(source_controller)
@@ -896,7 +1043,8 @@ def export_collada(
                 geometry_id = f"geometry-{index}"
                 stream.write(f'<geometry id="{geometry_id}" name="{_collada_name(label)}"><mesh>')
                 stream.write(f'<source id="positions-{index}"><float_array id="positions-array-{index}" count="{len(mesh.vertices) * 3}">')
-                matrix = world_matrices[obj.id]
+                transfer_context = transfer_export_contexts.get(obj.id)
+                matrix = transfer_context[0] if transfer_context is not None else world_matrices[obj.id]
                 for vertex_index, point in enumerate(mesh.vertices):
                     if vertex_index % 2048 == 0:
                         check_cancelled(cancel_event)
