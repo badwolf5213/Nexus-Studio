@@ -925,8 +925,15 @@ Keep this result distinct from independent `pybvh` parsing and sampled synthetic
 
 Added a native Motion action for a one-second, 24 fps walk-in-place example on the separate pinned Viewer animation skeleton. It animates `mPelvis`, `mHipLeft/Right`, `mKneeLeft/Right`, and `mAnkleLeft/Right`; the BVH alias tokens are `hip`, `lThigh/rThigh`, `lShin/rShin`, and `lFoot/rFoot`. It uses no collision-volume joints, adds only a 0.012 m vertical pelvis bob, and has no horizontal root travel. The sampled endpoint matches the cycle start.
 
-The independent `pybvh` parser confirmed one `hip` root, 133 unique joints, exact pinned hierarchy and aliases, Viewer channel order, 26 frames with the reference/terminal convention, 1/24 second frame spacing, and one second duration. Parsed FK confirmed visible alternating hips/knees plus ankle/foot movement and endpoint closure within `1e-6` BVH units. `.nexus` save/reopen preserved the canonical skeleton and clip exactly. This is parser and synthetic pose evidence only; the new walk BVH has not been tested in NLG.
+The independent `pybvh` parser confirmed one `hip` root, 133 unique joints, exact pinned hierarchy and aliases, Viewer channel order, 26 frames with the reference/terminal convention, 1/24 second frame spacing, and one second duration. Parsed FK confirmed visible alternating hips/knees plus ankle/foot movement and endpoint closure within `1e-6` BVH units. `.nexus` save/reopen preserved the canonical skeleton and clip exactly. This parser and synthetic pose evidence is separate from Nikki's later user-reported NLG playback acceptance of this exact walk BVH, recorded below.
 
 Focused BVH and offscreen Motion-panel tests: **45 passed, 0 failed, 0 skipped**. Full standalone suite: **469 passed, 0 failed, 0 skipped** in 317.931 seconds. `compileall` and `git diff --check` passed. The full run logged the existing CPU renderer fallback after a test shader compilation failure; all tests passed.
 
 Output files under `Test Output/SL_Viewer_Looping_Walk_BVH_Test/`: `SL_Viewer_Looping_Walk.bvh` (SHA-256 `3CAE625B9C5B6D9B5D7DB8C9BE6CCA6A1E3BEF6E2F7E7480FC781EF0487840F2`), `SL_Viewer_Looping_Walk.nexus` (SHA-256 `B1705F62B93D224614B804CF4B618375EB929CDE33A563C9ED6103DC3870BBC9`), and `VERIFICATION.txt` (SHA-256 `A22A1FA36F09DFB097694D6D31D1BEF7B8086B9D48564FA1A1533B4A3FF43D9C`).
+
+
+## User-reported NLG playback acceptance of the looping walk BVH
+
+Nikki reports that `Test Output/SL_Viewer_Looping_Walk_BVH_Test/SL_Viewer_Looping_Walk.bvh` works in Northern Lights Grid. The file SHA-256 is `3CAE625B9C5B6D9B5D7DB8C9BE6CCA6A1E3BEF6E2F7E7480FC781EF0487840F2`. No additional upload conditions are asserted.
+
+This user-reported in-world result applies to this exact BVH only. It is distinct from independent `pybvh` parsing, synthetic pose/FK validation, and offscreen Motion UI tests. The cycle's terminal pose matches its first motion sample, enabling seamless looping; BVH itself does not encode a loop flag, so looping is a separate upload setting. This does not claim acceptance of other clips, skeletons, or Viewer configurations, and does not establish `.anim` playback acceptance.
