@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from aurora_standalone.anim_export import build_sl_anim
+from aurora_standalone.anim_export import build_sl_anim, export_sl_anim
 from aurora_standalone.anim_import import AnimImportError, import_sl_anim
 from aurora_standalone.operations import OperationEngine, OperationError
 from aurora_standalone.scene import Scene
@@ -17,6 +17,7 @@ from aurora_standalone.scene_project import load_scene_project, save_scene_proje
 from aurora_standalone.skeleton_compatibility import (
     create_viewer_animation_skeleton,
     create_viewer_arm_raise_clip,
+    create_viewer_walk_in_place_clip,
 )
 
 
@@ -76,6 +77,35 @@ class SecondLifeAnimationImportTests(unittest.TestCase):
             reopened = load_scene_project(project).scene
         self.assertEqual(clip.to_dict(), reopened.animation_clips[clip_id].to_dict())
         self.assertEqual(self.rig.profile_id, reopened.skeletons[self.rig.id].profile_id)
+
+    def test_aurora_supported_anim_export_import_round_trip_tracks_and_metadata(self):
+        source_clip = create_viewer_walk_in_place_clip(self.rig, name="Round Trip Walk")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "round_trip.anim"
+            export_sl_anim(path, source_clip, self.rig, self.rig.id,
+                           priority=4, loop=True, ease_in=0.15, ease_out=0.25)
+            generated_bytes = path.read_bytes()
+        imported = import_sl_anim(generated_bytes, self.rig, frame_rate=24.0, name="Round Trip Walk Imported")
+
+        source_by_name = {bone.id: bone.name for bone in self.rig.bones}
+        imported_tracks = {}
+        for curve in imported.curves:
+            imported_tracks.setdefault(source_by_name[curve.bone_id], set()).add(
+                (curve.path, curve.component, len(curve.keyframes)))
+            self.assertEqual(self.rig.id, curve.skeleton_id)
+        self.assertEqual({
+            "mPelvis", "mHipLeft", "mKneeLeft", "mAnkleLeft",
+            "mHipRight", "mKneeRight", "mAnkleRight",
+        }, set(imported_tracks))
+        self.assertIn(("translation", 2, 25), imported_tracks["mPelvis"])
+        self.assertIn(("rotation_quaternion", 0, 25), imported_tracks["mHipLeft"])
+        self.assertEqual(24.0, imported.frame_rate)
+        self.assertEqual(4, imported.source_metadata["base_priority"])
+        self.assertEqual(True, imported.source_metadata["loop"])
+        self.assertAlmostEqual(0.15, imported.source_metadata["ease_in_seconds"], places=6)
+        self.assertAlmostEqual(0.25, imported.source_metadata["ease_out_seconds"], places=6)
+        self.assertEqual("secondlife_viewer_animation_133_6ecec638",
+                         imported.source_metadata["target_profile"])
 
     def test_rejects_imported_dae_or_generic_skeleton_without_mutation(self):
         ordinary = self.scene.create_skeleton("Imported DAE-like rig")
