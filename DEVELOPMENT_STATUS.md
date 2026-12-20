@@ -412,4 +412,11 @@ Nikki reports that `Test Output/SL_Viewer_Canonical_ArmRaise_BVH_Test/SL_Viewer_
 
 ## Prepared canonical Viewer looping walk BVH (2026-12-20)
 
-Added a Motion-panel action and verification coverage for a one-second walk-in-place cycle on the independent pinned Viewer skeleton. The clip alternates left/right hip and knee motion, animates the ankles, includes a small vertical pelvis bob, and has no horizontal root travel. The generated BVH passed independent hierarchy, alias, channel, timing, sampled-pose, and endpoint checks. The artifact is available under `Test Output/SL_Viewer_Looping_Walk_BVH_Test/`. It has not been tested in NLG; no runtime acceptance is claimed.
+Added a Motion-panel action and verification coverage for a one-second walk-in-place cycle on the independent pinned Viewer skeleton. The clip alternates left/right hip and knee motion, animates the ankles, includes a small vertical pelvis bob, and has no horizontal root travel. The generated BVH passed independent hierarchy, alias, channel, timing, sampled-pose, and endpoint checks. The artifact is available under `Test Output/SL_Viewer_Looping_Walk_BVH_Test/`. Nikki later reported that this exact walk BVH works in NLG; see the separate user-reported acceptance record below.
+
+
+## User-reported NLG playback acceptance of the looping walk BVH
+
+Nikki reports that `Test Output/SL_Viewer_Looping_Walk_BVH_Test/SL_Viewer_Looping_Walk.bvh` works in Northern Lights Grid. The file SHA-256 is `3CAE625B9C5B6D9B5D7DB8C9BE6CCA6A1E3BEF6E2F7E7480FC781EF0487840F2`. No additional upload conditions are asserted.
+
+This user-reported in-world result applies to this exact BVH only. It is distinct from independent `pybvh` parsing, synthetic pose/FK validation, and offscreen Motion UI tests. The cycle's terminal pose matches its first motion sample, enabling seamless looping; BVH itself does not encode a loop flag, so looping is a separate upload setting. This does not claim acceptance of other clips, skeletons, or Viewer configurations, and does not establish `.anim` playback acceptance.
