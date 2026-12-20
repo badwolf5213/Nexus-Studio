@@ -1107,6 +1107,31 @@ class OperationEngine:
             return (), {"skeleton_id": rig.id, "root_bone_id": rig.bones[0].id,
                         "bone_count": len(rig.bones), "profile_id": rig.profile_id}
 
+        def create_viewer_animation_target(scene: Scene, args: Mapping[str, Any]):
+            from .skeleton_compatibility import create_viewer_animation_skeleton
+            rig = create_viewer_animation_skeleton(args.get("name", "Second Life Viewer Animation Skeleton"))
+            if rig.id in scene.skeletons:
+                raise OperationError("Canonical animation skeleton ID already exists")
+            scene.skeletons[rig.id] = rig
+            return (), {"skeleton_id": rig.id, "root_bone_id": rig.bones[0].id,
+                        "bone_count": len(rig.bones), "profile_id": rig.profile_id,
+                        "bound_meshes": 0}
+
+        def create_viewer_arm_raise_clip(scene: Scene, args: Mapping[str, Any]):
+            from .skeleton_compatibility import create_viewer_arm_raise_clip
+            rig = scene.skeletons.get(args["skeleton_id"])
+            if rig is None:
+                raise OperationError("Select an existing canonical Viewer animation skeleton")
+            clip = create_viewer_arm_raise_clip(rig, name=args.get("name", "SL Bilateral Arm Raise"))
+            if clip.id in scene.animation_clips:
+                raise OperationError("Viewer example clip ID already exists")
+            scene.animation_clips[clip.id] = clip
+            scene.active_animation_clip_id = clip.id
+            scene.animation_frame = clip.frame_start
+            return (), {"clip_id": clip.id, "skeleton_id": rig.id,
+                        "animated_joints": len({curve.bone_id for curve in clip.curves}),
+                        "duration_seconds": (clip.frame_end - clip.frame_start) / clip.frame_rate}
+
         def add_bone(scene: Scene, args: Mapping[str, Any]):
             bone = scene.add_bone(args["skeleton_id"], args["name"], args["head"], args["tail"],
                                   args.get("parent_id"), args.get("bone_id"))
@@ -1715,6 +1740,9 @@ class OperationEngine:
             ("create_material", {"name"}, {"diffuse_color", "material_id"}, create_material, ()),
             ("create_skeleton", {"name"}, {"skeleton_id"}, create_skeleton, ()),
             ("create_avatar_skeleton", {"name"}, set(), create_avatar_skeleton, ()),
+            ("create_viewer_animation_target", set(), {"name"}, create_viewer_animation_target, ()),
+            ("create_viewer_arm_raise_clip", {"skeleton_id"}, {"name"}, create_viewer_arm_raise_clip,
+             ("skeleton_id",)),
             ("add_bone", {"skeleton_id", "name", "head", "tail"}, {"parent_id", "bone_id"},
              add_bone, ("skeleton_id",)),
             ("bind_mesh_to_skeleton", {"object_id", "skeleton_id"}, set(), bind_mesh,

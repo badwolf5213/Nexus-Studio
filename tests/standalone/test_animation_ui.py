@@ -471,6 +471,22 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual(["Root"], parsed.joint_names)
         self.assertIn("viewer behavior remains unverified", self.window.statusBar().currentMessage())
 
+    def test_motion_panel_adds_and_selects_separate_viewer_animation_target(self):
+        self.window.add_viewer_animation_target()
+        target_id = self.window.motion_skeleton_combo.currentData()
+        self.assertEqual(target_id, self.window.motion_skeleton_combo.currentData())
+        target = self.window.scene.skeletons[target_id]
+        self.assertEqual("secondlife_viewer_animation_133_6ecec638", target.profile_id)
+        self.assertEqual([], target.bound_object_ids())
+        self.window.create_viewer_arm_raise_example()
+        self.assertEqual("SL Bilateral Arm Raise",
+                         self.window.scene.animation_clips[self.window.animation_clip_combo.currentData()].name)
+        self.assertEqual(target_id, self.window.motion_skeleton_combo.currentData())
+        self.assertEqual("sl_viewer", self.window.bvh_target_combo.itemData(
+            self.window.bvh_target_combo.findText("Pinned SL Viewer animation skeleton (inches, hip root)")))
+        self.assertEqual(self.skeleton_id,
+                         self.window.scene.objects[self.mesh_id].skin_binding.skeleton_id)
+
     def test_weight_copy_paste_controls_use_explicit_one_to_many_rows(self):
         obj = self.window.scene.objects[self.mesh_id]
         self.window.scene.active_object_id = obj.id

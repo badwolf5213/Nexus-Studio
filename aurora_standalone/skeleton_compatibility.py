@@ -9,8 +9,13 @@ import math
 from functools import lru_cache
 from importlib.resources import files
 from typing import Any
+import uuid
 
-from .rigging import RiggingError, Skeleton, transform_provenance_summary
+from .animation import AnimationClip, AnimationCurve, AnimationKeyframe
+from .rigging import Bone, RiggingError, Skeleton, transform_provenance_summary
+
+
+VIEWER_ANIMATION_PROFILE_ID = "secondlife_viewer_animation_133_6ecec638"
 
 
 @lru_cache(maxsize=1)
@@ -44,6 +49,124 @@ def _reference() -> dict[str, Any]:
 def viewer_skeleton_reference() -> dict[str, Any]:
     """Detached read-only copy of the attributed Viewer reference catalog."""
     return copy.deepcopy(_reference())
+
+
+@lru_cache(maxsize=1)
+def _viewer_bvh_aliases() -> dict[str, str]:
+    """Pinned BVH-facing names carried by the Viewer skeleton aliases."""
+    path = files("aurora_standalone").joinpath("data/viewer_bvh_animation_aliases.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RiggingError("Pinned Viewer BVH alias reference is unavailable") from exc
+    records = data.get("bones") if isinstance(data, dict) else None
+    if (data.get("schema_version") != 1
+            or data.get("viewer_revision") != _reference()["viewer_revision"]
+            or not isinstance(records, list) or len(records) != 133):
+        raise RiggingError("Pinned Viewer BVH alias reference failed validation")
+    aliases = {}
+    for record in records:
+        if (not isinstance(record, dict) or not isinstance(record.get("name"), str)
+                or not isinstance(record.get("bvh_name"), str)
+                or not isinstance(record.get("source_aliases"), list)
+                or record["bvh_name"] not in record["source_aliases"]):
+            raise RiggingError("Pinned Viewer BVH alias entry is malformed")
+        aliases[record["name"]] = record["bvh_name"]
+    source_names = {item["name"] for item in _reference()["bones"]}
+    if set(aliases) != source_names or aliases.get("mPelvis") != "hip":
+        raise RiggingError("Pinned Viewer BVH aliases do not match the canonical animation skeleton")
+    if len({alias.casefold() for alias in aliases.values()}) != len(aliases):
+        raise RiggingError("Pinned Viewer BVH aliases are not unique")
+    return aliases
+
+
+def viewer_bvh_animation_aliases() -> dict[str, str]:
+    """Return the pinned Viewer BVH token to canonical joint-name mapping."""
+    return dict(_viewer_bvh_aliases())
+
+
+def create_viewer_animation_skeleton(name: str = "Second Life Viewer Animation Skeleton") -> Skeleton:
+    """Create a separate, unbound skeleton from the pinned 133-joint Viewer catalog."""
+    if not isinstance(name, str) or not name.strip() or len(name) > 256:
+        raise RiggingError("Viewer animation skeleton name must contain 1-256 characters")
+    reference = _reference()
+    records = reference["bones"]
+    by_name = {item["name"]: item for item in records}
+    ids = {item["name"]: str(uuid.uuid4()) for item in records}
+    globals_by_name: dict[str, Any] = {}
+
+    def global_matrix(bone_name):
+        if bone_name in globals_by_name:
+            return globals_by_name[bone_name]
+        item = by_name[bone_name]
+        local = _reference_matrix(item["position"], item["rotation_degrees"], item["scale"])
+        parent_name = item["parent"]
+        matrix = _multiply(global_matrix(parent_name), local) if parent_name else local
+        globals_by_name[bone_name] = matrix
+        return matrix
+
+    children: dict[str, list[str]] = {item["name"]: [] for item in records}
+    for item in records:
+        if item["parent"] is not None:
+            if item["parent"] not in children:
+                raise RiggingError("Pinned Viewer skeleton references a missing parent")
+            children[item["parent"]].append(item["name"])
+
+    bones = []
+    for item in records:
+        bone_name = item["name"]
+        matrix = global_matrix(bone_name)
+        head = tuple(matrix[row][3] for row in range(3))
+        child_names = children[bone_name]
+        if child_names:
+            child_matrix = global_matrix(child_names[0])
+            tail = tuple(child_matrix[row][3] for row in range(3))
+        else:
+            tail = (head[0], head[1], head[2] + 0.02)
+        if math.dist(head, tail) <= 1e-8:
+            tail = (head[0], head[1], head[2] + 0.02)
+        bones.append(Bone(
+            id=ids[bone_name], name=bone_name,
+            parent_id=ids[item["parent"]] if item["parent"] else None,
+            head=head, tail=tail, rest_matrix=matrix, rest_transform_source="viewer_reference",
+            standard_reference_matrix=matrix, reference_transform_source="viewer_reference",
+        ))
+    skeleton = Skeleton(str(uuid.uuid4()), name.strip(), bones=bones,
+                        profile_id=VIEWER_ANIMATION_PROFILE_ID)
+    skeleton.validate()
+    if len([bone for bone in skeleton.bones if bone.parent_id is None]) != 1 \
+            or skeleton.bones[0].name != "mPelvis":
+        raise RiggingError("Pinned Viewer animation target must have one mPelvis root")
+    if {bone.name for bone in skeleton.bones} & {item["name"] for item in reference["collision_volumes"]}:
+        raise RiggingError("Collision-volume names cannot be included in the Viewer animation target")
+    return skeleton
+
+
+def create_viewer_arm_raise_clip(skeleton: Skeleton, *, name: str = "SL Bilateral Arm Raise") -> AnimationClip:
+    """Create a neutral → raised → neutral clip on the explicit Viewer target."""
+    if not isinstance(skeleton, Skeleton) or skeleton.profile_id != VIEWER_ANIMATION_PROFILE_ID:
+        raise RiggingError("The arm-raise clip requires the explicitly selected canonical Viewer animation target")
+    if not isinstance(name, str) or not name.strip() or len(name) > 256:
+        raise RiggingError("Animation clip name must contain 1-256 characters")
+    by_name = {bone.name: bone for bone in skeleton.bones}
+    required = ("mShoulderLeft", "mElbowLeft", "mWristLeft",
+                "mShoulderRight", "mElbowRight", "mWristRight")
+    if any(joint_name not in by_name for joint_name in required):
+        raise RiggingError("Canonical Viewer target is missing one or more bilateral arm joints")
+    # Viewer skeleton coordinates: X forward, Y left, Z up. Local X rotations
+    # raise the +/-Y arm chains; the BVH exporter converts this axis through
+    # the loader's documented BVH↔Viewer frame matrix.
+    peak = {"mShoulderLeft": 72.0, "mElbowLeft": -12.0, "mWristLeft": 5.0,
+            "mShoulderRight": -72.0, "mElbowRight": 12.0, "mWristRight": -5.0}
+    curves = [AnimationCurve(skeleton.id, by_name[joint_name].id, "rotation_euler", 0, [
+        AnimationKeyframe(1.0, 0.0), AnimationKeyframe(25.0, value), AnimationKeyframe(49.0, 0.0),
+    ]) for joint_name, value in peak.items()]
+    clip = AnimationClip(str(uuid.uuid4()), name.strip(), 24.0, curves, source="viewer_canonical_example",
+                         source_metadata={"target_profile": VIEWER_ANIMATION_PROFILE_ID,
+                                          "viewer_revision": _reference()["viewer_revision"],
+                                          "motion": "bilateral shoulder raise and return; elbow/wrist accents"})
+    clip.validate()
+    return clip
 
 
 def _multiply(a, b):

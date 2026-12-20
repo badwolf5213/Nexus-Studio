@@ -17,6 +17,10 @@ from aurora_standalone.scene import Scene
 from aurora_standalone.scene_project import load_scene_project, save_scene_project
 from aurora_standalone.task_control import TaskCancelled
 from aurora_standalone.universal_import import import_asset
+from aurora_standalone.skeleton_compatibility import (
+    VIEWER_ANIMATION_PROFILE_ID, create_viewer_animation_skeleton, create_viewer_arm_raise_clip,
+    viewer_bvh_animation_aliases,
+)
 
 
 @unittest.skipUnless(importlib.util.find_spec("pybvh"), "optional independent BVH parser is not installed")
@@ -82,6 +86,111 @@ class BvhExportTests(unittest.TestCase):
         ])
         with self.assertRaisesRegex(BvhExportError, "outside the supported Second Life/Bento animation"):
             build_bvh(collision_clip, collision_rig, collision_rig.id, target="sl_upload")
+
+    def test_pinned_viewer_target_has_single_hip_root_and_alias_hierarchy(self):
+        from pybvh import read_bvh_file
+
+        rig = create_viewer_animation_skeleton()
+        clip = create_viewer_arm_raise_clip(rig)
+        report = build_bvh(clip, rig, rig.id, target="sl_viewer", sample_rate=24)
+        aliases = viewer_bvh_animation_aliases()
+        self.assertEqual(VIEWER_ANIMATION_PROFILE_ID, rig.profile_id)
+        self.assertEqual(133, len(rig.bones))
+        self.assertEqual(1, sum(bone.parent_id is None for bone in rig.bones))
+        self.assertEqual("mPelvis", next(bone.name for bone in rig.bones if bone.parent_id is None))
+        self.assertEqual("hip", aliases["mPelvis"])
+        self.assertIn("ROOT hip", report.payload)
+        self.assertNotIn("PELVIS", report.payload)
+        self.assertNotIn("BELLY", report.payload)
+        self.assertNotIn("CHEST", report.payload)
+        self.assertEqual(50, report.frame_count)  # one reference frame, 48 motion intervals, terminal sample
+        self.assertAlmostEqual(2.0, report.duration_seconds)
+        self.assertAlmostEqual(1 / 24, report.frame_time_seconds)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "arms.bvh"
+            path.write_text(report.payload, encoding="ascii")
+            parsed = read_bvh_file(path, world_up="+z")
+        self.assertEqual(133, len(parsed.joint_names))
+        self.assertEqual(133, len(set(parsed.joint_names)))
+        self.assertEqual("hip", parsed.joint_names[0])
+        self.assertEqual(50, parsed.frame_count)
+        self.assertAlmostEqual(1 / 24, parsed.frame_time, places=9)
+        left = parsed.joint_names.index(aliases["mShoulderLeft"])
+        right = parsed.joint_names.index(aliases["mShoulderRight"])
+        self.assertAlmostEqual(0.0, float(parsed.joint_angles[0, left, 2]), delta=1e-6)
+        self.assertAlmostEqual(math.radians(72), float(parsed.joint_angles[25, left, 2]), delta=1e-5)
+        self.assertAlmostEqual(math.radians(-72), float(parsed.joint_angles[25, right, 2]), delta=1e-5)
+        self.assertAlmostEqual(0.0, float(parsed.joint_angles[-1, left, 2]), delta=1e-6)
+        # Forward-kinematics check: both hands rise at the peak and return to
+        # their neutral positions. This checks more than serialized channels.
+        left_hand = parsed.joint_names.index(aliases["mWristLeft"])
+        right_hand = parsed.joint_names.index(aliases["mWristRight"])
+        posed = parsed.joint_positions()
+        for hand in (left_hand, right_hand):
+            self.assertGreater(float(posed[25, hand, 1]), float(posed[0, hand, 1]))
+            self.assertTrue(all(abs(float(posed[-1, hand, axis] - posed[0, hand, axis])) < 1e-6
+                                for axis in range(3)))
+        self.assertIn("OFFSET 0 42.007874", report.payload)
+        root = next(bone for bone in rig.bones if bone.name == "mPelvis")
+        translated = AnimationClip(str(uuid.uuid4()), "Viewer basis translation", 24.0, [
+            AnimationCurve(rig.id, root.id, "translation", 0,
+                           [AnimationKeyframe(1, 0.0), AnimationKeyframe(25, 0.1)]),
+            AnimationCurve(rig.id, root.id, "translation", 1,
+                           [AnimationKeyframe(1, 0.0), AnimationKeyframe(25, 0.0)]),
+            AnimationCurve(rig.id, root.id, "translation", 2,
+                           [AnimationKeyframe(1, 0.0), AnimationKeyframe(25, 0.0)]),
+        ])
+        translated_report = build_bvh(translated, rig, rig.id, target="sl_viewer", sample_rate=24)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "root-translation.bvh"
+            path.write_text(translated_report.payload, encoding="ascii")
+            parsed_translation = read_bvh_file(path, world_up="+z")
+        self.assertAlmostEqual(0.0, float(parsed_translation.root_pos[-1, 0]), delta=1e-6)
+        self.assertAlmostEqual(0.0, float(parsed_translation.root_pos[-1, 1]), delta=1e-6)
+        self.assertAlmostEqual(3.93700787, float(parsed_translation.root_pos[-1, 2]), delta=1e-5)
+        scene = Scene()
+        scene.skeletons[rig.id] = rig
+        scene.animation_clips[clip.id] = clip
+        scene.active_animation_clip_id = clip.id
+        with tempfile.TemporaryDirectory() as folder:
+            project_path = Path(folder) / "canonical.nexus"
+            save_scene_project(project_path, name="Canonical SL animation", scene=scene)
+            reopened = load_scene_project(project_path)
+        self.assertEqual(rig.to_dict(), reopened.scene.skeletons[rig.id].to_dict())
+        self.assertEqual(clip.to_dict(), reopened.scene.animation_clips[clip.id].to_dict())
+
+    def test_viewer_target_rejects_noncanonical_and_changed_reference_skeletons(self):
+        rig = create_viewer_animation_skeleton()
+        clip = create_viewer_arm_raise_clip(rig)
+        with self.assertRaisesRegex(BvhExportError, "canonical Viewer animation skeleton"):
+            build_bvh(clip, self.skeleton, self.skeleton.id, target="sl_viewer")
+        rig.bones[1].head = (rig.bones[1].head[0] + 0.01, *rig.bones[1].head[1:])
+        rig.validate()
+        with self.assertRaisesRegex(BvhExportError, "no longer matches the pinned reference"):
+            build_bvh(clip, rig, rig.id, target="sl_viewer")
+
+    def test_viewer_target_rejects_extra_root_and_unsupported_joint_curve(self):
+        rig = create_viewer_animation_skeleton()
+        clip = create_viewer_arm_raise_clip(rig)
+        extra = Bone(str(uuid.uuid4()), "unmappedRoot", None, (0, 0, 0), (0, 0, 1))
+        rig.bones.append(extra)
+        with self.assertRaisesRegex(BvhExportError, "exactly the 133 pinned animation joints"):
+            build_bvh(clip, rig, rig.id, target="sl_viewer")
+
+        rig = create_viewer_animation_skeleton()
+        clip = create_viewer_arm_raise_clip(rig)
+        clip.curves.append(AnimationCurve(rig.id, str(uuid.uuid4()), "rotation_euler", 0,
+                                          [AnimationKeyframe(1, 0), AnimationKeyframe(49, 0)]))
+        with self.assertRaisesRegex(BvhExportError, "missing bone"):
+            build_bvh(clip, rig, rig.id, target="sl_viewer")
+
+    def test_viewer_target_alias_reference_is_pinned_and_unique(self):
+        aliases = viewer_bvh_animation_aliases()
+        self.assertEqual(133, len(aliases))
+        self.assertEqual("abdomen", aliases["mTorso"])
+        self.assertEqual("lShldr", aliases["mShoulderLeft"])
+        self.assertEqual("rShldr", aliases["mShoulderRight"])
+        self.assertEqual(133, len({value.casefold() for value in aliases.values()}))
 
     def test_bad_hierarchy_and_atomic_failure_leave_destination_untouched(self):
         second_root = Bone(str(uuid.uuid4()), "OtherRoot", None, (1, 0, 0), (1, 0, 1))

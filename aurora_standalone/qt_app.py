@@ -4308,6 +4308,23 @@ class AuroraMainWindow(QMainWindow):
         self.animation_clip_combo = QComboBox()
         self.animation_clip_combo.currentIndexChanged.connect(self._sync_animation_frame)
         clip_form.addRow("Active clip", self.animation_clip_combo)
+        self.motion_skeleton_combo = QComboBox()
+        self.motion_skeleton_combo.currentIndexChanged.connect(self._refresh_motion_bones)
+        clip_form.addRow("Animation target skeleton", self.motion_skeleton_combo)
+        target_buttons = QHBoxLayout()
+        self.add_viewer_animation_target_button = QPushButton("Add canonical SL animation skeleton")
+        self.add_viewer_animation_target_button.setToolTip(
+            "Adds the pinned single-root Viewer animation hierarchy as a separate, unbound target. "
+            "It does not change imported mesh rigs."
+        )
+        self.add_viewer_animation_target_button.clicked.connect(self.add_viewer_animation_target)
+        self.viewer_arm_raise_button = QPushButton("Create bilateral arm-raise example")
+        self.viewer_arm_raise_button.clicked.connect(self.create_viewer_arm_raise_example)
+        target_buttons.addWidget(self.add_viewer_animation_target_button)
+        target_buttons.addWidget(self.viewer_arm_raise_button)
+        clip_form.addRow("Canonical SL target", target_buttons)
+        self.motion_bone_combo = QComboBox()
+        clip_form.addRow("Target joint for pose key", self.motion_bone_combo)
         self.animation_frame_control = self._number(1.0, -1_000_000.0, 1_000_000.0)
         clip_form.addRow("Frame", self.animation_frame_control)
         playback = QHBoxLayout()
@@ -4356,6 +4373,7 @@ class AuroraMainWindow(QMainWindow):
         self.bvh_target_combo = QComboBox()
         self.bvh_target_combo.addItem("General BVH (Z-up, meters)", "generic")
         self.bvh_target_combo.addItem("SL-style BVH (Z-up, inches; verify target)", "sl_upload")
+        self.bvh_target_combo.addItem("Pinned SL Viewer animation skeleton (inches, hip root)", "sl_viewer")
         self.bvh_sample_rate = self._number(30.0, 1.0, 240.0)
         bvh_options = QHBoxLayout()
         bvh_options.addWidget(self.bvh_target_combo, 2)
@@ -4415,6 +4433,22 @@ class AuroraMainWindow(QMainWindow):
             index = 0
         self.animation_clip_combo.setCurrentIndex(index)
         del blocker
+        selected_clip = self.scene.animation_clips.get(self.animation_clip_combo.currentData())
+        if hasattr(self, "motion_skeleton_combo"):
+            previous_target = self.motion_skeleton_combo.currentData()
+            target_blocker = QSignalBlocker(self.motion_skeleton_combo)
+            self.motion_skeleton_combo.clear()
+            for rig in sorted(self.scene.skeletons.values(), key=lambda item: item.name.casefold()):
+                self.motion_skeleton_combo.addItem(rig.name, rig.id)
+            selected_target = previous_target if previous_target in self.scene.skeletons else None
+            if selected_target is None and selected_clip is not None:
+                selected_target = next((curve.skeleton_id for curve in selected_clip.curves
+                                        if curve.skeleton_id in self.scene.skeletons), None)
+            if selected_target is None and self.motion_skeleton_combo.count():
+                selected_target = self.motion_skeleton_combo.itemData(0)
+            self.motion_skeleton_combo.setCurrentIndex(self.motion_skeleton_combo.findData(selected_target))
+            del target_blocker
+            self._refresh_motion_bones()
         for slot in getattr(self, "animation_test_slots", ()):
             previous_slot = slot.currentData()
             slot_blocker = QSignalBlocker(slot)
@@ -4601,10 +4635,10 @@ class AuroraMainWindow(QMainWindow):
 
     def key_selected_bone_pose(self):
         clip_id = self.animation_clip_combo.currentData()
-        skeleton_id = self.rig_skeleton_combo.currentData() if hasattr(self, "rig_skeleton_combo") else None
-        bone_id = self.rig_bone_combo.currentData() if hasattr(self, "rig_bone_combo") else None
+        skeleton_id = self.motion_skeleton_combo.currentData() if hasattr(self, "motion_skeleton_combo") else None
+        bone_id = self.motion_bone_combo.currentData() if hasattr(self, "motion_bone_combo") else None
         if not clip_id or not skeleton_id or not bone_id:
-            self.report_error("Create a clip and select a skeleton and bone in the Avatar tab first.")
+            self.report_error("Create a clip and select its animation target skeleton and joint in Motion first.")
             return
         self._run("key_bone_pose", {"clip_id": clip_id, "skeleton_id": skeleton_id,
                                      "bone_id": bone_id, "frame": self.animation_frame_control.value()})
@@ -4646,7 +4680,7 @@ class AuroraMainWindow(QMainWindow):
 
     def export_bvh_animation(self):
         clip = self.scene.animation_clips.get(self.animation_clip_combo.currentData())
-        skeleton_id = self.rig_skeleton_combo.currentData() if hasattr(self, "rig_skeleton_combo") else None
+        skeleton_id = self.motion_skeleton_combo.currentData() if hasattr(self, "motion_skeleton_combo") else None
         skeleton = self.scene.skeletons.get(skeleton_id) if skeleton_id else None
         if clip is None or skeleton is None:
             self.report_error("Select an animation clip and its skeleton before exporting BVH.")
@@ -4673,6 +4707,38 @@ class AuroraMainWindow(QMainWindow):
             details += "\n\n" + "\n".join(report.warnings)
         self.animation_status.setText(details)
         self.statusBar().showMessage(f"Wrote {result.name}; viewer behavior remains unverified.", 8000)
+
+    def _refresh_motion_bones(self, *_args):
+        if not hasattr(self, "motion_bone_combo"):
+            return
+        previous = self.motion_bone_combo.currentData()
+        blocker = QSignalBlocker(self.motion_bone_combo)
+        self.motion_bone_combo.clear()
+        skeleton = self.scene.skeletons.get(self.motion_skeleton_combo.currentData())
+        if skeleton is not None:
+            for bone in skeleton.bones:
+                self.motion_bone_combo.addItem(bone.name, bone.id)
+        index = self.motion_bone_combo.findData(previous)
+        if index < 0 and self.motion_bone_combo.count():
+            index = 0
+        self.motion_bone_combo.setCurrentIndex(index)
+        del blocker
+
+    def add_viewer_animation_target(self):
+        result = self._run("create_viewer_animation_target", {})
+        if result and hasattr(self, "motion_skeleton_combo"):
+            self.motion_skeleton_combo.setCurrentIndex(
+                self.motion_skeleton_combo.findData(result.details["skeleton_id"]))
+            self.bvh_target_combo.setCurrentIndex(self.bvh_target_combo.findData("sl_viewer"))
+
+    def create_viewer_arm_raise_example(self):
+        skeleton_id = self.motion_skeleton_combo.currentData() if hasattr(self, "motion_skeleton_combo") else None
+        if not skeleton_id:
+            self.report_error("Add or select the canonical SL animation skeleton first.")
+            return
+        result = self._run("create_viewer_arm_raise_clip", {"skeleton_id": skeleton_id})
+        if result:
+            self.animation_clip_combo.setCurrentIndex(self.animation_clip_combo.findData(result.details["clip_id"]))
 
     def _avatar_page(self):
         page, layout = self._page_layout("Avatar Rigging")

@@ -1,0 +1,958 @@
+{
+  "schema_version": 1,
+  "viewer_revision": "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7",
+  "source_url": "https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_skeleton.xml",
+  "bones": [
+    {
+      "name": "mPelvis",
+      "bvh_name": "hip",
+      "source_aliases": [
+        "hip",
+        "avatar_mPelvis"
+      ]
+    },
+    {
+      "name": "mSpine1",
+      "bvh_name": "avatar_mSpine1",
+      "source_aliases": [
+        "avatar_mSpine1"
+      ]
+    },
+    {
+      "name": "mSpine2",
+      "bvh_name": "avatar_mSpine2",
+      "source_aliases": [
+        "avatar_mSpine2"
+      ]
+    },
+    {
+      "name": "mTorso",
+      "bvh_name": "abdomen",
+      "source_aliases": [
+        "abdomen",
+        "avatar_mTorso"
+      ]
+    },
+    {
+      "name": "mSpine3",
+      "bvh_name": "avatar_mSpine3",
+      "source_aliases": [
+        "avatar_mSpine3"
+      ]
+    },
+    {
+      "name": "mSpine4",
+      "bvh_name": "avatar_mSpine4",
+      "source_aliases": [
+        "avatar_mSpine4"
+      ]
+    },
+    {
+      "name": "mChest",
+      "bvh_name": "chest",
+      "source_aliases": [
+        "chest",
+        "avatar_mChest"
+      ]
+    },
+    {
+      "name": "mNeck",
+      "bvh_name": "neck",
+      "source_aliases": [
+        "neck",
+        "avatar_mNeck"
+      ]
+    },
+    {
+      "name": "mHead",
+      "bvh_name": "head",
+      "source_aliases": [
+        "head",
+        "avatar_mHead"
+      ]
+    },
+    {
+      "name": "mSkull",
+      "bvh_name": "figureHair",
+      "source_aliases": [
+        "figureHair",
+        "avatar_mSkull"
+      ]
+    },
+    {
+      "name": "mEyeRight",
+      "bvh_name": "avatar_mEyeRight",
+      "source_aliases": [
+        "avatar_mEyeRight"
+      ]
+    },
+    {
+      "name": "mEyeLeft",
+      "bvh_name": "avatar_mEyeLeft",
+      "source_aliases": [
+        "avatar_mEyeLeft"
+      ]
+    },
+    {
+      "name": "mFaceRoot",
+      "bvh_name": "avatar_mFaceRoot",
+      "source_aliases": [
+        "avatar_mFaceRoot"
+      ]
+    },
+    {
+      "name": "mFaceEyeAltRight",
+      "bvh_name": "avatar_mFaceEyeAltRight",
+      "source_aliases": [
+        "avatar_mFaceEyeAltRight"
+      ]
+    },
+    {
+      "name": "mFaceEyeAltLeft",
+      "bvh_name": "avatar_mFaceEyeAltLeft",
+      "source_aliases": [
+        "avatar_mFaceEyeAltLeft"
+      ]
+    },
+    {
+      "name": "mFaceForeheadLeft",
+      "bvh_name": "avatar_mFaceForeheadLeft",
+      "source_aliases": [
+        "avatar_mFaceForeheadLeft"
+      ]
+    },
+    {
+      "name": "mFaceForeheadRight",
+      "bvh_name": "avatar_mFaceForeheadRight",
+      "source_aliases": [
+        "avatar_mFaceForeheadRight"
+      ]
+    },
+    {
+      "name": "mFaceEyebrowOuterLeft",
+      "bvh_name": "avatar_mFaceEyebrowOuterLeft",
+      "source_aliases": [
+        "avatar_mFaceEyebrowOuterLeft"
+      ]
+    },
+    {
+      "name": "mFaceEyebrowCenterLeft",
+      "bvh_name": "avatar_mFaceEyebrowCenterLeft",
+      "source_aliases": [
+        "avatar_mFaceEyebrowCenterLeft"
+      ]
+    },
+    {
+      "name": "mFaceEyebrowInnerLeft",
+      "bvh_name": "avatar_mFaceEyebrowInnerLeft",
+      "source_aliases": [
+        "avatar_mFaceEyebrowInnerLeft"
+      ]
+    },
+    {
+      "name": "mFaceEyebrowOuterRight",
+      "bvh_name": "avatar_mFaceEyebrowOuterRight",
+      "source_aliases": [
+        "avatar_mFaceEyebrowOuterRight"
+      ]
+    },
+    {
+      "name": "mFaceEyebrowCenterRight",
+      "bvh_name": "avatar_mFaceEyebrowCenterRight",
+      "source_aliases": [
+        "avatar_mFaceEyebrowCenterRight"
+      ]
+    },
+    {
+      "name": "mFaceEyebrowInnerRight",
+      "bvh_name": "avatar_mFaceEyebrowInnerRight",
+      "source_aliases": [
+        "avatar_mFaceEyebrowInnerRight"
+      ]
+    },
+    {
+      "name": "mFaceEyeLidUpperLeft",
+      "bvh_name": "avatar_mFaceEyeLidUpperLeft",
+      "source_aliases": [
+        "avatar_mFaceEyeLidUpperLeft"
+      ]
+    },
+    {
+      "name": "mFaceEyeLidLowerLeft",
+      "bvh_name": "avatar_mFaceEyeLidLowerLeft",
+      "source_aliases": [
+        "avatar_mFaceEyeLidLowerLeft"
+      ]
+    },
+    {
+      "name": "mFaceEyeLidUpperRight",
+      "bvh_name": "avatar_mFaceEyeLidUpperRight",
+      "source_aliases": [
+        "avatar_mFaceEyeLidUpperRight"
+      ]
+    },
+    {
+      "name": "mFaceEyeLidLowerRight",
+      "bvh_name": "avatar_mFaceEyeLidLowerRight",
+      "source_aliases": [
+        "avatar_mFaceEyeLidLowerRight"
+      ]
+    },
+    {
+      "name": "mFaceEar1Left",
+      "bvh_name": "avatar_mFaceEar1Left",
+      "source_aliases": [
+        "avatar_mFaceEar1Left"
+      ]
+    },
+    {
+      "name": "mFaceEar2Left",
+      "bvh_name": "avatar_mFaceEar2Left",
+      "source_aliases": [
+        "avatar_mFaceEar2Left"
+      ]
+    },
+    {
+      "name": "mFaceEar1Right",
+      "bvh_name": "avatar_mFaceEar1Right",
+      "source_aliases": [
+        "avatar_mFaceEar1Right"
+      ]
+    },
+    {
+      "name": "mFaceEar2Right",
+      "bvh_name": "avatar_mFaceEar2Right",
+      "source_aliases": [
+        "avatar_mFaceEar2Right"
+      ]
+    },
+    {
+      "name": "mFaceNoseLeft",
+      "bvh_name": "avatar_mFaceNoseLeft",
+      "source_aliases": [
+        "avatar_mFaceNoseLeft"
+      ]
+    },
+    {
+      "name": "mFaceNoseCenter",
+      "bvh_name": "avatar_mFaceNoseCenter",
+      "source_aliases": [
+        "avatar_mFaceNoseCenter"
+      ]
+    },
+    {
+      "name": "mFaceNoseRight",
+      "bvh_name": "avatar_mFaceNoseRight",
+      "source_aliases": [
+        "avatar_mFaceNoseRight"
+      ]
+    },
+    {
+      "name": "mFaceCheekLowerLeft",
+      "bvh_name": "avatar_mFaceCheekLowerLeft",
+      "source_aliases": [
+        "avatar_mFaceCheekLowerLeft"
+      ]
+    },
+    {
+      "name": "mFaceCheekUpperLeft",
+      "bvh_name": "avatar_mFaceCheekUpperLeft",
+      "source_aliases": [
+        "avatar_mFaceCheekUpperLeft"
+      ]
+    },
+    {
+      "name": "mFaceCheekLowerRight",
+      "bvh_name": "avatar_mFaceCheekLowerRight",
+      "source_aliases": [
+        "avatar_mFaceCheekLowerRight"
+      ]
+    },
+    {
+      "name": "mFaceCheekUpperRight",
+      "bvh_name": "avatar_mFaceCheekUpperRight",
+      "source_aliases": [
+        "avatar_mFaceCheekUpperRight"
+      ]
+    },
+    {
+      "name": "mFaceJaw",
+      "bvh_name": "avatar_mFaceJaw",
+      "source_aliases": [
+        "avatar_mFaceJaw"
+      ]
+    },
+    {
+      "name": "mFaceChin",
+      "bvh_name": "avatar_mFaceChin",
+      "source_aliases": [
+        "avatar_mFaceChin"
+      ]
+    },
+    {
+      "name": "mFaceTeethLower",
+      "bvh_name": "avatar_mFaceTeethLower",
+      "source_aliases": [
+        "avatar_mFaceTeethLower"
+      ]
+    },
+    {
+      "name": "mFaceLipLowerLeft",
+      "bvh_name": "avatar_mFaceLipLowerLeft",
+      "source_aliases": [
+        "avatar_mFaceLipLowerLeft"
+      ]
+    },
+    {
+      "name": "mFaceLipLowerRight",
+      "bvh_name": "avatar_mFaceLipLowerRight",
+      "source_aliases": [
+        "avatar_mFaceLipLowerRight"
+      ]
+    },
+    {
+      "name": "mFaceLipLowerCenter",
+      "bvh_name": "avatar_mFaceLipLowerCenter",
+      "source_aliases": [
+        "avatar_mFaceLipLowerCenter"
+      ]
+    },
+    {
+      "name": "mFaceTongueBase",
+      "bvh_name": "avatar_mFaceTongueBase",
+      "source_aliases": [
+        "avatar_mFaceTongueBase"
+      ]
+    },
+    {
+      "name": "mFaceTongueTip",
+      "bvh_name": "avatar_mFaceTongueTip",
+      "source_aliases": [
+        "avatar_mFaceTongueTip"
+      ]
+    },
+    {
+      "name": "mFaceJawShaper",
+      "bvh_name": "avatar_mFaceJawShaper",
+      "source_aliases": [
+        "avatar_mFaceJawShaper"
+      ]
+    },
+    {
+      "name": "mFaceForeheadCenter",
+      "bvh_name": "avatar_mFaceForeheadCenter",
+      "source_aliases": [
+        "avatar_mFaceForeheadCenter"
+      ]
+    },
+    {
+      "name": "mFaceNoseBase",
+      "bvh_name": "avatar_mFaceNoseBase",
+      "source_aliases": [
+        "avatar_mFaceNoseBase"
+      ]
+    },
+    {
+      "name": "mFaceTeethUpper",
+      "bvh_name": "avatar_mFaceTeethUpper",
+      "source_aliases": [
+        "avatar_mFaceTeethUpper"
+      ]
+    },
+    {
+      "name": "mFaceLipUpperLeft",
+      "bvh_name": "avatar_mFaceLipUpperLeft",
+      "source_aliases": [
+        "avatar_mFaceLipUpperLeft"
+      ]
+    },
+    {
+      "name": "mFaceLipUpperRight",
+      "bvh_name": "avatar_mFaceLipUpperRight",
+      "source_aliases": [
+        "avatar_mFaceLipUpperRight"
+      ]
+    },
+    {
+      "name": "mFaceLipCornerLeft",
+      "bvh_name": "avatar_mFaceLipCornerLeft",
+      "source_aliases": [
+        "avatar_mFaceLipCornerLeft"
+      ]
+    },
+    {
+      "name": "mFaceLipCornerRight",
+      "bvh_name": "avatar_mFaceLipCornerRight",
+      "source_aliases": [
+        "avatar_mFaceLipCornerRight"
+      ]
+    },
+    {
+      "name": "mFaceLipUpperCenter",
+      "bvh_name": "avatar_mFaceLipUpperCenter",
+      "source_aliases": [
+        "avatar_mFaceLipUpperCenter"
+      ]
+    },
+    {
+      "name": "mFaceEyecornerInnerLeft",
+      "bvh_name": "avatar_mFaceEyecornerInnerLeft",
+      "source_aliases": [
+        "avatar_mFaceEyecornerInnerLeft"
+      ]
+    },
+    {
+      "name": "mFaceEyecornerInnerRight",
+      "bvh_name": "avatar_mFaceEyecornerInnerRight",
+      "source_aliases": [
+        "avatar_mFaceEyecornerInnerRight"
+      ]
+    },
+    {
+      "name": "mFaceNoseBridge",
+      "bvh_name": "avatar_mFaceNoseBridge",
+      "source_aliases": [
+        "avatar_mFaceNoseBridge"
+      ]
+    },
+    {
+      "name": "mCollarLeft",
+      "bvh_name": "lCollar",
+      "source_aliases": [
+        "lCollar",
+        "avatar_mCollarLeft"
+      ]
+    },
+    {
+      "name": "mShoulderLeft",
+      "bvh_name": "lShldr",
+      "source_aliases": [
+        "lShldr",
+        "avatar_mShoulderLeft"
+      ]
+    },
+    {
+      "name": "mElbowLeft",
+      "bvh_name": "lForeArm",
+      "source_aliases": [
+        "lForeArm",
+        "avatar_mElbowLeft"
+      ]
+    },
+    {
+      "name": "mWristLeft",
+      "bvh_name": "lHand",
+      "source_aliases": [
+        "lHand",
+        "avatar_mWristLeft"
+      ]
+    },
+    {
+      "name": "mHandMiddle1Left",
+      "bvh_name": "avatar_mHandMiddle1Left",
+      "source_aliases": [
+        "avatar_mHandMiddle1Left"
+      ]
+    },
+    {
+      "name": "mHandMiddle2Left",
+      "bvh_name": "avatar_mHandMiddle2Left",
+      "source_aliases": [
+        "avatar_mHandMiddle2Left"
+      ]
+    },
+    {
+      "name": "mHandMiddle3Left",
+      "bvh_name": "avatar_mHandMiddle3Left",
+      "source_aliases": [
+        "avatar_mHandMiddle3Left"
+      ]
+    },
+    {
+      "name": "mHandIndex1Left",
+      "bvh_name": "avatar_mHandIndex1Left",
+      "source_aliases": [
+        "avatar_mHandIndex1Left"
+      ]
+    },
+    {
+      "name": "mHandIndex2Left",
+      "bvh_name": "avatar_mHandIndex2Left",
+      "source_aliases": [
+        "avatar_mHandIndex2Left"
+      ]
+    },
+    {
+      "name": "mHandIndex3Left",
+      "bvh_name": "avatar_mHandIndex3Left",
+      "source_aliases": [
+        "avatar_mHandIndex3Left"
+      ]
+    },
+    {
+      "name": "mHandRing1Left",
+      "bvh_name": "avatar_mHandRing1Left",
+      "source_aliases": [
+        "avatar_mHandRing1Left"
+      ]
+    },
+    {
+      "name": "mHandRing2Left",
+      "bvh_name": "avatar_mHandRing2Left",
+      "source_aliases": [
+        "avatar_mHandRing2Left"
+      ]
+    },
+    {
+      "name": "mHandRing3Left",
+      "bvh_name": "avatar_mHandRing3Left",
+      "source_aliases": [
+        "avatar_mHandRing3Left"
+      ]
+    },
+    {
+      "name": "mHandPinky1Left",
+      "bvh_name": "avatar_mHandPinky1Left",
+      "source_aliases": [
+        "avatar_mHandPinky1Left"
+      ]
+    },
+    {
+      "name": "mHandPinky2Left",
+      "bvh_name": "avatar_mHandPinky2Left",
+      "source_aliases": [
+        "avatar_mHandPinky2Left"
+      ]
+    },
+    {
+      "name": "mHandPinky3Left",
+      "bvh_name": "avatar_mHandPinky3Left",
+      "source_aliases": [
+        "avatar_mHandPinky3Left"
+      ]
+    },
+    {
+      "name": "mHandThumb1Left",
+      "bvh_name": "avatar_mHandThumb1Left",
+      "source_aliases": [
+        "avatar_mHandThumb1Left"
+      ]
+    },
+    {
+      "name": "mHandThumb2Left",
+      "bvh_name": "avatar_mHandThumb2Left",
+      "source_aliases": [
+        "avatar_mHandThumb2Left"
+      ]
+    },
+    {
+      "name": "mHandThumb3Left",
+      "bvh_name": "avatar_mHandThumb3Left",
+      "source_aliases": [
+        "avatar_mHandThumb3Left"
+      ]
+    },
+    {
+      "name": "mCollarRight",
+      "bvh_name": "rCollar",
+      "source_aliases": [
+        "rCollar",
+        "avatar_mCollarRight"
+      ]
+    },
+    {
+      "name": "mShoulderRight",
+      "bvh_name": "rShldr",
+      "source_aliases": [
+        "rShldr",
+        "avatar_mShoulderRight"
+      ]
+    },
+    {
+      "name": "mElbowRight",
+      "bvh_name": "rForeArm",
+      "source_aliases": [
+        "rForeArm",
+        "avatar_mElbowRight"
+      ]
+    },
+    {
+      "name": "mWristRight",
+      "bvh_name": "rHand",
+      "source_aliases": [
+        "rHand",
+        "avatar_mWristRight"
+      ]
+    },
+    {
+      "name": "mHandMiddle1Right",
+      "bvh_name": "avatar_mHandMiddle1Right",
+      "source_aliases": [
+        "avatar_mHandMiddle1Right"
+      ]
+    },
+    {
+      "name": "mHandMiddle2Right",
+      "bvh_name": "avatar_mHandMiddle2Right",
+      "source_aliases": [
+        "avatar_mHandMiddle2Right"
+      ]
+    },
+    {
+      "name": "mHandMiddle3Right",
+      "bvh_name": "avatar_mHandMiddle3Right",
+      "source_aliases": [
+        "avatar_mHandMiddle3Right"
+      ]
+    },
+    {
+      "name": "mHandIndex1Right",
+      "bvh_name": "avatar_mHandIndex1Right",
+      "source_aliases": [
+        "avatar_mHandIndex1Right"
+      ]
+    },
+    {
+      "name": "mHandIndex2Right",
+      "bvh_name": "avatar_mHandIndex2Right",
+      "source_aliases": [
+        "avatar_mHandIndex2Right"
+      ]
+    },
+    {
+      "name": "mHandIndex3Right",
+      "bvh_name": "avatar_mHandIndex3Right",
+      "source_aliases": [
+        "avatar_mHandIndex3Right"
+      ]
+    },
+    {
+      "name": "mHandRing1Right",
+      "bvh_name": "avatar_mHandRing1Right",
+      "source_aliases": [
+        "avatar_mHandRing1Right"
+      ]
+    },
+    {
+      "name": "mHandRing2Right",
+      "bvh_name": "avatar_mHandRing2Right",
+      "source_aliases": [
+        "avatar_mHandRing2Right"
+      ]
+    },
+    {
+      "name": "mHandRing3Right",
+      "bvh_name": "avatar_mHandRing3Right",
+      "source_aliases": [
+        "avatar_mHandRing3Right"
+      ]
+    },
+    {
+      "name": "mHandPinky1Right",
+      "bvh_name": "avatar_mHandPinky1Right",
+      "source_aliases": [
+        "avatar_mHandPinky1Right"
+      ]
+    },
+    {
+      "name": "mHandPinky2Right",
+      "bvh_name": "avatar_mHandPinky2Right",
+      "source_aliases": [
+        "avatar_mHandPinky2Right"
+      ]
+    },
+    {
+      "name": "mHandPinky3Right",
+      "bvh_name": "avatar_mHandPinky3Right",
+      "source_aliases": [
+        "avatar_mHandPinky3Right"
+      ]
+    },
+    {
+      "name": "mHandThumb1Right",
+      "bvh_name": "avatar_mHandThumb1Right",
+      "source_aliases": [
+        "avatar_mHandThumb1Right"
+      ]
+    },
+    {
+      "name": "mHandThumb2Right",
+      "bvh_name": "avatar_mHandThumb2Right",
+      "source_aliases": [
+        "avatar_mHandThumb2Right"
+      ]
+    },
+    {
+      "name": "mHandThumb3Right",
+      "bvh_name": "avatar_mHandThumb3Right",
+      "source_aliases": [
+        "avatar_mHandThumb3Right"
+      ]
+    },
+    {
+      "name": "mWingsRoot",
+      "bvh_name": "avatar_mWingsRoot",
+      "source_aliases": [
+        "avatar_mWingsRoot"
+      ]
+    },
+    {
+      "name": "mWing1Left",
+      "bvh_name": "avatar_mWing1Left",
+      "source_aliases": [
+        "avatar_mWing1Left"
+      ]
+    },
+    {
+      "name": "mWing2Left",
+      "bvh_name": "avatar_mWing2Left",
+      "source_aliases": [
+        "avatar_mWing2Left"
+      ]
+    },
+    {
+      "name": "mWing3Left",
+      "bvh_name": "avatar_mWing3Left",
+      "source_aliases": [
+        "avatar_mWing3Left"
+      ]
+    },
+    {
+      "name": "mWing4Left",
+      "bvh_name": "avatar_mWing4Left",
+      "source_aliases": [
+        "avatar_mWing4Left"
+      ]
+    },
+    {
+      "name": "mWing4FanLeft",
+      "bvh_name": "avatar_mWing4FanLeft",
+      "source_aliases": [
+        "avatar_mWing4FanLeft"
+      ]
+    },
+    {
+      "name": "mWing1Right",
+      "bvh_name": "avatar_mWing1Right",
+      "source_aliases": [
+        "avatar_mWing1Right"
+      ]
+    },
+    {
+      "name": "mWing2Right",
+      "bvh_name": "avatar_mWing2Right",
+      "source_aliases": [
+        "avatar_mWing2Right"
+      ]
+    },
+    {
+      "name": "mWing3Right",
+      "bvh_name": "avatar_mWing3Right",
+      "source_aliases": [
+        "avatar_mWing3Right"
+      ]
+    },
+    {
+      "name": "mWing4Right",
+      "bvh_name": "avatar_mWing4Right",
+      "source_aliases": [
+        "avatar_mWing4Right"
+      ]
+    },
+    {
+      "name": "mWing4FanRight",
+      "bvh_name": "avatar_mWing4FanRight",
+      "source_aliases": [
+        "avatar_mWing4FanRight"
+      ]
+    },
+    {
+      "name": "mHipRight",
+      "bvh_name": "rThigh",
+      "source_aliases": [
+        "rThigh",
+        "avatar_mHipRight"
+      ]
+    },
+    {
+      "name": "mKneeRight",
+      "bvh_name": "rShin",
+      "source_aliases": [
+        "rShin",
+        "avatar_mKneeRight"
+      ]
+    },
+    {
+      "name": "mAnkleRight",
+      "bvh_name": "rFoot",
+      "source_aliases": [
+        "rFoot",
+        "avatar_mAnkleRight"
+      ]
+    },
+    {
+      "name": "mFootRight",
+      "bvh_name": "avatar_mFootRight",
+      "source_aliases": [
+        "avatar_mFootRight"
+      ]
+    },
+    {
+      "name": "mToeRight",
+      "bvh_name": "avatar_mToeRight",
+      "source_aliases": [
+        "avatar_mToeRight"
+      ]
+    },
+    {
+      "name": "mHipLeft",
+      "bvh_name": "lThigh",
+      "source_aliases": [
+        "lThigh",
+        "avatar_mHipLeft"
+      ]
+    },
+    {
+      "name": "mKneeLeft",
+      "bvh_name": "lShin",
+      "source_aliases": [
+        "lShin",
+        "avatar_mKneeLeft"
+      ]
+    },
+    {
+      "name": "mAnkleLeft",
+      "bvh_name": "lFoot",
+      "source_aliases": [
+        "lFoot",
+        "avatar_mAnkleLeft"
+      ]
+    },
+    {
+      "name": "mFootLeft",
+      "bvh_name": "avatar_mFootLeft",
+      "source_aliases": [
+        "avatar_mFootLeft"
+      ]
+    },
+    {
+      "name": "mToeLeft",
+      "bvh_name": "avatar_mToeLeft",
+      "source_aliases": [
+        "avatar_mToeLeft"
+      ]
+    },
+    {
+      "name": "mTail1",
+      "bvh_name": "avatar_mTail1",
+      "source_aliases": [
+        "avatar_mTail1"
+      ]
+    },
+    {
+      "name": "mTail2",
+      "bvh_name": "avatar_mTail2",
+      "source_aliases": [
+        "avatar_mTail2"
+      ]
+    },
+    {
+      "name": "mTail3",
+      "bvh_name": "avatar_mTail3",
+      "source_aliases": [
+        "avatar_mTail3"
+      ]
+    },
+    {
+      "name": "mTail4",
+      "bvh_name": "avatar_mTail4",
+      "source_aliases": [
+        "avatar_mTail4"
+      ]
+    },
+    {
+      "name": "mTail5",
+      "bvh_name": "avatar_mTail5",
+      "source_aliases": [
+        "avatar_mTail5"
+      ]
+    },
+    {
+      "name": "mTail6",
+      "bvh_name": "avatar_mTail6",
+      "source_aliases": [
+        "avatar_mTail6"
+      ]
+    },
+    {
+      "name": "mGroin",
+      "bvh_name": "avatar_mGroin",
+      "source_aliases": [
+        "avatar_mGroin"
+      ]
+    },
+    {
+      "name": "mHindLimbsRoot",
+      "bvh_name": "avatar_mHindLimbsRoot",
+      "source_aliases": [
+        "avatar_mHindLimbsRoot"
+      ]
+    },
+    {
+      "name": "mHindLimb1Left",
+      "bvh_name": "avatar_mHindLimb1Left",
+      "source_aliases": [
+        "avatar_mHindLimb1Left"
+      ]
+    },
+    {
+      "name": "mHindLimb2Left",
+      "bvh_name": "avatar_mHindLimb2Left",
+      "source_aliases": [
+        "avatar_mHindLimb2Left"
+      ]
+    },
+    {
+      "name": "mHindLimb3Left",
+      "bvh_name": "avatar_mHindLimb3Left",
+      "source_aliases": [
+        "avatar_mHindLimb3Left"
+      ]
+    },
+    {
+      "name": "mHindLimb4Left",
+      "bvh_name": "avatar_mHindLimb4Left",
+      "source_aliases": [
+        "avatar_mHindLimb4Left"
+      ]
+    },
+    {
+      "name": "mHindLimb1Right",
+      "bvh_name": "avatar_mHindLimb1Right",
+      "source_aliases": [
+        "avatar_mHindLimb1Right"
+      ]
+    },
+    {
+      "name": "mHindLimb2Right",
+      "bvh_name": "avatar_mHindLimb2Right",
+      "source_aliases": [
+        "avatar_mHindLimb2Right"
+      ]
+    },
+    {
+      "name": "mHindLimb3Right",
+      "bvh_name": "avatar_mHindLimb3Right",
+      "source_aliases": [
+        "avatar_mHindLimb3Right"
+      ]
+    },
+    {
+      "name": "mHindLimb4Right",
+      "bvh_name": "avatar_mHindLimb4Right",
+      "source_aliases": [
+        "avatar_mHindLimb4Right"
+      ]
+    }
+  ]
+}

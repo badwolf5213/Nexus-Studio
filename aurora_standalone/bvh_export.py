@@ -93,6 +93,30 @@ def _euler_xyz_from_quaternion(w, x, y, z):
     return tuple(math.degrees(value) for value in (roll, pitch, yaw))
 
 
+def _quaternion_from_euler_xyz(values):
+    x, y, z = (math.radians(value) * 0.5 for value in values)
+    qx = (math.cos(x), math.sin(x), 0.0, 0.0)
+    qy = (math.cos(y), 0.0, math.sin(y), 0.0)
+    qz = (math.cos(z), 0.0, 0.0, math.sin(z))
+
+    def multiply(a, b):
+        aw, ax, ay, az = a
+        bw, bx, by, bz = b
+        return (aw*bw - ax*bx - ay*by - az*bz,
+                aw*bx + ax*bw + ay*bz - az*by,
+                aw*by - ax*bz + ay*bw + az*bx,
+                aw*bz + ax*by - ay*bx + az*bw)
+    return multiply(qz, multiply(qy, qx))
+
+
+def _viewer_rotation_to_bvh_xyz(quaternion):
+    """Convert an avatar-basis rotation with the pinned loader frame matrix."""
+    # llbvhloader.cpp makeTranslation() sets rows (0,1,0),(0,0,1),(1,0,0).
+    # Conjugating by that cyclic basis maps quaternion axes (x,y,z) to (y,z,x).
+    w, x, y, z = quaternion
+    return _euler_xyz_from_quaternion(w, y, z, x)
+
+
 def _safe_name(name):
     if (not isinstance(name, str) or not name or len(name) > 128
             or any(char.isspace() or char in "{}\\" for char in name)):
@@ -118,8 +142,34 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
         raise BvhExportError(f"Invalid clip or skeleton: {exc}") from exc
     if skeleton_id != skeleton.id:
         raise BvhExportError("The selected skeleton does not own this export")
-    if target not in {"generic", "sl_upload"}:
-        raise BvhExportError("BVH target must be generic or sl_upload")
+    if target not in {"generic", "sl_upload", "sl_viewer"}:
+        raise BvhExportError("BVH target must be generic, sl_upload, or sl_viewer")
+    viewer_aliases = None
+    if target == "sl_viewer":
+        from .skeleton_compatibility import (
+            VIEWER_ANIMATION_PROFILE_ID, create_viewer_animation_skeleton, viewer_bvh_animation_aliases,
+        )
+        if skeleton.profile_id != VIEWER_ANIMATION_PROFILE_ID:
+            raise BvhExportError("Viewer BVH export requires the separately selected canonical Viewer animation skeleton")
+        canonical = create_viewer_animation_skeleton(skeleton.name)
+        actual_by_name = {bone.name: bone for bone in skeleton.bones}
+        canonical_by_name = {bone.name: bone for bone in canonical.bones}
+        canonical_id_to_name = {bone.id: bone.name for bone in canonical.bones}
+        if set(actual_by_name) != set(canonical_by_name) or len(skeleton.bones) != 133:
+            raise BvhExportError("Viewer BVH target must contain exactly the 133 pinned animation joints")
+        id_to_name = {bone.id: bone.name for bone in skeleton.bones}
+        for name, expected in canonical_by_name.items():
+            actual = actual_by_name[name]
+            actual_parent = id_to_name.get(actual.parent_id) if actual.parent_id else None
+            expected_parent = canonical_id_to_name.get(expected.parent_id) if expected.parent_id else None
+            if (actual_parent != expected_parent or not actual.use_deform or actual.is_control
+                    or actual.rest_transform_source != "viewer_reference" or actual.rest_matrix is None
+                    or any(abs(a - b) > 1e-9 for a, b in zip(actual.head, expected.head))
+                    or any(abs(a - b) > 1e-9 for a, b in zip(actual.tail, expected.tail))
+                    or any(abs(actual.rest_matrix[row][column] - expected.rest_matrix[row][column]) > 1e-9
+                           for row in range(4) for column in range(4))):
+                raise BvhExportError(f"Viewer BVH target joint {name!r} no longer matches the pinned reference")
+        viewer_aliases = viewer_bvh_animation_aliases()
     scale = 1.0 if units in (None, "meters") and target == "generic" else METERS_TO_INCHES
     if units not in (None, "meters", "inches"):
         raise BvhExportError("BVH units must be meters or inches")
@@ -127,9 +177,9 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
         scale = 1.0
     elif units == "inches":
         scale = METERS_TO_INCHES
-    if target == "sl_upload" and units is None:
+    if target in {"sl_upload", "sl_viewer"} and units is None:
         scale = METERS_TO_INCHES
-    if target == "sl_upload" and scale != METERS_TO_INCHES:
+    if target in {"sl_upload", "sl_viewer"} and scale != METERS_TO_INCHES:
         raise BvhExportError("Second Life/OpenSim BVH upload files must use inch coordinates")
 
     by_id = {bone.id: bone for bone in skeleton.bones}
@@ -137,6 +187,8 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
     if len(roots) != 1:
         raise BvhExportError("BVH requires one root joint; this skeleton has multiple root bones")
     root = roots[0]
+    if target == "sl_viewer" and (root.name != "mPelvis" or viewer_aliases.get(root.name) != "hip"):
+        raise BvhExportError("Viewer BVH requires the single mPelvis root to use the verified hip alias")
     names = [_safe_name(bone.name) for bone in skeleton.bones]
     if len(names) != len(set(name.casefold() for name in names)):
         raise BvhExportError("BVH joint names must be unique without case sensitivity")
@@ -147,12 +199,14 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
     for curve in clip.curves:
         check_cancelled(cancel_event)
         if curve.skeleton_id != skeleton_id:
+            if target == "sl_viewer":
+                raise BvhExportError("Viewer BVH target cannot silently omit curves from another skeleton")
             ignored_other_skeleton += 1
             continue
         if curve.bone_id not in by_id:
             raise BvhExportError("Animation curve references a missing bone")
         bone = by_id[curve.bone_id]
-        if target == "sl_upload" and (bone.is_control or not bone.use_deform):
+        if target in {"sl_upload", "sl_viewer"} and (bone.is_control or not bone.use_deform):
             raise BvhExportError(
                 f"Second Life BVH cannot safely export animation on control/non-deforming bone {bone.name!r}"
             )
@@ -160,7 +214,7 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
             raise BvhExportError(
                 f"Animated joint {bone.name!r} is outside the supported Second Life/Bento animation joint set"
             )
-        if target == "sl_upload" and curve.path == "translation" and curve.bone_id != root.id:
+        if target in {"sl_upload", "sl_viewer"} and curve.path == "translation" and curve.bone_id != root.id:
             raise BvhExportError(
                 f"Second Life BVH upload supports animated translation on the root only; "
                 f"{by_id[curve.bone_id].name!r} translation cannot be represented safely"
@@ -182,13 +236,13 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
     # The Second Life viewer treats frame 0 as a reference pose and the final
     # frame as the interpolation target. Those two frames do not contribute
     # to uploaded animation duration (llbvhloader.cpp).
-    reference_frame_count = 1 if target == "sl_upload" else 0
+    reference_frame_count = 1 if target in {"sl_upload", "sl_viewer"} else 0
     if intervals + 1 + reference_frame_count > MAX_BVH_FRAMES:
         raise BvhExportError(f"BVH export exceeds the {MAX_BVH_FRAMES:,}-frame safety limit")
     frame_count = intervals + 1 + reference_frame_count
     frame_time = duration / intervals
     effective_rate = 1.0 / frame_time
-    if target == "sl_upload":
+    if target in {"sl_upload", "sl_viewer"}:
         motion_samples = [start + index * frame_time * clip.frame_rate
                           for index in range(intervals)]
         sample_frames = [start, *motion_samples, end]
@@ -204,7 +258,8 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
     if children[None] != [root]:
         raise BvhExportError("Skeleton root cannot be represented deterministically")
     rest = _rest_matrices(skeleton)
-    all_names = {bone.id: _safe_name(bone.name) for bone in skeleton.bones}
+    all_names = {bone.id: _safe_name(viewer_aliases[bone.name] if viewer_aliases else bone.name)
+                 for bone in skeleton.bones}
 
     def offset_for(bone, parent):
         point = rest[bone.id]
@@ -221,6 +276,8 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
             # fallback head coordinates are already in world space.
             if bone.rest_matrix is None and parent.rest_matrix is None:
                 local = tuple(a - b for a, b in zip(head, parent_head))
+        if target == "sl_viewer":
+            local = (local[1], local[2], local[0])
         return tuple(value * scale for value in local)
 
     hierarchy = []
@@ -273,23 +330,26 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
                 continue
             track = curves.get(bone.id, {})
             translation_curves = track.get("translation", {})
+            translation_values = tuple(translation_curves[index].sample(frame)
+                                       if index in translation_curves else 0.0 for index in range(3))
+            if target == "sl_viewer":
+                translation_values = (translation_values[1], translation_values[2], translation_values[0])
             rotation_curves = track.get("rotation_quaternion") or track.get("rotation_euler", {})
             for channel in channel_order[bone.id]:
                 axis = "XYZ".index(channel[0])
                 if channel.endswith("position"):
-                    if bone.id == root.id:
-                        # The root OFFSET already carries its rest location;
-                        # BVH position channels therefore encode only motion.
-                        value = translation_curves[axis].sample(frame) if axis in translation_curves else 0.0
-                    else:
-                        value = translation_curves[axis].sample(frame) if axis in translation_curves else 0.0
-                    values.append(value * scale)
+                    # The root OFFSET carries its rest location; position
+                    # channels store motion relative to the reference frame.
+                    values.append(translation_values[axis] * scale)
                 else:
                     if "rotation_quaternion" in track:
                         w, x, y, z = sample_components(track["rotation_quaternion"], frame, "rotation_quaternion")
-                        xyz = _euler_xyz_from_quaternion(w, x, y, z)
+                        xyz = (_viewer_rotation_to_bvh_xyz((w, x, y, z)) if target == "sl_viewer"
+                               else _euler_xyz_from_quaternion(w, x, y, z))
                     else:
                         xyz = sample_components(rotation_curves, frame, "rotation_euler")
+                        if target == "sl_viewer":
+                            xyz = _viewer_rotation_to_bvh_xyz(_quaternion_from_euler_xyz(xyz))
                     values.append(xyz[axis])
         motion.append(" ".join(f"{value:.9g}" for value in values))
         if len("\n".join(motion)) > MAX_BVH_BYTES:
@@ -302,8 +362,10 @@ def build_bvh(clip: AnimationClip, skeleton: Skeleton, skeleton_id: str, *,
     warnings = []
     if ignored_other_skeleton:
         warnings.append(f"Ignored {ignored_other_skeleton} animation curves belonging to other skeletons.")
-    if target == "sl_upload":
+    if target in {"sl_upload", "sl_viewer"}:
         warnings.append("BVH uses Z-up, inch offsets, and root translation; verify axis/joint aliases in the target viewer.")
+    if target == "sl_viewer":
+        warnings.append("Hierarchy and aliases follow the pinned Viewer reference; actual upload preview/playback has not been tested.")
     warnings.append("BVH cannot represent loop/ease metadata, constraints, scale, or per-joint priorities.")
     return BvhExportReport(payload, frame_count, duration, frame_time, effective_rate,
                            len(skeleton.bones), len(curves), target, tuple(warnings))

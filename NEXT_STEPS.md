@@ -75,3 +75,7 @@ Keep the creator-authored matrix workflow explicitly distinct from source recove
 ## Creator bind editor follow-up
 
 The bind editor now offers explicitly labeled, rigid-only TRS controls and exact raw-matrix fallback. Do not broaden decomposition to non-rigid matrices without a lossless parameter model for scale/shear/reflection and independently validated export semantics. Keep Ruth2 overrides empty until the creator provides authoritative matrices.
+
+## Canonical Second Life BVH test
+
+The standalone Motion panel now has a pinned, separate SL Viewer animation skeleton target and a bilateral arm-raise example. It is not the accepted Ruth2 DAE mesh-controller rig. The Viewer loader source supports the one-root `hip` alias rule and receives the Viewer skeleton aliases from the upload preview. The generated test artifact passed independent parser and sampled-pose checks. Its availability for Nikki's optional upload does not imply Viewer playback acceptance. Viewer runtime acceptance remains outstanding.
