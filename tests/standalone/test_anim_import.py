@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Focused tests for importing and locally previewing supported SL .anim clips."""
+
+from __future__ import annotations
+
+import importlib.util
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from aurora_standalone.anim_export import build_sl_anim
+from aurora_standalone.anim_import import AnimImportError, import_sl_anim
+from aurora_standalone.operations import OperationEngine, OperationError
+from aurora_standalone.scene import Scene
+from aurora_standalone.scene_project import load_scene_project, save_scene_project
+from aurora_standalone.skeleton_compatibility import (
+    create_viewer_animation_skeleton,
+    create_viewer_arm_raise_clip,
+)
+
+
+class SecondLifeAnimationImportTests(unittest.TestCase):
+    def setUp(self):
+        self.scene = Scene()
+        self.rig = create_viewer_animation_skeleton()
+        self.scene.skeletons[self.rig.id] = self.rig
+        self.source_clip = create_viewer_arm_raise_clip(self.rig)
+        self.payload = build_sl_anim(self.source_clip, self.rig, self.rig.id,
+                                     priority=3, loop=True, ease_in=0.1, ease_out=0.2)
+
+    def test_explicit_canonical_target_decodes_and_locally_evaluates(self):
+        clip = import_sl_anim(self.payload, self.rig, frame_rate=24.0, name="Imported arm raise")
+        self.assertEqual("secondlife_anim", clip.source)
+        self.assertEqual(3, clip.source_metadata["base_priority"])
+        self.assertTrue(clip.source_metadata["loop"])
+        self.assertAlmostEqual(2.0, clip.source_metadata["duration_seconds"])
+        self.assertEqual(6, len({curve.bone_id for curve in clip.curves}))
+        target_names = {bone.name for bone in self.rig.bones}
+        self.assertTrue(all(next(bone.name for bone in self.rig.bones if bone.id == curve.bone_id)
+                            in target_names for curve in clip.curves))
+
+        # The bundled Viewer-derived parser independently decodes the bytes used
+        # by this test. It remains independent from the Nexus import service.
+        reference_path = Path(__file__).parent / "references" / "secondlife_anim_tool.py"
+        source = reference_path.read_text(encoding="utf-8").replace(
+            'split("\\000", 1)', 'split(b"\\000", 1)')
+        spec = importlib.util.spec_from_loader("secondlife_anim_import_reference", loader=None)
+        reference = importlib.util.module_from_spec(spec)
+        exec(compile(source, str(reference_path), "exec"), reference.__dict__)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "arm_raise.anim"
+            path.write_bytes(self.payload)
+            decoded = reference.Anim(str(path))
+        self.assertEqual((1, 0, 3), (decoded.version, decoded.sub_version, decoded.base_priority))
+        self.assertTrue(decoded.loop)
+        self.assertAlmostEqual(2.0, decoded.duration)
+        self.assertEqual(6, len(decoded.joints))
+
+        engine = OperationEngine(self.scene)
+        imported = engine.execute("import_animation_clip", {"clip": clip.to_dict()})
+        clip_id = imported.details["clip_id"]
+        self.assertIn(clip_id, self.scene.animation_clips)
+        self.assertTrue(engine.undo())
+        self.assertNotIn(clip_id, self.scene.animation_clips)
+        self.assertTrue(engine.redo())
+        self.assertIn(clip_id, self.scene.animation_clips)
+        active_rig = self.scene.skeletons[self.rig.id]
+        shoulder = next(bone for bone in active_rig.bones if bone.name == "mShoulderLeft")
+        engine.execute("set_animation_frame", {"clip_id": clip_id, "frame": 25})
+        self.assertNotEqual((0.0, 0.0, 0.0), shoulder.pose_rotation_degrees)
+        self.assertEqual(clip_id, self.scene.active_animation_clip_id)
+        with tempfile.TemporaryDirectory() as directory:
+            project = Path(directory) / "imported.nexus"
+            save_scene_project(project, name="SL animation import test", scene=self.scene)
+            reopened = load_scene_project(project).scene
+        self.assertEqual(clip.to_dict(), reopened.animation_clips[clip_id].to_dict())
+        self.assertEqual(self.rig.profile_id, reopened.skeletons[self.rig.id].profile_id)
+
+    def test_rejects_imported_dae_or_generic_skeleton_without_mutation(self):
+        ordinary = self.scene.create_skeleton("Imported DAE-like rig")
+        before = self.scene.to_dict()
+        with self.assertRaisesRegex(AnimImportError, "canonical Second Life"):
+            import_sl_anim(self.payload, ordinary)
+        self.assertEqual(before, self.scene.to_dict())
+
+    def test_rejects_unknown_joint_truncation_and_trailing_bytes(self):
+        with self.assertRaisesRegex(AnimImportError, "truncated"):
+            import_sl_anim(self.payload[:-3], self.rig)
+        with self.assertRaisesRegex(AnimImportError, "trailing"):
+            import_sl_anim(self.payload + b"x", self.rig)
+
+        # Replace the first exact joint name in a disposable byte copy without
+        # changing fixture files; resolution must fail closed.
+        bad_name = bytearray(self.payload)
+        index = bad_name.find(b"mShoulderLeft\0")
+        self.assertGreaterEqual(index, 0)
+        bad_name[index:index + len(b"mShoulderLeft")] = b"mUnknownJoint"
+        with self.assertRaisesRegex(AnimImportError, "exact joint"):
+            import_sl_anim(bytes(bad_name), self.rig)
+
+    def test_accepts_viewer_use_motion_priority_sentinel(self):
+        payload = bytearray(self.payload)
+        index = payload.find(b"mShoulderLeft\0")
+        self.assertGreaterEqual(index, 0)
+        struct.pack_into("<i", payload, index + len(b"mShoulderLeft") + 1, -1)
+        clip = import_sl_anim(bytes(payload), self.rig)
+        self.assertEqual(-1, clip.source_metadata["joint_priorities"]["mShoulderLeft"])
+
+    def test_rejects_modified_canonical_target_and_constraints(self):
+        modified = create_viewer_animation_skeleton()
+        modified.bones[-1].head = (modified.bones[-1].head[0] + 0.1,
+                                   modified.bones[-1].head[1], modified.bones[-1].head[2])
+        with self.assertRaisesRegex(AnimImportError, "unmodified pinned"):
+            import_sl_anim(self.payload, modified)
+
+        constrained = bytearray(self.payload)
+        constrained[-4:] = (1).to_bytes(4, "little", signed=True)
+        with self.assertRaisesRegex(AnimImportError, "IK constraints"):
+            import_sl_anim(bytes(constrained), self.rig)
+
+    def test_scene_operation_keeps_imported_clip_on_viewer_target(self):
+        clip = import_sl_anim(self.payload, self.rig)
+        ordinary = self.scene.create_skeleton("Unrelated imported rig")
+        for curve in clip.curves:
+            curve.skeleton_id = ordinary.id
+        with self.assertRaises(OperationError):
+            OperationEngine(self.scene).execute("import_animation_clip", {"clip": clip.to_dict()})
+
+
+if __name__ == "__main__":
+    unittest.main()

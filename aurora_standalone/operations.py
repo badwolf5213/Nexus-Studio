@@ -1403,6 +1403,29 @@ class OperationEngine:
                                                args.get("clip_id"))
             return (), {"clip_id": clip.id, "name": clip.name}
 
+        def import_animation_clip(scene: Scene, args: Mapping[str, Any]):
+            from .animation import AnimationClip
+            try:
+                clip = AnimationClip.from_dict(args["clip"])
+            except (ValueError, TypeError, KeyError) as exc:
+                raise OperationError(f"Imported animation clip is invalid: {exc}") from exc
+            if clip.id in scene.animation_clips:
+                raise OperationError("Imported animation clip ID already exists")
+            target_ids = {curve.skeleton_id for curve in clip.curves}
+            if len(target_ids) != 1 or not target_ids <= set(scene.skeletons):
+                raise OperationError("Imported animation curves must target one existing skeleton")
+            rig = scene.skeletons[next(iter(target_ids))]
+            from .skeleton_compatibility import VIEWER_ANIMATION_PROFILE_ID
+            if (clip.source != "secondlife_anim" or rig.profile_id != VIEWER_ANIMATION_PROFILE_ID
+                    or clip.source_metadata.get("target_profile") != VIEWER_ANIMATION_PROFILE_ID):
+                raise OperationError("Imported .anim clips must remain on the separate canonical Viewer target")
+            scene.animation_clips[clip.id] = clip
+            scene.active_animation_clip_id = clip.id
+            scene.animation_frame = clip.frame_start
+            return (), {"clip_id": clip.id, "name": clip.name,
+                        "skeleton_id": next(iter(target_ids)),
+                        "animated_joints": len({curve.bone_id for curve in clip.curves})}
+
         def key_bone_pose(scene: Scene, args: Mapping[str, Any]):
             count = scene.key_bone_pose(args["clip_id"], args["skeleton_id"],
                                         args["bone_id"], args["frame"])
@@ -1825,6 +1848,7 @@ class OperationEngine:
              approve_viewer_collision_baseline, ("skeleton_id", "object_ids")),
             ("set_animation_frame", {"clip_id", "frame"}, set(), set_animation_frame, ("clip_id",)),
             ("create_animation_clip", {"name"}, {"frame_rate", "clip_id"}, create_animation_clip, ()),
+            ("import_animation_clip", {"clip"}, set(), import_animation_clip, ()),
             ("key_bone_pose", {"clip_id", "skeleton_id", "bone_id", "frame"}, set(), key_bone_pose,
              ("skeleton_id",)),
             ("set_animation_key_value", {"clip_id", "skeleton_id", "bone_id", "path", "component", "frame", "value"},

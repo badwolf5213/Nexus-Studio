@@ -487,6 +487,37 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertEqual(self.skeleton_id,
                          self.window.scene.objects[self.mesh_id].skin_binding.skeleton_id)
 
+    def test_motion_panel_imports_anim_to_explicit_viewer_target_and_plays_locally(self):
+        from unittest.mock import patch
+        from aurora_standalone.anim_export import build_sl_anim
+
+        self.window.add_viewer_animation_target()
+        target_id = self.window.motion_skeleton_combo.currentData()
+        target = self.window.scene.skeletons[target_id]
+        self.window.create_viewer_arm_raise_example()
+        clip = self.window.scene.animation_clips[self.window.animation_clip_combo.currentData()]
+        payload = build_sl_anim(clip, target, target_id, priority=2, loop=True)
+        with tempfile.TemporaryDirectory() as directory:
+            source = os.path.join(directory, "local.anim")
+            with open(source, "wb") as stream:
+                stream.write(payload)
+            with patch("aurora_standalone.qt_app.QFileDialog.getOpenFileName",
+                       return_value=(source, "Second Life Animation (*.anim)")):
+                self.window.import_sl_animation()
+
+        imported = self.window.scene.animation_clips[self.window.animation_clip_combo.currentData()]
+        self.assertEqual("secondlife_anim", imported.source)
+        self.assertEqual(target_id, imported.curves[0].skeleton_id)
+        self.assertTrue(imported.source_metadata["loop"])
+        self.assertTrue(self.window.animation_loop_checkbox.isChecked())
+        self.assertEqual([], target.bound_object_ids())
+        self.assertEqual(self.skeleton_id,
+                         self.window.scene.objects[self.mesh_id].skin_binding.skeleton_id)
+        self.window.animation_frame_control.setValue(25)
+        self.window.evaluate_animation_frame()
+        shoulder = next(bone for bone in target.bones if bone.name == "mShoulderLeft")
+        self.assertNotEqual((0.0, 0.0, 0.0), shoulder.pose_rotation_degrees)
+
     def test_motion_panel_creates_looping_canonical_walk_clip(self):
         self.window.add_viewer_animation_target()
         target_id = self.window.motion_skeleton_combo.currentData()

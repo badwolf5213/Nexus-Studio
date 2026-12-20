@@ -4373,6 +4373,13 @@ class AuroraMainWindow(QMainWindow):
         export_anim = QPushButton("Export Second Life .anim…")
         export_anim.clicked.connect(self.export_sl_animation)
         clip_form.addRow(export_anim)
+        import_anim = QPushButton("Import Second Life .anim to selected target…")
+        import_anim.setToolTip(
+            "Imports supported Viewer rotation and mPelvis position tracks onto the explicitly selected, "
+            "canonical Viewer animation skeleton. Imported DAE controller skeletons are not retargeted."
+        )
+        import_anim.clicked.connect(self.import_sl_animation)
+        clip_form.addRow(import_anim)
         self.bvh_target_combo = QComboBox()
         self.bvh_target_combo.addItem("General BVH (Z-up, meters)", "generic")
         self.bvh_target_combo.addItem("SL-style BVH (Z-up, inches; verify target)", "sl_upload")
@@ -4680,6 +4687,40 @@ class AuroraMainWindow(QMainWindow):
             f"Wrote {result.name} ({result.stat().st_size:,} bytes). Review it in a compatible viewer before upload.",
             8000,
         )
+
+    def import_sl_animation(self):
+        skeleton_id = self.motion_skeleton_combo.currentData() if hasattr(self, "motion_skeleton_combo") else None
+        skeleton = self.scene.skeletons.get(skeleton_id) if skeleton_id else None
+        if skeleton is None:
+            self.report_error("Add and select the separate canonical SL animation skeleton before importing .anim.")
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import Second Life Animation", "", "Second Life Animation (*.anim)"
+        )
+        if not path:
+            return
+        try:
+            from pathlib import Path
+            from .anim_import import AnimImportError, MAX_ANIM_BYTES, import_sl_anim
+            target = Path(path)
+            if target.stat().st_size > MAX_ANIM_BYTES:
+                raise AnimImportError(f"Second Life .anim assets are limited to {MAX_ANIM_BYTES:,} bytes")
+            payload = target.read_bytes()
+            clip = import_sl_anim(payload, skeleton, frame_rate=self.animation_clip_fps.value(),
+                                  name=target.stem[:512] or "Imported SL Animation")
+            result = self._run("import_animation_clip", {"clip": clip.to_dict()})
+        except (OSError, ValueError) as exc:
+            self.report_error(f".anim import failed; the project was not changed: {exc}")
+            return
+        if result:
+            self.animation_clip_combo.setCurrentIndex(self.animation_clip_combo.findData(result.details["clip_id"]))
+            self.animation_loop_checkbox.setChecked(bool(clip.source_metadata.get("loop", False)))
+            self.animation_status.setText(
+                f"Imported {target.name}: {result.details['animated_joints']} joints, "
+                f"{clip.source_metadata['duration_seconds']:.4g} seconds. Local pose playback is available. "
+                "Priority, ease, loop metadata, and key values are preserved as source metadata; "
+                "the native preview does not simulate Viewer blending, easing, or IK constraints."
+            )
 
     def export_bvh_animation(self):
         clip = self.scene.animation_clips.get(self.animation_clip_combo.currentData())

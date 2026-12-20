@@ -1,5 +1,11 @@
 # Aurora Nexus Standalone Foundation
 
+## Local Second Life `.anim` playback slice (2026-12-20)
+
+Motion can import a bounded subset of Second Life version 1.0 `.anim` files into native animation clips on an explicitly selected, unmodified canonical Viewer animation skeleton. The target remains separate from imported DAE controller skeletons. Joint names must exactly match that pinned 133-joint target; no aliases, guessed retargeting, or mesh binding are performed. Rotation tracks and Viewer pelvis position tracks are evaluated by the existing local frame/playback path. Viewer priority, loop/ease values, hand-pose value and joint priorities are preserved as source metadata, but native preview does not simulate Viewer blending, easing, hand poses or IK constraints; files with constraints are rejected because they cannot be represented faithfully.
+
+This is local skeleton-pose playback evidence only. There was no supplied `.anim` fixture; synthetic test bytes came from the existing exporter and were independently read by the bundled Viewer-derived decoder. No DAE mesh deformation, Second Life Viewer playback, NLG playback, or broad `.anim` compatibility is established.
+
 ## COLLADA skin-controller import and creator review - source implemented (2026-12-19)
 
 The COLLADA reader parses bounded skin-controller joint names, source inverse-bind matrices, bind-shape data, weight-value arrays, and exact per-vertex joint/weight indices. The data is stored on the imported object independently from an approved `SkinBinding`, and the byte-exact source DAE remains a SHA-256-addressed project attachment. Direct `<instance_controller>` linkage establishes only the controller's relationship to its own source geometry and vertex order; it does not identify any Blender mesh or detached Blender weight map.

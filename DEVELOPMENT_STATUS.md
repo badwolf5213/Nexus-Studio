@@ -420,3 +420,7 @@ Added a Motion-panel action and verification coverage for a one-second walk-in-p
 Nikki reports that `Test Output/SL_Viewer_Looping_Walk_BVH_Test/SL_Viewer_Looping_Walk.bvh` works in Northern Lights Grid. The file SHA-256 is `3CAE625B9C5B6D9B5D7DB8C9BE6CCA6A1E3BEF6E2F7E7480FC781EF0487840F2`. No additional upload conditions are asserted.
 
 This user-reported in-world result applies to this exact BVH only. It is distinct from independent `pybvh` parsing, synthetic pose/FK validation, and offscreen Motion UI tests. The cycle's terminal pose matches its first motion sample, enabling seamless looping; BVH itself does not encode a loop flag, so looping is a separate upload setting. This does not claim acceptance of other clips, skeletons, or Viewer configurations, and does not establish `.anim` playback acceptance.
+
+## Local `.anim` playback slice (2026-12-20)
+
+Added Motion-panel import and local playback for supported Second Life `.anim` tracks on the separate pinned canonical Viewer skeleton. Exact joint-name resolution and target fingerprint checks prevent accidental use with imported DAE controller rigs. Priority/ease/loop/hand metadata is retained, while IK constraints are rejected and Viewer blending/runtime behavior remains outside this slice. No `.anim` fixture was available; the format path was tested using temporary output from the existing exporter plus the bundled Viewer-derived decoder. Focused tests: 48 passed; full standalone suite: 476 passed, with zero failures or skips. No desktop visual, Viewer, or NLG runtime acceptance is claimed.
