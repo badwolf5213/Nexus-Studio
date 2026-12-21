@@ -6,11 +6,15 @@ from __future__ import annotations
 import hashlib
 import unittest
 from pathlib import Path
+import uuid
 
 from nexus_studio.avatar_shape import parameter_catalog
 from nexus_studio.rigging import RiggingError
+from nexus_studio.scene import Scene
+from nexus_studio.viewport import ViewportState
+from nexus_studio.viewport_render import project_reference_surface
 from nexus_studio.viewer_morphs import (
-    apply_viewer_morph, parse_viewer_llm, pinned_head_mesh,
+    apply_viewer_morph, build_big_brow_reference_preview, parse_viewer_llm, pinned_head_mesh,
 )
 
 
@@ -58,6 +62,25 @@ class ViewerMorphTests(unittest.TestCase):
             apply_viewer_morph(mesh, "unknown", 0.5)
         with self.assertRaises(RiggingError):
             apply_viewer_morph(mesh, "Big_Brow", float("nan"))
+
+    def test_reference_preview_projects_without_a_scene_object(self):
+        scene = Scene()
+        scene.add_box("Unrelated project object", (1.0, 1.0, 1.0))
+        scene_before = scene.to_dict()
+        preview = build_big_brow_reference_preview(0.5)
+        frame = project_reference_surface(
+            preview.positions, preview.faces,
+            ViewportState(str(uuid.uuid4()), "front", "orthographic",
+                          target=(0.0, 0.0, 1.75), distance=3.0),
+            800, 600,
+        )
+        self.assertEqual("Big_Brow", preview.parameter_name)
+        self.assertEqual("20001", preview.parameter_id)
+        self.assertEqual(1844, len(preview.faces))
+        self.assertGreater(len(frame.faces), 0)
+        self.assertTrue(any(channel < 255 for channel in frame.faces[0].color))
+        self.assertEqual(scene_before, scene.to_dict())
+        self.assertEqual("Unrelated project object", next(iter(scene.objects.values())).name)
 
 
 if __name__ == "__main__":

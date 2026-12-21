@@ -621,6 +621,63 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                          _grid(camera, viewport, width, height), tuple(faces), tuple(edges), tuple(vertices))
 
 
+def project_reference_surface(positions, faces, viewport: ViewportState, width: int, height: int,
+                              *, color=(104, 164, 204), face_limit=10_000) -> ViewportFrame:
+    """Project an isolated reference surface without consulting or mutating Scene."""
+    if type(width) is not int or type(height) is not int or width < 1 or height < 1:
+        raise ViewportRenderError("Viewport dimensions must be positive integers")
+    if (type(face_limit) is not int or not 1 <= face_limit <= 10_000
+            or not isinstance(positions, (list, tuple)) or not positions or len(positions) > 100_000
+            or not isinstance(faces, (list, tuple)) or not faces or len(faces) > face_limit):
+        raise ViewportRenderError("Reference surface exceeds the supported geometry bound")
+    viewport.validate()
+    if (not isinstance(color, (tuple, list)) or len(color) != 3
+            or any(type(channel) is not int or not 0 <= channel <= 255 for channel in color)):
+        raise ViewportRenderError("Reference surface color is invalid")
+    points: list[Vec3] = []
+    for point in positions:
+        if (not isinstance(point, (tuple, list)) or len(point) != 3
+                or any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in point)):
+            raise ViewportRenderError("Reference surface contains invalid vertex coordinates")
+        points.append(tuple(float(value) for value in point))  # type: ignore[arg-type]
+    camera = _camera(viewport, width, height)
+    projected_positions = [_project(point, camera, width, height) for point in points]
+    projected_faces = []
+    edges: list[ProjectedLine] = []
+    seen_edges: set[tuple[int, int]] = set()
+    for face_index, face in enumerate(faces):
+        if (not isinstance(face, (tuple, list)) or len(face) != 3
+                or any(type(index) is not int or not 0 <= index < len(points) for index in face)):
+            raise ViewportRenderError("Reference surface contains an invalid triangle index")
+        if any(projected_positions[index] is None for index in face):
+            continue
+        projected = [projected_positions[index] for index in face]
+        face_points = [points[index] for index in face]
+        normal = _face_normal(face_points)
+        projected_faces.append(ProjectedFace(
+            tuple(item[0] for item in projected if item is not None),
+            sum(item[1] for item in projected if item is not None) / 3,
+            _color(tuple(channel / 255 for channel in color), viewport.shading, normal),
+            "viewer-reference-head", face_index, False,
+        ))
+        if viewport.shading == "wireframe":
+            for edge_index, (start, end) in enumerate(zip(face, face[1:] + face[:1])):
+                edge = tuple(sorted((start, end)))
+                if edge in seen_edges:
+                    continue
+                seen_edges.add(edge)
+                first, last = projected_positions[start], projected_positions[end]
+                if first is not None and last is not None:
+                    edges.append(ProjectedLine(first[0], last[0], _EDGE, 1.0, "viewer_reference"))
+    projected_faces.sort(key=lambda face: face.depth, reverse=True)
+    return ViewportFrame(
+        width, height, viewport.view_type.title(), _BACKGROUND,
+        _grid(camera, viewport, width, height),
+        tuple(projected_faces) if viewport.shading != "wireframe" else (),
+        tuple(edges), (),
+    )
+
+
 def _point_in_polygon(point: tuple[float, float], polygon: Iterable[tuple[float, float]]) -> bool:
     x, y = point
     points = tuple(polygon)

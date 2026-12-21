@@ -66,6 +66,7 @@ from .avatar_shape import (
     REFERENCE_ID, MAX_SHAPE_XML_BYTES, export_shape_xml, parameter_map, parse_shape_xml,
     shape_parameters, shape_compatibility, evaluate_parameter_drivers,
 )
+from .viewer_morphs import ViewerReferencePreview, build_big_brow_reference_preview
 from .scene_project import load_scene_project, save_scene_project
 from .source_documents import SourceDocument
 from .skeleton_import import SkeletonImportError, import_skeleton_file
@@ -76,7 +77,7 @@ from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
     _camera, _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_origin,
-    pick_scene, project_scene, project_world_point,
+    pick_scene, project_reference_surface, project_scene, project_world_point,
     hidden_object_ids, projected_components_in_rect, projected_object_rects, project_mesh_preview_edges,
     scene_bounds, viewport_drag_delta,
     translate_object_world,
@@ -1084,6 +1085,12 @@ class ViewportCanvas(QOpenGLWidget):
         self._gpu_ready = False
 
     def paintGL(self):  # noqa: N802
+        if self.window._viewer_morph_reference_preview is not None:
+            try:
+                self._paint_viewer_reference_preview()
+                return
+            except Exception as exc:
+                self.window.close_viewer_morph_reference_preview(error=str(exc))
         if not self._gpu_ready:
             self._paint_cpu_fallback()
             return
@@ -1297,7 +1304,50 @@ class ViewportCanvas(QOpenGLWidget):
                             5 if tool == "move" else 7)
         painter.restore()
 
+    def _paint_viewer_reference_preview(self):
+        preview = self.window._viewer_morph_reference_preview
+        state = self.window._viewer_reference_viewport(self.state.viewport_id)
+        if preview is None or state is None:
+            raise ViewportRenderError("Viewer reference preview state is unavailable")
+        frame = project_reference_surface(
+            preview.positions, preview.faces, state,
+            max(1, self.width()), max(1, self.height()),
+        )
+        self._frame = frame
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.fillRect(self.rect(), _color(frame.background))
+            for line in frame.grid:
+                painter.setPen(QPen(_color(line.color), line.width))
+                painter.drawLine(QPointF(*line.start), QPointF(*line.end))
+            for face in frame.faces:
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(_color(face.color))
+                painter.drawPolygon(QPolygonF([QPointF(*point) for point in face.points]))
+            for line in frame.edges:
+                painter.setPen(QPen(_color(line.color), line.width))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawLine(QPointF(*line.start), QPointF(*line.end))
+            painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
+            painter.setPen(QColor("#d8e9ed"))
+            painter.drawText(15, 23, frame.view_name.upper())
+            banner = (
+                f"REFERENCE ONLY  |  {preview.mesh_name}  |  "
+                f"{preview.parameter_name} (ID {preview.parameter_id}) = {preview.weight:g}"
+            )
+            painter.fillRect(108, 7, min(self.width() - 115, 510), 22, QColor(13, 20, 28, 218))
+            painter.drawText(116, 23, banner)
+        finally:
+            painter.end()
+
     def _paint_cpu_fallback(self):
+        if self.window._viewer_morph_reference_preview is not None:
+            try:
+                self._paint_viewer_reference_preview()
+                return
+            except Exception as exc:
+                self.window.close_viewer_morph_reference_preview(error=str(exc))
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         try:
@@ -1420,6 +1470,16 @@ class ViewportCanvas(QOpenGLWidget):
 
     def mousePressEvent(self, event):  # noqa: N802
         self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if self.window._viewer_morph_reference_preview is not None:
+            self._press_point = None
+            self._selection_rect = None
+            self._right_press_point = None
+            self._drag_button = event.button()
+            self._last = event.position()
+            if self.isVisible():
+                self.grabMouse()
+            event.accept()
+            return
         self.window.layout.set_active(self.state.viewport_id)
         self.window.refresh_viewports()
         # Recover cleanly if Windows or a dock transition swallowed a previous
@@ -1448,6 +1508,26 @@ class ViewportCanvas(QOpenGLWidget):
         event.accept()
 
     def mouseMoveEvent(self, event):  # noqa: N802
+        if self.window._viewer_morph_reference_preview is not None:
+            state = self.window._viewer_reference_viewport(self.state.viewport_id)
+            if state is None:
+                return
+            if self._drag_button == Qt.MouseButton.MiddleButton:
+                delta = event.position() - self._last
+                self._pan(delta.x(), delta.y(), state=state)
+            elif self._drag_button == Qt.MouseButton.RightButton and state.view_type == "perspective":
+                delta = event.position() - self._last
+                azimuth, elevation = state.orbit_degrees
+                state.orbit_degrees = (
+                    azimuth + delta.x() * 0.5,
+                    max(-89.0, min(89.0, elevation - delta.y() * 0.5)),
+                )
+            else:
+                return
+            self._last = event.position()
+            self.update()
+            event.accept()
+            return
         pending = self.window._weight_occlusion_pending
         if (self._drag_button == Qt.MouseButton.LeftButton and pending is not None
                 and pending["canvas"] is self):
@@ -1497,6 +1577,16 @@ class ViewportCanvas(QOpenGLWidget):
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         button = event.button()
+        if self.window._viewer_morph_reference_preview is not None:
+            self._press_point = None
+            self._selection_rect = None
+            self._right_press_point = None
+            self._drag_button = Qt.MouseButton.NoButton
+            if QWidget.mouseGrabber() is self:
+                self.releaseMouse()
+            self.update()
+            event.accept()
+            return
         show_context_menu = False
         try:
             if button == Qt.MouseButton.LeftButton:
@@ -1540,6 +1630,11 @@ class ViewportCanvas(QOpenGLWidget):
             self.window.show_viewport_context_menu(self, event.position().toPoint())
 
     def keyPressEvent(self, event):  # noqa: N802
+        if self.window._viewer_morph_reference_preview is not None:
+            if event.key() == Qt.Key.Key_Escape:
+                self.window.close_viewer_morph_reference_preview()
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape and self.window._weight_occlusion_pending is not None:
             pending = self.window._weight_occlusion_pending
             if pending["canvas"] is self:
@@ -1601,6 +1696,16 @@ class ViewportCanvas(QOpenGLWidget):
         super().focusOutEvent(event)
 
     def wheelEvent(self, event):  # noqa: N802
+        if self.window._viewer_morph_reference_preview is not None:
+            state = self.window._viewer_reference_viewport(self.state.viewport_id)
+            if state is None:
+                event.accept()
+                return
+            factor = 0.88 if event.angleDelta().y() > 0 else 1.14
+            state.distance = min(100_000.0, max(0.02, state.distance * factor))
+            self.update()
+            event.accept()
+            return
         factor = 0.88 if event.angleDelta().y() > 0 else 1.14
         self.state.distance = min(100_000.0, max(0.02, self.state.distance * factor))
         self.window.mark_dirty()
@@ -1652,30 +1757,32 @@ class ViewportCanvas(QOpenGLWidget):
         self.window.mark_dirty()
         self.window.refresh_scene()
 
-    def _pan(self, dx: float, dy: float):
-        units_per_pixel = self.state.distance / max(1, self.height())
-        if self.state.view_type == "top":
-            tx, ty, tz = self.state.target
-            self.state.target = (tx - dx * units_per_pixel, ty + dy * units_per_pixel, tz)
-        elif self.state.view_type == "front":
-            tx, ty, tz = self.state.target
-            self.state.target = (tx - dx * units_per_pixel, ty, tz + dy * units_per_pixel)
-        elif self.state.view_type == "left":
-            tx, ty, tz = self.state.target
-            self.state.target = (tx, ty - dx * units_per_pixel, tz + dy * units_per_pixel)
-        elif self.state.view_type == "bottom":
-            tx, ty, tz = self.state.target
-            self.state.target = (tx + dx * units_per_pixel, ty + dy * units_per_pixel, tz)
-        elif self.state.view_type == "back":
-            tx, ty, tz = self.state.target
-            self.state.target = (tx + dx * units_per_pixel, ty, tz + dy * units_per_pixel)
-        elif self.state.view_type == "right":
-            tx, ty, tz = self.state.target
-            self.state.target = (tx, ty + dx * units_per_pixel, tz + dy * units_per_pixel)
+    def _pan(self, dx: float, dy: float, *, state: ViewportState | None = None):
+        state = state or self.state
+        units_per_pixel = state.distance / max(1, self.height())
+        if state.view_type == "top":
+            tx, ty, tz = state.target
+            state.target = (tx - dx * units_per_pixel, ty + dy * units_per_pixel, tz)
+        elif state.view_type == "front":
+            tx, ty, tz = state.target
+            state.target = (tx - dx * units_per_pixel, ty, tz + dy * units_per_pixel)
+        elif state.view_type == "left":
+            tx, ty, tz = state.target
+            state.target = (tx, ty - dx * units_per_pixel, tz + dy * units_per_pixel)
+        elif state.view_type == "bottom":
+            tx, ty, tz = state.target
+            state.target = (tx + dx * units_per_pixel, ty + dy * units_per_pixel, tz)
+        elif state.view_type == "back":
+            tx, ty, tz = state.target
+            state.target = (tx + dx * units_per_pixel, ty, tz + dy * units_per_pixel)
+        elif state.view_type == "right":
+            tx, ty, tz = state.target
+            state.target = (tx, ty + dx * units_per_pixel, tz + dy * units_per_pixel)
         else:
-            tx, ty, tz = self.state.target
-            self.state.target = (tx - dx * units_per_pixel, ty, tz + dy * units_per_pixel)
-        self.window.mark_dirty()
+            tx, ty, tz = state.target
+            state.target = (tx - dx * units_per_pixel, ty, tz + dy * units_per_pixel)
+        if state is self.state:
+            self.window.mark_dirty()
 
 
 class UVEditorCanvas(QWidget):
@@ -2160,6 +2267,8 @@ class NexusMainWindow(QMainWindow):
         self._fit_report_generation = None
         self._weight_transfer_preview = None
         self._clothing_geometry_preview = None
+        self._viewer_morph_reference_preview: ViewerReferencePreview | None = None
+        self._viewer_morph_reference_viewports: dict[str, ViewportState] = {}
         self._weight_transfer_worker = None
         self._weight_transfer_progress_dialog = None
         self._weight_locked_bone_ids = set()
@@ -2500,6 +2609,70 @@ class NexusMainWindow(QMainWindow):
                 or len(preview.proposed_vertices) != len(target.mesh.vertices)):
             return None
         return preview.target_id, preview.proposed_vertices, (255, 166, 64)
+
+    def _viewer_reference_viewport(self, viewport_id: str) -> ViewportState | None:
+        if self._viewer_morph_reference_preview is None:
+            return None
+        return self._viewer_morph_reference_viewports.get(viewport_id)
+
+    def open_viewer_morph_reference_preview(self):
+        """Show the bundled Viewer head without adding it to the project scene."""
+        try:
+            preview = build_big_brow_reference_preview(self.viewer_reference_morph_weight.value())
+            viewport_states = {
+                state.viewport_id: ViewportState.from_dict(state.to_dict())
+                for state in self.layout.viewports
+            }
+            for state in viewport_states.values():
+                state.target = (0.0, 0.0, 1.75)
+                state.distance = 3.0
+            self._viewer_morph_reference_viewports = viewport_states
+            self._viewer_morph_reference_preview = preview
+            self.viewer_reference_preview_close_button.setEnabled(True)
+            self.viewer_reference_preview_status.setText(
+                "REFERENCE ONLY: bundled Second Life Viewer avatar_head.llm; "
+                f"Big_Brow (ID 20001) weight {preview.weight:g}. The scene is hidden; preview camera changes and mesh are temporary and not saved."
+            )
+        except (ValueError, OSError, TypeError) as exc:
+            self.close_viewer_morph_reference_preview()
+            self.viewer_reference_preview_status.setText("Preview failed and was closed; project data is unchanged.")
+            self.statusBar().showMessage(f"Could not open Viewer reference preview: {exc}", 6500)
+            return False
+        for canvas in self._canvases.values():
+            canvas.update()
+        return True
+
+    def _update_viewer_morph_reference_preview(self, weight: float):
+        if self._viewer_morph_reference_preview is None:
+            return
+        try:
+            self._viewer_morph_reference_preview = build_big_brow_reference_preview(weight)
+            self.viewer_reference_preview_status.setText(
+                "REFERENCE ONLY: bundled Second Life Viewer avatar_head.llm; "
+                f"Big_Brow (ID 20001) weight {weight:g}. The scene is hidden; preview camera changes and mesh are temporary and not saved."
+            )
+        except (ValueError, OSError, TypeError) as exc:
+            self.close_viewer_morph_reference_preview()
+            self.viewer_reference_preview_status.setText("Preview failed and was closed; project data is unchanged.")
+            self.statusBar().showMessage(f"Viewer reference preview closed after an error: {exc}", 6500)
+            return
+        for canvas in self._canvases.values():
+            canvas.update()
+
+    def close_viewer_morph_reference_preview(self, *, error: str | None = None):
+        self._viewer_morph_reference_preview = None
+        self._viewer_morph_reference_viewports = {}
+        if hasattr(self, "viewer_reference_preview_close_button"):
+            self.viewer_reference_preview_close_button.setEnabled(False)
+            self.viewer_reference_preview_status.setText(
+                "Closed; scene and project data are unchanged."
+                if error is None else "Preview failed and was closed; scene and project data are unchanged."
+            )
+        for canvas in getattr(self, "_canvases", {}).values():
+            canvas._frame = None
+            canvas.update()
+        if error:
+            self.statusBar().showMessage(f"Viewer reference preview closed after a render error: {error}", 6500)
 
     def _refresh_weight_preview_view(self, *_args):
         self._weight_preview_generation += 1
@@ -4856,10 +5029,31 @@ class NexusMainWindow(QMainWindow):
         shape_form = QFormLayout(shape_group)
         shape_notice = QLabel(
             "Rig and fitted collision-volume transforms use the pinned Second Life viewer definitions. "
-            "Avatar surface morphs are not included; clothing fit is a skeletal preview, not a complete body-shape simulation."
+            "Imported meshes do not receive surface morphs. The separate Viewer reference preview shows only the bundled head mesh and never edits the project."
         )
         shape_notice.setWordWrap(True)
         shape_form.addRow(shape_notice)
+        big_brow = parameter_map()["20001"]
+        self.viewer_reference_morph_weight = self._number(
+            big_brow["default"], big_brow["minimum"], big_brow["maximum"]
+        )
+        self.viewer_reference_morph_weight.setDecimals(3)
+        self.viewer_reference_morph_weight.valueChanged.connect(
+            self._update_viewer_morph_reference_preview
+        )
+        shape_form.addRow("Reference Big_Brow weight (ID 20001)", self.viewer_reference_morph_weight)
+        reference_preview_actions = QHBoxLayout()
+        self.viewer_reference_preview_button = QPushButton("Preview Pinned Viewer Head")
+        self.viewer_reference_preview_button.clicked.connect(self.open_viewer_morph_reference_preview)
+        reference_preview_actions.addWidget(self.viewer_reference_preview_button)
+        self.viewer_reference_preview_close_button = QPushButton("Close Reference Preview")
+        self.viewer_reference_preview_close_button.setEnabled(False)
+        self.viewer_reference_preview_close_button.clicked.connect(self.close_viewer_morph_reference_preview)
+        reference_preview_actions.addWidget(self.viewer_reference_preview_close_button)
+        shape_form.addRow(reference_preview_actions)
+        self.viewer_reference_preview_status = QLabel("Closed; scene and project data are unchanged.")
+        self.viewer_reference_preview_status.setWordWrap(True)
+        shape_form.addRow("Reference preview", self.viewer_reference_preview_status)
         self.avatar_shape_sex = QComboBox()
         self.avatar_shape_sex.addItem("Female shape parameters", "female")
         self.avatar_shape_sex.addItem("Male shape parameters", "male")
@@ -5495,8 +5689,9 @@ class NexusMainWindow(QMainWindow):
                     f"{len(report['missing_effect_bones'])} effect joint names missing from this rig. "
                     "Missing joints are not created or substituted. "
                     f"{len(report['unsupported_driver_targets'])} driver targets lack safe range metadata. "
-                    "Surface morph and appearance/material effects need viewer assets not bundled with Nexus; "
-                    "this is a supported transform subset, not complete Viewer shape parity. "
+                    "Only the separate Big_Brow reference preview uses the bundled Viewer head; imported meshes "
+                    "do not receive surface morphs, and other appearance/material effects remain unsupported. "
+                    "This is a supported transform subset, not complete Viewer shape parity. "
                     "Original bind data and weights remain untouched."
                 )
                 baseline = report["collision_baseline"]
@@ -5540,7 +5735,7 @@ class NexusMainWindow(QMainWindow):
                 self.avatar_shape_parameter.count() - 1,
                 "Evaluated subset: Viewer-defined additive joint scale/position deltas on exact-name bones. "
                 "Collision-volume deltas require a verified or explicitly approved pinned Viewer baseline. "
-                "Avatar surface morph targets and appearance effects are not evaluated.",
+                "Imported meshes do not receive surface morphs. The separate Big_Brow reference preview uses only the bundled Viewer head.",
                 Qt.ItemDataRole.ToolTipRole,
             )
         index = self.avatar_shape_parameter.findData(previous)
@@ -5610,7 +5805,10 @@ class NexusMainWindow(QMainWindow):
                              "baseline is verified or explicitly approved: " + ", ".join(pending) + ".")
         if generated:
             effect_state += " This value is generated by a viewer driver; its authored source value is retained."
-        effect_state += " Surface morph and appearance effects for this parameter are unsupported."
+        effect_state += (
+            " Surface morph and appearance effects are not applied to imported meshes; "
+            "the separate Big_Brow reference preview shows only the bundled Viewer head."
+        )
         self._avatar_shape_refreshing = True
         try:
             spin_blocker = QSignalBlocker(self.avatar_shape_value)
@@ -11584,6 +11782,7 @@ class NexusMainWindow(QMainWindow):
         self._cancel_unresolved_skin_preview()
         if not self._confirm_discard():
             return
+        self.close_viewer_morph_reference_preview()
         self.stop_animation_playback()
         last_layout = ViewportLayout.from_dict(self.layout.to_dict())
         self._cancel_import_for_project_change()
@@ -11626,6 +11825,7 @@ class NexusMainWindow(QMainWindow):
     ):
         if not self._confirm_discard():
             return False
+        self.close_viewer_morph_reference_preview()
         self.stop_animation_playback()
         try:
             opened = load_scene_project(path)
@@ -11758,6 +11958,7 @@ class NexusMainWindow(QMainWindow):
     def closeEvent(self, event):  # noqa: N802
         self._cancel_unresolved_skin_preview()
         if self._confirm_discard():
+            self.close_viewer_morph_reference_preview()
             self._cancel_weight_occlusion_preparation("scene changed")
             self.stop_animation_playback()
             timer = getattr(self, "_session_save_timer", None)

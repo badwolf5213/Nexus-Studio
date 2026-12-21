@@ -996,3 +996,20 @@ Evidence needed to connect surface morphs to imported Avatar Studio geometry: an
 Focused morph validation:
 
 - `python -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **2 passed**. The regression checks the exact pinned asset size/hash, 1,132 base vertices, 1,844 faces, 62 sparse `Big_Brow` entries, ID 20001 catalog mapping, half-weight position/UV change, normalized softened normal, immutable source arrays, and invalid target/weight rejection.
+
+
+## Temporary pinned Viewer head reference preview (2026-12-20)
+
+Avatar Studio now has an isolated preview mode for the bundled pinned Viewer head and the single `Big_Brow` target. The immutable preview payload is built from copied morph arrays and contains only the reference identity, target ID/name, weight, positions, and faces. `project_reference_surface` uses the existing viewport camera projection but takes no `Scene` or object ID. While active, the canvas shows only the reference head, grid, and a visible “REFERENCE ONLY” banner; normal project geometry is hidden. Selection and scene-edit gestures are blocked. Middle/right drag and wheel navigation modify copied viewport states, not the saved viewport layout.
+
+The mesh and temporary camera states are fields on the desktop window only. They are never added to a scene, operation history, recovery snapshot, project asset, or export input. Explicit close and Escape clear them. New/open project paths clear the preview before switching, and preview-build or rendering errors clear it. The UI regression cases compare scene dictionaries and saved/reopened project scene/layout data during the preview and after cancellation, and check cleanup after project switches and build errors.
+
+No imported mesh is eligible: the available head-like avatar fixtures have mismatched vertex and face counts/topology, and none has a verified coordinate/index correspondence to the pinned head. This preview therefore does not deform or bind to imported geometry. No running Viewer output was compared, and Qt UI rendering was not visually inspected in this environment. No Viewer, grid, Avastar, desktop acceptance, installer, or release validation is claimed.
+
+Validation commands and results:
+
+- `python -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **3 passed**, including independent reference-surface projection without a scene object.
+- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape.py' -v` — **14 passed**.
+- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` — **7 skipped** because standalone Qt dependencies are unavailable; this includes the new saved-project, cancel, project-switch, and build-error lifecycle tests.
+- `python -m py_compile nexus_studio/qt_app.py nexus_studio/viewer_morphs.py nexus_studio/viewport_render.py tests/standalone/test_avatar_shape_ui.py tests/standalone/test_viewer_morphs.py` — passed.
+- `git diff --check` — passed.

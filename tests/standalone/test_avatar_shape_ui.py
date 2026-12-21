@@ -66,8 +66,8 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(before, self.window.scene.objects[self.mesh_id].mesh.vertices)
         self.assertTrue(self.window.engine.redo())
         self.assertEqual({"34": 1.0}, self.window.scene.skeletons[self.rig_id].avatar_shape_values)
-        self.assertIn("surface morph and appearance/material effects need viewer assets",
-                      self.window.avatar_shape_status.text().lower())
+        self.assertIn("surface morph and appearance effects are not applied to imported meshes",
+                      self.window.avatar_shape_parameter_status.text().lower())
         self.assertIn("(-0.7 to 1.5)", self.window.avatar_shape_default_label.text())
 
     def test_collision_baseline_review_requires_visible_creator_approval(self):
@@ -104,6 +104,83 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertIn("Classic:", self.window.avatar_skeleton_compatibility_summary.text())
         self.assertIn("Collision transforms:", self.window.avatar_skeleton_compatibility_summary.text())
         self.assertEqual(before, self.window.scene.to_dict())
+
+    def test_viewer_reference_preview_does_not_change_scene_or_saved_project(self):
+        from nexus_studio.scene_project import load_scene_project, save_scene_project
+
+        before_scene = self.window.scene.to_dict()
+        before_layout = self.window.layout.to_dict()
+        before_dirty = self.window.dirty
+        self.window.viewer_reference_morph_weight.setValue(0.5)
+        self.assertTrue(self.window.open_viewer_morph_reference_preview())
+        self.assertIsNotNone(self.window._viewer_morph_reference_preview)
+        self.assertIn("REFERENCE ONLY", self.window.viewer_reference_preview_status.text())
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
+
+        canvas = next(iter(self.window._canvases.values()))
+        reference_camera = self.window._viewer_reference_viewport(canvas.state.viewport_id)
+        self.assertIsNotNone(reference_camera)
+        before_reference_camera = reference_camera.to_dict()
+        canvas._pan(12.0, -8.0, state=reference_camera)
+        self.assertNotEqual(before_reference_camera, reference_camera.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
+
+        with tempfile.TemporaryDirectory() as directory:
+            baseline_path = os.path.join(directory, "baseline.nexus")
+            preview_path = os.path.join(directory, "preview.nexus")
+            save_scene_project(baseline_path, name="baseline", scene=self.window.scene,
+                               project_id="reference-preview-test",
+                               viewport_layout=self.window.layout)
+            self.window.viewer_reference_morph_weight.setValue(0.75)
+            save_scene_project(preview_path, name="preview", scene=self.window.scene,
+                               project_id="reference-preview-test",
+                               viewport_layout=self.window.layout)
+            baseline = load_scene_project(baseline_path)
+            saved_during_preview = load_scene_project(preview_path)
+            self.assertEqual(baseline.scene.to_dict(), saved_during_preview.scene.to_dict())
+            self.assertEqual(baseline.viewport_layout.to_dict(),
+                             saved_during_preview.viewport_layout.to_dict())
+
+        self.window.close_viewer_morph_reference_preview()
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
+
+    def test_project_switch_clears_viewer_reference_preview_without_importing_it(self):
+        from nexus_studio.scene import Scene
+        from nexus_studio.scene_project import load_scene_project, save_scene_project
+
+        replacement = Scene()
+        replacement.add_box("Replacement scene", (2.0, 1.0, 1.0))
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "replacement.nexus")
+            save_scene_project(path, name="replacement", scene=replacement,
+                               project_id=str(uuid.uuid4()))
+            expected_scene = load_scene_project(path).scene.to_dict()
+            self.window.viewer_reference_morph_weight.setValue(0.5)
+            self.assertTrue(self.window.open_viewer_morph_reference_preview())
+            self.assertTrue(self.window._open_project_path(path, add_recent=False))
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertEqual(expected_scene, self.window.scene.to_dict())
+        self.assertFalse(self.window.dirty)
+
+    def test_reference_preview_build_error_clears_render_state_without_dirtying_project(self):
+        from unittest.mock import patch
+
+        before = self.window.scene.to_dict()
+        with patch("nexus_studio.qt_app.build_big_brow_reference_preview",
+                   side_effect=ValueError("fixture parse error")):
+            self.assertFalse(self.window.open_viewer_morph_reference_preview())
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertEqual(before, self.window.scene.to_dict())
+        self.assertFalse(self.window.dirty)
 
     def test_shape_xml_import_original_export_current_export_and_undo(self):
         from unittest.mock import patch

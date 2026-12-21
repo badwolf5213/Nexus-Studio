@@ -9,6 +9,7 @@ it does not alter imported meshes, skin binds, or skeleton metadata.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import math
 from pathlib import Path
 import struct
@@ -43,6 +44,19 @@ class ViewerMesh:
     uvs: tuple[tuple[float, float], ...]
     faces: tuple[tuple[int, int, int], ...]
     morphs: tuple[ViewerMorph, ...]
+
+
+@dataclass(frozen=True)
+class ViewerReferencePreview:
+    """Ephemeral render payload; intentionally has no Scene or project fields."""
+
+    reference_id: str
+    mesh_name: str
+    parameter_id: str
+    parameter_name: str
+    weight: float
+    positions: tuple[tuple[float, float, float], ...]
+    faces: tuple[tuple[int, int, int], ...]
 
 
 class _Reader:
@@ -175,6 +189,20 @@ def apply_viewer_morph(mesh: ViewerMesh, morph_name: str, weight: float):
     return tuple(tuple(value) for value in positions), tuple(normalized_normals), tuple(tuple(value) for value in uvs)
 
 
+def build_big_brow_reference_preview(weight: float) -> ViewerReferencePreview:
+    """Build an immutable Big_Brow preview from the pinned head only."""
+    from .avatar_shape import validate_shape_values
+
+    validate_shape_values({"20001": weight}, "female")
+    mesh = pinned_head_mesh()
+    positions, _normals, _uvs = apply_viewer_morph(mesh, "Big_Brow", weight)
+    return ViewerReferencePreview(
+        REFERENCE_ID, "avatar_head.llm", "20001", "Big_Brow", float(weight),
+        positions, mesh.faces,
+    )
+
+
+@lru_cache(maxsize=1)
 def pinned_head_mesh() -> ViewerMesh:
     path = Path(__file__).with_name("data") / "viewer" / "avatar_head.llm"
     try:
