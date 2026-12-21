@@ -26,6 +26,7 @@ from nexus_studio.viewer_morphs import (
     pinned_viewer_reference_assembly_meshes, pinned_viewer_reference_lod_meshes,
     pinned_viewer_reference_meshes,
     pinned_viewer_driver_source_options, resolve_viewer_driver_morph_targets,
+    pinned_viewer_eye_attachment_transforms,
 )
 
 
@@ -42,9 +43,14 @@ class ViewerMorphTests(unittest.TestCase):
                 skin_neutral=True,
             )
             self.assertEqual(lod, preview.lod)
-            self.assertEqual(count, len(preview.parts))
-            self.assertTrue(all(part.skin_mode == "viewer_neutral_palette"
-                                for part in preview.parts))
+            expected_parts = count + (2 if lod == 0 else 0)
+            self.assertEqual(expected_parts, len(preview.parts))
+            weighted = tuple(part for part in preview.parts if part.instance_name is None)
+            eyes = tuple(part for part in preview.parts if part.instance_name is not None)
+            self.assertTrue(all(part.skin_mode == "viewer_neutral_palette" for part in weighted))
+            expected_eye_names = {"eye_left", "eye_right"} if lod == 0 else set()
+            self.assertEqual(expected_eye_names, {part.instance_name for part in eyes})
+            self.assertTrue(all(part.skin_mode == "raw" for part in eyes))
             head = next(part for part in preview.parts
                         if pinned_viewer_reference_base_name(part.mesh_name) == "avatar_head.llm")
             self.assertEqual((("20001", "Big_Brow", 0.5),), head.morph_parameters[:1])
@@ -65,7 +71,7 @@ class ViewerMorphTests(unittest.TestCase):
 
     def test_assembled_surfaces_share_one_camera_and_keep_mesh_faces_separate(self):
         assembly = build_viewer_reference_assembly_preview(
-            0, mesh_names=("avatar_head.llm", "avatar_hair.llm"),
+            0, mesh_names=("avatar_head.llm", "avatar_hair.llm"), eye_sides=(),
         )
         frame = project_reference_surfaces(
             tuple((part.positions, part.faces, color) for part, color in zip(
@@ -75,6 +81,77 @@ class ViewerMorphTests(unittest.TestCase):
         )
         self.assertEqual(sum(len(part.faces) for part in assembly.parts), len(frame.faces))
         self.assertGreater(len({face.color for face in frame.faces}), 1)
+
+    def test_pinned_eye_attachment_transforms_and_exact_side_morphs(self):
+        transforms = pinned_viewer_eye_attachment_transforms()
+        for value, expected in zip(transforms["left"], (0.073, 0.036, 1.762)):
+            self.assertAlmostEqual(expected, value, places=12)
+        for value, expected in zip(transforms["right"], (0.073, -0.036, 1.762)):
+            self.assertAlmostEqual(expected, value, places=12)
+        eye_mesh = pinned_viewer_mesh("avatar_eye.llm")
+        self.assertFalse(eye_mesh.has_weights)
+        self.assertEqual((0.0, 0.0, 0.0), eye_mesh.transform.position)
+        self.assertEqual((0.0, 0.0, 0.0), eye_mesh.transform.rotation)
+        self.assertEqual((1.0, 1.0, 1.0), eye_mesh.transform.scale)
+
+        neutral = build_viewer_reference_assembly_preview(
+            0, mesh_names=("avatar_head.llm",), morph_targets=(),
+        )
+        left = next(part for part in neutral.parts if part.instance_name == "eye_left")
+        right = next(part for part in neutral.parts if part.instance_name == "eye_right")
+        source = eye_mesh.positions[0]
+        self.assertEqual(tuple(source[i] + transforms["left"][i] for i in range(3)), left.positions[0])
+        self.assertEqual(tuple(source[i] + transforms["right"][i] for i in range(3)), right.positions[0])
+
+        for left_id, right_id in (("679", "680"), ("687", "688")):
+            morphed = build_viewer_reference_assembly_preview(
+                0, mesh_names=("avatar_head.llm",), morph_targets=((left_id, 0.1),),
+            )
+            morphed_left = next(part for part in morphed.parts if part.instance_name == "eye_left")
+            morphed_right = next(part for part in morphed.parts if part.instance_name == "eye_right")
+            self.assertTrue(morphed_left.morph_parameters)
+            self.assertFalse(morphed_right.morph_parameters)
+            self.assertNotEqual(left.positions, morphed_left.positions)
+            self.assertEqual(right.positions, morphed_right.positions)
+            right_morphed = build_viewer_reference_assembly_preview(
+                0, mesh_names=("avatar_head.llm",), morph_targets=((right_id, 0.1),),
+            )
+            self.assertFalse(next(part for part in right_morphed.parts
+                                  if part.instance_name == "eye_left").morph_parameters)
+            self.assertTrue(next(part for part in right_morphed.parts
+                                 if part.instance_name == "eye_right").morph_parameters)
+
+        driven = build_viewer_reference_assembly_preview(
+            0, mesh_names=("avatar_head.llm",),
+            driver_generated_weights={"679": 0.05, "680": -0.05},
+        )
+        driven_left = next(part for part in driven.parts if part.instance_name == "eye_left")
+        driven_right = next(part for part in driven.parts if part.instance_name == "eye_right")
+        self.assertEqual(("679", "Eyeball_Size", 0.05), driven_left.driver_morph_parameters[0])
+        self.assertEqual(("680", "Eyeball_Size", -0.05), driven_right.driver_morph_parameters[0])
+        manual_wins = build_viewer_reference_assembly_preview(
+            0, mesh_names=("avatar_head.llm",), morph_targets=(("687", 0.1),),
+            driver_generated_weights={"679": -0.1, "680": 0.05},
+        )
+        manual_left = next(part for part in manual_wins.parts if part.instance_name == "eye_left")
+        manual_right = next(part for part in manual_wins.parts if part.instance_name == "eye_right")
+        self.assertEqual(("687", "Eyeball_Size", 0.1), manual_left.morph_parameters[0])
+        self.assertFalse(manual_left.driver_morph_parameters)
+        self.assertEqual(("680", "Eyeball_Size", 0.05), manual_right.driver_morph_parameters[0])
+        ambiguous = build_viewer_reference_assembly_preview(
+            0, mesh_names=("avatar_head.llm",),
+            driver_generated_weights={"679": 0.05, "687": 0.1},
+        )
+        ambiguous_left = next(part for part in ambiguous.parts if part.instance_name == "eye_left")
+        self.assertFalse(ambiguous_left.morph_parameters)
+        self.assertEqual({"679", "687"}, set(ambiguous_left.driver_excluded_parameters))
+
+        self.assertTrue(all(part.instance_name is None for part in
+                            build_viewer_reference_assembly_preview(
+                                1, mesh_names=("avatar_head_1.llm",),
+                            ).parts))
+        with self.assertRaises(RiggingError):
+            build_viewer_reference_assembly_preview(1, eye_sides=("left",))
 
     def test_pinned_drivers_resolve_only_unique_mesh_payloads_and_manual_wins(self):
         _effective, report = evaluate_parameter_drivers({"1": 1.0}, "female")

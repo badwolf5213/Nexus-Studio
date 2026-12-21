@@ -10,7 +10,7 @@ This does not alter imported meshes, skin binds, or skeleton metadata.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 import hashlib
 import json
@@ -88,6 +88,7 @@ class ViewerReferencePreview:
     morph_parameters: tuple[tuple[str, str, float], ...] = ()
     driver_morph_parameters: tuple[tuple[str, str, float], ...] = ()
     driver_excluded_parameters: tuple[str, ...] = ()
+    instance_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -437,6 +438,108 @@ def pinned_viewer_reference_assembly_meshes(lod: int) -> tuple[ViewerReferenceMe
                  if name in by_reference)
 
 
+def pinned_viewer_eye_attachment_transforms() -> dict[str, tuple[float, float, float]]:
+    """Return pinned neutral avatar-local translations for both LOD 0 eyes.
+
+    Viewer attaches the unweighted left and right eye meshes to their named
+    skeleton joints. The verified LOD 0 eye mesh header is identity, so the
+    mesh-joint world translation is the skeleton joint world translation.
+    This intentionally rejects changed/non-neutral transforms rather than
+    guessing at a rotation or scale convention.
+    """
+    from .skeleton_compatibility import viewer_skeleton_reference, _multiply, _reference_matrix
+
+    mesh = pinned_viewer_mesh("avatar_eye.llm")
+    if (mesh.has_weights or mesh.transform.position != (0.0, 0.0, 0.0)
+            or mesh.transform.rotation != (0.0, 0.0, 0.0)
+            or mesh.transform.scale != (1.0, 1.0, 1.0)):
+        raise RiggingError("Pinned eye mesh header is not the verified identity transform")
+    skeleton = viewer_skeleton_reference()
+    if skeleton.get("viewer_revision") != "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7":
+        raise RiggingError("Pinned Viewer eye skeleton revision does not match")
+    records = {item.get("name"): item for item in skeleton.get("bones", ())
+               if isinstance(item, dict)}
+    if not {"mPelvis", "mHead", "mEyeLeft", "mEyeRight"} <= records.keys():
+        raise RiggingError("Pinned Viewer eye attachment joints are incomplete")
+    if records["mHead"].get("parent") != "mNeck" or any(
+            records[side].get("parent") != "mHead" for side in ("mEyeLeft", "mEyeRight")):
+        raise RiggingError("Pinned Viewer eye attachment hierarchy is ambiguous")
+    records["mPelvis"] = dict(records["mPelvis"], parent="mRoot")
+    records["mRoot"] = {
+        "name": "mRoot", "parent": None, "position": (0.0, 0.0, 0.0),
+        "rotation_degrees": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0),
+    }
+    world: dict[str, tuple[tuple[float, ...], ...]] = {}
+
+    def joint_world(name: str):
+        if name in world:
+            return world[name]
+        record = records.get(name)
+        if record is None:
+            raise RiggingError(f"Pinned Viewer eye transform is missing joint {name!r}")
+        position = _eye_vector(record.get("position"), "eye joint position")
+        rotation = _eye_vector(record.get("rotation_degrees"), "eye joint rotation")
+        scale = _eye_vector(record.get("scale"), "eye joint scale")
+        if (any(abs(value) > 1e-12 for value in rotation)
+                or any(abs(value - 1.0) > 1e-12 for value in scale)):
+            raise RiggingError("Pinned Viewer eye transform requires unsupported neutral rotation or scale")
+        local = _reference_matrix(position, rotation, scale)
+        parent = record.get("parent")
+        result = _multiply(joint_world(parent), local) if parent else local
+        world[name] = result
+        return result
+
+    return {
+        "left": tuple(joint_world("mEyeLeft")[axis][3] for axis in range(3)),
+        "right": tuple(joint_world("mEyeRight")[axis][3] for axis in range(3)),
+    }
+
+
+def _eye_vector(values, field: str) -> tuple[float, float, float]:
+    if (not isinstance(values, (tuple, list)) or len(values) != 3
+            or any(type(value) not in (int, float) or not math.isfinite(value)
+                   for value in values)):
+        raise RiggingError(f"Pinned Viewer {field} must contain three finite numbers")
+    return tuple(float(value) for value in values)
+
+
+def _pinned_eye_morph_targets(
+    side: str, morph_targets: tuple[tuple[str, float], ...], generated_weights: dict[str, float],
+):
+    mesh_record = next((item for item in _reference_mesh_catalog()["meshes"]
+                        if item.get("file_name") == "avatar_eye.llm"), None)
+    expected_type = {"left": "eyeBallLeftMesh", "right": "eyeBallRightMesh"}.get(side)
+    if mesh_record is None or expected_type is None:
+        raise RiggingError("Pinned Viewer eye side is unsupported")
+    ids = {str(item.get("parameter_id")) for item in mesh_record.get("morphs", ())
+           if item.get("mesh_type") == expected_type}
+    if not ids:
+        raise RiggingError(f"Pinned Viewer {side} eye morph mapping is unavailable")
+    default_id = min(ids, key=int)
+    manual = tuple((str(parameter_id), weight) for parameter_id, weight in morph_targets
+                   if str(parameter_id) in ids)
+    if len(manual) > 1:
+        raise RiggingError(f"Pinned Viewer {side} eye has multiple controls for one payload")
+    generated = tuple(
+        (str(parameter_id), weight) for parameter_id, weight in generated_weights.items()
+        if str(parameter_id) in ids
+    )
+    if manual:
+        return manual, (), (), default_id
+    options_by_id = {item.parameter_id: item for item in pinned_viewer_morph_options("avatar_eye.llm")}
+    valid_generated = tuple((parameter_id, weight) for parameter_id, weight in generated
+                            if (type(weight) in (int, float) and math.isfinite(weight)
+                                and parameter_id in options_by_id
+                                and options_by_id[parameter_id].minimum <= weight
+                                <= options_by_id[parameter_id].maximum))
+    invalid_generated = tuple(parameter_id for parameter_id, _weight in generated
+                              if parameter_id not in {item[0] for item in valid_generated})
+    if len(valid_generated) == 1:
+        return (), valid_generated, invalid_generated, default_id
+    excluded = tuple(parameter_id for parameter_id, _weight in generated)
+    return (), (), excluded, default_id
+
+
 def pinned_viewer_reference_base_name(mesh_name: str) -> str:
     """Return only an LOD base explicitly named by the pinned catalog/XML."""
     lod_record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])
@@ -749,6 +852,7 @@ def build_viewer_reference_assembly_preview(
     driver_generated_weights: dict[str, float] | None = None,
     driver_excluded_parameters: tuple[str, ...] = (),
     skin_neutral: bool = False,
+    eye_sides: tuple[str, ...] | None = None,
 ) -> ViewerReferenceAssemblyPreview:
     """Build an isolated assembly from only exact weighted meshes at one LOD.
 
@@ -812,6 +916,40 @@ def build_viewer_reference_assembly_preview(
             driver_morph_targets=resolved_drivers,
             driver_excluded_parameters=tuple(sorted(excluded)),
         ))
+    selected_eye_sides = (
+        ("left", "right") if lod == 0 else ()
+    ) if eye_sides is None else tuple(eye_sides)
+    if (len(set(selected_eye_sides)) != len(selected_eye_sides)
+            or any(side not in {'left', 'right'} for side in selected_eye_sides)
+            or (lod != 0 and selected_eye_sides)):
+        raise RiggingError("Pinned Viewer eyes are available only as unique LOD 0 instances")
+    if selected_eye_sides:
+        transforms = pinned_viewer_eye_attachment_transforms()
+        for side in selected_eye_sides:
+            side_targets, side_drivers, side_excluded, default_id = _pinned_eye_morph_targets(
+                side, tuple(morph_targets), generated,
+            )
+            driver_targets = tuple((parameter_id, weight) for parameter_id, weight in side_drivers)
+            effective_targets = side_targets or driver_targets
+            eye = build_viewer_reference_preview(
+                default_id, 0.0, mesh_name="avatar_eye.llm", morph_targets=effective_targets,
+            )
+            if side_drivers:
+                driver_parameters = tuple((parameter_id, "Eyeball_Size", float(weight))
+                                          for parameter_id, weight in side_drivers)
+                eye = replace(
+                    eye, morph_parameters=(), driver_morph_parameters=driver_parameters,
+                    parameter_id=driver_parameters[0][0], parameter_name="Eyeball_Size",
+                    weight=driver_parameters[0][2],
+                )
+            if side_excluded:
+                eye = replace(eye, driver_excluded_parameters=tuple(sorted(set(
+                    eye.driver_excluded_parameters + side_excluded
+                ))))
+            translation = transforms[side]
+            positioned = tuple(tuple(vertex[axis] + translation[axis] for axis in range(3))
+                               for vertex in eye.positions)
+            parts.append(replace(eye, positions=positioned, instance_name=f"eye_{side}"))
     return ViewerReferenceAssemblyPreview(REFERENCE_ID, lod, tuple(parts))
 
 

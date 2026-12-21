@@ -1326,6 +1326,7 @@ class ViewportCanvas(QOpenGLWidget):
                 "avatar_upper_body.llm": (77, 174, 126),
                 "avatar_lower_body.llm": (85, 130, 198),
                 "avatar_skirt.llm": (205, 118, 141),
+                "avatar_eye.llm": (121, 191, 204),
             }
             frame = project_reference_surfaces(
                 tuple((part.positions, part.faces, colors[
@@ -2303,6 +2304,7 @@ class NexusMainWindow(QMainWindow):
             "avatar_eyelashes.llm": True, "avatar_upper_body.llm": True,
             "avatar_lower_body.llm": True, "avatar_skirt.llm": True,
         }
+        self._viewer_reference_eye_visibility = {"left": True, "right": True}
         self._viewer_reference_extra_morph_weights: dict[str, float] = {}
         self._weight_transfer_worker = None
         self._weight_transfer_progress_dialog = None
@@ -2683,10 +2685,16 @@ class NexusMainWindow(QMainWindow):
             blocker = QSignalBlocker(control)
             control.setChecked(bool(self._viewer_reference_assembly_visibility[mesh_name]))
             del blocker
+        eye_available = lod == 0
+        for side, control in getattr(self, "viewer_reference_eye_visibility_controls", {}).items():
+            control.setEnabled(eye_available)
+            blocker = QSignalBlocker(control)
+            control.setChecked(bool(self._viewer_reference_eye_visibility[side]))
+            del blocker
         labels = ", ".join(item.file_name.removeprefix("avatar_").removesuffix(".llm")
                             for item in available)
         self.viewer_reference_assembly_visibility_status.setText(
-            f"LOD {lod}: {labels}; unweighted eye excluded"
+            f"LOD {lod}: {labels}; eyes {'available' if eye_available else 'excluded'}"
         )
 
     def _set_viewer_reference_assembly_visibility(self, mesh_name: str, visible: bool):
@@ -2711,6 +2719,12 @@ class NexusMainWindow(QMainWindow):
                 )
                 return
         self._viewer_reference_assembly_visibility[mesh_name] = bool(visible)
+        self._update_viewer_morph_reference_preview()
+
+    def _set_viewer_reference_eye_visibility(self, side: str, visible: bool):
+        if side not in self._viewer_reference_eye_visibility:
+            return
+        self._viewer_reference_eye_visibility[side] = bool(visible)
         self._update_viewer_morph_reference_preview()
 
     def _build_viewer_reference_assembly(self) -> ViewerReferenceAssemblyPreview:
@@ -2740,6 +2754,8 @@ class NexusMainWindow(QMainWindow):
             driver_generated_weights=generated,
             driver_excluded_parameters=excluded,
             skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
+            eye_sides=(tuple(side for side, visible in self._viewer_reference_eye_visibility.items()
+                             if visible) if lod == 0 else ()),
         )
 
     def _set_viewer_reference_morph_options(self, mesh_name: str, preferred_id: str | None = None):
@@ -3017,13 +3033,13 @@ class NexusMainWindow(QMainWindow):
                 + "The scene is hidden; preview camera changes and mesh are temporary and not saved."
             )
         details = "; ".join(
-            f"{part.mesh_name}: {cls._viewer_reference_morph_summary(part)}; "
+            f"{part.instance_name or part.mesh_name}: {cls._viewer_reference_morph_summary(part)}; "
             f"drivers {cls._viewer_reference_driver_summary(part)}"
             for part in preview.parts
         )
         mode = "neutral skinning on" if preview.parts[0].skin_mode == "viewer_neutral_palette" else "raw"
         return (
-            f"REFERENCE ONLY: assembled weighted Viewer LOD {preview.lod}; "
+            f"REFERENCE ONLY: assembled Viewer LOD {preview.lod}; "
             f"{len(preview.parts)} visible parts; {mode}. {details}. "
             "Preview geometry and cameras are temporary; rendering does not change scene, save, recovery, undo, or exports. "
             "Editing driver-source values uses the normal undoable rig-shape operation."
@@ -5589,6 +5605,16 @@ class NexusMainWindow(QMainWindow):
             assembly_visibility_layout.addWidget(control)
         self.viewer_reference_assembly_visibility_status = QLabel("Choose visible weighted parts")
         assembly_visibility_layout.addWidget(self.viewer_reference_assembly_visibility_status, 1)
+        self.viewer_reference_eye_visibility_controls = {}
+        for side, label in (("left", "Left eye"), ("right", "Right eye")):
+            control = QCheckBox(label)
+            control.setChecked(True)
+            control.toggled.connect(
+                lambda checked, source_side=side:
+                self._set_viewer_reference_eye_visibility(source_side, checked)
+            )
+            self.viewer_reference_eye_visibility_controls[side] = control
+            assembly_visibility_layout.addWidget(control)
         shape_form.addRow("Visible reference parts", assembly_visibility_widget)
         self._refresh_viewer_reference_assembly_controls()
         self.viewer_reference_morph_selector = QComboBox()

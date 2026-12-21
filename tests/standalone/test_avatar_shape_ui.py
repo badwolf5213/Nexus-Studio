@@ -383,18 +383,26 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.assertIsInstance(preview, ViewerReferenceAssemblyPreview)
             self.assertEqual(0, preview.lod)
             self.assertNotIn("avatar_hair.llm", tuple(part.mesh_name for part in preview.parts))
-            self.assertNotIn("avatar_eye.llm", tuple(part.mesh_name for part in preview.parts))
-            self.assertTrue(all(part.skin_mode == "viewer_neutral_palette" for part in preview.parts))
-            self.assertEqual(5, len(preview.parts))
+            self.assertEqual({"eye_left", "eye_right"},
+                             {part.instance_name for part in preview.parts
+                              if part.instance_name is not None})
+            weighted = tuple(part for part in preview.parts if part.instance_name is None)
+            self.assertTrue(all(part.skin_mode == "viewer_neutral_palette" for part in weighted))
+            self.assertEqual(7, len(preview.parts))
+            self.window.viewer_reference_eye_visibility_controls["left"].setChecked(False)
+            preview = self.window._viewer_morph_reference_preview
+            self.assertEqual({"eye_right"}, {part.instance_name for part in preview.parts
+                                             if part.instance_name is not None})
+            self.window.viewer_reference_eye_visibility_controls["left"].setChecked(True)
             self.window.viewer_reference_assembly_visibility_controls[
                 "avatar_skirt.llm"
             ].setChecked(False)
-            self.assertEqual(4, len(self.window._viewer_morph_reference_preview.parts))
+            self.assertEqual(6, len(self.window._viewer_morph_reference_preview.parts))
             self.window.viewer_reference_assembly_visibility_controls[
                 "avatar_skirt.llm"
             ].setChecked(True)
-            self.assertEqual(5, len(self.window._viewer_morph_reference_preview.parts))
-            self.assertIn("assembled weighted Viewer LOD 0",
+            self.assertEqual(7, len(self.window._viewer_morph_reference_preview.parts))
+            self.assertIn("assembled Viewer LOD 0",
                           self.window.viewer_reference_preview_status.text())
             self.assertEqual(before_scene, self.window.scene.to_dict())
             self.assertEqual(before_layout, self.window.layout.to_dict())
@@ -407,6 +415,8 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.assertFalse(self.window.viewer_reference_assembly_visibility_controls[
                 "avatar_eyelashes.llm"
             ].isEnabled())
+            self.assertFalse(self.window.viewer_reference_eye_visibility_controls["left"].isEnabled())
+            self.assertTrue(all(part.instance_name is None for part in preview.parts))
             self.assertEqual(4, len(preview.parts))
 
             save_scene_project(saved_during_path, name="during assembly", scene=self.window.scene,

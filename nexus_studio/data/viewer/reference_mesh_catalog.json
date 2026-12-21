@@ -46,28 +46,32 @@
           "maximum": 0.1,
           "minimum": -0.25,
           "name": "Eyeball_Size",
-          "parameter_id": "679"
+          "parameter_id": "679",
+          "mesh_type": "eyeBallLeftMesh"
         },
         {
           "default": 0.0,
           "maximum": 0.1,
           "minimum": -0.25,
           "name": "Eyeball_Size",
-          "parameter_id": "680"
+          "parameter_id": "680",
+          "mesh_type": "eyeBallRightMesh"
         },
         {
           "default": 0.0,
           "maximum": 0.25,
           "minimum": -0.25,
           "name": "Eyeball_Size",
-          "parameter_id": "687"
+          "parameter_id": "687",
+          "mesh_type": "eyeBallLeftMesh"
         },
         {
           "default": 0.0,
           "maximum": 0.25,
           "minimum": -0.25,
           "name": "Eyeball_Size",
-          "parameter_id": "688"
+          "parameter_id": "688",
+          "mesh_type": "eyeBallRightMesh"
         }
       ],
       "sha256": "58b30161e822a245bad3fd9089b231da150b073f041b79b3e9d079e8ccbe2618",

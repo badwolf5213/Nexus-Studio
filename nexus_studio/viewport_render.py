@@ -681,9 +681,9 @@ def project_reference_surface(positions, faces, viewport: ViewportState, width: 
 def project_reference_surfaces(surfaces, viewport: ViewportState, width: int, height: int,
                                *, face_limit=10_000) -> ViewportFrame:
     """Project bounded detached reference meshes through one copied camera."""
-    if (not isinstance(surfaces, (tuple, list)) or not surfaces or len(surfaces) > 6
+    if (not isinstance(surfaces, (tuple, list)) or not surfaces or len(surfaces) > 8
             or type(face_limit) is not int or not 1 <= face_limit <= 10_000):
-        raise ViewportRenderError("Reference assembly must contain one to six bounded meshes")
+        raise ViewportRenderError("Reference assembly must contain one to eight bounded meshes")
     total_faces = 0
     total_vertices = 0
     frames = []
