@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Pinned Second Life `.llm` surface-morph reference preview data.
+"""Pinned Second Life `.llm` reference parser and surface-morph preview data.
 
-This reads sparse morph channels from the pinned head mesh and applies one
-catalogued target to copies of its vertex attributes. It is reference-data
-tooling; it does not alter imported meshes, skin binds, or skeleton metadata.
+This reads pinned standard-mesh geometry, stored header/skin metadata, and
+sparse morph channels. Preview application remains limited to copied vertex
+attributes; parsed transforms, weights, and joint names are not evaluated.
+This does not alter imported meshes, skin binds, or skeleton metadata.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ MAX_FILE_BYTES = 4 * 1024 * 1024
 MAX_VERTICES = 100_000
 MAX_FACES = 100_000
 MAX_MORPHS = 2_000
+MAX_JOINT_NAMES = 256
 MAX_TOTAL_MORPH_VERTICES = 1_000_000
 NORMAL_SOFTEN_FACTOR = 0.65
 REFERENCE_MESH_CATALOG = "reference_mesh_catalog.json"
@@ -40,13 +42,34 @@ class ViewerMorph:
 
 
 @dataclass(frozen=True)
+class ViewerMeshTransform:
+    """Transform values stored in one pinned Linden mesh header.
+
+    `stored_rotation_order` is preserved verbatim. The pinned Viewer reader
+    currently overrides that byte to order zero before creating its rotation.
+    """
+
+    position: tuple[float, float, float]
+    rotation: tuple[float, float, float]
+    stored_rotation_order: int
+    scale: tuple[float, float, float]
+
+
+@dataclass(frozen=True)
 class ViewerMesh:
+    transform: ViewerMeshTransform
+    has_weights: bool
+    has_detail_uvs: bool
     positions: tuple[tuple[float, float, float], ...]
     normals: tuple[tuple[float, float, float], ...]
     binormals: tuple[tuple[float, float, float], ...]
     uvs: tuple[tuple[float, float], ...]
+    detail_uvs: tuple[tuple[float, float], ...]
+    vertex_weights: tuple[float, ...]
     faces: tuple[tuple[int, int, int], ...]
+    joint_names: tuple[str, ...]
     morphs: tuple[ViewerMorph, ...]
+    source_sha256: str
 
 
 @dataclass(frozen=True)
@@ -85,7 +108,11 @@ class ViewerReferenceMeshOption:
 class ViewerLodMesh:
     file_name: str
     reference_mesh: str
+    transform: ViewerMeshTransform
+    has_weights: bool
+    has_detail_uvs: bool
     faces: tuple[tuple[int, int, int], ...]
+    source_sha256: str
 
 
 class _Reader:
@@ -118,12 +145,16 @@ class _Reader:
 
 
 def parse_viewer_llm(data: bytes) -> ViewerMesh:
-    """Parse the base geometry and sparse morph channels from a Linden mesh."""
+    """Parse immutable geometry, stored transform/skin metadata, and morphs."""
     r = _Reader(data)
     if r.take(24).rstrip(b"\0") != HEADER:
         raise RiggingError("Viewer mesh is not Linden Binary Mesh 1.0")
     has_weights, has_detail_uvs = r.unpack("<BB")
-    r.take(12 + 12 + 1 + 12)  # mesh position, rotation, order, scale
+    if has_weights not in (0, 1) or has_detail_uvs not in (0, 1):
+        raise RiggingError("Viewer mesh header flags are invalid")
+    transform = ViewerMeshTransform(
+        r.unpack("<fff"), r.unpack("<fff"), r.unpack("<B")[0], r.unpack("<fff"),
+    )
     vertex_count, = r.unpack("<H")
     if vertex_count == 0 or vertex_count > MAX_VERTICES:
         raise RiggingError("Viewer mesh vertex count is outside the supported bound")
@@ -131,10 +162,8 @@ def parse_viewer_llm(data: bytes) -> ViewerMesh:
     normals = r.vecs(vertex_count, 3)
     binormals = r.vecs(vertex_count, 3)
     uvs = r.vecs(vertex_count, 2)
-    if has_detail_uvs:
-        r.take(vertex_count * 8)
-    if has_weights:
-        r.take(vertex_count * 4)
+    detail_uvs = r.vecs(vertex_count, 2) if has_detail_uvs else ()
+    vertex_weights = tuple(r.unpack("<f")[0] for _ in range(vertex_count)) if has_weights else ()
 
     face_count, = r.unpack("<H")
     if face_count > MAX_FACES:
@@ -142,11 +171,20 @@ def parse_viewer_llm(data: bytes) -> ViewerMesh:
     faces = tuple(r.unpack("<HHH") for _ in range(face_count))
     if any(index >= vertex_count for face in faces for index in face):
         raise RiggingError("Viewer mesh face index is out of range")
+    joint_names: list[str] = []
     if has_weights:
         joint_count, = r.unpack("<H")
-        if joint_count > 256:
+        if joint_count > MAX_JOINT_NAMES:
             raise RiggingError("Viewer mesh joint count is outside the supported bound")
-        r.take(joint_count * 64)
+        for _ in range(joint_count):
+            raw_name = r.take(64)
+            try:
+                name = raw_name.split(b"\0", 1)[0].decode("ascii", errors="strict")
+            except UnicodeDecodeError as exc:
+                raise RiggingError("Viewer mesh contains a non-ASCII joint name") from exc
+            if not name:
+                raise RiggingError("Viewer mesh contains an empty joint name")
+            joint_names.append(name)
 
     morphs: list[ViewerMorph] = []
     total_morph_vertices = 0
@@ -186,7 +224,11 @@ def parse_viewer_llm(data: bytes) -> ViewerMesh:
         raise RiggingError("Viewer mesh morph count exceeds the supported bound")
     if len({morph.name for morph in morphs}) != len(morphs):
         raise RiggingError("Viewer mesh contains duplicate morph names")
-    return ViewerMesh(positions, normals, binormals, uvs, faces, tuple(morphs))
+    return ViewerMesh(
+        transform, bool(has_weights), bool(has_detail_uvs), positions, normals,
+        binormals, uvs, detail_uvs, vertex_weights, faces, tuple(joint_names),
+        tuple(morphs), hashlib.sha256(data).hexdigest(),
+    )
 
 
 def parse_viewer_lod_llm(
@@ -203,7 +245,9 @@ def parse_viewer_lod_llm(
     has_weights, has_detail_uvs = r.unpack("<BB")
     if has_detail_uvs not in (0, 1) or has_weights not in (0, 1):
         raise RiggingError("Viewer LOD mesh header flags are invalid")
-    r.take(12 + 12 + 1 + 12)  # Viewer LOD transform/header fields.
+    transform = ViewerMeshTransform(
+        r.unpack("<fff"), r.unpack("<fff"), r.unpack("<B")[0], r.unpack("<fff"),
+    )
     face_count, = r.unpack("<H")
     if face_count == 0 or face_count > MAX_FACES:
         raise RiggingError("Viewer LOD face count is outside the supported bound")
@@ -219,7 +263,10 @@ def parse_viewer_lod_llm(
     remap_count, = r.unpack("<i")
     if remap_count != 0 or r.at != len(data):
         raise RiggingError("Viewer LOD mesh contains unsupported trailing data")
-    return ViewerLodMesh(file_name, reference_mesh, faces)
+    return ViewerLodMesh(
+        file_name, reference_mesh, transform, bool(has_weights),
+        bool(has_detail_uvs), faces, hashlib.sha256(data).hexdigest(),
+    )
 
 
 def apply_viewer_morph(mesh: ViewerMesh, morph_name: str, weight: float):

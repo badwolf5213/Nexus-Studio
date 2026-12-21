@@ -1364,3 +1364,59 @@ The existing focused tests were rerun in isolated environment
 - `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` - **13 passed, 0 failed, 0 skipped**.
 - `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` - **9 passed, 0 failed, 0 skipped**. Existing coverage confirms single-mesh cancellation, project-switch cleanup, and unchanged scene/save data; it does not test assembled placement because assembly is blocked.
 - `git diff --check` - passed.
+
+
+### Pinned LLM transform and skin metadata parsing (2026-12-20)
+
+`parse_viewer_llm` now preserves the mesh header position, rotation, stored
+rotation-order byte, and scale; the detail-UV flag and values; per-vertex
+weight floats; joint names; geometry/morph arrays; and the SHA-256 of the
+source bytes. `pinned_viewer_mesh` continues to require catalog-matching byte
+size and SHA-256 before returning a mesh, so the metadata used by the app has
+pinned asset provenance. The LOD face parser now preserves its own header
+transform, flags, and source hash. LOD face files do not contain their own vertex weight arrays or joint-name
+list. Viewer `setupLOD` shares the referenced LOD 0 coordinate and weight
+arrays; the base mesh retains the joint-name records used by its skin path.
+
+The pinned Viewer reader `indra/llappearance/llpolymesh.cpp` at revision
+`6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7` (SHA-256
+`ebe99549e9c4207a806e55e2361aa54b3e2f6ce5ab0440d39269dee5313b12a8`) reads the stored header fields,
+then reads one float weight record per base vertex and fixed 64-byte joint
+names when the weight flag is set. It reads but overrides the stored rotation
+order to zero before constructing the mesh rotation. Nexus retains the stored
+byte and does not apply these fields to preview geometry. Weight floats are
+retained as read; this increment does not interpret them as a deformation
+formula or apply skinning.
+
+Exact pinned LOD 0 metadata was checked through the catalog-hash-verifying
+loader:
+
+| Asset | Stored position | Vertex weight floats | Joint names |
+| --- | --- | ---: | ---: |
+| `avatar_head.llm` | `(0, 9, 0)` | 1,132 | 2 |
+| `avatar_hair.llm` | `(0, 9, 0)` | 627 | 2 |
+| `avatar_eyelashes.llm` | `(0, 0, 0)` | 48 | 1 |
+| `avatar_upper_body.llm` | `(0, 9, 0)` | 2,211 | 12 |
+| `avatar_lower_body.llm` | `(0, 9, 0)` | 977 | 7 |
+| `avatar_eye.llm` | `(0, 0, 0)` | 0 (weight flag clear) | 0 |
+| `avatar_skirt.llm` | `(0, 9, 0)` | 182 | 6 |
+
+All seven pinned assets have zero stored rotation, stored rotation-order byte
+zero, unit scale, and no detail UV payload. Existing LOD 1-3 assets retain
+separate header transforms and hashes; their face payloads remain separate.
+
+Parser bounds and malformed-data checks cover invalid header flags, truncated
+records, nonfinite transforms/weights, joint counts above 256, and empty or
+non-ASCII joint names. Added tests also verify the exact pinned metadata,
+source hashes, different stored-position groups, and LOD header provenance.
+No preview code path consumes the new metadata, and no assembly or skin
+deformation was added. The effective Viewer meaning of its weight floats is
+not claimed here beyond the pinned reader's field layout; the stored rotation
+order is explicitly ignored by the pinned reader.
+
+Validation used isolated environment `C:\src\.aurora-nexus-ui-test-env`
+(CPython 3.11.9, `PySide6-Essentials==6.12.1`, offscreen Qt):
+
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` - **16 passed, 0 failed, 0 skipped**.
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` - **9 passed, 0 failed, 0 skipped**.
+- `git diff --check` - passed.

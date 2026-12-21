@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import struct
 import unittest
 from pathlib import Path
 import uuid
@@ -23,6 +25,33 @@ from nexus_studio.viewer_morphs import (
 
 
 class ViewerMorphTests(unittest.TestCase):
+    @staticmethod
+    def _minimal_llm(*, flags=(1, 1), transform=(0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0, 1.0, 1.0, 1.0),
+                     weights=(1.0,), joint_names=("mHead",)):
+        from nexus_studio.viewer_morphs import HEADER
+
+        data = bytearray(HEADER.ljust(24, b"\0"))
+        data.extend(bytes(flags))
+        data.extend(struct.pack("<3f3fB3f", *transform))
+        data.extend(struct.pack("<H", 1))
+        data.extend(struct.pack("<3f", 0.0, 0.0, 0.0))
+        data.extend(struct.pack("<3f", 0.0, 0.0, 1.0))
+        data.extend(struct.pack("<3f", 1.0, 0.0, 0.0))
+        data.extend(struct.pack("<2f", 0.0, 0.0))
+        if flags[1]:
+            data.extend(struct.pack("<2f", 0.25, 0.75))
+        if flags[0]:
+            for weight in weights:
+                data.extend(struct.pack("<f", weight))
+        data.extend(struct.pack("<H", 0))  # faces
+        if flags[0]:
+            data.extend(struct.pack("<H", len(joint_names)))
+            for name in joint_names:
+                raw_name = name if isinstance(name, bytes) else name.encode("ascii")
+                data.extend(raw_name.ljust(64, b"\0"))
+        data.extend(b"End Morphs".ljust(64, b"\0"))
+        return bytes(data)
+
     @staticmethod
     def _viewer_source_single_morph_reference(mesh, morph, weight):
         """Translate pinned LLPolyMorphTarget::apply from a neutral base.
@@ -140,6 +169,91 @@ class ViewerMorphTests(unittest.TestCase):
         self.assertIs(original_normals, mesh.normals)
         self.assertIs(original_uvs, mesh.uvs)
         self.assertEqual(mesh.positions, pinned_head_mesh().positions)
+
+    def test_pinned_mesh_transform_weights_joint_names_and_provenance_are_preserved(self):
+        expected = {
+            "avatar_head.llm": ((0.0, 9.0, 0.0), ("mHead", "mNeck"), True),
+            "avatar_hair.llm": ((0.0, 9.0, 0.0), ("mHead", "mNeck"), True),
+            "avatar_eyelashes.llm": ((0.0, 0.0, 0.0), ("mHead",), True),
+            "avatar_upper_body.llm": ((0.0, 9.0, 0.0), (
+                "mChest", "mCollarLeft", "mCollarRight", "mElbowLeft", "mElbowRight",
+                "mNeck", "mPelvis", "mShoulderLeft", "mShoulderRight", "mTorso",
+                "mWristLeft", "mWristRight",
+            ), True),
+            "avatar_lower_body.llm": ((0.0, 9.0, 0.0), (
+                "mAnkleLeft", "mAnkleRight", "mHipLeft", "mHipRight", "mKneeLeft",
+                "mKneeRight", "mPelvis",
+            ), True),
+            "avatar_eye.llm": ((0.0, 0.0, 0.0), (), False),
+            "avatar_skirt.llm": ((0.0, 9.0, 0.0), (
+                "mHipLeft", "mHipRight", "mKneeLeft", "mKneeRight", "mPelvis", "mTorso",
+            ), True),
+        }
+        catalog = json.loads((Path(__file__).parents[2] / "nexus_studio" / "data" / "viewer"
+                              / "reference_mesh_catalog.json").read_text(encoding="utf-8"))
+        hashes = {record["file_name"]: record["sha256"] for record in catalog["meshes"]}
+        for file_name, (expected_position, joint_names, has_weights) in expected.items():
+            with self.subTest(mesh=file_name):
+                mesh = pinned_viewer_mesh(file_name)
+                self.assertEqual(hashes[file_name], mesh.source_sha256)
+                self.assertEqual(expected_position, mesh.transform.position)
+                self.assertEqual((0.0, 0.0, 0.0), mesh.transform.rotation)
+                self.assertEqual(0, mesh.transform.stored_rotation_order)
+                self.assertEqual((1.0, 1.0, 1.0), mesh.transform.scale)
+                self.assertEqual(has_weights, mesh.has_weights)
+                self.assertEqual(joint_names, mesh.joint_names)
+                self.assertEqual(len(mesh.positions) if has_weights else 0,
+                                 len(mesh.vertex_weights))
+                self.assertEqual((), mesh.detail_uvs)
+                self.assertFalse(mesh.has_detail_uvs)
+                self.assertTrue(all(math.isfinite(weight) for weight in mesh.vertex_weights))
+
+    def test_llm_parser_bounds_flags_and_malformed_stored_fields(self):
+        from nexus_studio.viewer_morphs import MAX_JOINT_NAMES
+
+        valid = self._minimal_llm()
+        parsed = parse_viewer_llm(valid)
+        self.assertEqual((0.0, 9.0, 0.0), parsed.transform.position)
+        self.assertEqual((1.0,), parsed.vertex_weights)
+        self.assertEqual(("mHead",), parsed.joint_names)
+        self.assertEqual(((0.25, 0.75),), parsed.detail_uvs)
+        self.assertEqual(hashlib.sha256(valid).hexdigest(), parsed.source_sha256)
+        stored_order = parse_viewer_llm(self._minimal_llm(
+            transform=(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 5, 1.0, 1.0, 1.0),
+        ))
+        self.assertEqual(5, stored_order.transform.stored_rotation_order)
+
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(self._minimal_llm(flags=(2, 0)))
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(self._minimal_llm(flags=(0, 2)))
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(self._minimal_llm(transform=(float("inf"), 0, 0, 0, 0, 0, 0, 1, 1, 1)))
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(self._minimal_llm(weights=(float("nan"),)))
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(self._minimal_llm(joint_names=tuple("mHead" for _ in range(MAX_JOINT_NAMES + 1))))
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(self._minimal_llm(joint_names=("",)))
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(self._minimal_llm(joint_names=(b"mH\xffad",)))
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(valid[:-1])
+
+    def test_pinned_lod_parser_preserves_header_transform_and_provenance(self):
+        path = Path(__file__).parents[2] / "nexus_studio" / "data" / "viewer" / "avatar_head_3.llm"
+        raw = path.read_bytes()
+        lod = parse_viewer_lod_llm(
+            raw, file_name=path.name, reference_mesh="avatar_head.llm", reference_vertex_count=1132,
+        )
+        self.assertEqual((0.0, 9.0, 0.0), lod.transform.position)
+        self.assertEqual((0.0, 0.0, 0.0), lod.transform.rotation)
+        self.assertEqual(0, lod.transform.stored_rotation_order)
+        self.assertEqual((1.0, 1.0, 1.0), lod.transform.scale)
+        self.assertTrue(lod.has_weights)
+        self.assertFalse(lod.has_detail_uvs)
+        self.assertEqual("877049a7ddaabce74e5bed4414aa13085c71c06b13502374bb90e520be72d1cd",
+                         lod.source_sha256)
 
     def test_morph_application_rejects_unknown_target_and_nonfinite_weight(self):
         mesh = pinned_head_mesh()
