@@ -89,10 +89,13 @@ hierarchy/transform match or fingerprinted creator approval.
 The preview includes these source-listed LOD 0 targets: head (92 unique names,
 94 parameter IDs), hair (47/47), eyelashes (33/33), upper body (26/27), lower
 body (19/19), eye (1/4), and skirt (12/12). Seven morph names in the pinned
-`morph_masks` section are not exposed because their baked clothing or facial
-hair masks are unavailable: `Displace_Hair_Facial`, `Displace_Loose_Upperbody`,
-`Shirtsleeve_flair`, `Displace_Loose_Lowerbody`, `Leg_Longcuffs`,
-`Leg_Pantflair`, and `Low_Crotch`. Payloads without an exact per-mesh
+`morph_masks` section are not exposed because their per-vertex masks are
+generated from active baked-region alpha composites, including wearable
+textures and alpha parameters: `Displace_Hair_Facial`,
+`Displace_Loose_Upperbody`, `Shirtsleeve_flair`, `Displace_Loose_Lowerbody`,
+`Leg_Longcuffs`, `Leg_Pantflair`, and `Low_Crotch`. The pinned XML and LLM
+payloads do not contain those per-avatar composite pixels; exact pinned
+wearable texture and layer-state fixtures are unavailable. Payloads without an exact per-mesh
 `param_morph` entry are also excluded. Viewer driver combinations,
 appearance/material effects, seams, masked/physics morph behavior, and the
 complete avatar visual-parameter system are not included. The extracted records

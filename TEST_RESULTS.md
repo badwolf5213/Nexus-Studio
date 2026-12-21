@@ -1034,7 +1034,7 @@ The supported set totals 230 unique mesh/name pairs and 236 mesh-specific parame
 
 The pinned Viewer source was read from revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`. Its `indra/newview/character/avatar_lad.xml` is 354,436 bytes with SHA-256 `ace7a7aebac5bee593d2ec2f5a487404cf53859e54537d00e53173c8fa1ee2cd`. The sibling NLG Viewer checkout's `avatar_lad.xml` differs in bytes and was not used to derive mappings. Its seven LOD 0 `.llm` files were each byte-compared with the same-named pinned Viewer file before being copied into the Nexus checkout. Their individual SHA-256 values are recorded in the JSON catalog and `licenses/SL_AVATAR_SHAPE_ATTRIBUTION.md`; runtime preview loading also checks size and SHA-256 against the catalog.
 
-Seven payloads named in the pinned `morph_masks` section are excluded because their baked masks are not available: `Displace_Hair_Facial`, `Displace_Loose_Upperbody`, `Shirtsleeve_flair`, `Displace_Loose_Lowerbody`, `Leg_Longcuffs`, `Leg_Pantflair`, and `Low_Crotch`. Other payloads without an exact same-mesh `param_morph` record are not selectable. Each selected target applies to copied arrays from one pinned mesh. The preview stays outside project scenes, undo, recovery, save and export. There is no imported-mesh vertex or coordinate correspondence, so imported project geometry is not morphed. Mesh combinations, seam remapping, baked-mask effects, physics morphs, broader appearance drivers, Viewer parity, and in-world acceptance remain unsupported or unverified.
+Seven payloads named in the pinned `morph_masks` section are excluded: `Displace_Hair_Facial`, `Displace_Loose_Upperbody`, `Shirtsleeve_flair`, `Displace_Loose_Lowerbody`, `Leg_Longcuffs`, `Leg_Pantflair`, and `Low_Crotch`. Their masks are dynamic baked-region alpha composites, not standalone images embedded in the XML or LLM payload. Other payloads without an exact same-mesh `param_morph` record are not selectable. Each selected target applies to copied arrays from one pinned mesh. The preview stays outside project scenes, undo, recovery, save and export. There is no imported-mesh vertex or coordinate correspondence, so imported project geometry is not morphed. Mesh combinations, seam remapping, baked-mask effects, physics morphs, broader appearance drivers, Viewer parity, and in-world acceptance remain unsupported or unverified.
 
 Focused validation used the existing isolated environment `C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9, pinned `PySide6-Essentials==6.12.1` from `requirements-standalone-ui.txt`; no global installation or dependency pin changes):
 
@@ -1043,3 +1043,84 @@ Focused validation used the existing isolated environment `C:\src\.aurora-nexus-
 - `git diff --check` - passed.
 
 No Viewer output, Viewer parity, in-world/grid acceptance, Avastar acceptance, or installer validation was performed.
+
+### Investigation of the seven mask-dependent morphs (2026-12-20)
+
+The authoritative source checked was Second Life Viewer revision
+`6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`. Its pinned
+`indra/newview/character/avatar_lad.xml` is 354,436 bytes, SHA-256
+`ace7a7aebac5bee593d2ec2f5a487404cf53859e54537d00e53173c8fa1ee2cd` (same
+hash as `nexus_studio/data/viewer/reference_mesh_catalog.json`). Its seven
+`morph_mask` entries set region/layer associations: head/facialhair for
+`Displace_Hair_Facial`, upper_body/upper_clothes for `Displace_Loose_Upperbody`
+and `Shirtsleeve_flair`, and lower_body/lower_pants for the other four.
+`invert` is omitted for all seven, so the XML parser default is false.
+
+Pinned runtime source establishes that these associations do not name a baked
+mask asset. `llavatarappearance.cpp` parses region, layer, morph name and
+optional invert, maps region to the baked texture set, and registers the morph.
+`lltexlayer.cpp` `LLTexLayerSet::gatherMorphMaskAlpha` clears output alpha to
+255, gathers alpha from active layers, then renders/resets alpha-mask texture
+state. The `upper_clothes` and `lower_pants` XML layers use local textures
+`upper_shirt` and `lower_pants`; those wearable images are not included as exact
+pinned fixtures. The `facialhair` layer includes `head_hair.tga` with
+`file_is_mask="false"` and driven facial-hair alpha parameters. The layer alpha
+is dependent on avatar/wearable layer state; an individual clothing or
+facial-hair texture ingredient is not the resulting mask.
+
+`llvoavatar.cpp` applies the resulting region alpha to each registered masked
+morph. `llpolymorph.cpp` `LLPolyVertexMask::generateMask` samples the final
+alpha component at each sparse morph vertex's UV-derived pixel coordinate,
+normalizes byte alpha to 0..1, applies optional inversion, then caches weights.
+The morph's sparse position, normal, binormal, UV and clothing deltas are scaled
+by those per-vertex weights. Therefore treating these payloads as unmasked, or
+substituting a guessed mask texture, changes their behavior.
+
+Fetched pinned runtime source hashes:
+
+- `indra/llappearance/llavatarappearance.cpp`: SHA-256
+  `91403fe08eaf4a0f16525aa95b2d2edb153828b4a0a35bff5c1e8c08825abbab`
+- `indra/llappearance/lltexlayer.cpp`: SHA-256
+  `82df77ca1794d855e091eaa74a9cc4d0a88707355635bc162a3f8ffa7d6a97b9`
+- `indra/llappearance/llpolymorph.cpp`: SHA-256
+  `c589ea52c67354bbd1389d34bed7fe6127167ce82fe98dadce49f6936231939e`
+- `indra/newview/llvoavatar.cpp`: SHA-256
+  `f852e00818aaa612603a64aa40c300cfc4829c15847eccce8f50b237f3d75e1a`
+
+The sibling NLG checkout is at `1946c189710655d891d46488918f31deb84a8be7`;
+its `avatar_lad.xml` differs from the pinned file, and its bake directory
+contains TGA ingredients (including facial-hair and clothing alpha images).
+Those local files were not established as byte-identical inputs from the
+pinned revision or as final per-avatar baked composites. The inspected NLG
+candidate TGA SHA-256 values were:
+
+| NLG candidate | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `facehair_chincurtains_alpha.tga` | 34,610 | `a855d69630f404ea71a95c8df9a9c32a64e226514973296928a782a33c596b54` |
+| `facehair_moustache_alpha.tga` | 14,017 | `b373c83536c7f2bbb3456b615a9ce5c8826e3ee11af0cc2dccd094070bc6be24` |
+| `facehair_sideburns_alpha.tga` | 27,328 | `2c530eeae1dd16ea512080fb2245409dfdc6fab037ad73253256350e66ef681d` |
+| `facehair_soulpatch_alpha.tga` | 11,277 | `edbdd8ceedb7edba67e4fe542e949536737e29786dddbc84ffa8506fa678e79d` |
+| `jacket_length_lower_alpha.tga` | 9,768 | `e6f7c87f356258c317d49a4e9b28f6a64893c136cb10fd39fbb18999c7282a66` |
+| `jacket_length_upper_alpha.tga` | 14,617 | `2d40a4c818a05c3112c8185c9ac5fe96a6cc1675722ec73ee310e1a3d5d55801` |
+| `pants_length_alpha.tga` | 26,843 | `dcbdfd9be0fe0ee3948f18681ec3076b060dac9be4ab90ee24ba29cdb06fd23b` |
+| `shirt_sleeve_alpha.tga` | 72,196 | `363654ffdd35d80f42c13e13c834d349e925210b940a2abfe97c2d9f833eb359` |
+
+`head_alpha.tga` was also inspected (6,066 bytes, SHA-256
+`6b8b7d9bc4dd54f6b2a1d977875f02d00e687608749089fa7a504531718cf877`). Their
+asset-level pinned provenance and applicable license path were not established
+from the inspected project records. No mask image was copied or added, so
+there is no new asset attribution/license claim. Existing Linden artwork
+attribution remains in `licenses/SL_AVATAR_SHAPE_ATTRIBUTION.md`.
+
+Blocker: exact pinned wearable local texture inputs and active layer/alpha
+parameter state needed to generate expected composite pixels are unavailable.
+Without those, no Viewer-derived per-vertex expected mask weights can be
+produced for faithful regression tests. The seven payloads remain excluded; no
+source behavior or reference asset was changed.
+
+Validation in existing isolated environment `C:\src\.aurora-nexus-ui-test-env`
+(CPython 3.11.9, `PySide6-Essentials==6.12.1`, no dependency changes):
+
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **7 passed, 0 failed, 0 skipped**.
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` — **8 passed, 0 failed, 0 skipped**.
+- `git diff --check` — passed.
