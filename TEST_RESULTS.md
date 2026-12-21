@@ -1277,3 +1277,41 @@ Validation in existing isolated environment `C:\src\.aurora-nexus-ui-test-env`
 - `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **7 passed, 0 failed, 0 skipped**.
 - `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` — **8 passed, 0 failed, 0 skipped**.
 - `git diff --check` — passed.
+
+
+### Pinned Viewer LOD 3 reference previews (2026-12-20)
+
+The authoritative mesh list and base mappings come from pinned Second Life
+Viewer revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`'s
+`indra/newview/character/avatar_lad.xml` (354,436 bytes, SHA-256
+`ace7a7aebac5bee593d2ec2f5a487404cf53859e54537d00e53173c8fa1ee2cd`). Its
+LOD 3 entries explicitly map head, hair, upper body, lower body, and skirt to
+their corresponding LOD 0 vertex meshes. No eye or eyelashes LOD 3 entry with
+an explicit reference is present. The five exact mesh payloads were fetched
+from that pinned source and stored unmodified; parser validation confirmed
+their separate face sets and indices against the declared LOD 0 vertex counts:
+
+| Asset | Reference | Faces | Bytes | SHA-256 |
+| --- | --- | ---: | ---: | --- |
+| `avatar_head_3.llm` | `avatar_head.llm` | 277 | 1,797 | `877049a7ddaabce74e5bed4414aa13085c71c06b13502374bb90e520be72d1cd` |
+| `avatar_hair_3.llm` | `avatar_hair.llm` | 285 | 1,845 | `8e8414703f8800129215e01c90b3ab1827b682c8dcc2b29349df5ebc0e231bcf` |
+| `avatar_upper_body_3.llm` | `avatar_upper_body.llm` | 737 | 4,557 | `e50e97d1a03928f1e5ebabd2737d25d030885296a48e7aa0fea6055f21ada680` |
+| `avatar_lower_body_3.llm` | `avatar_lower_body.llm` | 330 | 2,115 | `d4283f20871fdea044d0602089e7717d7a481187885c23c5cc6d4eee24852eba` |
+| `avatar_skirt_3.llm` | `avatar_skirt.llm` | 176 | 1,191 | `232f11049767ecc3191a0d43075b2d514562669ab724dc8b62355adf544b0069` |
+
+Catalog records, selector entries, and face-only assets remain per LOD. Morph
+selection resolves through each explicit LOD 0 reference and applies to copied
+LOD 0 arrays; the selected LOD contributes its own face list. No imported mesh
+is targeted. The LOD 3 morph preview test checked each mesh with a partial
+weight and confirmed its output positions equal the referenced LOD 0 preview,
+while its mesh name and face set remain LOD 3-specific. This checks the
+existing source-formula path only; no running Viewer output was compared, and
+there is no Viewer parity or in-world acceptance claim.
+
+Validation used isolated environment `C:\src\.aurora-nexus-ui-test-env`
+(CPython 3.11.9, `PySide6-Essentials==6.12.1`), offscreen Qt, with no dependency
+pin changes:
+
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` - **13 passed, 0 failed, 0 skipped**.
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` - **9 passed, 0 failed, 0 skipped**. The project-switch case opened an LOD 3 reference preview, then confirmed temporary state cleared and replacement scene data stayed unchanged.
+- `git diff --check` - passed.

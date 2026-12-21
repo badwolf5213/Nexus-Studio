@@ -5112,6 +5112,7 @@ class NexusMainWindow(QMainWindow):
             *pinned_viewer_reference_meshes(),
             *pinned_viewer_reference_lod_meshes(1),
             *pinned_viewer_reference_lod_meshes(2),
+            *pinned_viewer_reference_lod_meshes(3),
         ):
             label = f"LOD {mesh.lod}: {mesh.file_name}" if mesh.lod else mesh.file_name
             self.viewer_reference_mesh_selector.addItem(label, mesh.file_name)

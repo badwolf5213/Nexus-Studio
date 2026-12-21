@@ -121,3 +121,20 @@ SHA-256 values are recorded in `nexus_studio/data/viewer/reference_mesh_catalog.
 Each LOD keeps its own face topology and selector entry; no vertex mapping is
 inferred. Eye LOD 2 has no pinned file/reference, and no eyelashes LOD 2 asset
 or XML mesh entry exists, so neither is exposed.
+
+Five LOD 3 face-only meshes are bundled for separate reference previews:
+`avatar_head_3.llm`, `avatar_hair_3.llm`, `avatar_upper_body_3.llm`,
+`avatar_lower_body_3.llm`, and `avatar_skirt_3.llm`. Each has an explicit
+`reference` attribute in the pinned `avatar_lad.xml` naming its LOD 0 vertex
+source. The assets retain separate face sets and selector entries; no
+cross-LOD vertex mapping is inferred. Their sizes and SHA-256 values are
+recorded in the catalog and below. No pinned eye or eyelashes LOD 3 mapping is
+included.
+
+| Pinned asset | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [`avatar_head_3.llm`](https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_head_3.llm) | 1,797 | `877049a7ddaabce74e5bed4414aa13085c71c06b13502374bb90e520be72d1cd` |
+| [`avatar_hair_3.llm`](https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_hair_3.llm) | 1,845 | `8e8414703f8800129215e01c90b3ab1827b682c8dcc2b29349df5ebc0e231bcf` |
+| [`avatar_upper_body_3.llm`](https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_upper_body_3.llm) | 4,557 | `e50e97d1a03928f1e5ebabd2737d25d030885296a48e7aa0fea6055f21ada680` |
+| [`avatar_lower_body_3.llm`](https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_lower_body_3.llm) | 2,115 | `d4283f20871fdea044d0602089e7717d7a481187885c23c5cc6d4eee24852eba` |
+| [`avatar_skirt_3.llm`](https://github.com/secondlife/viewer/blob/6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/indra/newview/character/avatar_skirt_3.llm) | 1,191 | `232f11049767ecc3191a0d43075b2d514562669ab724dc8b62355adf544b0069` |

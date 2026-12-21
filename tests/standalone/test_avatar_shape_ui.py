@@ -244,12 +244,12 @@ class AvatarShapePanelTests(unittest.TestCase):
             save_scene_project(path, name="replacement", scene=replacement,
                                project_id=str(uuid.uuid4()))
             expected_scene = load_scene_project(path).scene.to_dict()
-            lod_index = self.window.viewer_reference_mesh_selector.findData("avatar_upper_body_2.llm")
+            lod_index = self.window.viewer_reference_mesh_selector.findData("avatar_upper_body_3.llm")
             self.assertGreaterEqual(lod_index, 0)
             self.window.viewer_reference_mesh_selector.setCurrentIndex(lod_index)
             self.window.viewer_reference_morph_weight.setValue(0.5)
             self.assertTrue(self.window.open_viewer_morph_reference_preview())
-            self.assertEqual("avatar_upper_body_2.llm",
+            self.assertEqual("avatar_upper_body_3.llm",
                              self.window._viewer_morph_reference_preview.mesh_name)
             canvas = next(iter(self.window._canvases.values()))
             canvas._frame = object()
