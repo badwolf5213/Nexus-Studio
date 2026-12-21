@@ -231,7 +231,8 @@ class AvatarShapePanelTests(unittest.TestCase):
         preview = self.window._viewer_morph_reference_preview
         self.assertEqual("viewer_neutral_palette", preview.skin_mode)
         self.assertIn("avatar-local space", self.window.viewer_reference_preview_status.text())
-        self.assertIn("Header/model-view placement is outside", self.window.viewer_reference_preview_status.text())
+        self.assertIn("weighted draw path does not apply mesh-header transforms",
+                      self.window.viewer_reference_preview_status.text())
         self.assertEqual(before_scene, self.window.scene.to_dict())
         self.assertEqual(before_layout, self.window.layout.to_dict())
         self.assertEqual(before_dirty, self.window.dirty)
@@ -515,7 +516,9 @@ class AvatarShapePanelTests(unittest.TestCase):
                              driven_preview.morph_parameters)
             self.assertNotEqual(raw_preview.positions, driven_preview.positions)
             self.assertIn("Shape drivers: Big_Brow (ID 20001) weight 1; "
-                          "Arced_Eyebrows (ID 872) weight 0.5; shared-target conflicts are excluded",
+                          "Arced_Eyebrows (ID 872) weight 0.5",
+                          self.window.viewer_reference_preview_status.text())
+            self.assertIn("unsupported/ambiguous IDs excluded: 30001, 30031",
                           self.window.viewer_reference_preview_status.text())
             self.window.viewer_reference_morph_selector.setCurrentIndex(
                 self.window.viewer_reference_morph_selector.findData("20001")
@@ -543,10 +546,16 @@ class AvatarShapePanelTests(unittest.TestCase):
                 parameter_id for parameter_id, _name, _weight
                 in self.window._viewer_morph_reference_preview.driver_morph_parameters
             ))
-            self.window.close_viewer_morph_reference_preview()
+            stored_shape_values = dict(self.window.scene.skeletons[self.rig_id].avatar_shape_values)
+            self.window.viewer_reference_preview_reset_button.click()
             self.assertIsNone(self.window._viewer_morph_reference_preview)
+            self.assertFalse(self.window.viewer_reference_shape_drivers.isChecked())
+            self.assertFalse(self.window.viewer_reference_skin_neutral.isChecked())
+            self.assertEqual(0.0, self.window.viewer_reference_morph_weight.value())
             self.assertEqual(before_scene, self.window.scene.to_dict())
             self.assertEqual(before_dirty, self.window.dirty)
+            self.assertEqual(stored_shape_values,
+                             self.window.scene.skeletons[self.rig_id].avatar_shape_values)
 
     def test_shape_xml_import_original_export_current_export_and_undo(self):
         from unittest.mock import patch

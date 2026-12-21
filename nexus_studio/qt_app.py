@@ -2747,20 +2747,35 @@ class NexusMainWindow(QMainWindow):
         targets.extend(self._viewer_reference_extra_morph_weights.items())
         return tuple(targets)
 
-    def _viewer_reference_driver_targets(self):
+    def _viewer_reference_driver_state(self):
         if not self.viewer_reference_shape_drivers.isChecked():
-            return ()
+            return (), ()
         rig = self._active_shape_rig()
         if rig is None:
-            return ()
+            return (), ()
         _effective, report = evaluate_parameter_drivers(
             dict(rig.avatar_shape_values), rig.avatar_shape_sex,
             include_defaults=bool(rig.avatar_shape_xml_source_b64),
         )
-        return resolve_viewer_driver_morph_targets(
+        manual_targets = self._viewer_reference_morph_targets()
+        targets = resolve_viewer_driver_morph_targets(
             self.viewer_reference_mesh_selector.currentData(), report["generated"],
-            self._viewer_reference_morph_targets(),
+            manual_targets,
         )
+        mesh_options = pinned_viewer_morph_options(self.viewer_reference_mesh_selector.currentData())
+        options_by_id = {item.parameter_id: item for item in mesh_options}
+        manual_ids = {str(parameter_id) for parameter_id, _weight in manual_targets}
+        manual_names = {options_by_id[parameter_id].name for parameter_id in manual_ids
+                        if parameter_id in options_by_id}
+        accepted_ids = {parameter_id for parameter_id, _weight in targets}
+        excluded = set(report["unsupported_targets"])
+        for parameter_id in report["generated"]:
+            option = options_by_id.get(str(parameter_id))
+            if (str(parameter_id) in accepted_ids or str(parameter_id) in manual_ids
+                    or (option is not None and option.name in manual_names)):
+                continue
+            excluded.add(str(parameter_id))
+        return targets, tuple(sorted(excluded, key=int))
 
     def _refresh_viewer_driver_source_options(self):
         if not hasattr(self, "viewer_reference_driver_source_selector"):
@@ -2862,11 +2877,19 @@ class NexusMainWindow(QMainWindow):
     @staticmethod
     def _viewer_reference_driver_summary(preview: ViewerReferencePreview) -> str:
         if not preview.driver_morph_parameters:
-            return "no supported driver outputs; shared-target conflicts are excluded"
-        return "; ".join(
-            f"{name} (ID {parameter_id}) weight {weight:g}"
-            for parameter_id, name, weight in preview.driver_morph_parameters
-        ) + "; shared-target conflicts are excluded"
+            summary = "no supported driver outputs"
+        else:
+            summary = "; ".join(
+                f"{name} (ID {parameter_id}) weight {weight:g}"
+                for parameter_id, name, weight in preview.driver_morph_parameters
+            )
+        if preview.driver_excluded_parameters:
+            listed = ", ".join(preview.driver_excluded_parameters[:8])
+            more = len(preview.driver_excluded_parameters) - min(8, len(preview.driver_excluded_parameters))
+            summary += f"; unsupported/ambiguous IDs excluded: {listed}"
+            if more:
+                summary += f" and {more} more"
+        return summary + "; shared-target conflicts are excluded"
 
     def _select_viewer_reference_mesh(self, *_args):
         mesh_name = self.viewer_reference_mesh_selector.currentData()
@@ -2895,11 +2918,13 @@ class NexusMainWindow(QMainWindow):
         try:
             mesh_name = self.viewer_reference_mesh_selector.currentData()
             parameter_id = self.viewer_reference_morph_selector.currentData()
+            driver_targets, excluded_driver_targets = self._viewer_reference_driver_state()
             preview = build_viewer_reference_preview(
                 parameter_id, self.viewer_reference_morph_weight.value(), mesh_name=mesh_name,
                 skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
                 morph_targets=self._viewer_reference_morph_targets(),
-                driver_morph_targets=self._viewer_reference_driver_targets(),
+                driver_morph_targets=driver_targets,
+                driver_excluded_parameters=excluded_driver_targets,
             )
             viewport_states = {
                 state.viewport_id: ViewportState.from_dict(state.to_dict())
@@ -2914,7 +2939,7 @@ class NexusMainWindow(QMainWindow):
                 f"{self._viewer_reference_morph_summary(preview)}. "
                 f"Shape drivers: {self._viewer_reference_driver_summary(preview)}. "
                 + ("Neutral Viewer skin palette is applied in avatar-local space. "
-                   "Header/model-view placement is outside this preview. "
+                   "The pinned weighted draw path does not apply mesh-header transforms; this preview uses its own viewport camera. "
                    if preview.skin_mode == "viewer_neutral_palette" else "")
                 + "The scene is hidden; preview camera changes and mesh are temporary and not saved."
             )
@@ -2934,18 +2959,20 @@ class NexusMainWindow(QMainWindow):
             parameter_id = self.viewer_reference_morph_selector.currentData()
             weight = self.viewer_reference_morph_weight.value()
             mesh_name = self.viewer_reference_mesh_selector.currentData()
+            driver_targets, excluded_driver_targets = self._viewer_reference_driver_state()
             self._viewer_morph_reference_preview = build_viewer_reference_preview(
                 parameter_id, weight, mesh_name=mesh_name,
                 skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
                 morph_targets=self._viewer_reference_morph_targets(),
-                driver_morph_targets=self._viewer_reference_driver_targets(),
+                driver_morph_targets=driver_targets,
+                driver_excluded_parameters=excluded_driver_targets,
             )
             self.viewer_reference_preview_status.setText(
                 f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
                 f"{self._viewer_reference_morph_summary(self._viewer_morph_reference_preview)}. "
                 f"Shape drivers: {self._viewer_reference_driver_summary(self._viewer_morph_reference_preview)}. "
                 + ("Neutral Viewer skin palette is applied in avatar-local space. "
-                   "Header/model-view placement is outside this preview. "
+                   "The pinned weighted draw path does not apply mesh-header transforms; this preview uses its own viewport camera. "
                    if self._viewer_morph_reference_preview.skin_mode == "viewer_neutral_palette"
                    else "")
                 + "The scene is hidden; preview camera changes and mesh are temporary and not saved."
@@ -2978,6 +3005,12 @@ class NexusMainWindow(QMainWindow):
         self._viewer_morph_reference_preview = None
         self._viewer_morph_reference_viewports = {}
         self._viewer_reference_extra_morph_weights = {}
+        for control_name in ("viewer_reference_skin_neutral", "viewer_reference_shape_drivers"):
+            control = getattr(self, control_name, None)
+            if control is not None and control.isChecked():
+                blocker = QSignalBlocker(control)
+                control.setChecked(False)
+                del blocker
         if hasattr(self, "viewer_reference_extra_morph_table"):
             self.viewer_reference_extra_morph_table.setRowCount(0)
             self._refresh_viewer_reference_extra_morphs()
@@ -2992,6 +3025,24 @@ class NexusMainWindow(QMainWindow):
             canvas.update()
         if error:
             self.statusBar().showMessage(f"Viewer reference preview closed after a render error: {error}", 6500)
+
+    def reset_viewer_reference_preview_controls(self):
+        """Reset temporary preview modes and manual targets, preserving rig shape values."""
+        mesh_name = self.viewer_reference_mesh_selector.currentData()
+        parameter_id = self.viewer_reference_morph_selector.currentData()
+        option = next((item for item in pinned_viewer_morph_options(mesh_name)
+                       if item.parameter_id == parameter_id), None)
+        if option is not None:
+            blocker = QSignalBlocker(self.viewer_reference_morph_weight)
+            self.viewer_reference_morph_weight.setRange(option.minimum, option.maximum)
+            self.viewer_reference_morph_weight.setValue(option.default)
+            del blocker
+        self._viewer_reference_extra_morph_weights = {}
+        self._refresh_viewer_reference_extra_morphs(mesh_name)
+        self.close_viewer_morph_reference_preview()
+        self.viewer_reference_preview_status.setText(
+            "Closed; temporary preview controls reset. Stored rig shape values are unchanged."
+        )
 
     def _refresh_weight_preview_view(self, *_args):
         self._weight_preview_generation += 1
@@ -5412,7 +5463,7 @@ class NexusMainWindow(QMainWindow):
         self.viewer_reference_skin_neutral.setToolTip(
             "Uses the selected pinned LOD's explicit weighted LOD 0 base, joint names, scalar weights, "
             "skeleton transforms, and pivots. "
-            "Header/model-view placement remains outside this avatar-local preview."
+            "The pinned weighted draw path does not apply mesh-header transforms; this preview uses its own viewport camera. The unweighted eye attachment transform is not represented."
         )
         self.viewer_reference_skin_neutral.setChecked(False)
         self.viewer_reference_skin_neutral.toggled.connect(
@@ -5460,6 +5511,11 @@ class NexusMainWindow(QMainWindow):
         self.viewer_reference_preview_close_button.setEnabled(False)
         self.viewer_reference_preview_close_button.clicked.connect(self.close_viewer_morph_reference_preview)
         reference_preview_actions.addWidget(self.viewer_reference_preview_close_button)
+        self.viewer_reference_preview_reset_button = QPushButton("Reset preview controls")
+        self.viewer_reference_preview_reset_button.clicked.connect(
+            self.reset_viewer_reference_preview_controls
+        )
+        reference_preview_actions.addWidget(self.viewer_reference_preview_reset_button)
         shape_form.addRow(reference_preview_actions)
         self.viewer_reference_preview_status = QLabel("Closed; scene and project data are unchanged.")
         self.viewer_reference_preview_status.setWordWrap(True)

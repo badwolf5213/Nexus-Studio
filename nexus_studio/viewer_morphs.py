@@ -87,6 +87,7 @@ class ViewerReferencePreview:
     skin_mode: str = "raw"
     morph_parameters: tuple[tuple[str, str, float], ...] = ()
     driver_morph_parameters: tuple[tuple[str, str, float], ...] = ()
+    driver_excluded_parameters: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -605,6 +606,7 @@ def build_viewer_reference_preview(
     skin_neutral: bool = False,
     morph_targets: tuple[tuple[str, float], ...] | None = None,
     driver_morph_targets: tuple[tuple[str, float], ...] = (),
+    driver_excluded_parameters: tuple[str, ...] = (),
 ) -> ViewerReferencePreview:
     """Build an immutable preview for one exact mesh, catalog ID, and payload."""
     options = pinned_viewer_morph_options(mesh_name)
@@ -696,6 +698,7 @@ def build_viewer_reference_preview(
     return ViewerReferencePreview(
         REFERENCE_ID, mesh_name, parameter_ids, parameter_names or "No morph targets",
         first_weight, positions, faces, skin_mode, all_targets, selected_driver_targets,
+        tuple(driver_excluded_parameters),
     )
 
 
