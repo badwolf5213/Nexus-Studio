@@ -15,18 +15,67 @@ from nexus_studio.avatar_shape import evaluate_parameter_drivers, parameter_cata
 from nexus_studio.rigging import RiggingError
 from nexus_studio.scene import Scene
 from nexus_studio.viewport import ViewportState
-from nexus_studio.viewport_render import project_reference_surface
+from nexus_studio.viewport_render import project_reference_surface, project_reference_surfaces
 from nexus_studio.viewer_morphs import (
     apply_viewer_morph, apply_viewer_morphs,
-    build_big_brow_reference_preview, build_viewer_reference_preview,
+    build_big_brow_reference_preview, build_viewer_reference_assembly_preview,
+    build_viewer_reference_preview,
     parse_viewer_llm, parse_viewer_lod_llm, pinned_head_mesh, pinned_head_morph_options,
     pinned_viewer_lod_mesh, pinned_viewer_mesh, pinned_viewer_morph_options,
-    pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
+    pinned_viewer_reference_base_name,
+    pinned_viewer_reference_assembly_meshes, pinned_viewer_reference_lod_meshes,
+    pinned_viewer_reference_meshes,
     pinned_viewer_driver_source_options, resolve_viewer_driver_morph_targets,
 )
 
 
 class ViewerMorphTests(unittest.TestCase):
+    def test_weighted_assembly_catalog_and_morph_skin_application(self):
+        expected_counts = {0: 6, 1: 5, 2: 5, 3: 5}
+        for lod, count in expected_counts.items():
+            meshes = pinned_viewer_reference_assembly_meshes(lod)
+            self.assertEqual(count, len(meshes))
+            self.assertTrue(all(item.file_name != "avatar_eye.llm" for item in meshes))
+            preview = build_viewer_reference_assembly_preview(
+                lod, morph_targets=(("20001", 0.5),),
+                driver_generated_weights={"20001": 1.0, "872": 0.5},
+                skin_neutral=True,
+            )
+            self.assertEqual(lod, preview.lod)
+            self.assertEqual(count, len(preview.parts))
+            self.assertTrue(all(part.skin_mode == "viewer_neutral_palette"
+                                for part in preview.parts))
+            head = next(part for part in preview.parts
+                        if pinned_viewer_reference_base_name(part.mesh_name) == "avatar_head.llm")
+            self.assertEqual((("20001", "Big_Brow", 0.5),), head.morph_parameters[:1])
+            self.assertEqual((("872", "Arced_Eyebrows", 0.5),), head.driver_morph_parameters)
+            self.assertTrue(all(part.faces for part in preview.parts))
+
+        lod_one = pinned_viewer_reference_assembly_meshes(1)
+        self.assertTrue(all(item.reference_mesh in {
+            "avatar_head.llm", "avatar_hair.llm", "avatar_upper_body.llm",
+            "avatar_lower_body.llm", "avatar_skirt.llm",
+        } for item in lod_one))
+        with self.assertRaises(RiggingError):
+            build_viewer_reference_assembly_preview(0, mesh_names=("avatar_eye.llm",))
+        with self.assertRaises(RiggingError):
+            build_viewer_reference_assembly_preview(1, mesh_names=("avatar_eyelashes_1.llm",))
+        with self.assertRaises(RiggingError):
+            build_viewer_reference_assembly_preview(2, mesh_names=())
+
+    def test_assembled_surfaces_share_one_camera_and_keep_mesh_faces_separate(self):
+        assembly = build_viewer_reference_assembly_preview(
+            0, mesh_names=("avatar_head.llm", "avatar_hair.llm"),
+        )
+        frame = project_reference_surfaces(
+            tuple((part.positions, part.faces, color) for part, color in zip(
+                assembly.parts, ((104, 164, 204), (224, 170, 76)),
+            )),
+            ViewportState(str(uuid.uuid4()), "front", "orthographic"), 640, 480,
+        )
+        self.assertEqual(sum(len(part.faces) for part in assembly.parts), len(frame.faces))
+        self.assertGreater(len({face.color for face in frame.faces}), 1)
+
     def test_pinned_drivers_resolve_only_unique_mesh_payloads_and_manual_wins(self):
         _effective, report = evaluate_parameter_drivers({"1": 1.0}, "female")
         self.assertEqual(1.0, report["generated"]["20001"])

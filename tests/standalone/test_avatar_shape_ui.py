@@ -357,6 +357,114 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(expected_scene, self.window.scene.to_dict())
         self.assertFalse(self.window.dirty)
 
+    def test_assembled_reference_preview_visibility_lod_and_lifecycle(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from unittest.mock import patch
+        from nexus_studio.scene import Scene
+        from nexus_studio.scene_project import load_scene_project, save_scene_project
+        from nexus_studio.viewer_morphs import ViewerReferenceAssemblyPreview
+
+        before_scene = self.window.scene.to_dict()
+        before_layout = self.window.layout.to_dict()
+        before_dirty = self.window.dirty
+        with tempfile.TemporaryDirectory() as directory:
+            saved_before_path = os.path.join(directory, "before.nexus")
+            saved_during_path = os.path.join(directory, "during.nexus")
+            save_scene_project(saved_before_path, name="before assembly", scene=self.window.scene,
+                               project_id=str(uuid.uuid4()), viewport_layout=self.window.layout)
+            self.window.viewer_reference_assembly_enabled.setChecked(True)
+            self.window.viewer_reference_skin_neutral.setChecked(True)
+            self.window.viewer_reference_assembly_visibility_controls[
+                "avatar_hair.llm"
+            ].setChecked(False)
+            self.assertTrue(self.window.open_viewer_morph_reference_preview())
+            preview = self.window._viewer_morph_reference_preview
+            self.assertIsInstance(preview, ViewerReferenceAssemblyPreview)
+            self.assertEqual(0, preview.lod)
+            self.assertNotIn("avatar_hair.llm", tuple(part.mesh_name for part in preview.parts))
+            self.assertNotIn("avatar_eye.llm", tuple(part.mesh_name for part in preview.parts))
+            self.assertTrue(all(part.skin_mode == "viewer_neutral_palette" for part in preview.parts))
+            self.assertEqual(5, len(preview.parts))
+            self.window.viewer_reference_assembly_visibility_controls[
+                "avatar_skirt.llm"
+            ].setChecked(False)
+            self.assertEqual(4, len(self.window._viewer_morph_reference_preview.parts))
+            self.window.viewer_reference_assembly_visibility_controls[
+                "avatar_skirt.llm"
+            ].setChecked(True)
+            self.assertEqual(5, len(self.window._viewer_morph_reference_preview.parts))
+            self.assertIn("assembled weighted Viewer LOD 0",
+                          self.window.viewer_reference_preview_status.text())
+            self.assertEqual(before_scene, self.window.scene.to_dict())
+            self.assertEqual(before_layout, self.window.layout.to_dict())
+            self.assertEqual(before_dirty, self.window.dirty)
+
+            lod_index = self.window.viewer_reference_mesh_selector.findData("avatar_head_2.llm")
+            self.window.viewer_reference_mesh_selector.setCurrentIndex(lod_index)
+            preview = self.window._viewer_morph_reference_preview
+            self.assertEqual(2, preview.lod)
+            self.assertFalse(self.window.viewer_reference_assembly_visibility_controls[
+                "avatar_eyelashes.llm"
+            ].isEnabled())
+            self.assertEqual(4, len(preview.parts))
+
+            save_scene_project(saved_during_path, name="during assembly", scene=self.window.scene,
+                               project_id=str(uuid.uuid4()), viewport_layout=self.window.layout)
+            saved_before = load_scene_project(saved_before_path)
+            saved_during = load_scene_project(saved_during_path)
+            self.assertEqual(saved_before.scene.to_dict(), saved_during.scene.to_dict())
+            self.assertEqual(saved_before.viewport_layout.to_dict(),
+                             saved_during.viewport_layout.to_dict())
+
+            canvas = next(iter(self.window._canvases.values()))
+            QTest.keyClick(canvas, Qt.Key.Key_Escape)
+            self.assertIsNone(self.window._viewer_morph_reference_preview)
+            self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+            self.assertFalse(self.window.viewer_reference_assembly_enabled.isChecked())
+            self.assertEqual(before_scene, self.window.scene.to_dict())
+            self.assertEqual(before_layout, self.window.layout.to_dict())
+            self.assertEqual(before_dirty, self.window.dirty)
+
+            replacement = Scene()
+            replacement.add_box("replacement", (1, 2, 1))
+            replacement_path = os.path.join(directory, "replacement.nexus")
+            save_scene_project(replacement_path, name="replacement", scene=replacement,
+                               project_id=str(uuid.uuid4()))
+            self.window.viewer_reference_assembly_enabled.setChecked(True)
+            self.assertTrue(self.window.open_viewer_morph_reference_preview())
+            replacement_expected = load_scene_project(replacement_path).scene.to_dict()
+            self.assertTrue(self.window._open_project_path(replacement_path, add_recent=False))
+            self.assertIsNone(self.window._viewer_morph_reference_preview)
+            self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+            self.assertEqual(replacement_expected, self.window.scene.to_dict())
+            self.assertFalse(self.window.dirty)
+
+        canvas = next(iter(self.window._canvases.values()))
+        canvas._frame = object()
+        self.window.viewer_reference_assembly_enabled.setChecked(True)
+        with patch("nexus_studio.qt_app.build_viewer_reference_assembly_preview",
+                   side_effect=ValueError("assembly fixture failure")):
+            self.assertFalse(self.window.open_viewer_morph_reference_preview())
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertIsNone(canvas._frame)
+        self.assertFalse(self.window.viewer_reference_assembly_enabled.isChecked())
+        self.assertFalse(self.window.dirty)
+
+        self.window.viewer_reference_assembly_enabled.setChecked(True)
+        self.assertTrue(self.window.open_viewer_morph_reference_preview())
+        stale_frame = object()
+        canvas._frame = stale_frame
+        with patch("nexus_studio.qt_app.project_reference_surfaces",
+                   side_effect=RuntimeError("assembly render fixture failure")):
+            canvas.paintGL()
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertFalse(self.window.viewer_reference_assembly_enabled.isChecked())
+        self.assertIsNot(canvas._frame, stale_frame)
+        self.assertFalse(self.window.dirty)
+
     def test_lod1_reference_preview_morph_is_temporary_and_saves_no_lod_data(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest

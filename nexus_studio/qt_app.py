@@ -68,9 +68,11 @@ from .avatar_shape import (
     shape_parameters, shape_compatibility, evaluate_parameter_drivers,
 )
 from .viewer_morphs import (
-    ViewerReferencePreview, build_viewer_reference_preview, pinned_viewer_mesh,
+    ViewerReferenceAssemblyPreview, ViewerReferencePreview,
+    build_viewer_reference_assembly_preview, build_viewer_reference_preview, pinned_viewer_mesh,
     pinned_viewer_morph_options, pinned_viewer_reference_base_name,
-    pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
+    pinned_viewer_reference_assembly_meshes, pinned_viewer_reference_lod_meshes,
+    pinned_viewer_reference_lod_number, pinned_viewer_reference_meshes,
     pinned_viewer_driver_source_options, resolve_viewer_driver_morph_targets,
 )
 from .viewer_skinning import SKINNED_REFERENCE_PREVIEW_MESHES
@@ -84,7 +86,7 @@ from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
     _camera, _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_origin,
-    pick_scene, project_reference_surface, project_scene, project_world_point,
+    pick_scene, project_reference_surface, project_reference_surfaces, project_scene, project_world_point,
     hidden_object_ids, projected_components_in_rect, projected_object_rects, project_mesh_preview_edges,
     scene_bounds, viewport_drag_delta,
     translate_object_world,
@@ -1316,10 +1318,26 @@ class ViewportCanvas(QOpenGLWidget):
         state = self.window._viewer_reference_viewport(self.state.viewport_id)
         if preview is None or state is None:
             raise ViewportRenderError("Viewer reference preview state is unavailable")
-        frame = project_reference_surface(
-            preview.positions, preview.faces, state,
-            max(1, self.width()), max(1, self.height()),
-        )
+        if isinstance(preview, ViewerReferenceAssemblyPreview):
+            colors = {
+                "avatar_head.llm": (104, 164, 204),
+                "avatar_hair.llm": (224, 170, 76),
+                "avatar_eyelashes.llm": (172, 132, 200),
+                "avatar_upper_body.llm": (77, 174, 126),
+                "avatar_lower_body.llm": (85, 130, 198),
+                "avatar_skirt.llm": (205, 118, 141),
+            }
+            frame = project_reference_surfaces(
+                tuple((part.positions, part.faces, colors[
+                    pinned_viewer_reference_base_name(part.mesh_name)
+                ]) for part in preview.parts),
+                state, max(1, self.width()), max(1, self.height()),
+            )
+        else:
+            frame = project_reference_surface(
+                preview.positions, preview.faces, state,
+                max(1, self.width()), max(1, self.height()),
+            )
         self._frame = frame
         painter = QPainter(self)
         try:
@@ -1339,10 +1357,14 @@ class ViewportCanvas(QOpenGLWidget):
             painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
             painter.setPen(QColor("#d8e9ed"))
             painter.drawText(15, 23, frame.view_name.upper())
-            banner = (
-                f"REFERENCE ONLY  |  {preview.mesh_name}  |  "
-                f"{preview.parameter_name} (ID {preview.parameter_id}) = {preview.weight:g}"
-            )
+            if isinstance(preview, ViewerReferenceAssemblyPreview):
+                banner = (f"REFERENCE ONLY  |  ASSEMBLED LOD {preview.lod}  |  "
+                          f"{len(preview.parts)} weighted meshes")
+            else:
+                banner = (
+                    f"REFERENCE ONLY  |  {preview.mesh_name}  |  "
+                    f"{preview.parameter_name} (ID {preview.parameter_id}) = {preview.weight:g}"
+                )
             painter.fillRect(108, 7, min(self.width() - 115, 510), 22, QColor(13, 20, 28, 218))
             painter.drawText(116, 23, banner)
         finally:
@@ -2274,8 +2296,13 @@ class NexusMainWindow(QMainWindow):
         self._fit_report_generation = None
         self._weight_transfer_preview = None
         self._clothing_geometry_preview = None
-        self._viewer_morph_reference_preview: ViewerReferencePreview | None = None
+        self._viewer_morph_reference_preview: ViewerReferencePreview | ViewerReferenceAssemblyPreview | None = None
         self._viewer_morph_reference_viewports: dict[str, ViewportState] = {}
+        self._viewer_reference_assembly_visibility = {
+            "avatar_head.llm": True, "avatar_hair.llm": True,
+            "avatar_eyelashes.llm": True, "avatar_upper_body.llm": True,
+            "avatar_lower_body.llm": True, "avatar_skirt.llm": True,
+        }
         self._viewer_reference_extra_morph_weights: dict[str, float] = {}
         self._weight_transfer_worker = None
         self._weight_transfer_progress_dialog = None
@@ -2632,6 +2659,89 @@ class NexusMainWindow(QMainWindow):
             state.target = target
             state.distance = 3.0
 
+    def _focus_viewer_reference_assembly(self, preview: ViewerReferenceAssemblyPreview):
+        positions = tuple(position for part in preview.parts for position in part.positions)
+        minimum = tuple(min(vertex[axis] for vertex in positions) for axis in range(3))
+        maximum = tuple(max(vertex[axis] for vertex in positions) for axis in range(3))
+        target = tuple((minimum[axis] + maximum[axis]) * 0.5 for axis in range(3))
+        for state in self._viewer_morph_reference_viewports.values():
+            state.target = target
+            state.distance = 3.0
+
+    def _refresh_viewer_reference_assembly_controls(self):
+        if not hasattr(self, "viewer_reference_assembly_visibility_controls"):
+            return
+        selected_name = self.viewer_reference_mesh_selector.currentData()
+        if selected_name is None:
+            return
+        lod = pinned_viewer_reference_lod_number(selected_name)
+        available = pinned_viewer_reference_assembly_meshes(lod)
+        available_names = {item.file_name for item in available}
+        for mesh_name, control in self.viewer_reference_assembly_visibility_controls.items():
+            enabled = mesh_name in available_names
+            control.setEnabled(enabled)
+            blocker = QSignalBlocker(control)
+            control.setChecked(bool(self._viewer_reference_assembly_visibility[mesh_name]))
+            del blocker
+        labels = ", ".join(item.file_name.removeprefix("avatar_").removesuffix(".llm")
+                            for item in available)
+        self.viewer_reference_assembly_visibility_status.setText(
+            f"LOD {lod}: {labels}; unweighted eye excluded"
+        )
+
+    def _set_viewer_reference_assembly_visibility(self, mesh_name: str, visible: bool):
+        if mesh_name not in self._viewer_reference_assembly_visibility:
+            return
+        if not visible and isinstance(self._viewer_morph_reference_preview,
+                                      ViewerReferenceAssemblyPreview):
+            lod = self._viewer_morph_reference_preview.lod
+            remaining = [
+                item.file_name for item in pinned_viewer_reference_assembly_meshes(lod)
+                if item.file_name != mesh_name and self._viewer_reference_assembly_visibility.get(
+                    pinned_viewer_reference_base_name(item.file_name), True
+                )
+            ]
+            if not remaining:
+                control = self.viewer_reference_assembly_visibility_controls[mesh_name]
+                blocker = QSignalBlocker(control)
+                control.setChecked(True)
+                del blocker
+                self.statusBar().showMessage(
+                    "Keep at least one weighted reference part visible in the assembly.", 4500,
+                )
+                return
+        self._viewer_reference_assembly_visibility[mesh_name] = bool(visible)
+        self._update_viewer_morph_reference_preview()
+
+    def _build_viewer_reference_assembly(self) -> ViewerReferenceAssemblyPreview:
+        selected_mesh = self.viewer_reference_mesh_selector.currentData()
+        lod = pinned_viewer_reference_lod_number(selected_mesh)
+        available = pinned_viewer_reference_assembly_meshes(lod)
+        visible_names = tuple(
+            item.file_name for item in available
+            if self._viewer_reference_assembly_visibility.get(
+                pinned_viewer_reference_base_name(item.file_name), True
+            )
+        )
+        if not visible_names:
+            raise ValueError("Enable at least one weighted reference part for the assembly")
+        rig = self._active_shape_rig()
+        generated, excluded = {}, ()
+        if self.viewer_reference_shape_drivers.isChecked() and rig is not None:
+            _effective, report = evaluate_parameter_drivers(
+                dict(rig.avatar_shape_values), rig.avatar_shape_sex,
+                include_defaults=bool(rig.avatar_shape_xml_source_b64),
+            )
+            generated = report["generated"]
+            excluded = tuple(report["unsupported_targets"])
+        return build_viewer_reference_assembly_preview(
+            lod, mesh_names=visible_names,
+            morph_targets=self._viewer_reference_morph_targets(),
+            driver_generated_weights=generated,
+            driver_excluded_parameters=excluded,
+            skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
+        )
+
     def _set_viewer_reference_morph_options(self, mesh_name: str, preferred_id: str | None = None):
         options = pinned_viewer_morph_options(mesh_name)
         if not options:
@@ -2891,10 +3001,39 @@ class NexusMainWindow(QMainWindow):
                 summary += f" and {more} more"
         return summary + "; shared-target conflicts are excluded"
 
+    @classmethod
+    def _viewer_reference_preview_summary(
+        cls, preview: ViewerReferencePreview | ViewerReferenceAssemblyPreview,
+    ) -> str:
+        if not isinstance(preview, ViewerReferenceAssemblyPreview):
+            return (
+                f"REFERENCE ONLY: bundled Second Life Viewer {preview.mesh_name}; "
+                f"{cls._viewer_reference_morph_summary(preview)}. "
+                f"Shape drivers: {cls._viewer_reference_driver_summary(preview)}. "
+                + ("Neutral Viewer skin palette is applied in avatar-local space. "
+                   "The pinned weighted draw path does not apply mesh-header transforms; "
+                   "this preview uses its own viewport camera. "
+                   if preview.skin_mode == "viewer_neutral_palette" else "")
+                + "The scene is hidden; preview camera changes and mesh are temporary and not saved."
+            )
+        details = "; ".join(
+            f"{part.mesh_name}: {cls._viewer_reference_morph_summary(part)}; "
+            f"drivers {cls._viewer_reference_driver_summary(part)}"
+            for part in preview.parts
+        )
+        mode = "neutral skinning on" if preview.parts[0].skin_mode == "viewer_neutral_palette" else "raw"
+        return (
+            f"REFERENCE ONLY: assembled weighted Viewer LOD {preview.lod}; "
+            f"{len(preview.parts)} visible parts; {mode}. {details}. "
+            "Preview geometry and cameras are temporary; rendering does not change scene, save, recovery, undo, or exports. "
+            "Editing driver-source values uses the normal undoable rig-shape operation."
+        )
+
     def _select_viewer_reference_mesh(self, *_args):
         mesh_name = self.viewer_reference_mesh_selector.currentData()
         try:
             skin_available = mesh_name in SKINNED_REFERENCE_PREVIEW_MESHES
+            self._refresh_viewer_reference_assembly_controls()
             self._viewer_reference_extra_morph_weights = {}
             self._set_viewer_reference_morph_options(mesh_name)
             self._refresh_viewer_driver_source_options()
@@ -2904,7 +3043,9 @@ class NexusMainWindow(QMainWindow):
                 del blocker
             self.viewer_reference_skin_neutral.setEnabled(skin_available)
             if self._viewer_morph_reference_preview is not None:
-                self._focus_viewer_reference_mesh(mesh_name)
+                if not isinstance(self._viewer_morph_reference_preview,
+                                  ViewerReferenceAssemblyPreview):
+                    self._focus_viewer_reference_mesh(mesh_name)
                 self._update_viewer_morph_reference_preview()
         except (ValueError, OSError, TypeError) as exc:
             self.close_viewer_morph_reference_preview()
@@ -2914,35 +3055,33 @@ class NexusMainWindow(QMainWindow):
             self.statusBar().showMessage(f"Could not switch Viewer reference mesh: {exc}", 6500)
 
     def open_viewer_morph_reference_preview(self):
-        """Show one bundled Viewer mesh without adding it to the project scene."""
+        """Show a detached single-mesh or optional weighted reference assembly."""
         try:
-            mesh_name = self.viewer_reference_mesh_selector.currentData()
-            parameter_id = self.viewer_reference_morph_selector.currentData()
-            driver_targets, excluded_driver_targets = self._viewer_reference_driver_state()
-            preview = build_viewer_reference_preview(
-                parameter_id, self.viewer_reference_morph_weight.value(), mesh_name=mesh_name,
-                skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
-                morph_targets=self._viewer_reference_morph_targets(),
-                driver_morph_targets=driver_targets,
-                driver_excluded_parameters=excluded_driver_targets,
-            )
+            if self.viewer_reference_assembly_enabled.isChecked():
+                preview = self._build_viewer_reference_assembly()
+            else:
+                mesh_name = self.viewer_reference_mesh_selector.currentData()
+                parameter_id = self.viewer_reference_morph_selector.currentData()
+                driver_targets, excluded_driver_targets = self._viewer_reference_driver_state()
+                preview = build_viewer_reference_preview(
+                    parameter_id, self.viewer_reference_morph_weight.value(), mesh_name=mesh_name,
+                    skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
+                    morph_targets=self._viewer_reference_morph_targets(),
+                    driver_morph_targets=driver_targets,
+                    driver_excluded_parameters=excluded_driver_targets,
+                )
             viewport_states = {
                 state.viewport_id: ViewportState.from_dict(state.to_dict())
                 for state in self.layout.viewports
             }
             self._viewer_morph_reference_viewports = viewport_states
-            self._focus_viewer_reference_mesh(mesh_name)
+            if isinstance(preview, ViewerReferenceAssemblyPreview):
+                self._focus_viewer_reference_assembly(preview)
+            else:
+                self._focus_viewer_reference_mesh(preview.mesh_name)
             self._viewer_morph_reference_preview = preview
             self.viewer_reference_preview_close_button.setEnabled(True)
-            self.viewer_reference_preview_status.setText(
-                f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
-                f"{self._viewer_reference_morph_summary(preview)}. "
-                f"Shape drivers: {self._viewer_reference_driver_summary(preview)}. "
-                + ("Neutral Viewer skin palette is applied in avatar-local space. "
-                   "The pinned weighted draw path does not apply mesh-header transforms; this preview uses its own viewport camera. "
-                   if preview.skin_mode == "viewer_neutral_palette" else "")
-                + "The scene is hidden; preview camera changes and mesh are temporary and not saved."
-            )
+            self.viewer_reference_preview_status.setText(self._viewer_reference_preview_summary(preview))
         except (ValueError, OSError, TypeError) as exc:
             self.close_viewer_morph_reference_preview()
             self.viewer_reference_preview_status.setText("Preview failed and was closed; project data is unchanged.")
@@ -2955,28 +3094,37 @@ class NexusMainWindow(QMainWindow):
     def _update_viewer_morph_reference_preview(self, *_args):
         if self._viewer_morph_reference_preview is None:
             return
+        previous_preview = self._viewer_morph_reference_preview
         try:
-            parameter_id = self.viewer_reference_morph_selector.currentData()
-            weight = self.viewer_reference_morph_weight.value()
-            mesh_name = self.viewer_reference_mesh_selector.currentData()
-            driver_targets, excluded_driver_targets = self._viewer_reference_driver_state()
-            self._viewer_morph_reference_preview = build_viewer_reference_preview(
-                parameter_id, weight, mesh_name=mesh_name,
-                skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
-                morph_targets=self._viewer_reference_morph_targets(),
-                driver_morph_targets=driver_targets,
-                driver_excluded_parameters=excluded_driver_targets,
+            if self.viewer_reference_assembly_enabled.isChecked():
+                preview = self._build_viewer_reference_assembly()
+            else:
+                parameter_id = self.viewer_reference_morph_selector.currentData()
+                weight = self.viewer_reference_morph_weight.value()
+                mesh_name = self.viewer_reference_mesh_selector.currentData()
+                driver_targets, excluded_driver_targets = self._viewer_reference_driver_state()
+                preview = build_viewer_reference_preview(
+                    parameter_id, weight, mesh_name=mesh_name,
+                    skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
+                    morph_targets=self._viewer_reference_morph_targets(),
+                    driver_morph_targets=driver_targets,
+                    driver_excluded_parameters=excluded_driver_targets,
+                )
+            assembly_mode_changed = isinstance(preview, ViewerReferenceAssemblyPreview) != isinstance(
+                previous_preview, ViewerReferenceAssemblyPreview
             )
-            self.viewer_reference_preview_status.setText(
-                f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
-                f"{self._viewer_reference_morph_summary(self._viewer_morph_reference_preview)}. "
-                f"Shape drivers: {self._viewer_reference_driver_summary(self._viewer_morph_reference_preview)}. "
-                + ("Neutral Viewer skin palette is applied in avatar-local space. "
-                   "The pinned weighted draw path does not apply mesh-header transforms; this preview uses its own viewport camera. "
-                   if self._viewer_morph_reference_preview.skin_mode == "viewer_neutral_palette"
-                   else "")
-                + "The scene is hidden; preview camera changes and mesh are temporary and not saved."
+            assembly_lod_changed = (
+                isinstance(preview, ViewerReferenceAssemblyPreview)
+                and isinstance(previous_preview, ViewerReferenceAssemblyPreview)
+                and preview.lod != previous_preview.lod
             )
+            if assembly_mode_changed or assembly_lod_changed:
+                if isinstance(preview, ViewerReferenceAssemblyPreview):
+                    self._focus_viewer_reference_assembly(preview)
+                else:
+                    self._focus_viewer_reference_mesh(preview.mesh_name)
+            self._viewer_morph_reference_preview = preview
+            self.viewer_reference_preview_status.setText(self._viewer_reference_preview_summary(preview))
         except (ValueError, OSError, TypeError) as exc:
             self.close_viewer_morph_reference_preview()
             self.viewer_reference_preview_status.setText("Preview failed and was closed; project data is unchanged.")
@@ -3005,7 +3153,8 @@ class NexusMainWindow(QMainWindow):
         self._viewer_morph_reference_preview = None
         self._viewer_morph_reference_viewports = {}
         self._viewer_reference_extra_morph_weights = {}
-        for control_name in ("viewer_reference_skin_neutral", "viewer_reference_shape_drivers"):
+        for control_name in ("viewer_reference_skin_neutral", "viewer_reference_shape_drivers",
+                             "viewer_reference_assembly_enabled"):
             control = getattr(self, control_name, None)
             if control is not None and control.isChecked():
                 blocker = QSignalBlocker(control)
@@ -5399,7 +5548,7 @@ class NexusMainWindow(QMainWindow):
         shape_form = QFormLayout(shape_group)
         shape_notice = QLabel(
             "Rig and fitted collision-volume transforms use the pinned Second Life viewer definitions. "
-            "Imported meshes do not receive surface morphs. The separate Viewer reference preview shows one bundled standard mesh at a time and never edits the project."
+            "Imported meshes do not receive surface morphs. The reference preview stays temporary; an optional assembly shows only verified weighted Viewer meshes at one selected LOD."
         )
         shape_notice.setWordWrap(True)
         shape_form.addRow(shape_notice)
@@ -5413,6 +5562,35 @@ class NexusMainWindow(QMainWindow):
             label = f"LOD {mesh.lod}: {mesh.file_name}" if mesh.lod else mesh.file_name
             self.viewer_reference_mesh_selector.addItem(label, mesh.file_name)
         shape_form.addRow("Reference mesh", self.viewer_reference_mesh_selector)
+        self.viewer_reference_assembly_enabled = QCheckBox(
+            "Assemble supported weighted meshes at selected LOD"
+        )
+        self.viewer_reference_assembly_enabled.setChecked(False)
+        self.viewer_reference_assembly_enabled.toggled.connect(
+            self._update_viewer_morph_reference_preview
+        )
+        shape_form.addRow(self.viewer_reference_assembly_enabled)
+        assembly_visibility_widget = QWidget()
+        assembly_visibility_layout = QHBoxLayout(assembly_visibility_widget)
+        assembly_visibility_layout.setContentsMargins(0, 0, 0, 0)
+        self.viewer_reference_assembly_visibility_controls = {}
+        for mesh_name, label in (
+            ("avatar_head.llm", "Head"), ("avatar_hair.llm", "Hair"),
+            ("avatar_eyelashes.llm", "Lashes"), ("avatar_upper_body.llm", "Upper"),
+            ("avatar_lower_body.llm", "Lower"), ("avatar_skirt.llm", "Skirt"),
+        ):
+            control = QCheckBox(label)
+            control.setChecked(True)
+            control.toggled.connect(
+                lambda checked, source_name=mesh_name:
+                self._set_viewer_reference_assembly_visibility(source_name, checked)
+            )
+            self.viewer_reference_assembly_visibility_controls[mesh_name] = control
+            assembly_visibility_layout.addWidget(control)
+        self.viewer_reference_assembly_visibility_status = QLabel("Choose visible weighted parts")
+        assembly_visibility_layout.addWidget(self.viewer_reference_assembly_visibility_status, 1)
+        shape_form.addRow("Visible reference parts", assembly_visibility_widget)
+        self._refresh_viewer_reference_assembly_controls()
         self.viewer_reference_morph_selector = QComboBox()
         reference_morph_options = pinned_viewer_morph_options("avatar_head.llm")
         for option in reference_morph_options:

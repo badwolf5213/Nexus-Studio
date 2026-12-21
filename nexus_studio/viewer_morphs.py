@@ -91,6 +91,19 @@ class ViewerReferencePreview:
 
 
 @dataclass(frozen=True)
+class ViewerReferenceAssemblyPreview:
+    """Temporary collection of independently verified weighted mesh previews."""
+
+    reference_id: str
+    lod: int
+    parts: tuple[ViewerReferencePreview, ...]
+
+    @property
+    def mesh_name(self) -> str:
+        return f"assembled LOD {self.lod}"
+
+
+@dataclass(frozen=True)
 class ViewerReferenceMorphOption:
     parameter_id: str
     name: str
@@ -394,6 +407,34 @@ def pinned_viewer_reference_lod_meshes(lod: int = 1) -> tuple[ViewerReferenceMes
             len(reference.positions), len(lod_mesh.faces), lod_number, lod_mesh.reference_mesh,
         ))
     return tuple(result)
+
+
+def pinned_viewer_reference_lod_number(mesh_name: str) -> int:
+    """Return the catalog LOD for a verified standard or face-only mesh."""
+    if any(item.get("file_name") == mesh_name for item in _reference_mesh_catalog()["meshes"]):
+        return 0
+    record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])
+                   if isinstance(item, dict) and item.get("file_name") == mesh_name), None)
+    if record is None or type(record.get("lod")) is not int or record["lod"] not in {1, 2, 3}:
+        raise RiggingError(f"Viewer reference mesh is not an available pinned LOD: {mesh_name!r}")
+    pinned_viewer_lod_mesh(mesh_name)
+    return record["lod"]
+
+
+def pinned_viewer_reference_assembly_meshes(lod: int) -> tuple[ViewerReferenceMeshOption, ...]:
+    """List hash-verified weighted mesh references available for one LOD."""
+    if isinstance(lod, bool) or not isinstance(lod, int) or lod not in {0, 1, 2, 3}:
+        raise RiggingError("Viewer assembled reference LOD must be between zero and three")
+    from .viewer_skinning import SKINNED_REFERENCE_MESHES
+
+    base_options = {item.file_name: item for item in pinned_viewer_reference_meshes()}
+    if lod == 0:
+        return tuple(base_options[name] for name in SKINNED_REFERENCE_MESHES
+                     if name in base_options)
+    options = pinned_viewer_reference_lod_meshes(lod)
+    by_reference = {item.reference_mesh: item for item in options}
+    return tuple(by_reference[name] for name in SKINNED_REFERENCE_MESHES
+                 if name in by_reference)
 
 
 def pinned_viewer_reference_base_name(mesh_name: str) -> str:
@@ -700,6 +741,78 @@ def build_viewer_reference_preview(
         first_weight, positions, faces, skin_mode, all_targets, selected_driver_targets,
         tuple(driver_excluded_parameters),
     )
+
+
+def build_viewer_reference_assembly_preview(
+    lod: int, *, mesh_names: tuple[str, ...] | None = None,
+    morph_targets: tuple[tuple[str, float], ...] = (),
+    driver_generated_weights: dict[str, float] | None = None,
+    driver_excluded_parameters: tuple[str, ...] = (),
+    skin_neutral: bool = False,
+) -> ViewerReferenceAssemblyPreview:
+    """Build an isolated assembly from only exact weighted meshes at one LOD.
+
+    Direct/manual targets use their exact pinned parameter IDs and weights on
+    each selected mesh where that ID has a verified payload and valid range.
+    Driver targets are independently resolved against each mesh's catalog.
+    """
+    available = pinned_viewer_reference_assembly_meshes(lod)
+    available_by_name = {item.file_name: item for item in available}
+    selected_names = tuple(item.file_name for item in available) if mesh_names is None else tuple(mesh_names)
+    if not selected_names or len(set(selected_names)) != len(selected_names):
+        raise RiggingError("Viewer assembly must select one or more unique weighted meshes")
+    if any(name not in available_by_name for name in selected_names):
+        raise RiggingError("Viewer assembly contains a mesh that is unavailable or unweighted at this LOD")
+    if not isinstance(morph_targets, (tuple, list)):
+        raise RiggingError("Viewer assembly morph targets must be a sequence")
+    generated = {} if driver_generated_weights is None else driver_generated_weights
+    if not isinstance(generated, dict):
+        raise RiggingError("Viewer assembly driver outputs must be a parameter mapping")
+
+    from .viewer_skinning import SKINNED_REFERENCE_PREVIEW_MESHES
+    parts = []
+    for mesh_name in selected_names:
+        if mesh_name not in SKINNED_REFERENCE_PREVIEW_MESHES:
+            raise RiggingError(f"Viewer assembly mesh is not supported for skinning: {mesh_name}")
+        options = pinned_viewer_morph_options(mesh_name)
+        options_by_id = {item.parameter_id: item for item in options}
+        valid_manual = []
+        manual_ids = set()
+        manual_names = set()
+        for item in morph_targets:
+            if not isinstance(item, (tuple, list)) or len(item) != 2:
+                raise RiggingError("Viewer assembly morph entries must contain an ID and weight")
+            parameter_id, weight = str(item[0]), item[1]
+            option = options_by_id.get(parameter_id)
+            if option is None:
+                continue
+            if (isinstance(weight, bool) or not isinstance(weight, (int, float))
+                    or not math.isfinite(weight)):
+                raise RiggingError("Viewer assembly morph weight must be finite")
+            if not option.minimum <= weight <= option.maximum:
+                continue
+            valid_manual.append((parameter_id, float(weight)))
+            manual_ids.add(parameter_id)
+            manual_names.add(option.name)
+
+        resolved_drivers = resolve_viewer_driver_morph_targets(
+            mesh_name, generated, tuple(valid_manual),
+        )
+        accepted_ids = {parameter_id for parameter_id, _weight in resolved_drivers}
+        excluded = set(str(item) for item in driver_excluded_parameters)
+        for parameter_id in generated:
+            option = options_by_id.get(str(parameter_id))
+            if (str(parameter_id) not in accepted_ids and str(parameter_id) not in manual_ids
+                    and (option is None or option.name not in manual_names)):
+                excluded.add(str(parameter_id))
+        first_option = options[0]
+        parts.append(build_viewer_reference_preview(
+            first_option.parameter_id, first_option.default, mesh_name=mesh_name,
+            skin_neutral=skin_neutral, morph_targets=tuple(valid_manual),
+            driver_morph_targets=resolved_drivers,
+            driver_excluded_parameters=tuple(sorted(excluded)),
+        ))
+    return ViewerReferenceAssemblyPreview(REFERENCE_ID, lod, tuple(parts))
 
 
 def build_big_brow_reference_preview(weight: float) -> ViewerReferencePreview:

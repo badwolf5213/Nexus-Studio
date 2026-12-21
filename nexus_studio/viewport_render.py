@@ -678,6 +678,36 @@ def project_reference_surface(positions, faces, viewport: ViewportState, width: 
     )
 
 
+def project_reference_surfaces(surfaces, viewport: ViewportState, width: int, height: int,
+                               *, face_limit=10_000) -> ViewportFrame:
+    """Project bounded detached reference meshes through one copied camera."""
+    if (not isinstance(surfaces, (tuple, list)) or not surfaces or len(surfaces) > 6
+            or type(face_limit) is not int or not 1 <= face_limit <= 10_000):
+        raise ViewportRenderError("Reference assembly must contain one to six bounded meshes")
+    total_faces = 0
+    total_vertices = 0
+    frames = []
+    for surface in surfaces:
+        if not isinstance(surface, (tuple, list)) or len(surface) != 3:
+            raise ViewportRenderError("Reference assembly mesh record is malformed")
+        positions, faces, color = surface
+        total_vertices += len(positions) if isinstance(positions, (tuple, list)) else 100_001
+        total_faces += len(faces) if isinstance(faces, (tuple, list)) else face_limit + 1
+        if total_vertices > 100_000 or total_faces > face_limit:
+            raise ViewportRenderError("Reference assembly exceeds the supported geometry limit")
+        frames.append(project_reference_surface(
+            positions, faces, viewport, width, height, color=color, face_limit=face_limit,
+        ))
+    base = frames[0]
+    projected_faces = tuple(face for frame in frames for face in frame.faces)
+    projected_faces = tuple(sorted(projected_faces, key=lambda face: face.depth, reverse=True))
+    edges = tuple(edge for frame in frames for edge in frame.edges)
+    return ViewportFrame(
+        width, height, viewport.view_type.title(), _BACKGROUND, base.grid,
+        projected_faces, edges, (),
+    )
+
+
 def _point_in_polygon(point: tuple[float, float], polygon: Iterable[tuple[float, float]]) -> bool:
     x, y = point
     points = tuple(polygon)
