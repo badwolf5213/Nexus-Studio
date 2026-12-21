@@ -3,7 +3,8 @@
 
 This reads pinned standard-mesh geometry, stored header/skin metadata, and
 sparse morph channels. Preview application remains limited to copied vertex
-attributes; parsed transforms, weights, and joint names are not evaluated.
+attributes; neutral skinning consumes verified base-mesh weights and pivots
+only in detached preview positions. Header transforms are not evaluated.
 This does not alter imported meshes, skin binds, or skeleton metadata.
 """
 
@@ -484,10 +485,23 @@ def build_viewer_reference_preview(
     positions, _normals, _uvs = apply_viewer_morph(mesh, option.name, weight)
     skin_mode = "raw"
     if skin_neutral:
-        from .viewer_skinning import SKINNED_REFERENCE_MESHES, skin_pinned_viewer_neutral
+        from .viewer_skinning import (
+            SKINNED_REFERENCE_MESHES,
+            SKINNED_REFERENCE_PREVIEW_MESHES,
+            skin_pinned_viewer_neutral,
+        )
 
-        if mesh_name not in SKINNED_REFERENCE_MESHES:
+        if mesh_name not in SKINNED_REFERENCE_PREVIEW_MESHES:
             raise RiggingError(f"Neutral Viewer skinning is unavailable for {mesh_name}")
+        if mesh_name in SKINNED_REFERENCE_MESHES:
+            if source_mesh_name != mesh_name:
+                raise RiggingError(f"Viewer skin source mapping is ambiguous for {mesh_name}")
+        else:
+            # The pinned LOD is face-only. Its exact catalog reference selects
+            # the weighted LOD 0 vertex data; no LOD correspondence is inferred.
+            lod_mesh = pinned_viewer_lod_mesh(mesh_name)
+            if lod_mesh.reference_mesh != source_mesh_name:
+                raise RiggingError(f"Viewer LOD skin source mapping is ambiguous for {mesh_name}")
         positions = skin_pinned_viewer_neutral(mesh, positions)
         skin_mode = "viewer_neutral_palette"
     lod_record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])

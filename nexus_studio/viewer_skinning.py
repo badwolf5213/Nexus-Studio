@@ -27,6 +27,18 @@ SKINNED_REFERENCE_MESHES = (
     "avatar_lower_body.llm",
     "avatar_skirt.llm",
 )
+SKINNED_REFERENCE_LOD_MESHES = (
+    "avatar_head_1.llm", "avatar_hair_1.llm", "avatar_lower_body_1.llm",
+    "avatar_skirt_1.llm", "avatar_upper_body_1.llm",
+    "avatar_head_2.llm", "avatar_hair_2.llm", "avatar_lower_body_2.llm",
+    "avatar_skirt_2.llm", "avatar_upper_body_2.llm",
+    "avatar_head_3.llm", "avatar_hair_3.llm", "avatar_lower_body_3.llm",
+    "avatar_skirt_3.llm", "avatar_upper_body_3.llm",
+)
+SKINNED_REFERENCE_PREVIEW_MESHES = (
+    *SKINNED_REFERENCE_MESHES,
+    *SKINNED_REFERENCE_LOD_MESHES,
+)
 
 
 @dataclass(frozen=True)

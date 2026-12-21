@@ -72,7 +72,7 @@ from .viewer_morphs import (
     pinned_viewer_morph_options, pinned_viewer_reference_base_name,
     pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
 )
-from .viewer_skinning import SKINNED_REFERENCE_MESHES
+from .viewer_skinning import SKINNED_REFERENCE_PREVIEW_MESHES
 from .scene_project import load_scene_project, save_scene_project
 from .source_documents import SourceDocument
 from .skeleton_import import SkeletonImportError, import_skeleton_file
@@ -2655,7 +2655,7 @@ class NexusMainWindow(QMainWindow):
     def _select_viewer_reference_mesh(self, *_args):
         mesh_name = self.viewer_reference_mesh_selector.currentData()
         try:
-            skin_available = mesh_name in SKINNED_REFERENCE_MESHES
+            skin_available = mesh_name in SKINNED_REFERENCE_PREVIEW_MESHES
             self._set_viewer_reference_morph_options(mesh_name)
             if not skin_available and self.viewer_reference_skin_neutral.isChecked():
                 blocker = QSignalBlocker(self.viewer_reference_skin_neutral)
@@ -5155,10 +5155,11 @@ class NexusMainWindow(QMainWindow):
         )
         shape_form.addRow("Reference morph weight", self.viewer_reference_morph_weight)
         self.viewer_reference_skin_neutral = QCheckBox(
-            "Apply pinned neutral Viewer skin palette (weighted LOD 0 only)"
+            "Apply pinned neutral Viewer skin palette (weighted reference LOD 0-3)"
         )
         self.viewer_reference_skin_neutral.setToolTip(
-            "Uses each eligible pinned mesh's joint names, scalar weights, skeleton transforms, and pivots. "
+            "Uses the selected pinned LOD's explicit weighted LOD 0 base, joint names, scalar weights, "
+            "skeleton transforms, and pivots. "
             "Header/model-view placement remains outside this avatar-local preview."
         )
         self.viewer_reference_skin_neutral.setChecked(False)

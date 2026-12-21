@@ -213,11 +213,11 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(before_layout, self.window.layout.to_dict())
         self.assertEqual(before_dirty, self.window.dirty)
 
-    def test_neutral_skin_palette_is_temporary_for_each_eligible_lod0_mesh(self):
+    def test_neutral_skin_palette_is_temporary_for_each_eligible_reference_lod(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         from nexus_studio.scene_project import load_scene_project, save_scene_project
-        from nexus_studio.viewer_skinning import SKINNED_REFERENCE_MESHES
+        from nexus_studio.viewer_skinning import SKINNED_REFERENCE_PREVIEW_MESHES
 
         before_scene = self.window.scene.to_dict()
         before_layout = self.window.layout.to_dict()
@@ -251,7 +251,7 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertTrue(self.window.open_viewer_morph_reference_preview())
         self.assertEqual("raw", self.window._viewer_morph_reference_preview.skin_mode)
 
-        for mesh_name in SKINNED_REFERENCE_MESHES:
+        for mesh_name in SKINNED_REFERENCE_PREVIEW_MESHES:
             index = self.window.viewer_reference_mesh_selector.findData(mesh_name)
             self.assertGreaterEqual(index, 0)
             self.window.viewer_reference_mesh_selector.setCurrentIndex(index)
@@ -339,6 +339,10 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.assertTrue(self.window.open_viewer_morph_reference_preview())
             self.assertEqual("avatar_upper_body_3.llm",
                              self.window._viewer_morph_reference_preview.mesh_name)
+            self.assertTrue(self.window.viewer_reference_skin_neutral.isEnabled())
+            self.window.viewer_reference_skin_neutral.setChecked(True)
+            self.assertEqual("viewer_neutral_palette",
+                             self.window._viewer_morph_reference_preview.skin_mode)
             canvas = next(iter(self.window._canvases.values()))
             canvas._frame = object()
             self.assertTrue(self.window._open_project_path(path, add_recent=False))

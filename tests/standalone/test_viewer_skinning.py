@@ -8,10 +8,14 @@ from nexus_studio.rigging import RiggingError
 from nexus_studio.viewer_morphs import (
     build_viewer_reference_preview,
     pinned_viewer_mesh,
+    pinned_viewer_lod_mesh,
     pinned_viewer_morph_options,
+    pinned_viewer_reference_lod_meshes,
 )
 from nexus_studio.viewer_skinning import (
     SKINNED_REFERENCE_MESHES,
+    SKINNED_REFERENCE_LOD_MESHES,
+    SKINNED_REFERENCE_PREVIEW_MESHES,
     ViewerSkinPaletteEntry,
     apply_viewer_skin_palette,
     build_viewer_neutral_skin_palette,
@@ -111,13 +115,47 @@ class ViewerSkinningTests(unittest.TestCase):
                             for index in range(len(result)) for axis in range(3))
                 self.assertLessEqual(error, 0.0006)
 
+    def test_all_supported_lods_use_only_their_verified_weighted_base(self):
+        expected_lods = tuple(
+            option.file_name
+            for lod in (1, 2, 3)
+            for option in pinned_viewer_reference_lod_meshes(lod)
+        )
+        self.assertEqual(set(expected_lods), set(SKINNED_REFERENCE_LOD_MESHES))
+        self.assertEqual(set(SKINNED_REFERENCE_MESHES + expected_lods),
+                         set(SKINNED_REFERENCE_PREVIEW_MESHES))
+        for mesh_name in expected_lods:
+            with self.subTest(mesh=mesh_name):
+                lod = pinned_viewer_lod_mesh(mesh_name)
+                self.assertIn(lod.reference_mesh, SKINNED_REFERENCE_MESHES)
+                base = pinned_viewer_mesh(lod.reference_mesh)
+                self.assertTrue(base.has_weights)
+                self.assertEqual(len(base.positions), len(base.vertex_weights))
+                option = pinned_viewer_morph_options(mesh_name)[0]
+                original_positions = base.positions
+                raw = build_viewer_reference_preview(
+                    option.parameter_id, option.default, mesh_name=mesh_name,
+                )
+                skinned = build_viewer_reference_preview(
+                    option.parameter_id, option.default, mesh_name=mesh_name,
+                    skin_neutral=True,
+                )
+                self.assertEqual(lod.faces, raw.faces)
+                self.assertEqual(raw.faces, skinned.faces)
+                self.assertEqual(len(base.positions), len(skinned.positions))
+                self.assertEqual("raw", raw.skin_mode)
+                self.assertEqual("viewer_neutral_palette", skinned.skin_mode)
+                expected = skin_pinned_viewer_neutral(base, raw.positions)
+                self.assertEqual(expected, skinned.positions)
+                self.assertIs(original_positions, base.positions)
+
     def test_skinning_rejects_unverified_mesh_objects(self):
         mesh = pinned_viewer_mesh("avatar_head.llm")
         changed = dataclasses.replace(mesh, vertex_weights=mesh.vertex_weights[:-1])
         with self.assertRaises(RiggingError):
             build_viewer_neutral_skin_palette(changed)
 
-    def test_preview_skinning_rejects_unweighted_and_lod_meshes(self):
+    def test_preview_skinning_rejects_unweighted_mesh(self):
         hair_option = pinned_viewer_morph_options("avatar_hair.llm")[0]
         self.assertEqual("viewer_neutral_palette", build_viewer_reference_preview(
             hair_option.parameter_id, hair_option.default,
@@ -129,13 +167,6 @@ class ViewerSkinningTests(unittest.TestCase):
                 eye_option.parameter_id, eye_option.default,
                 mesh_name="avatar_eye.llm", skin_neutral=True,
             )
-        lod_option = pinned_viewer_morph_options("avatar_head_1.llm")[0]
-        with self.assertRaises(RiggingError):
-            build_viewer_reference_preview(
-                lod_option.parameter_id, lod_option.default,
-                mesh_name="avatar_head_1.llm", skin_neutral=True,
-            )
-
 
 if __name__ == "__main__":
     unittest.main()
