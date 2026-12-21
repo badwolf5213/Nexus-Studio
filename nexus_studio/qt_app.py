@@ -71,6 +71,7 @@ from .viewer_morphs import (
     ViewerReferencePreview, build_viewer_reference_preview, pinned_viewer_mesh,
     pinned_viewer_morph_options, pinned_viewer_reference_base_name,
     pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
+    resolve_viewer_driver_morph_targets,
 )
 from .viewer_skinning import SKINNED_REFERENCE_PREVIEW_MESHES
 from .scene_project import load_scene_project, save_scene_project
@@ -2746,6 +2747,21 @@ class NexusMainWindow(QMainWindow):
         targets.extend(self._viewer_reference_extra_morph_weights.items())
         return tuple(targets)
 
+    def _viewer_reference_driver_targets(self):
+        if not self.viewer_reference_shape_drivers.isChecked():
+            return ()
+        rig = self._active_shape_rig()
+        if rig is None:
+            return ()
+        _effective, report = evaluate_parameter_drivers(
+            dict(rig.avatar_shape_values), rig.avatar_shape_sex,
+            include_defaults=bool(rig.avatar_shape_xml_source_b64),
+        )
+        return resolve_viewer_driver_morph_targets(
+            self.viewer_reference_mesh_selector.currentData(), report["generated"],
+            self._viewer_reference_morph_targets(),
+        )
+
     @staticmethod
     def _viewer_reference_morph_summary(preview: ViewerReferencePreview) -> str:
         if not preview.morph_parameters:
@@ -2753,6 +2769,15 @@ class NexusMainWindow(QMainWindow):
         return "; ".join(
             f"{name} (ID {parameter_id}) weight {weight:g}"
             for parameter_id, name, weight in preview.morph_parameters
+        )
+
+    @staticmethod
+    def _viewer_reference_driver_summary(preview: ViewerReferencePreview) -> str:
+        if not preview.driver_morph_parameters:
+            return "no supported driver outputs"
+        return "; ".join(
+            f"{name} (ID {parameter_id}) weight {weight:g}"
+            for parameter_id, name, weight in preview.driver_morph_parameters
         )
 
     def _select_viewer_reference_mesh(self, *_args):
@@ -2785,6 +2810,7 @@ class NexusMainWindow(QMainWindow):
                 parameter_id, self.viewer_reference_morph_weight.value(), mesh_name=mesh_name,
                 skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
                 morph_targets=self._viewer_reference_morph_targets(),
+                driver_morph_targets=self._viewer_reference_driver_targets(),
             )
             viewport_states = {
                 state.viewport_id: ViewportState.from_dict(state.to_dict())
@@ -2797,6 +2823,7 @@ class NexusMainWindow(QMainWindow):
             self.viewer_reference_preview_status.setText(
                 f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
                 f"{self._viewer_reference_morph_summary(preview)}. "
+                f"Shape drivers: {self._viewer_reference_driver_summary(preview)}. "
                 + ("Neutral Viewer skin palette is applied in avatar-local space. "
                    "Header/model-view placement is outside this preview. "
                    if preview.skin_mode == "viewer_neutral_palette" else "")
@@ -2822,10 +2849,12 @@ class NexusMainWindow(QMainWindow):
                 parameter_id, weight, mesh_name=mesh_name,
                 skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
                 morph_targets=self._viewer_reference_morph_targets(),
+                driver_morph_targets=self._viewer_reference_driver_targets(),
             )
             self.viewer_reference_preview_status.setText(
                 f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
                 f"{self._viewer_reference_morph_summary(self._viewer_morph_reference_preview)}. "
+                f"Shape drivers: {self._viewer_reference_driver_summary(self._viewer_morph_reference_preview)}. "
                 + ("Neutral Viewer skin palette is applied in avatar-local space. "
                    "Header/model-view placement is outside this preview. "
                    if self._viewer_morph_reference_preview.skin_mode == "viewer_neutral_palette"
@@ -5301,6 +5330,19 @@ class NexusMainWindow(QMainWindow):
             self._update_viewer_morph_reference_preview
         )
         shape_form.addRow(self.viewer_reference_skin_neutral)
+        self.viewer_reference_shape_drivers = QCheckBox(
+            "Apply supported pinned shape drivers to reference preview"
+        )
+        self.viewer_reference_shape_drivers.setToolTip(
+            "Evaluates the existing pinned shape-driver graph from the selected rig's stored shape values. "
+            "Only exact, unique morph payloads present on the selected reference mesh are applied. "
+            "Manual morph targets take precedence."
+        )
+        self.viewer_reference_shape_drivers.setChecked(False)
+        self.viewer_reference_shape_drivers.toggled.connect(
+            self._update_viewer_morph_reference_preview
+        )
+        shape_form.addRow(self.viewer_reference_shape_drivers)
         self.viewer_reference_mesh_selector.currentIndexChanged.connect(
             self._select_viewer_reference_mesh
         )
@@ -5980,6 +6022,8 @@ class NexusMainWindow(QMainWindow):
                 )
         finally:
             self._avatar_shape_refreshing = False
+        if getattr(self, "_viewer_morph_reference_preview", None) is not None:
+            self._update_viewer_morph_reference_preview()
 
     def _refresh_avatar_shape_parameters(self, *_args):
         if not hasattr(self, "avatar_shape_parameter"):

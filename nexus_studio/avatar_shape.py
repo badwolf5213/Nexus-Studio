@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Versioned, evidence-backed subset of Second Life avatar shape effects.
 
-Only bone distortions and collision-volume transforms in the pinned public
-viewer definition are evaluated here. One separate reference-data morph slice
-is implemented in viewer_morphs.py; it is not wired into this shape preview.
+Bone distortions and collision-volume transforms in the pinned public Viewer
+definition are evaluated here. The same pinned driver evaluator also feeds
+exact supported payloads in the detached reference-mesh morph preview; it does
+not apply surface morphs to imported project meshes.
 """
 
 from __future__ import annotations

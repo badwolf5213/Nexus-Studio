@@ -466,6 +466,48 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(before_layout, self.window.layout.to_dict())
         self.assertEqual(before_dirty, self.window.dirty)
 
+    def test_reference_shape_drivers_compose_with_manual_morphs_without_project_changes(self):
+        from nexus_studio.scene_project import save_scene_project
+
+        rig = self.window.scene.skeletons[self.rig_id]
+        rig.avatar_shape_values = {"1": 1.0}
+        rig.avatar_shape_sex = "female"
+        self.window.viewer_reference_morph_selector.setCurrentIndex(
+            self.window.viewer_reference_morph_selector.findData("872")
+        )
+        self.window.viewer_reference_morph_weight.setValue(0.25)
+        before_scene = self.window.scene.to_dict()
+        before_layout = self.window.layout.to_dict()
+        before_dirty = self.window.dirty
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = os.path.join(directory, "source.nexus")
+            save_scene_project(source_path, name="driver-preview", scene=self.window.scene,
+                               viewport_layout=self.window.layout)
+            with open(source_path, "rb") as stream:
+                saved_before = stream.read()
+            self.assertTrue(self.window.open_viewer_morph_reference_preview())
+            raw_preview = self.window._viewer_morph_reference_preview
+            self.assertEqual((), raw_preview.driver_morph_parameters)
+            self.window.viewer_reference_shape_drivers.setChecked(True)
+            driven_preview = self.window._viewer_morph_reference_preview
+            self.assertEqual((("20001", "Big_Brow", 1.0),),
+                             driven_preview.driver_morph_parameters)
+            self.assertEqual((("872", "Arced_Eyebrows", 0.25),
+                              ("20001", "Big_Brow", 1.0)),
+                             driven_preview.morph_parameters)
+            self.assertNotEqual(raw_preview.positions, driven_preview.positions)
+            self.assertIn("Shape drivers: Big_Brow (ID 20001) weight 1",
+                          self.window.viewer_reference_preview_status.text())
+            self.assertEqual(before_scene, self.window.scene.to_dict())
+            self.assertEqual(before_layout, self.window.layout.to_dict())
+            self.assertEqual(before_dirty, self.window.dirty)
+            with open(source_path, "rb") as stream:
+                self.assertEqual(saved_before, stream.read())
+            self.window.close_viewer_morph_reference_preview()
+            self.assertIsNone(self.window._viewer_morph_reference_preview)
+            self.assertEqual(before_scene, self.window.scene.to_dict())
+            self.assertEqual(before_dirty, self.window.dirty)
+
     def test_shape_xml_import_original_export_current_export_and_undo(self):
         from unittest.mock import patch
         from PySide6.QtWidgets import QMessageBox

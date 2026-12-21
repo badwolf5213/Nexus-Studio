@@ -86,6 +86,7 @@ class ViewerReferencePreview:
     faces: tuple[tuple[int, int, int], ...]
     skin_mode: str = "raw"
     morph_parameters: tuple[tuple[str, str, float], ...] = ()
+    driver_morph_parameters: tuple[tuple[str, str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -485,10 +486,55 @@ def pinned_head_morph_options() -> tuple[ViewerReferenceMorphOption, ...]:
     return pinned_viewer_morph_options("avatar_head.llm")
 
 
+def resolve_viewer_driver_morph_targets(
+    mesh_name: str,
+    generated_weights: dict[str, float],
+    manual_targets: tuple[tuple[str, float], ...] = (),
+) -> tuple[tuple[str, float], ...]:
+    """Select exact, unique mesh payloads for outputs from the pinned driver evaluator.
+
+    Manual selections own their parameter IDs and payload names. Driver outputs
+    with missing payloads, duplicate payload aliases, or invalid weights fail
+    closed and are omitted; this function does not evaluate or clamp drivers.
+    """
+    if not isinstance(generated_weights, dict):
+        raise RiggingError("Viewer driver outputs must be a parameter mapping")
+    options = pinned_viewer_morph_options(mesh_name)
+    by_id = {item.parameter_id: item for item in options}
+    name_counts: dict[str, int] = {}
+    for item in options:
+        name_counts[item.name] = name_counts.get(item.name, 0) + 1
+    manual_ids: set[str] = set()
+    manual_names: set[str] = set()
+    for target in manual_targets:
+        if not isinstance(target, (tuple, list)) or len(target) != 2:
+            raise RiggingError("Viewer manual morph entries must contain an ID and weight")
+        option = by_id.get(str(target[0]))
+        if option is not None:
+            manual_ids.add(option.parameter_id)
+            manual_names.add(option.name)
+    selected: list[tuple[str, float]] = []
+    seen_names: set[str] = set()
+    for parameter_id, weight in generated_weights.items():
+        option = by_id.get(str(parameter_id))
+        if (option is None or name_counts.get(option.name) != 1
+                or option.parameter_id in manual_ids or option.name in manual_names
+                or option.name in seen_names):
+            continue
+        if (isinstance(weight, bool) or not isinstance(weight, (int, float))
+                or not math.isfinite(weight)
+                or not option.minimum <= weight <= option.maximum):
+            continue
+        selected.append((option.parameter_id, float(weight)))
+        seen_names.add(option.name)
+    return tuple(selected)
+
+
 def build_viewer_reference_preview(
     parameter_id: str, weight: float, *, mesh_name: str = "avatar_head.llm",
     skin_neutral: bool = False,
     morph_targets: tuple[tuple[str, float], ...] | None = None,
+    driver_morph_targets: tuple[tuple[str, float], ...] = (),
 ) -> ViewerReferencePreview:
     """Build an immutable preview for one exact mesh, catalog ID, and payload."""
     options = pinned_viewer_morph_options(mesh_name)
@@ -527,10 +573,28 @@ def build_viewer_reference_preview(
         selected_options.append((option, float(selected_weight)))
     source_mesh_name = pinned_viewer_reference_base_name(mesh_name)
     mesh = pinned_viewer_mesh(source_mesh_name)
+    driver_options = []
+    for driver_id, driver_weight in driver_morph_targets:
+        option = options_by_id.get(str(driver_id))
+        if (option is None or option.name in seen_names or option.parameter_id in seen_ids
+                or (isinstance(driver_weight, bool)
+                    or not isinstance(driver_weight, (int, float))
+                    or not math.isfinite(driver_weight))
+                or not option.minimum <= driver_weight <= option.maximum):
+            raise RiggingError(f"Viewer driver target {driver_id!r} is invalid for {mesh_name!r}")
+        if sum(item.name == option.name for item in options) != 1:
+            raise RiggingError(f"Viewer driver payload {option.name!r} is ambiguous")
+        seen_ids.add(option.parameter_id)
+        seen_names.add(option.name)
+        driver_options.append((option, float(driver_weight)))
     selected_targets = tuple((option.parameter_id, option.name, selected_weight)
                              for option, selected_weight in selected_options)
+    selected_driver_targets = tuple((option.parameter_id, option.name, selected_weight)
+                                    for option, selected_weight in driver_options)
+    all_targets = selected_targets + selected_driver_targets
     positions, _normals, _uvs = apply_viewer_morphs(
-        mesh, tuple((name, selected_weight) for _parameter_id, name, selected_weight in selected_targets),
+        mesh, tuple((name, selected_weight)
+                    for _parameter_id, name, selected_weight in all_targets),
     )
     skin_mode = "raw"
     if skin_neutral:
@@ -556,12 +620,12 @@ def build_viewer_reference_preview(
     lod_record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])
                        if isinstance(item, dict) and item.get("file_name") == mesh_name), None)
     faces = pinned_viewer_lod_mesh(mesh_name).faces if lod_record else mesh.faces
-    parameter_ids = ",".join(parameter_id for parameter_id, _name, _value in selected_targets)
-    parameter_names = ", ".join(name for _parameter_id, name, _value in selected_targets)
-    first_weight = selected_targets[0][2] if selected_targets else 0.0
+    parameter_ids = ",".join(parameter_id for parameter_id, _name, _value in all_targets)
+    parameter_names = ", ".join(name for _parameter_id, name, _value in all_targets)
+    first_weight = all_targets[0][2] if all_targets else 0.0
     return ViewerReferencePreview(
         REFERENCE_ID, mesh_name, parameter_ids, parameter_names or "No morph targets",
-        first_weight, positions, faces, skin_mode, selected_targets,
+        first_weight, positions, faces, skin_mode, all_targets, selected_driver_targets,
     )
 
 

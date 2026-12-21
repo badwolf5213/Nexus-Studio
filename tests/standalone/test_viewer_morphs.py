@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 import uuid
 
-from nexus_studio.avatar_shape import parameter_catalog
+from nexus_studio.avatar_shape import evaluate_parameter_drivers, parameter_catalog
 from nexus_studio.rigging import RiggingError
 from nexus_studio.scene import Scene
 from nexus_studio.viewport import ViewportState
@@ -22,10 +22,68 @@ from nexus_studio.viewer_morphs import (
     parse_viewer_llm, parse_viewer_lod_llm, pinned_head_mesh, pinned_head_morph_options,
     pinned_viewer_lod_mesh, pinned_viewer_mesh, pinned_viewer_morph_options,
     pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
+    resolve_viewer_driver_morph_targets,
 )
 
 
 class ViewerMorphTests(unittest.TestCase):
+    def test_pinned_drivers_resolve_only_unique_mesh_payloads_and_manual_wins(self):
+        _effective, report = evaluate_parameter_drivers({"1": 1.0}, "female")
+        self.assertEqual(1.0, report["generated"]["20001"])
+        self.assertEqual(("20001",), tuple(
+            parameter_id for parameter_id, _weight in resolve_viewer_driver_morph_targets(
+                "avatar_head.llm", report["generated"], (("872", 0.25),),
+            )
+        ))
+        self.assertEqual((), resolve_viewer_driver_morph_targets(
+            "avatar_head.llm", {"55": 0.5, "658": 0.7},
+        ))  # two parameter IDs alias the same head payload
+        self.assertEqual((), resolve_viewer_driver_morph_targets(
+            "avatar_eye.llm", {"20001": 0.5},
+        ))  # no exact payload on this selected mesh
+
+    def test_pinned_driver_sex_gate_and_evaluator_clamping(self):
+        _female, female_report = evaluate_parameter_drivers({"105": 1.0}, "female")
+        _male, male_report = evaluate_parameter_drivers({"105": 1.0}, "male")
+        self.assertIn("626", female_report["generated"])
+        self.assertNotIn("626", male_report["generated"])
+        resolved = resolve_viewer_driver_morph_targets(
+            "avatar_upper_body.llm", female_report["generated"],
+        )
+        self.assertIn(("626", 1.0), resolved)
+        # The pinned evaluator clamps an out-of-range source to the edge endpoint.
+        edge = {"source": "900001", "target": "20001", "source_min": 0.0,
+                "source_max": 1.0, "min1": 0.0, "max1": 0.5,
+                "max2": 1.0, "min2": 1.0}
+        _effective, report = evaluate_parameter_drivers(
+            {"900001": 2.0}, "female", [edge],
+        )
+        self.assertEqual(2.0, report["generated"]["20001"])
+
+    def test_pinned_driver_evaluator_chains_into_exact_reference_payload(self):
+        edges = [
+            {"source": "1", "target": "2", "source_min": 0.0, "source_max": 1.0,
+             "min1": 0.0, "max1": 1.0, "max2": 1.0, "min2": 1.0},
+            {"source": "2", "target": "20001", "source_min": 0.0, "source_max": 1.0,
+             "min1": 0.0, "max1": 1.0, "max2": 1.0, "min2": 1.0},
+        ]
+        _effective, report = evaluate_parameter_drivers({"1": 0.75}, "female", edges)
+        self.assertIn("2", report["generated"])
+        self.assertIn("20001", report["generated"])
+        driver_targets = resolve_viewer_driver_morph_targets(
+            "avatar_head.llm", report["generated"], (("872", 0.2),),
+        )
+        preview = build_viewer_reference_preview(
+            "872", 0.2, morph_targets=(("872", 0.2),),
+            driver_morph_targets=driver_targets,
+        )
+        self.assertEqual(("20001",), tuple(
+            parameter_id for parameter_id, _name, _weight in preview.driver_morph_parameters
+        ))
+        self.assertEqual(("872", "20001"), tuple(
+            parameter_id for parameter_id, _name, _weight in preview.morph_parameters
+        ))
+
     @staticmethod
     def _minimal_llm(*, flags=(1, 1), transform=(0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0, 1.0, 1.0, 1.0),
                      weights=(1.0,), joint_names=("mHead",)):
