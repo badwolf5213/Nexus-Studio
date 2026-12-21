@@ -1832,11 +1832,58 @@
       "faces": 2582,
       "sha256": "66ae869e8365c9e546905a5b30853ffad153f3531d3e6b9f320889f6ffd5f496",
       "size_bytes": 15627
+    },
+    {
+      "file_name": "avatar_head_2.llm",
+      "lod": 2,
+      "mesh_types": ["headMesh"],
+      "reference_mesh": "avatar_head.llm",
+      "faces": 590,
+      "sha256": "9994e6b26a71deeefb59c808b8f5591faaef66c3d06b4d8c1444ba233074a281",
+      "size_bytes": 3675
+    },
+    {
+      "file_name": "avatar_hair_2.llm",
+      "lod": 2,
+      "mesh_types": ["hairMesh"],
+      "reference_mesh": "avatar_hair.llm",
+      "faces": 521,
+      "sha256": "963a6cf56b4095ab0e26fce2a7af62deb1e2df42d4007f2b0b52c562f36ea036",
+      "size_bytes": 3261
+    },
+    {
+      "file_name": "avatar_lower_body_2.llm",
+      "lod": 2,
+      "mesh_types": ["lowerBodyMesh"],
+      "reference_mesh": "avatar_lower_body.llm",
+      "faces": 662,
+      "sha256": "da9491afa47610692b8201daec15752dfb4ca2a6b0eec191ab819e699a393a77",
+      "size_bytes": 4107
+    },
+    {
+      "file_name": "avatar_skirt_2.llm",
+      "lod": 2,
+      "mesh_types": ["skirtMesh"],
+      "reference_mesh": "avatar_skirt.llm",
+      "faces": 236,
+      "sha256": "31b543a5ce7d5697717fdb73b742cd02d07ffeb0ade83d6541f0335168d8118e",
+      "size_bytes": 1551
+    },
+    {
+      "file_name": "avatar_upper_body_2.llm",
+      "lod": 2,
+      "mesh_types": ["upperBodyMesh"],
+      "reference_mesh": "avatar_upper_body.llm",
+      "faces": 1476,
+      "sha256": "594a186a8806232ce04f1aba2aefdbd597e02182110d3d923623d6f0d6fde5a2",
+      "size_bytes": 8991
     }
   ],
   "unsupported_lod_meshes": {
     "avatar_eye_1.llm": "Pinned asset exists but has no avatar_lad.xml reference to the LOD 0 eye and no usable param_morph payload mapping; it is kept out of morph preview rather than inferring vertex correspondence.",
-    "avatar_eyelashes_1.llm": "No asset exists at the pinned Viewer revision or in the inspected NLG character asset directory."
+    "avatar_eye_2.llm": "No asset or explicit base reference exists at the pinned Viewer revision; eye LOD2 correspondence is not inferred.",
+    "avatar_eyelashes_1.llm": "No asset exists at the pinned Viewer revision or in the inspected NLG character asset directory.",
+    "avatar_eyelashes_2.llm": "No asset or XML mesh entry exists at the pinned Viewer revision."
   },
   "source_path": "indra/newview/character/avatar_lad.xml",
   "viewer_revision": "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7"

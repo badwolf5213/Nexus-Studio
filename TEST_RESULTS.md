@@ -1081,6 +1081,39 @@ Focused tests in the existing isolated PySide6 environment
 - `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` — **9 passed, 0 failed, 0 skipped**. Includes LOD1 selection/application, unchanged scene/layout/save data, Escape cleanup, and project-switch cleanup.
 - `git diff --check` — passed.
 
+### Pinned standard Viewer LOD 2 reference previews (2026-12-20)
+
+Pinned `avatar_lad.xml` at revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`
+declares explicit LOD 2 `reference` attributes for head, hair, upper body,
+lower body, and skirt. Five matching face-only assets were fetched from that
+revision and byte-verified by size and SHA-256. Each is a separate selector
+entry and catalog mesh; its faces are validated against only the explicitly
+referenced LOD 0 vertex data. Morph parameter mappings are resolved only
+through that declared reference, and are applied to copied arrays. No LOD2
+morph payload is claimed.
+
+| LOD 2 file | Explicit XML reference | Referenced vertices | Faces | Bytes | SHA-256 |
+| --- | --- | ---: | ---: | ---: | --- |
+| `avatar_head_2.llm` | `avatar_head.llm` | 1,132 | 590 | 3,675 | `9994e6b26a71deeefb59c808b8f5591faaef66c3d06b4d8c1444ba233074a281` |
+| `avatar_hair_2.llm` | `avatar_hair.llm` | 627 | 521 | 3,261 | `963a6cf56b4095ab0e26fce2a7af62deb1e2df42d4007f2b0b52c562f36ea036` |
+| `avatar_lower_body_2.llm` | `avatar_lower_body.llm` | 977 | 662 | 4,107 | `da9491afa47610692b8201daec15752dfb4ca2a6b0eec191ab819e699a393a77` |
+| `avatar_skirt_2.llm` | `avatar_skirt.llm` | 182 | 236 | 1,551 | `31b543a5ce7d5697717fdb73b742cd02d07ffeb0ade83d6541f0335168d8118e` |
+| `avatar_upper_body_2.llm` | `avatar_upper_body.llm` | 2,211 | 1,476 | 8,991 | `594a186a8806232ce04f1aba2aefdbd597e02182110d3d923623d6f0d6fde5a2` |
+
+Pinned XML has no eye LOD2 file or reference and no eyelashes LOD2 asset or
+mesh entry; neither mapping is inferred or exposed. Existing eyes/eyelashes
+LOD0 and supported LOD1 records remain as previously recorded. Morph evidence
+remains limited to the source-formula comparison; no Viewer output, parity, or
+in-world result is claimed.
+
+Focused validation used the existing isolated PySide6 environment
+`C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9,
+`PySide6-Essentials==6.12.1`):
+
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **12 passed, 0 failed, 0 skipped**. Includes LOD1 and LOD2 asset hash/size checks, explicit reference and index-bound checks, payload selection/application, plus existing source-formula cases.
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` — **9 passed, 0 failed, 0 skipped**. Includes LOD selection, temporary application, unchanged project/save data, Escape and project-switch cleanup.
+- `git diff --check` — passed.
+
 ### Single-morph math compared with pinned Viewer source (2026-12-20)
 
 The branch's pre-change `apply_viewer_morph` implementation was compared with

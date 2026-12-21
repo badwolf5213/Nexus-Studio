@@ -112,3 +112,12 @@ attributes. No cross-LOD correspondence is inferred. The eye LOD1 asset has no
 usable reference/morph mapping, and no eyelashes LOD1 asset exists in the
 pinned revision, so neither is exposed. Existing Linden attribution above
 covers these additional Viewer mesh assets.
+
+Five LOD 2 face-only meshes are also bundled for separate reference previews:
+`avatar_head_2.llm`, `avatar_hair_2.llm`, `avatar_upper_body_2.llm`,
+`avatar_lower_body_2.llm`, and `avatar_skirt_2.llm`. The pinned XML explicitly
+references each corresponding LOD 0 vertex source. Their byte counts and
+SHA-256 values are recorded in `nexus_studio/data/viewer/reference_mesh_catalog.json`.
+Each LOD keeps its own face topology and selector entry; no vertex mapping is
+inferred. Eye LOD 2 has no pinned file/reference, and no eyelashes LOD 2 asset
+or XML mesh entry exists, so neither is exposed.

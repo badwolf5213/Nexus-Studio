@@ -5108,7 +5108,11 @@ class NexusMainWindow(QMainWindow):
         shape_notice.setWordWrap(True)
         shape_form.addRow(shape_notice)
         self.viewer_reference_mesh_selector = QComboBox()
-        for mesh in (*pinned_viewer_reference_meshes(), *pinned_viewer_reference_lod_meshes()):
+        for mesh in (
+            *pinned_viewer_reference_meshes(),
+            *pinned_viewer_reference_lod_meshes(1),
+            *pinned_viewer_reference_lod_meshes(2),
+        ):
             label = f"LOD {mesh.lod}: {mesh.file_name}" if mesh.lod else mesh.file_name
             self.viewer_reference_mesh_selector.addItem(label, mesh.file_name)
         shape_form.addRow("Reference mesh", self.viewer_reference_mesh_selector)

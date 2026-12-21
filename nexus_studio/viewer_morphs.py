@@ -291,18 +291,24 @@ def pinned_viewer_reference_meshes() -> tuple[ViewerReferenceMeshOption, ...]:
     return tuple(result)
 
 
-def pinned_viewer_reference_lod_meshes() -> tuple[ViewerReferenceMeshOption, ...]:
-    """List exact LOD 1 face sets with explicit pinned Viewer base references."""
+def pinned_viewer_reference_lod_meshes(lod: int = 1) -> tuple[ViewerReferenceMeshOption, ...]:
+    """List exact face sets for one LOD with explicit pinned Viewer base references."""
+    if isinstance(lod, bool) or not isinstance(lod, int) or lod < 1:
+        raise RiggingError("Viewer LOD number is invalid")
+    lod_number = lod
     result = []
     for record in _reference_mesh_catalog().get("lod_meshes", []):
-        if (not isinstance(record, dict) or record.get("lod") != 1
-                or not isinstance(record.get("reference_mesh"), str)):
+        if not isinstance(record, dict):
             raise RiggingError("Pinned Viewer LOD catalog is malformed")
-        lod = pinned_viewer_lod_mesh(record["file_name"])
-        reference = pinned_viewer_mesh(lod.reference_mesh)
+        if record.get("lod") != lod_number:
+            continue
+        if not isinstance(record.get("reference_mesh"), str):
+            raise RiggingError("Pinned Viewer LOD catalog is malformed")
+        lod_mesh = pinned_viewer_lod_mesh(record["file_name"])
+        reference = pinned_viewer_mesh(lod_mesh.reference_mesh)
         result.append(ViewerReferenceMeshOption(
-            lod.file_name, tuple(record.get("mesh_types", ())),
-            len(reference.positions), len(lod.faces), 1, lod.reference_mesh,
+            lod_mesh.file_name, tuple(record.get("mesh_types", ())),
+            len(reference.positions), len(lod_mesh.faces), lod_number, lod_mesh.reference_mesh,
         ))
     return tuple(result)
 
