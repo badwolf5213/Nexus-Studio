@@ -484,11 +484,11 @@ def build_viewer_reference_preview(
     positions, _normals, _uvs = apply_viewer_morph(mesh, option.name, weight)
     skin_mode = "raw"
     if skin_neutral:
-        if mesh_name != "avatar_head.llm":
-            raise RiggingError("Neutral Viewer skinning is available only for avatar_head.llm")
-        from .viewer_skinning import skin_pinned_viewer_head_neutral
+        from .viewer_skinning import SKINNED_REFERENCE_MESHES, skin_pinned_viewer_neutral
 
-        positions = skin_pinned_viewer_head_neutral(mesh, positions)
+        if mesh_name not in SKINNED_REFERENCE_MESHES:
+            raise RiggingError(f"Neutral Viewer skinning is unavailable for {mesh_name}")
+        positions = skin_pinned_viewer_neutral(mesh, positions)
         skin_mode = "viewer_neutral_palette"
     lod_record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])
                        if isinstance(item, dict) and item.get("file_name") == mesh_name), None)

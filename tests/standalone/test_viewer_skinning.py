@@ -5,12 +5,18 @@ import math
 import unittest
 
 from nexus_studio.rigging import RiggingError
-from nexus_studio.viewer_morphs import build_viewer_reference_preview, pinned_viewer_mesh
+from nexus_studio.viewer_morphs import (
+    build_viewer_reference_preview,
+    pinned_viewer_mesh,
+    pinned_viewer_morph_options,
+)
 from nexus_studio.viewer_skinning import (
+    SKINNED_REFERENCE_MESHES,
     ViewerSkinPaletteEntry,
     apply_viewer_skin_palette,
     build_viewer_neutral_skin_palette,
     skin_pinned_viewer_head_neutral,
+    skin_pinned_viewer_neutral,
 )
 
 
@@ -54,6 +60,10 @@ class ViewerSkinningTests(unittest.TestCase):
             apply_viewer_skin_palette(((0.0, 0.0, 0.0),), (0.0,), (invalid_rotation,))
         with self.assertRaises(RiggingError):
             apply_viewer_skin_palette(((0.0, 0.0, 0.0),), (1.0,), (entry,))
+        with self.assertRaises(RiggingError):
+            apply_viewer_skin_palette(((0.0, 0.0, 0.0),), (0.5,), (entry,))
+        with self.assertRaises(RiggingError):
+            apply_viewer_skin_palette(((0.0, 0.0, 0.0),) * 2, (0.0,), (entry,))
 
     def test_neutral_head_skinning_preserves_source_geometry_with_pivot_rounding_bound(self):
         mesh = pinned_viewer_mesh("avatar_head.llm")
@@ -64,19 +74,66 @@ class ViewerSkinningTests(unittest.TestCase):
                         for index in range(len(source)) for axis in range(3))
         self.assertLessEqual(max_error, 0.0004)
         self.assertIs(source, mesh.positions)
-        with self.assertRaises(RiggingError):
-            build_viewer_neutral_skin_palette(pinned_viewer_mesh("avatar_hair.llm"))
 
-    def test_head_skinning_rejects_mismatched_weight_array(self):
+    def test_all_eligible_weighted_lod0_meshes_have_complete_palettes(self):
+        expected_palette_sizes = {
+            "avatar_head.llm": 3,
+            "avatar_hair.llm": 3,
+            "avatar_eyelashes.llm": 2,
+            "avatar_upper_body.llm": 15,
+            "avatar_lower_body.llm": 9,
+            "avatar_skirt.llm": 9,
+        }
+        expected_weight_ranges = {
+            "avatar_head.llm": (1.0, 2.0),
+            "avatar_hair.llm": (1.0, 2.0),
+            "avatar_eyelashes.llm": (1.0, 1.0),
+            "avatar_upper_body.llm": (1.0, 14.0),
+            "avatar_lower_body.llm": (1.0, 8.0),
+            "avatar_skirt.llm": (1.0, 8.0),
+        }
+        self.assertEqual(set(expected_palette_sizes), set(SKINNED_REFERENCE_MESHES))
+        for mesh_name, expected_size in expected_palette_sizes.items():
+            with self.subTest(mesh=mesh_name):
+                mesh = pinned_viewer_mesh(mesh_name)
+                palette = build_viewer_neutral_skin_palette(mesh)
+                self.assertEqual(expected_size, len(palette))
+                self.assertEqual(len(mesh.positions), len(mesh.vertex_weights))
+                self.assertEqual(expected_weight_ranges[mesh_name],
+                                 (min(mesh.vertex_weights), max(mesh.vertex_weights)))
+                self.assertTrue(mesh.joint_names)
+                self.assertTrue(all(entry.joint_name for entry in palette))
+                if "mPelvis" in mesh.joint_names:
+                    self.assertEqual("mRoot", palette[0].joint_name)
+                result = skin_pinned_viewer_neutral(mesh, tuple(tuple(point) for point in mesh.positions))
+                self.assertEqual(len(mesh.positions), len(result))
+                error = max(abs(result[index][axis] - mesh.positions[index][axis])
+                            for index in range(len(result)) for axis in range(3))
+                self.assertLessEqual(error, 0.0006)
+
+    def test_skinning_rejects_unverified_mesh_objects(self):
         mesh = pinned_viewer_mesh("avatar_head.llm")
         changed = dataclasses.replace(mesh, vertex_weights=mesh.vertex_weights[:-1])
         with self.assertRaises(RiggingError):
             build_viewer_neutral_skin_palette(changed)
 
-    def test_preview_skinning_rejects_other_meshes(self):
+    def test_preview_skinning_rejects_unweighted_and_lod_meshes(self):
+        hair_option = pinned_viewer_morph_options("avatar_hair.llm")[0]
+        self.assertEqual("viewer_neutral_palette", build_viewer_reference_preview(
+            hair_option.parameter_id, hair_option.default,
+            mesh_name="avatar_hair.llm", skin_neutral=True,
+        ).skin_mode)
+        eye_option = pinned_viewer_morph_options("avatar_eye.llm")[0]
         with self.assertRaises(RiggingError):
             build_viewer_reference_preview(
-                "180", 0.0, mesh_name="avatar_hair.llm", skin_neutral=True,
+                eye_option.parameter_id, eye_option.default,
+                mesh_name="avatar_eye.llm", skin_neutral=True,
+            )
+        lod_option = pinned_viewer_morph_options("avatar_head_1.llm")[0]
+        with self.assertRaises(RiggingError):
+            build_viewer_reference_preview(
+                lod_option.parameter_id, lod_option.default,
+                mesh_name="avatar_head_1.llm", skin_neutral=True,
             )
 
 

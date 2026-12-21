@@ -1,4 +1,4 @@
-"""Source-formula neutral skinning for one pinned Viewer reference mesh.
+"""Source-formula neutral skinning for pinned Viewer reference meshes.
 
 This module consumes only verified Viewer reference data and returns detached
 positions. It does not read or modify scene bindings or imported meshes.
@@ -19,7 +19,14 @@ from .skeleton_compatibility import (
 from .viewer_morphs import ViewerMesh, pinned_viewer_mesh
 
 MAX_VIEWER_SKIN_PALETTE = 15
-SKINNED_REFERENCE_MESH = "avatar_head.llm"
+SKINNED_REFERENCE_MESHES = (
+    "avatar_head.llm",
+    "avatar_hair.llm",
+    "avatar_eyelashes.llm",
+    "avatar_upper_body.llm",
+    "avatar_lower_body.llm",
+    "avatar_skirt.llm",
+)
 
 
 @dataclass(frozen=True)
@@ -64,18 +71,37 @@ def _base_skeleton_ancestor(name: str, records: dict[str, dict]) -> str:
     return ancestor
 
 
-def build_viewer_neutral_skin_palette(mesh: ViewerMesh) -> tuple[ViewerSkinPaletteEntry, ...]:
-    """Rebuild the pinned head mesh's neutral joint render palette.
+def _pinned_skin_mesh_name(mesh: ViewerMesh) -> str:
+    for mesh_name in SKINNED_REFERENCE_MESHES:
+        if mesh is pinned_viewer_mesh(mesh_name):
+            return mesh_name
+    raise RiggingError("Neutral Viewer skinning requires an exact pinned weighted LOD 0 mesh")
 
-    The scope is intentionally fixed to `avatar_head.llm`; other mesh joint
-    order and header/model-view relationships are not qualified here.
-    """
-    if mesh is not pinned_viewer_mesh(SKINNED_REFERENCE_MESH):
-        raise RiggingError("Neutral Viewer skinning requires the exact pinned head mesh object")
+
+def _weight_palette_indices(weight: float, palette_size: int) -> tuple[int, int, float]:
+    if type(weight) not in (int, float) or not math.isfinite(weight) or weight < 0:
+        raise RiggingError("Viewer skin weight must be finite and nonnegative")
+    lower = min(math.floor(weight), MAX_VIEWER_SKIN_PALETTE - 1)
+    upper = min(lower + 1, MAX_VIEWER_SKIN_PALETTE - 1)
+    fraction = float(weight) - math.floor(weight)
+    if lower >= palette_size:
+        raise RiggingError("Viewer skin weight selects a missing palette entry")
+    if upper >= palette_size:
+        if fraction:
+            raise RiggingError("Viewer skin weight interpolation selects a missing palette entry")
+        upper = lower
+    return lower, upper, fraction
+
+
+def build_viewer_neutral_skin_palette(mesh: ViewerMesh) -> tuple[ViewerSkinPaletteEntry, ...]:
+    """Rebuild one verified weighted LOD 0 mesh's neutral Viewer palette."""
+    mesh_name = _pinned_skin_mesh_name(mesh)
     if len(mesh.positions) != len(mesh.vertex_weights):
-        raise RiggingError("Viewer head skin metadata is incomplete")
-    if mesh.has_weights is not True or mesh.joint_names != ("mHead", "mNeck"):
-        raise RiggingError("Neutral Viewer skinning is supported only for the pinned head mesh")
+        raise RiggingError(f"Viewer skin metadata is incomplete for {mesh_name}")
+    if mesh.has_weights is not True or not mesh.joint_names:
+        raise RiggingError(f"Viewer mesh {mesh_name} has no complete skin data")
+    if len(set(mesh.joint_names)) != len(mesh.joint_names):
+        raise RiggingError(f"Viewer mesh {mesh_name} has duplicate joint names")
 
     skeleton = viewer_skeleton_reference()
     pivots = viewer_skeleton_skin_reference()
@@ -98,8 +124,20 @@ def build_viewer_neutral_skin_palette(mesh: ViewerMesh) -> tuple[ViewerSkinPalet
             "rotation_degrees": _validate_vector(bone["rotation_degrees"], field="joint rotation"),
             "scale": _validate_vector(bone["scale"], field="joint scale"),
         }
+    # LLAvatarAppearance::initInstance creates mRoot with LLJoint::init
+    # defaults (identity transform, base support), then loadSkeletonNode adds
+    # the XML mPelvis root below it. It is a real Viewer palette ancestor but
+    # is intentionally absent from avatar_skeleton.xml's 133 named bones.
+    records["mRoot"] = {
+        "parent": None, "support": "base", "pivot": (0.0, 0.0, 0.0),
+        "position": (0.0, 0.0, 0.0), "rotation_degrees": (0.0, 0.0, 0.0),
+        "scale": (1.0, 1.0, 1.0),
+    }
+    records["mPelvis"]["parent"] = "mRoot"
+    if any(name not in records for name in mesh.joint_names):
+        raise RiggingError(f"Viewer mesh {mesh_name} refers to a missing skeleton joint")
 
-    # The selected pinned head's full base-joint ancestry is rest-aligned and
+    # The selected pinned mesh's full base-joint ancestry is rest-aligned and
     # unit scale. The path rejects any future data that needs unported rotation
     # conventions instead of silently approximating its matrix palette.
     relevant = set()
@@ -111,7 +149,7 @@ def build_viewer_neutral_skin_palette(mesh: ViewerMesh) -> tuple[ViewerSkinPalet
     if any(any(abs(value) > 1e-12 for value in records[name]["rotation_degrees"])
            or any(abs(value - 1.0) > 1e-12 for value in records[name]["scale"])
            for name in relevant):
-        raise RiggingError("Viewer head neutral palette requires unsupported rest rotation or scale")
+        raise RiggingError(f"Viewer mesh {mesh_name} requires unsupported rest rotation or scale")
 
     world_matrices: dict[str, tuple[tuple[float, ...], ...]] = {}
 
@@ -140,7 +178,7 @@ def build_viewer_neutral_skin_palette(mesh: ViewerMesh) -> tuple[ViewerSkinPalet
         last_render_joint = name
     if (not render_entries or len(render_entries) > MAX_VIEWER_SKIN_PALETTE
             or {skin_name for _, skin_name in render_entries if skin_name} != mesh_joint_names):
-        raise RiggingError("Viewer head joint names do not produce a valid palette")
+        raise RiggingError(f"Viewer mesh {mesh_name} joint names do not produce a valid palette")
 
     pivot_offsets: list[tuple[float, float, float]] = []
     last_pivot_uploaded = False
@@ -169,7 +207,9 @@ def build_viewer_neutral_skin_palette(mesh: ViewerMesh) -> tuple[ViewerSkinPalet
         ))
     if any(not math.isfinite(value) for entry in palette
            for value in (*entry.translation, *(value for row in entry.rotation for value in row))):
-        raise RiggingError("Viewer head palette contains non-finite transforms")
+        raise RiggingError(f"Viewer mesh {mesh_name} palette contains non-finite transforms")
+    for weight in mesh.vertex_weights:
+        _weight_palette_indices(weight, len(palette))
     return tuple(palette)
 
 
@@ -195,17 +235,7 @@ def apply_viewer_skin_palette(
     result = []
     for position, weight in zip(positions, weights):
         point = _validate_vector(position, field="position")
-        if type(weight) not in (int, float) or not math.isfinite(weight) or weight < 0:
-            raise RiggingError("Viewer skin weight must be finite and nonnegative")
-        lower = min(math.floor(weight), MAX_VIEWER_SKIN_PALETTE - 1)
-        upper = min(lower + 1, MAX_VIEWER_SKIN_PALETTE - 1)
-        fraction = float(weight) - math.floor(weight)
-        if lower >= len(palette):
-            raise RiggingError("Viewer skin weight selects a missing palette entry")
-        if upper >= len(palette):
-            if fraction:
-                raise RiggingError("Viewer skin weight interpolation selects a missing palette entry")
-            upper = lower
+        lower, upper, fraction = _weight_palette_indices(weight, len(palette))
         low = palette[lower]
         high = palette[upper]
         transformed = []
@@ -219,12 +249,23 @@ def apply_viewer_skin_palette(
     return tuple(result)
 
 
+def skin_pinned_viewer_neutral(
+    mesh: ViewerMesh,
+    positions: tuple[tuple[float, float, float], ...],
+) -> tuple[tuple[float, float, float], ...]:
+    """Skin one exact supported LOD 0 reference mesh's copied positions."""
+    mesh_name = _pinned_skin_mesh_name(mesh)
+    if len(positions) != len(mesh.positions):
+        raise RiggingError(f"Viewer skin positions do not match the verified {mesh_name} mesh")
+    return apply_viewer_skin_palette(positions, mesh.vertex_weights,
+                                     build_viewer_neutral_skin_palette(mesh))
+
+
 def skin_pinned_viewer_head_neutral(
     mesh: ViewerMesh,
     positions: tuple[tuple[float, float, float], ...],
 ) -> tuple[tuple[float, float, float], ...]:
-    """Skin copied base-head positions with the pinned Viewer neutral palette."""
-    if mesh.source_sha256 == "" or len(positions) != len(mesh.positions):
-        raise RiggingError("Viewer head skin positions do not match the verified mesh")
-    return apply_viewer_skin_palette(positions, mesh.vertex_weights,
-                                     build_viewer_neutral_skin_palette(mesh))
+    """Compatibility wrapper for the original single-head implementation."""
+    if _pinned_skin_mesh_name(mesh) != "avatar_head.llm":
+        raise RiggingError("Viewer head skin wrapper accepts avatar_head.llm only")
+    return skin_pinned_viewer_neutral(mesh, positions)

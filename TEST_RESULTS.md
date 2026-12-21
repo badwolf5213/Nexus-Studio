@@ -2,24 +2,44 @@
 
 ## Single-mesh neutral Viewer skinning formula (2026-12-21)
 
-Added an opt-in skin mode for the exact pinned `avatar_head.llm`. It resolves
-the Viewer `LLSkinJoint` hierarchy in depth-first skeleton order, includes the
-base ancestor render entry, derives parent/joint offsets with the pinned XML
-pivots, and builds the neutral avatar-local 3x4 palette. The pinned head uses
-`mHead` and `mNeck`; its 1,132 scalar weights address palette entries 1 and 2
-and include fractional values. The implementation follows
+At pinned Viewer revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`, added
+an opt-in skin mode for the exact pinned weighted LOD 0 meshes. It
+resolves each Viewer `LLSkinJoint` hierarchy in depth-first skeleton order,
+includes base-ancestor render entries, derives parent/joint offsets with the
+pinned XML pivots, and builds neutral avatar-local 3x4 palettes. Pinned Viewer
+`LLAvatarAppearance::initInstance` creates `mRoot` with `LLJoint::init`
+identity/base defaults; `loadSkeletonNode` places `mPelvis` under it. The root
+sentinel therefore occupies a palette slot for meshes whose skin joints start
+at `mPelvis`.
+
+| Pinned mesh | Joint names | Vertices / scalar weights | Palette entries | Weight range | Max neutral position delta |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `avatar_head.llm` | `mHead`, `mNeck` | 1,132 | 3 | 1–2 | 0.000297 |
+| `avatar_hair.llm` | `mHead`, `mNeck` | 627 | 3 | 1–2 | 0.000297 |
+| `avatar_eyelashes.llm` | `mHead` | 48 | 2 | 1 | 0.000297 |
+| `avatar_upper_body.llm` | `mChest`, `mCollarLeft/Right`, `mElbowLeft/Right`, `mNeck`, `mPelvis`, `mShoulderLeft/Right`, `mTorso`, `mWristLeft/Right` | 2,211 | 15 | 1–14 | 0.000489 |
+| `avatar_lower_body.llm` | `mAnkleLeft/Right`, `mHipLeft/Right`, `mKneeLeft/Right`, `mPelvis` | 977 | 9 | 1–8 | 0.000575 |
+| `avatar_skirt.llm` | `mHipLeft/Right`, `mKneeLeft/Right`, `mPelvis`, `mTorso` | 182 | 9 | 1–8 | 0.000380 |
+
+The upper-body palette reaches Viewer’s 15-entry shader limit and every
+weight resolves. The eye mesh has no weight flag, weight records, or joint
+names, so it remains raw-only. LOD 1–3 use separate faces but do not carry
+their own weight arrays; neutral skinning is unavailable for those selectors.
+The implementation follows
 `LLAvatarJointMesh::setupJoint`, `LLSkinJoint::setupSkinJoint`,
 `totalSkinOffset`, `LLViewerJointMesh::uploadJointMatrices`, and
 `avatarSkinV.glsl` floor/next/fract interpolation. Weight indices and adjacent
-palette entries are validated before application.
+palette entries are validated before application. Any unsupported rest
+rotation/scale, unresolved joint, incomplete weight list, invalid scalar, or
+missing palette entry rejects the selected mesh.
 
 Skinning applies only to copied reference positions after the selected morph.
 Raw mode remains the default and stays available in the UI. The UI enables the
-skin toggle only for `avatar_head.llm`, clears it when switching to another
-mesh, and keeps render state temporary. The selector does not apply skinning
-to imported meshes or project objects. Neutral matrix translations differ
-from zero by at most `0.000368` due to three-decimal Viewer rest positions
-versus six-decimal pivots; the focused test bounds this at `0.0004`.
+skin toggle only for the six eligible weighted LOD 0 meshes, disables it for
+the unweighted eye and LOD selectors, and keeps render state temporary. Tests
+cover every eligible palette and verify each neutral position result remains
+within `0.0006` of its raw position. Differences come from three-decimal
+Viewer rest positions versus six-decimal pivots.
 
 The `.llm` header transform and current model-view/avatar placement are not
 applied in this avatar-local slice. The Viewer render path combines joint
@@ -30,9 +50,9 @@ not Viewer output or parity.
 Focused checks in `C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9,
 `PySide6-Essentials==6.12.1`):
 
-- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_skinning.py -v` — **6 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_skinning.py -v` — **7 passed, 0 failed, 0 skipped**.
 - `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_morphs.py -v` — **16 passed, 0 failed, 0 skipped**.
-- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_avatar_shape_ui.py -v` — **10 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_avatar_shape_ui.py -v` — **10 passed, 0 failed, 0 skipped**. Skin mode is exercised for all six eligible LOD 0 meshes, with skin-mode Escape/project-switch cleanup and unchanged scene/save data.
 - `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_skeleton_compatibility.py -v` — **7 passed, 0 failed, 0 skipped**.
 - `git diff --check` — passed.
 

@@ -213,10 +213,11 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(before_layout, self.window.layout.to_dict())
         self.assertEqual(before_dirty, self.window.dirty)
 
-    def test_neutral_head_skin_palette_is_temporary_and_raw_mode_stays_available(self):
+    def test_neutral_skin_palette_is_temporary_for_each_eligible_lod0_mesh(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         from nexus_studio.scene_project import load_scene_project, save_scene_project
+        from nexus_studio.viewer_skinning import SKINNED_REFERENCE_MESHES
 
         before_scene = self.window.scene.to_dict()
         before_layout = self.window.layout.to_dict()
@@ -243,11 +244,27 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.assertEqual(before_scene, saved.scene.to_dict())
             self.assertEqual(before_layout, saved.viewport_layout.to_dict())
 
+        QTest.keyClick(next(iter(self.window._canvases.values())), Qt.Key.Key_Escape)
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
         self.window.viewer_reference_skin_neutral.setChecked(False)
+        self.assertTrue(self.window.open_viewer_morph_reference_preview())
         self.assertEqual("raw", self.window._viewer_morph_reference_preview.skin_mode)
-        self.window.viewer_reference_skin_neutral.setChecked(True)
+
+        for mesh_name in SKINNED_REFERENCE_MESHES:
+            index = self.window.viewer_reference_mesh_selector.findData(mesh_name)
+            self.assertGreaterEqual(index, 0)
+            self.window.viewer_reference_mesh_selector.setCurrentIndex(index)
+            self.assertTrue(self.window.viewer_reference_skin_neutral.isEnabled())
+            self.window.viewer_reference_skin_neutral.setChecked(True)
+            self.assertEqual(mesh_name, self.window._viewer_morph_reference_preview.mesh_name)
+            self.assertEqual("viewer_neutral_palette",
+                             self.window._viewer_morph_reference_preview.skin_mode)
+            self.window.viewer_reference_skin_neutral.setChecked(False)
+            self.assertEqual("raw", self.window._viewer_morph_reference_preview.skin_mode)
+
         self.window.viewer_reference_mesh_selector.setCurrentIndex(
-            self.window.viewer_reference_mesh_selector.findData("avatar_hair.llm")
+            self.window.viewer_reference_mesh_selector.findData("avatar_eye.llm")
         )
         self.assertFalse(self.window.viewer_reference_skin_neutral.isChecked())
         self.assertFalse(self.window.viewer_reference_skin_neutral.isEnabled())
