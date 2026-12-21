@@ -16,7 +16,7 @@ and SDNA name while its source/API identity is Nexus.
 
 The previously completed local branding build at
 `%TEMP%\NexusStudio-LocalDev-BrandReview-20261220\NexusStudio\NexusStudio.exe`
-launched with the visible title `Nexus Studio ? Untitled`; its bundled ICO
+launched with the visible title `Nexus Studio - Untitled`; its bundled ICO
 SHA-256 matched the owner-provided source:
 `9E259F059BD59E7A3B71A2D411FC88AABD47C9D0369573CDFD477B26BEB63E8B`. This
 increment did not make another build. The artwork renderer still requires
@@ -756,7 +756,7 @@ GitHub Asset Library registration is untested.
 ## Rotation undo safety correction - 2026-12-17
 
 - Reproduced a history guard defect: transient selection context could invalidate an otherwise safe modeling undo. The guard now ignores current object/component selection and active-object context when comparing model content, then preserves that selection if compatible with the restored geometry. Real out-of-band geometry edits still block undo. Operation-authored selection changes remain undoable.
-- Added operation regression for rotate ? change selection ? undo ? redo, plus a viewport gizmo regression that undoes and redoes its committed rotation immediately.
+- Added operation regression for rotate - change selection - undo - redo, plus a viewport gizmo regression that undoes and redoes its committed rotation immediately.
 - The isolated PySide6 suite passed: 175 tests, 0 failures. The rotation gizmo UI regression passed.
 - Built a fresh local one-folder test executable at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-PointerRecovery\NexusStudio\NexusStudio.exe`. It has not been launched; the GUI/runtime verification is Nikki's next interactive check. No installer, distribution package, workflow, or release was created.
 
@@ -902,8 +902,8 @@ The focused existing test `test_real_ruth2_edited_controller_uses_normal_export_
 
 Nikki reports that both exact Nexus-produced edited-controller exports uploaded to Northern Lights Grid and worked perfectly rigged:
 
-- `Test Output/Ruth2v4Body_Nexus_WeightEdit/Ruth2v4Body_Nexus_WeightEdit.dae` ? SHA-256 `85A387A26CBF190608DEC0EC99AC1B6B4DD002D5B305B23AC71CAB11E723E536`. Its recorded one-row Replace edit changed vertex 2 from `NECK 0.840371` / `mFaceRoot 0.159629` to `NECK 0.850371` / `mFaceRoot 0.149629`. Independent checks recorded 103 palette joints, inverse-bind max error 0, untouched raw-source row error `1.01328e-6` (tolerance `2e-6`), geometry and UV max error 0, and exact materials/face counts.
-- `Test Output/Ruth2v4_Nexus_WeightEdit/Ruth2v4_Nexus_WeightEdit.dae` ? SHA-256 `8EFEB5EB2A3DFA328F6FE2C0E6AAABD440F73995D523CB12133F28D5B495413F`. Its recorded one-row Replace edit changed vertex 2 from `NECK 0.840371` / `mFaceRoot 0.159629` to `NECK 0.850371` / `mFaceRoot 0.149629`. Independent checks recorded 103 palette joints, inverse-bind max error 0, untouched raw-source row error `1.01328e-6` (tolerance `2e-6`), geometry and UV max error 0, and exact materials/face counts.
+- `Test Output/Ruth2v4Body_Nexus_WeightEdit/Ruth2v4Body_Nexus_WeightEdit.dae` - SHA-256 `85A387A26CBF190608DEC0EC99AC1B6B4DD002D5B305B23AC71CAB11E723E536`. Its recorded one-row Replace edit changed vertex 2 from `NECK 0.840371` / `mFaceRoot 0.159629` to `NECK 0.850371` / `mFaceRoot 0.149629`. Independent checks recorded 103 palette joints, inverse-bind max error 0, untouched raw-source row error `1.01328e-6` (tolerance `2e-6`), geometry and UV max error 0, and exact materials/face counts.
+- `Test Output/Ruth2v4_Nexus_WeightEdit/Ruth2v4_Nexus_WeightEdit.dae` - SHA-256 `8EFEB5EB2A3DFA328F6FE2C0E6AAABD440F73995D523CB12133F28D5B495413F`. Its recorded one-row Replace edit changed vertex 2 from `NECK 0.840371` / `mFaceRoot 0.159629` to `NECK 0.850371` / `mFaceRoot 0.149629`. Independent checks recorded 103 palette joints, inverse-bind max error 0, untouched raw-source row error `1.01328e-6` (tolerance `2e-6`), geometry and UV max error 0, and exact materials/face counts.
 
 This is **user-reported NLG in-world acceptance** of these two specific files. It is separate from independent parser inspection, numerical round-trip validation, and offscreen UI tests. It does not establish universal Avastar compatibility, full Second Life Viewer parity, or fitted-clothing compatibility. The unresolved Blender mesh-to-weight-map ownership conclusion and bind-provenance caveats remain unchanged. No upload date, region, or test conditions beyond Nikki's report are asserted.
 
@@ -983,13 +983,13 @@ Reviewed `nexus_studio/avatar_shape.py`, `nexus_studio/rigging.py`, `nexus_studi
 
 The sibling NLG Viewer checkout supplied a candidate `avatar_head.llm`. Its bytes were compared against `indra/newview/character/avatar_head.llm` at pinned Viewer revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`: both are 1,665,493 bytes with SHA-256 `2cee010a3b15cff6e6489d34bed7fe6127167ce82fe98dadce49f6936231939e`. The exact pinned file is now tracked at `nexus_studio/data/viewer/avatar_head.llm` with its Second Life Viewer artwork notice and attribution in `licenses/SL_AVATAR_SHAPE_ATTRIBUTION.md`. Pinned `avatar_lad.xml` maps head parameter ID 20001 (`Big_Brow`) to the same-named sparse mesh target. `nexus_studio/viewer_morphs.py` parses base positions/normals/binormals/UVs, face indices, and sparse morph records, then applies this target's position, softened-normal, and UV deltas to copied arrays. The source mesh and original shape records remain unchanged.
 
-This first slice is data-layer only; Avatar Studio's imported-mesh preview does not invoke it. Binormal deltas are retained by the parser but are not applied. Seam remapping, masked and synthesized physics morphs, other mesh targets, broader driver appearance effects, and Viewer-derived end-to-end outputs remain unimplemented or unverified. No Viewer, grid, Avastar, desktop GUI, installer, or release validation was performed.
+At this recorded step the first morph slice was data-layer only; later sections below document its isolated preview integration and multi-mesh extension. Binormal deltas are retained by the parser but are not applied. Seam remapping, masked and synthesized physics morphs, broader driver appearance effects, and Viewer-derived end-to-end outputs remain unimplemented or unverified. No Viewer, grid, Avastar, installer, or release validation was performed.
 
 Validation commands and results:
 
-- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape.py'` ? **14 passed, 0 failed, 0 skipped**.
-- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape_xml.py'` ? **14 passed, 0 failed, 0 skipped**.
-- `git diff --check` ? passed. No full suite, Viewer, grid, desktop, Avastar, or installer validation was performed.
+- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape.py'` - **14 passed, 0 failed, 0 skipped**.
+- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape_xml.py'` - **14 passed, 0 failed, 0 skipped**.
+- `git diff --check` - passed. No full suite, Viewer, grid, desktop, Avastar, or installer validation was performed.
 
 Evidence needed to connect surface morphs to imported Avatar Studio geometry: an explicit, tested correspondence from an imported mesh to the exact Viewer mesh vertex order and compatible coordinate frame, plus reference outputs for the chosen morph and weight. Broader driver appearance behavior still needs its target payloads and parameter/material semantics.
 
@@ -998,18 +998,48 @@ Focused morph validation:
 - `python -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **2 passed**. The regression checks the exact pinned asset size/hash, 1,132 base vertices, 1,844 faces, 62 sparse `Big_Brow` entries, ID 20001 catalog mapping, half-weight position/UV change, normalized softened normal, immutable source arrays, and invalid target/weight rejection.
 
 
-## Temporary pinned Viewer head reference preview (2026-12-20)
+## Initial temporary pinned Viewer head reference preview (2026-12-20; superseded below)
 
-Avatar Studio now has an isolated preview mode for the bundled pinned Viewer head and the single `Big_Brow` target. The immutable preview payload is built from copied morph arrays and contains only the reference identity, target ID/name, weight, positions, and faces. `project_reference_surface` uses the existing viewport camera projection but takes no `Scene` or object ID. While active, the canvas shows only the reference head, grid, and a visible “REFERENCE ONLY” banner; normal project geometry is hidden. Selection and scene-edit gestures are blocked. Middle/right drag and wheel navigation modify copied viewport states, not the saved viewport layout.
+At this recorded step Avatar Studio had an isolated preview mode for the bundled pinned Viewer head and the single `Big_Brow` target. The later section below supersedes that target and mesh scope. The immutable preview payload is built from copied morph arrays and contains only the reference identity, target ID/name, weight, positions, and faces. `project_reference_surface` uses the existing viewport camera projection but takes no `Scene` or object ID. While active, the canvas shows only the reference head, grid, and a visible “REFERENCE ONLY” banner; normal project geometry is hidden. Selection and scene-edit gestures are blocked. Middle/right drag and wheel navigation modify copied viewport states, not the saved viewport layout.
 
 The mesh and temporary camera states are fields on the desktop window only. They are never added to a scene, operation history, recovery snapshot, project asset, or export input. Explicit close and Escape clear them. New/open project paths clear the preview before switching, and preview-build or rendering errors clear it. The UI regression cases compare scene dictionaries and saved/reopened project scene/layout data during the preview and after cancellation, and check cleanup after project switches and build errors.
 
-No imported mesh is eligible: the available head-like avatar fixtures have mismatched vertex and face counts/topology, and none has a verified coordinate/index correspondence to the pinned head. This preview therefore does not deform or bind to imported geometry. No running Viewer output was compared, and Qt UI rendering was not visually inspected in this environment. No Viewer, grid, Avastar, desktop acceptance, installer, or release validation is claimed.
+No imported mesh is eligible: the available head-like avatar fixtures have mismatched vertex and face counts/topology, and none has a verified coordinate/index correspondence to the pinned head. This preview therefore does not deform or bind to imported geometry. No running Viewer output was compared. The application was launched with the isolated PySide6 environment for visual inspection; reference-only labeling, the temporary mesh, wheel zoom, close, and Escape were observed. Middle/right drag pan/orbit were exercised by synthesized Qt mouse events in the offscreen regression test; the available desktop automation did not support manually issuing those button drags. No Viewer, grid, Avastar, desktop acceptance, installer, or release validation is claimed.
 
 Validation commands and results:
 
-- `python -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **3 passed**, including independent reference-surface projection without a scene object.
-- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape.py' -v` — **14 passed**.
-- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` — **7 skipped** because standalone Qt dependencies are unavailable; this includes the new saved-project, cancel, project-switch, and build-error lifecycle tests.
-- `python -m py_compile nexus_studio/qt_app.py nexus_studio/viewer_morphs.py nexus_studio/viewport_render.py tests/standalone/test_avatar_shape_ui.py tests/standalone/test_viewer_morphs.py` — passed.
-- `git diff --check` — passed.
+- `C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` with `QT_QPA_PLATFORM=offscreen` - **7 passed, 0 failed, 0 skipped**, including saved-project equality, synthesized pan/orbit and blocked scene-edit drags, temporary camera state, cancel, project-switch, and build-error cleanup.
+- `C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` - **3 passed**.
+- `C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe -m unittest discover -s tests/standalone -p 'test_avatar_shape.py' -v` - **14 passed**.
+- `C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe -m unittest discover -s tests/standalone -p 'test_avatar_shape_xml.py' -v` - **14 passed**.
+- Environment: existing isolated `C:\src\.aurora-nexus-ui-test-env` based on CPython 3.11.9, with pinned `PySide6-Essentials==6.12.1` from `requirements-standalone-ui.txt`; no project dependency pins changed. The first Qt-backed run exposed a UI startup lookup defect: Big_Brow ID 20001 is in the pinned parameter catalog, not the direct-transform map. The reference weight control now reads that catalog entry. The lifecycle test fixture also now uses valid UUID project IDs.
+- `git diff --check` - passed.
+
+
+## Pinned standard Viewer mesh reference previews (2026-12-20)
+
+Avatar Studio's reference-only preview now supports seven standard LOD 0 mesh files, each selected and displayed separately. The exact source-derived parameter IDs, names, ranges, defaults, payload names, geometry counts, and byte hashes are in `nexus_studio/data/viewer/reference_mesh_catalog.json`.
+
+| Pinned mesh | Vertices | Faces | Supported unique names | Parameter IDs |
+| --- | ---: | ---: | ---: | ---: |
+| `avatar_head.llm` | 1,132 | 1,844 | 92 | 94 |
+| `avatar_hair.llm` | 627 | 1,020 | 47 | 47 |
+| `avatar_eyelashes.llm` | 48 | 46 | 33 | 33 |
+| `avatar_upper_body.llm` | 2,211 | 3,688 | 26 | 27 |
+| `avatar_lower_body.llm` | 977 | 1,654 | 19 | 19 |
+| `avatar_eye.llm` | 145 | 272 | 1 | 4 |
+| `avatar_skirt.llm` | 182 | 294 | 12 | 12 |
+
+The supported set totals 230 unique mesh/name pairs and 236 mesh-specific parameter IDs. ID 664 `Pop_Eye` is resolved from per-mesh pinned `avatar_lad.xml` entries: head range `[-1.3, 1.3]`, eyelash range `[-2, 2]`. It is no longer treated as globally ambiguous. Exact names and IDs are enumerated in the JSON catalog.
+
+The pinned Viewer source was read from revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`. Its `indra/newview/character/avatar_lad.xml` is 354,436 bytes with SHA-256 `ace7a7aebac5bee593d2ec2f5a487404cf53859e54537d00e53173c8fa1ee2cd`. The sibling NLG Viewer checkout's `avatar_lad.xml` differs in bytes and was not used to derive mappings. Its seven LOD 0 `.llm` files were each byte-compared with the same-named pinned Viewer file before being copied into the Nexus checkout. Their individual SHA-256 values are recorded in the JSON catalog and `licenses/SL_AVATAR_SHAPE_ATTRIBUTION.md`; runtime preview loading also checks size and SHA-256 against the catalog.
+
+Seven payloads named in the pinned `morph_masks` section are excluded because their baked masks are not available: `Displace_Hair_Facial`, `Displace_Loose_Upperbody`, `Shirtsleeve_flair`, `Displace_Loose_Lowerbody`, `Leg_Longcuffs`, `Leg_Pantflair`, and `Low_Crotch`. Other payloads without an exact same-mesh `param_morph` record are not selectable. Each selected target applies to copied arrays from one pinned mesh. The preview stays outside project scenes, undo, recovery, save and export. There is no imported-mesh vertex or coordinate correspondence, so imported project geometry is not morphed. Mesh combinations, seam remapping, baked-mask effects, physics morphs, broader appearance drivers, Viewer parity, and in-world acceptance remain unsupported or unverified.
+
+Focused validation used the existing isolated environment `C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9, pinned `PySide6-Essentials==6.12.1` from `requirements-standalone-ui.txt`; no global installation or dependency pin changes):
+
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` - **7 passed, 0 failed, 0 skipped**. Covers all seven verified assets and expected payload counts, hash checks, mesh-specific ID/range mapping, a hair payload application, invalid/masked targets, and detached projection.
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` - **8 passed, 0 failed, 0 skipped**. Covers head-to-hair-to-head selection and weights, unchanged scene/layout/dirty and saved-project data, close/Escape, project switching, cached-frame cleanup, and build-error cleanup.
+- `git diff --check` - passed.
+
+No Viewer output, Viewer parity, in-world/grid acceptance, Avastar acceptance, or installer validation was performed.

@@ -63,10 +63,14 @@ from .rigging import (
     deformed_vertices, transform_provenance_summary,
 )
 from .avatar_shape import (
-    REFERENCE_ID, MAX_SHAPE_XML_BYTES, export_shape_xml, parameter_map, parse_shape_xml,
+    REFERENCE_ID, MAX_SHAPE_XML_BYTES, export_shape_xml, parameter_map,
+    parameter_catalog, parse_shape_xml,
     shape_parameters, shape_compatibility, evaluate_parameter_drivers,
 )
-from .viewer_morphs import ViewerReferencePreview, build_big_brow_reference_preview
+from .viewer_morphs import (
+    ViewerReferencePreview, build_viewer_reference_preview, pinned_viewer_mesh,
+    pinned_viewer_morph_options, pinned_viewer_reference_meshes,
+)
 from .scene_project import load_scene_project, save_scene_project
 from .source_documents import SourceDocument
 from .skeleton_import import SkeletonImportError, import_skeleton_file
@@ -2615,23 +2619,71 @@ class NexusMainWindow(QMainWindow):
             return None
         return self._viewer_morph_reference_viewports.get(viewport_id)
 
-    def open_viewer_morph_reference_preview(self):
-        """Show the bundled Viewer head without adding it to the project scene."""
+    def _focus_viewer_reference_mesh(self, mesh_name: str):
+        mesh = pinned_viewer_mesh(mesh_name)
+        minimum = tuple(min(vertex[axis] for vertex in mesh.positions) for axis in range(3))
+        maximum = tuple(max(vertex[axis] for vertex in mesh.positions) for axis in range(3))
+        target = tuple((minimum[axis] + maximum[axis]) * 0.5 for axis in range(3))
+        for state in self._viewer_morph_reference_viewports.values():
+            state.target = target
+            state.distance = 3.0
+
+    def _set_viewer_reference_morph_options(self, mesh_name: str, preferred_id: str | None = None):
+        options = pinned_viewer_morph_options(mesh_name)
+        if not options:
+            raise ValueError(f"Pinned reference mesh has no supported morph payloads: {mesh_name}")
+        blocker = QSignalBlocker(self.viewer_reference_morph_selector)
+        self.viewer_reference_morph_selector.clear()
+        for option in options:
+            self.viewer_reference_morph_selector.addItem(
+                f"{option.name} (ID {option.parameter_id})", option.parameter_id,
+            )
+        selected_id = preferred_id
+        if selected_id is None or self.viewer_reference_morph_selector.findData(selected_id) < 0:
+            selected_id = "20001" if mesh_name == "avatar_head.llm" else options[0].parameter_id
+        index = self.viewer_reference_morph_selector.findData(selected_id)
+        self.viewer_reference_morph_selector.setCurrentIndex(index)
+        del blocker
+        option = next(item for item in options if item.parameter_id == selected_id)
+        blocker = QSignalBlocker(self.viewer_reference_morph_weight)
+        self.viewer_reference_morph_weight.setRange(option.minimum, option.maximum)
+        self.viewer_reference_morph_weight.setValue(option.default)
+        del blocker
+
+    def _select_viewer_reference_mesh(self, *_args):
+        mesh_name = self.viewer_reference_mesh_selector.currentData()
         try:
-            preview = build_big_brow_reference_preview(self.viewer_reference_morph_weight.value())
+            self._set_viewer_reference_morph_options(mesh_name)
+            if self._viewer_morph_reference_preview is not None:
+                self._focus_viewer_reference_mesh(mesh_name)
+                self._update_viewer_morph_reference_preview()
+        except (ValueError, OSError, TypeError) as exc:
+            self.close_viewer_morph_reference_preview()
+            self.viewer_reference_preview_status.setText(
+                "Preview failed and was closed; project data is unchanged."
+            )
+            self.statusBar().showMessage(f"Could not switch Viewer reference mesh: {exc}", 6500)
+
+    def open_viewer_morph_reference_preview(self):
+        """Show one bundled Viewer mesh without adding it to the project scene."""
+        try:
+            mesh_name = self.viewer_reference_mesh_selector.currentData()
+            parameter_id = self.viewer_reference_morph_selector.currentData()
+            preview = build_viewer_reference_preview(
+                parameter_id, self.viewer_reference_morph_weight.value(), mesh_name=mesh_name,
+            )
             viewport_states = {
                 state.viewport_id: ViewportState.from_dict(state.to_dict())
                 for state in self.layout.viewports
             }
-            for state in viewport_states.values():
-                state.target = (0.0, 0.0, 1.75)
-                state.distance = 3.0
             self._viewer_morph_reference_viewports = viewport_states
+            self._focus_viewer_reference_mesh(mesh_name)
             self._viewer_morph_reference_preview = preview
             self.viewer_reference_preview_close_button.setEnabled(True)
             self.viewer_reference_preview_status.setText(
-                "REFERENCE ONLY: bundled Second Life Viewer avatar_head.llm; "
-                f"Big_Brow (ID 20001) weight {preview.weight:g}. The scene is hidden; preview camera changes and mesh are temporary and not saved."
+                f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
+                f"{preview.parameter_name} (ID {preview.parameter_id}) weight {preview.weight:g}. "
+                "The scene is hidden; preview camera changes and mesh are temporary and not saved."
             )
         except (ValueError, OSError, TypeError) as exc:
             self.close_viewer_morph_reference_preview()
@@ -2642,14 +2694,21 @@ class NexusMainWindow(QMainWindow):
             canvas.update()
         return True
 
-    def _update_viewer_morph_reference_preview(self, weight: float):
+    def _update_viewer_morph_reference_preview(self, *_args):
         if self._viewer_morph_reference_preview is None:
             return
         try:
-            self._viewer_morph_reference_preview = build_big_brow_reference_preview(weight)
+            parameter_id = self.viewer_reference_morph_selector.currentData()
+            weight = self.viewer_reference_morph_weight.value()
+            mesh_name = self.viewer_reference_mesh_selector.currentData()
+            self._viewer_morph_reference_preview = build_viewer_reference_preview(
+                parameter_id, weight, mesh_name=mesh_name,
+            )
             self.viewer_reference_preview_status.setText(
-                "REFERENCE ONLY: bundled Second Life Viewer avatar_head.llm; "
-                f"Big_Brow (ID 20001) weight {weight:g}. The scene is hidden; preview camera changes and mesh are temporary and not saved."
+                f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
+                f"{self._viewer_morph_reference_preview.parameter_name} "
+                f"(ID {self._viewer_morph_reference_preview.parameter_id}) weight {weight:g}. "
+                "The scene is hidden; preview camera changes and mesh are temporary and not saved."
             )
         except (ValueError, OSError, TypeError) as exc:
             self.close_viewer_morph_reference_preview()
@@ -2658,6 +2717,20 @@ class NexusMainWindow(QMainWindow):
             return
         for canvas in self._canvases.values():
             canvas.update()
+
+    def _select_viewer_reference_morph(self, *_args):
+        parameter_id = self.viewer_reference_morph_selector.currentData()
+        mesh_name = self.viewer_reference_mesh_selector.currentData()
+        option = next((item for item in pinned_viewer_morph_options(mesh_name)
+                       if item.parameter_id == parameter_id), None)
+        if option is None:
+            self.close_viewer_morph_reference_preview()
+            return
+        blocker = QSignalBlocker(self.viewer_reference_morph_weight)
+        self.viewer_reference_morph_weight.setRange(option.minimum, option.maximum)
+        self.viewer_reference_morph_weight.setValue(option.default)
+        del blocker
+        self._update_viewer_morph_reference_preview()
 
     def close_viewer_morph_reference_preview(self, *, error: str | None = None):
         self._viewer_morph_reference_preview = None
@@ -5029,21 +5102,43 @@ class NexusMainWindow(QMainWindow):
         shape_form = QFormLayout(shape_group)
         shape_notice = QLabel(
             "Rig and fitted collision-volume transforms use the pinned Second Life viewer definitions. "
-            "Imported meshes do not receive surface morphs. The separate Viewer reference preview shows only the bundled head mesh and never edits the project."
+            "Imported meshes do not receive surface morphs. The separate Viewer reference preview shows one bundled standard mesh at a time and never edits the project."
         )
         shape_notice.setWordWrap(True)
         shape_form.addRow(shape_notice)
-        big_brow = parameter_map()["20001"]
+        self.viewer_reference_mesh_selector = QComboBox()
+        for mesh in pinned_viewer_reference_meshes():
+            self.viewer_reference_mesh_selector.addItem(mesh.file_name, mesh.file_name)
+        shape_form.addRow("Reference mesh", self.viewer_reference_mesh_selector)
+        self.viewer_reference_morph_selector = QComboBox()
+        reference_morph_options = pinned_viewer_morph_options("avatar_head.llm")
+        for option in reference_morph_options:
+            self.viewer_reference_morph_selector.addItem(
+                f"{option.name} (ID {option.parameter_id})", option.parameter_id,
+            )
+        big_brow_index = self.viewer_reference_morph_selector.findData("20001")
+        if big_brow_index < 0:
+            raise RuntimeError("Pinned Viewer head morph catalog has no Big_Brow parameter")
+        self.viewer_reference_morph_selector.setCurrentIndex(big_brow_index)
+        shape_form.addRow("Reference mesh morph", self.viewer_reference_morph_selector)
+        big_brow = next(option for option in reference_morph_options
+                        if option.parameter_id == "20001")
         self.viewer_reference_morph_weight = self._number(
-            big_brow["default"], big_brow["minimum"], big_brow["maximum"]
+            big_brow.default, big_brow.minimum, big_brow.maximum
         )
         self.viewer_reference_morph_weight.setDecimals(3)
         self.viewer_reference_morph_weight.valueChanged.connect(
             self._update_viewer_morph_reference_preview
         )
-        shape_form.addRow("Reference Big_Brow weight (ID 20001)", self.viewer_reference_morph_weight)
+        shape_form.addRow("Reference morph weight", self.viewer_reference_morph_weight)
+        self.viewer_reference_mesh_selector.currentIndexChanged.connect(
+            self._select_viewer_reference_mesh
+        )
+        self.viewer_reference_morph_selector.currentIndexChanged.connect(
+            self._select_viewer_reference_morph
+        )
         reference_preview_actions = QHBoxLayout()
-        self.viewer_reference_preview_button = QPushButton("Preview Pinned Viewer Head")
+        self.viewer_reference_preview_button = QPushButton("Preview Pinned Viewer Mesh")
         self.viewer_reference_preview_button.clicked.connect(self.open_viewer_morph_reference_preview)
         reference_preview_actions.addWidget(self.viewer_reference_preview_button)
         self.viewer_reference_preview_close_button = QPushButton("Close Reference Preview")
@@ -5689,7 +5784,7 @@ class NexusMainWindow(QMainWindow):
                     f"{len(report['missing_effect_bones'])} effect joint names missing from this rig. "
                     "Missing joints are not created or substituted. "
                     f"{len(report['unsupported_driver_targets'])} driver targets lack safe range metadata. "
-                    "Only the separate Big_Brow reference preview uses the bundled Viewer head; imported meshes "
+                    "Only the separate selected-morph reference preview uses the bundled standard Viewer meshes; imported meshes "
                     "do not receive surface morphs, and other appearance/material effects remain unsupported. "
                     "This is a supported transform subset, not complete Viewer shape parity. "
                     "Original bind data and weights remain untouched."
@@ -5735,7 +5830,7 @@ class NexusMainWindow(QMainWindow):
                 self.avatar_shape_parameter.count() - 1,
                 "Evaluated subset: Viewer-defined additive joint scale/position deltas on exact-name bones. "
                 "Collision-volume deltas require a verified or explicitly approved pinned Viewer baseline. "
-                "Imported meshes do not receive surface morphs. The separate Big_Brow reference preview uses only the bundled Viewer head.",
+                "Imported meshes do not receive surface morphs. The separate selected-morph reference preview uses one bundled standard Viewer mesh at a time.",
                 Qt.ItemDataRole.ToolTipRole,
             )
         index = self.avatar_shape_parameter.findData(previous)
@@ -5807,7 +5902,7 @@ class NexusMainWindow(QMainWindow):
             effect_state += " This value is generated by a viewer driver; its authored source value is retained."
         effect_state += (
             " Surface morph and appearance effects are not applied to imported meshes; "
-            "the separate Big_Brow reference preview shows only the bundled Viewer head."
+            "the separate selected-morph reference preview shows one bundled standard Viewer mesh at a time."
         )
         self._avatar_shape_refreshing = True
         try:

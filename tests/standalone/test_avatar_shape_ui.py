@@ -106,6 +106,8 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(before, self.window.scene.to_dict())
 
     def test_viewer_reference_preview_does_not_change_scene_or_saved_project(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
         from nexus_studio.scene_project import load_scene_project, save_scene_project
 
         before_scene = self.window.scene.to_dict()
@@ -119,6 +121,38 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(before_layout, self.window.layout.to_dict())
         self.assertEqual(before_dirty, self.window.dirty)
 
+        attached_index = self.window.viewer_reference_morph_selector.findData("22")
+        self.assertGreaterEqual(attached_index, 0)
+        self.window.viewer_reference_morph_selector.setCurrentIndex(attached_index)
+        self.assertEqual("Attached_Earlobes",
+                         self.window._viewer_morph_reference_preview.parameter_name)
+        self.assertEqual("22", self.window._viewer_morph_reference_preview.parameter_id)
+        self.window.viewer_reference_morph_weight.setValue(0.5)
+        self.assertEqual(0.5, self.window._viewer_morph_reference_preview.weight)
+        self.assertIn("Attached_Earlobes (ID 22) weight 0.5",
+                      self.window.viewer_reference_preview_status.text())
+        big_brow_index = self.window.viewer_reference_morph_selector.findData("20001")
+        self.window.viewer_reference_morph_selector.setCurrentIndex(big_brow_index)
+        self.assertEqual("Big_Brow", self.window._viewer_morph_reference_preview.parameter_name)
+        self.window.viewer_reference_morph_weight.setValue(0.5)
+        hair_mesh_index = self.window.viewer_reference_mesh_selector.findData("avatar_hair.llm")
+        self.assertGreaterEqual(hair_mesh_index, 0)
+        self.window.viewer_reference_mesh_selector.setCurrentIndex(hair_mesh_index)
+        self.assertEqual("avatar_hair.llm", self.window._viewer_morph_reference_preview.mesh_name)
+        hair_volume_index = self.window.viewer_reference_morph_selector.findData("180")
+        self.assertGreaterEqual(hair_volume_index, 0)
+        self.window.viewer_reference_morph_selector.setCurrentIndex(hair_volume_index)
+        self.window.viewer_reference_morph_weight.setValue(0.5)
+        self.assertEqual("Hair_Volume", self.window._viewer_morph_reference_preview.parameter_name)
+        self.assertIn("avatar_hair.llm", self.window.viewer_reference_preview_status.text())
+        self.window.viewer_reference_mesh_selector.setCurrentIndex(
+            self.window.viewer_reference_mesh_selector.findData("avatar_head.llm")
+        )
+        self.assertEqual("avatar_head.llm", self.window._viewer_morph_reference_preview.mesh_name)
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
+
         canvas = next(iter(self.window._canvases.values()))
         reference_camera = self.window._viewer_reference_viewport(canvas.state.viewport_id)
         self.assertIsNotNone(reference_camera)
@@ -128,15 +162,42 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(before_layout, self.window.layout.to_dict())
         self.assertEqual(before_dirty, self.window.dirty)
 
+        QTest.mousePress(canvas, Qt.MouseButton.MiddleButton, pos=QPoint(70, 70))
+        QTest.mouseMove(canvas, QPoint(92, 84), delay=10)
+        QTest.mouseRelease(canvas, Qt.MouseButton.MiddleButton, pos=QPoint(92, 84))
+        self.assertNotEqual(before_reference_camera, reference_camera.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+
+        perspective_canvas = next(
+            item for item in self.window._canvases.values()
+            if item.state.view_type == "perspective"
+        )
+        perspective_camera = self.window._viewer_reference_viewport(
+            perspective_canvas.state.viewport_id
+        )
+        before_orbit = perspective_camera.to_dict()
+        QTest.mousePress(perspective_canvas, Qt.MouseButton.RightButton, pos=QPoint(70, 70))
+        QTest.mouseMove(perspective_canvas, QPoint(92, 84), delay=10)
+        QTest.mouseRelease(perspective_canvas, Qt.MouseButton.RightButton, pos=QPoint(92, 84))
+        self.assertNotEqual(before_orbit["orbit_degrees"], perspective_camera.to_dict()["orbit_degrees"])
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+
+        QTest.mousePress(canvas, Qt.MouseButton.LeftButton, pos=QPoint(70, 70))
+        QTest.mouseMove(canvas, QPoint(92, 84), delay=10)
+        QTest.mouseRelease(canvas, Qt.MouseButton.LeftButton, pos=QPoint(92, 84))
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
+
         with tempfile.TemporaryDirectory() as directory:
             baseline_path = os.path.join(directory, "baseline.nexus")
             preview_path = os.path.join(directory, "preview.nexus")
             save_scene_project(baseline_path, name="baseline", scene=self.window.scene,
-                               project_id="reference-preview-test",
+                               project_id=str(uuid.uuid4()),
                                viewport_layout=self.window.layout)
             self.window.viewer_reference_morph_weight.setValue(0.75)
             save_scene_project(preview_path, name="preview", scene=self.window.scene,
-                               project_id="reference-preview-test",
+                               project_id=str(uuid.uuid4()),
                                viewport_layout=self.window.layout)
             baseline = load_scene_project(baseline_path)
             saved_during_preview = load_scene_project(preview_path)
@@ -144,12 +205,29 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.assertEqual(baseline.viewport_layout.to_dict(),
                              saved_during_preview.viewport_layout.to_dict())
 
-        self.window.close_viewer_morph_reference_preview()
+        QTest.mouseClick(self.window.viewer_reference_preview_close_button,
+                         Qt.MouseButton.LeftButton)
         self.assertIsNone(self.window._viewer_morph_reference_preview)
         self.assertEqual({}, self.window._viewer_morph_reference_viewports)
         self.assertEqual(before_scene, self.window.scene.to_dict())
         self.assertEqual(before_layout, self.window.layout.to_dict())
         self.assertEqual(before_dirty, self.window.dirty)
+
+    def test_escape_cancels_reference_preview_and_clears_temporary_state(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        before_scene = self.window.scene.to_dict()
+        before_layout = self.window.layout.to_dict()
+        self.assertTrue(self.window.open_viewer_morph_reference_preview())
+        self.assertTrue(self.window._viewer_morph_reference_viewports)
+        canvas = next(iter(self.window._canvases.values()))
+        QTest.keyClick(canvas, Qt.Key.Key_Escape)
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertFalse(self.window.dirty)
 
     def test_project_switch_clears_viewer_reference_preview_without_importing_it(self):
         from nexus_studio.scene import Scene
@@ -164,9 +242,12 @@ class AvatarShapePanelTests(unittest.TestCase):
             expected_scene = load_scene_project(path).scene.to_dict()
             self.window.viewer_reference_morph_weight.setValue(0.5)
             self.assertTrue(self.window.open_viewer_morph_reference_preview())
+            canvas = next(iter(self.window._canvases.values()))
+            canvas._frame = object()
             self.assertTrue(self.window._open_project_path(path, add_recent=False))
         self.assertIsNone(self.window._viewer_morph_reference_preview)
         self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertIsNone(canvas._frame)
         self.assertEqual(expected_scene, self.window.scene.to_dict())
         self.assertFalse(self.window.dirty)
 
@@ -174,11 +255,14 @@ class AvatarShapePanelTests(unittest.TestCase):
         from unittest.mock import patch
 
         before = self.window.scene.to_dict()
-        with patch("nexus_studio.qt_app.build_big_brow_reference_preview",
+        canvas = next(iter(self.window._canvases.values()))
+        canvas._frame = object()
+        with patch("nexus_studio.qt_app.build_viewer_reference_preview",
                    side_effect=ValueError("fixture parse error")):
             self.assertFalse(self.window.open_viewer_morph_reference_preview())
         self.assertIsNone(self.window._viewer_morph_reference_preview)
         self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertIsNone(canvas._frame)
         self.assertEqual(before, self.window.scene.to_dict())
         self.assertFalse(self.window.dirty)
 

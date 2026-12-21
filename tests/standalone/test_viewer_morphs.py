@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import unittest
 from pathlib import Path
 import uuid
@@ -14,7 +15,9 @@ from nexus_studio.scene import Scene
 from nexus_studio.viewport import ViewportState
 from nexus_studio.viewport_render import project_reference_surface
 from nexus_studio.viewer_morphs import (
-    apply_viewer_morph, build_big_brow_reference_preview, parse_viewer_llm, pinned_head_mesh,
+    apply_viewer_morph, build_big_brow_reference_preview, build_viewer_reference_preview,
+    parse_viewer_llm, pinned_head_mesh, pinned_head_morph_options, pinned_viewer_mesh,
+    pinned_viewer_morph_options, pinned_viewer_reference_meshes,
 )
 
 
@@ -81,6 +84,113 @@ class ViewerMorphTests(unittest.TestCase):
         self.assertTrue(any(channel < 255 for channel in frame.faces[0].color))
         self.assertEqual(scene_before, scene.to_dict())
         self.assertEqual("Unrelated project object", next(iter(scene.objects.values())).name)
+
+    def test_reference_options_require_exact_payload_and_unambiguous_catalog_ranges(self):
+        mesh = pinned_head_mesh()
+        payloads = {morph.name: morph for morph in mesh.morphs}
+        options = pinned_head_morph_options()
+        by_id = {option.parameter_id: option for option in options}
+        self.assertEqual(94, len(options))
+        self.assertEqual("Big_Brow", by_id["20001"].name)
+        self.assertEqual("Pop_Eye", by_id["664"].name)
+        self.assertEqual(-1.3, by_id["664"].minimum)
+        self.assertEqual(1.3, by_id["664"].maximum)
+        self.assertIn("Attached_Earlobes", payloads)
+        self.assertEqual("Attached_Earlobes", by_id["22"].name)
+        self.assertNotIn("Blink_Both", {option.name for option in options})
+        self.assertNotIn("Wide_Lips", {option.name for option in options})
+        self.assertNotIn("Displace_Hair_Facial", {option.name for option in options})
+        self.assertTrue(all(option.name in payloads for option in options))
+
+    def test_reference_preview_maps_selected_id_to_payload_and_weight(self):
+        mesh = pinned_head_mesh()
+        morph = next(item for item in mesh.morphs if item.name == "Attached_Earlobes")
+        preview = build_viewer_reference_preview("22", 0.5)
+        index = morph.vertex_indices[0]
+        expected = mesh.positions[index][0] + morph.position_deltas[0][0] * 0.5
+        self.assertEqual("Attached_Earlobes", preview.parameter_name)
+        self.assertEqual("22", preview.parameter_id)
+        self.assertAlmostEqual(expected, preview.positions[index][0], places=7)
+        with self.assertRaises(RiggingError):
+            build_viewer_reference_preview("22", 1.5)
+        with self.assertRaises(RiggingError):
+            build_viewer_reference_preview("400", 0.5)  # mask-dependent target is not selectable
+
+    def test_all_standard_reference_meshes_are_hash_verified_and_map_exact_payloads(self):
+        data_dir = Path(__file__).parents[2] / "nexus_studio" / "data" / "viewer"
+        catalog = json.loads((data_dir / "reference_mesh_catalog.json").read_text(encoding="utf-8"))
+        self.assertEqual(
+            "ace7a7aebac5bee593d2ec2f5a487404cf53859e54537d00e53173c8fa1ee2cd",
+            catalog["avatar_lad_sha256"],
+        )
+        expected_masked = {
+            "Displace_Hair_Facial", "Displace_Loose_Upperbody", "Shirtsleeve_flair",
+            "Displace_Loose_Lowerbody", "Leg_Longcuffs", "Leg_Pantflair", "Low_Crotch",
+        }
+        self.assertEqual(expected_masked, set(catalog["masked_morphs"]))
+        expected_hashes = {
+            "avatar_head.llm": "2cee010a3b15cff6e6489d34bed7fe6127167ce82fe98dadce49f6936231939e",
+            "avatar_hair.llm": "656f945bd2a53beecefe6123db2ce68f0e8cabadd39c9f4d9d8a98a163334c3d",
+            "avatar_eyelashes.llm": "74ffea80b75254eeffc997517b6d683656692d08aa71e32a77b15e840bf2143b",
+            "avatar_upper_body.llm": "6a6e6598783e08cd68b34418fd8b9c9c24cab7d8e2383524ac3445f6df1e0df4",
+            "avatar_lower_body.llm": "836a2c65c5b3516f7323a27abfde26f2e7e55162fe12caeb72d8d83bf724dd72",
+            "avatar_eye.llm": "58b30161e822a245bad3fd9089b231da150b073f041b79b3e9d079e8ccbe2618",
+            "avatar_skirt.llm": "55ed21d4e45500ba1d350693492b95f824c578dbab90bbef16d8932bffc0b01b",
+        }
+        mesh_options = pinned_viewer_reference_meshes()
+        expected_names = (
+            "avatar_head.llm", "avatar_hair.llm", "avatar_eyelashes.llm",
+            "avatar_upper_body.llm", "avatar_lower_body.llm", "avatar_eye.llm", "avatar_skirt.llm",
+        )
+        self.assertEqual(expected_names, tuple(item.file_name for item in mesh_options))
+        expected_counts = {
+            "avatar_head.llm": 94,
+            "avatar_hair.llm": 47,
+            "avatar_eyelashes.llm": 33,
+            "avatar_upper_body.llm": 27,
+            "avatar_lower_body.llm": 19,
+            "avatar_eye.llm": 4,
+            "avatar_skirt.llm": 12,
+        }
+        expected_name_counts = {
+            "avatar_head.llm": 92,
+            "avatar_hair.llm": 47,
+            "avatar_eyelashes.llm": 33,
+            "avatar_upper_body.llm": 26,
+            "avatar_lower_body.llm": 19,
+            "avatar_eye.llm": 1,
+            "avatar_skirt.llm": 12,
+        }
+        for item in mesh_options:
+            self.assertEqual(expected_hashes[item.file_name],
+                             hashlib.sha256((data_dir / item.file_name).read_bytes()).hexdigest())
+            mesh = pinned_viewer_mesh(item.file_name)
+            options = pinned_viewer_morph_options(item.file_name)
+            payload_names = {morph.name for morph in mesh.morphs}
+            self.assertEqual(expected_counts[item.file_name], len(options))
+            self.assertEqual(expected_name_counts[item.file_name],
+                             len({option.name for option in options}))
+            self.assertTrue(all(option.name in payload_names for option in options))
+            self.assertFalse(expected_masked & {option.name for option in options})
+
+        head_pop_eye = next(item for item in pinned_viewer_morph_options("avatar_head.llm")
+                            if item.parameter_id == "664")
+        eyelash_pop_eye = next(item for item in pinned_viewer_morph_options("avatar_eyelashes.llm")
+                               if item.parameter_id == "664")
+        self.assertEqual((-1.3, 1.3), (head_pop_eye.minimum, head_pop_eye.maximum))
+        self.assertEqual((-2.0, 2.0), (eyelash_pop_eye.minimum, eyelash_pop_eye.maximum))
+
+    def test_reference_preview_builds_a_separate_standard_mesh_target(self):
+        mesh = pinned_viewer_mesh("avatar_hair.llm")
+        morph = next(item for item in mesh.morphs if item.name == "Hair_Volume")
+        preview = build_viewer_reference_preview("180", 0.5, mesh_name="avatar_hair.llm")
+        index = morph.vertex_indices[0]
+        expected = mesh.positions[index][0] + morph.position_deltas[0][0] * 0.5
+        self.assertEqual("avatar_hair.llm", preview.mesh_name)
+        self.assertEqual("Hair_Volume", preview.parameter_name)
+        self.assertAlmostEqual(expected, preview.positions[index][0], places=7)
+        with self.assertRaises(RiggingError):
+            build_viewer_reference_preview("22", 0.5, mesh_name="avatar_hair.llm")
 
 
 if __name__ == "__main__":

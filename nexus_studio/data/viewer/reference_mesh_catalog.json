@@ -1,0 +1,1792 @@
+{
+  "avatar_lad_sha256": "ace7a7aebac5bee593d2ec2f5a487404cf53859e54537d00e53173c8fa1ee2cd",
+  "avatar_lad_size_bytes": 354436,
+  "masked_morphs": {
+    "Displace_Hair_Facial": {
+      "body_region": "head",
+      "layer": "facialhair"
+    },
+    "Displace_Loose_Lowerbody": {
+      "body_region": "lower_body",
+      "layer": "lower_pants"
+    },
+    "Displace_Loose_Upperbody": {
+      "body_region": "upper_body",
+      "layer": "upper_clothes"
+    },
+    "Leg_Longcuffs": {
+      "body_region": "lower_body",
+      "layer": "lower_pants"
+    },
+    "Leg_Pantflair": {
+      "body_region": "lower_body",
+      "layer": "lower_pants"
+    },
+    "Low_Crotch": {
+      "body_region": "lower_body",
+      "layer": "lower_pants"
+    },
+    "Shirtsleeve_flair": {
+      "body_region": "upper_body",
+      "layer": "upper_clothes"
+    }
+  },
+  "meshes": [
+    {
+      "excluded_masked_payloads": [],
+      "faces": 272,
+      "file_name": "avatar_eye.llm",
+      "mesh_types": [
+        "eyeBallLeftMesh",
+        "eyeBallRightMesh"
+      ],
+      "morphs": [
+        {
+          "default": 0.0,
+          "maximum": 0.1,
+          "minimum": -0.25,
+          "name": "Eyeball_Size",
+          "parameter_id": "679"
+        },
+        {
+          "default": 0.0,
+          "maximum": 0.1,
+          "minimum": -0.25,
+          "name": "Eyeball_Size",
+          "parameter_id": "680"
+        },
+        {
+          "default": 0.0,
+          "maximum": 0.25,
+          "minimum": -0.25,
+          "name": "Eyeball_Size",
+          "parameter_id": "687"
+        },
+        {
+          "default": 0.0,
+          "maximum": 0.25,
+          "minimum": -0.25,
+          "name": "Eyeball_Size",
+          "parameter_id": "688"
+        }
+      ],
+      "sha256": "58b30161e822a245bad3fd9089b231da150b073f041b79b3e9d079e8ccbe2618",
+      "size_bytes": 16011,
+      "vertices": 145
+    },
+    {
+      "excluded_masked_payloads": [],
+      "faces": 46,
+      "file_name": "avatar_eyelashes.llm",
+      "mesh_types": [
+        "eyelashMesh"
+      ],
+      "morphs": [
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Blink_Left",
+          "parameter_id": "58"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Blink_Right",
+          "parameter_id": "59"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Bug_Eyed_Head",
+          "parameter_id": "767"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.3,
+          "name": "Egg_Head",
+          "parameter_id": "186"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "name": "Elongate_Head",
+          "parameter_id": "770"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Afraid_Emote",
+          "parameter_id": "310"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Anger_Emote",
+          "parameter_id": "314"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Bored_Emote",
+          "parameter_id": "307"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Cry_Emote",
+          "parameter_id": "312"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Disdain",
+          "parameter_id": "309"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Embarrassed_Emote",
+          "parameter_id": "304"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Frown",
+          "parameter_id": "315"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Kiss",
+          "parameter_id": "306"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Laugh_Emote",
+          "parameter_id": "316"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Repulsed_Emote",
+          "parameter_id": "308"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Sad_Emote",
+          "parameter_id": "313"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Shrug_Emote",
+          "parameter_id": "305"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Smile",
+          "parameter_id": "318"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Surprise_Emote",
+          "parameter_id": "302"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Tongue_Out",
+          "parameter_id": "301"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Toothsmile",
+          "parameter_id": "317"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Wink_Emote",
+          "parameter_id": "303"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Eye_Spread",
+          "parameter_id": "194"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": -0.3,
+          "name": "Eyelashes_Long",
+          "parameter_id": "518"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.2,
+          "minimum": -1.3,
+          "name": "Eyelid_Corner_Up",
+          "parameter_id": "20650"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.2,
+          "minimum": -1.3,
+          "name": "Eyelid_Inner_Corner_Up",
+          "parameter_id": "20880"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Head_Eyes_Big",
+          "parameter_id": "686"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Old",
+          "parameter_id": "41"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Pop_Eye",
+          "parameter_id": "664"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Shear_Head",
+          "parameter_id": "660"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.5,
+          "name": "Squash_Stretch_Head",
+          "parameter_id": "187"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": -0.2,
+          "name": "Upper_Eyelid_Fold",
+          "parameter_id": "20021"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.5,
+          "name": "Wide_Eyes",
+          "parameter_id": "20024"
+        }
+      ],
+      "sha256": "74ffea80b75254eeffc997517b6d683656692d08aa71e32a77b15e840bf2143b",
+      "size_bytes": 65637,
+      "vertices": 48
+    },
+    {
+      "excluded_masked_payloads": [],
+      "faces": 1020,
+      "file_name": "avatar_hair.llm",
+      "mesh_types": [
+        "hairMesh"
+      ],
+      "morphs": [
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "name": "Bangs_Back_Down",
+          "parameter_id": "149"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Bangs_Back_Up",
+          "parameter_id": "148"
+        },
+        {
+          "default": 0.0,
+          "maximum": 5.0,
+          "minimum": 0.0,
+          "name": "Bangs_Front_Down",
+          "parameter_id": "145"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Bangs_Front_Up",
+          "parameter_id": "144"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Bangs_Part_Middle",
+          "parameter_id": "192"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "name": "Bangs_Sides_Down",
+          "parameter_id": "147"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Bangs_Sides_Up",
+          "parameter_id": "146"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "name": "Elongate_Head_Hair",
+          "parameter_id": "771"
+        },
+        {
+          "default": 0.0,
+          "maximum": 3.0,
+          "minimum": 0.0,
+          "name": "Hair_Back_Down",
+          "parameter_id": "175"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Back_Up",
+          "parameter_id": "176"
+        },
+        {
+          "default": 0.05,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "name": "Hair_Big_Back",
+          "parameter_id": "183"
+        },
+        {
+          "default": 0.14,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "name": "Hair_Big_Front",
+          "parameter_id": "181"
+        },
+        {
+          "default": 0.7,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "name": "Hair_Big_Top",
+          "parameter_id": "182"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.3,
+          "name": "Hair_Egg_Head",
+          "parameter_id": "640"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Forehead_Round",
+          "parameter_id": "644"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Forehead_Slant",
+          "parameter_id": "645"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Front_Down",
+          "parameter_id": "171"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Front_Up",
+          "parameter_id": "172"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "name": "Hair_Part_Left",
+          "parameter_id": "142"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "name": "Hair_Part_Middle",
+          "parameter_id": "140"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "name": "Hair_Part_Right",
+          "parameter_id": "141"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Pigtails_Long",
+          "parameter_id": "784"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Pigtails_Med",
+          "parameter_id": "783"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Pigtails_Medlong",
+          "parameter_id": "790"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Pigtails_Short",
+          "parameter_id": "782"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Ponytail_Long",
+          "parameter_id": "788"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Ponytail_Med",
+          "parameter_id": "787"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Ponytail_Short",
+          "parameter_id": "786"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Round_Head",
+          "parameter_id": "643"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Rumpled",
+          "parameter_id": "177"
+        },
+        {
+          "default": -0.3,
+          "maximum": 2.0,
+          "minimum": -1.0,
+          "name": "Hair_Shear_Back",
+          "parameter_id": "674"
+        },
+        {
+          "default": 0.0,
+          "maximum": 3.0,
+          "minimum": 0.0,
+          "name": "Hair_Shear_Front",
+          "parameter_id": "762"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Sides_Down",
+          "parameter_id": "173"
+        },
+        {
+          "default": 0.125,
+          "maximum": 1.5,
+          "minimum": -4.0,
+          "name": "Hair_Sides_Full",
+          "parameter_id": "143"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Sides_Up",
+          "parameter_id": "174"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Spiked",
+          "parameter_id": "184"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Square_Head",
+          "parameter_id": "642"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.5,
+          "name": "Hair_Squash_Stretch_Head",
+          "parameter_id": "641"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Swept_Back",
+          "parameter_id": "178"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Swept_Forward",
+          "parameter_id": "179"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.0,
+          "name": "Hair_Taper_Back",
+          "parameter_id": "754"
+        },
+        {
+          "default": 0.05,
+          "maximum": 1.5,
+          "minimum": -1.5,
+          "name": "Hair_Taper_Front",
+          "parameter_id": "755"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Tilt_Left",
+          "parameter_id": "191"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hair_Tilt_Right",
+          "parameter_id": "190"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": 0.0,
+          "name": "Hair_Volume",
+          "parameter_id": "180"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": 0.0,
+          "name": "Hair_Volume_Small",
+          "parameter_id": "761"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Shear_Head_Hair",
+          "parameter_id": "774"
+        }
+      ],
+      "sha256": "656f945bd2a53beecefe6123db2ce68f0e8cabadd39c9f4d9d8a98a163334c3d",
+      "size_bytes": 690581,
+      "vertices": 627
+    },
+    {
+      "excluded_masked_payloads": [
+        "Displace_Hair_Facial"
+      ],
+      "faces": 1844,
+      "file_name": "avatar_head.llm",
+      "mesh_types": [
+        "headMesh"
+      ],
+      "morphs": [
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Arced_Eyebrows",
+          "parameter_id": "872"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Attached_Earlobes",
+          "parameter_id": "22"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": -0.5,
+          "name": "Baggy_Eyes",
+          "parameter_id": "20023"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -0.3,
+          "name": "Big_Brow",
+          "parameter_id": "20001"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.0,
+          "name": "Big_Ears",
+          "parameter_id": "20035"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Blink_Left",
+          "parameter_id": "58"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Blink_Right",
+          "parameter_id": "59"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.5,
+          "name": "Broad_Nostrils",
+          "parameter_id": "20004"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Bug_Eyed_Head",
+          "parameter_id": "767"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": -0.5,
+          "name": "Bulbous_Nose",
+          "parameter_id": "20020"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.3,
+          "name": "Bulbous_Nose_Tip",
+          "parameter_id": "20006"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.1,
+          "name": "Cleft_Chin",
+          "parameter_id": "5"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": 0.0,
+          "name": "Cleft_Chin_Upper",
+          "parameter_id": "13"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Crooked_Nose",
+          "parameter_id": "20656"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "name": "Deep_Chin",
+          "parameter_id": "20185"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": -0.5,
+          "name": "Double_Chin",
+          "parameter_id": "20008"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": -0.5,
+          "name": "Ears_Out",
+          "parameter_id": "20015"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.3,
+          "name": "Egg_Head",
+          "parameter_id": "186"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "name": "Elongate_Head",
+          "parameter_id": "770"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Afraid_Emote",
+          "parameter_id": "310"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Anger_Emote",
+          "parameter_id": "314"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Bored_Emote",
+          "parameter_id": "307"
+        },
+        {
+          "default": 1.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Closed_Mouth",
+          "parameter_id": "300"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Cry_Emote",
+          "parameter_id": "312"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Disdain",
+          "parameter_id": "309"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Embarrassed_Emote",
+          "parameter_id": "304"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Frown",
+          "parameter_id": "315"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Kiss",
+          "parameter_id": "306"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Laugh_Emote",
+          "parameter_id": "316"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Open_Mouth",
+          "parameter_id": "632"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Repulsed_Emote",
+          "parameter_id": "308"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Sad_Emote",
+          "parameter_id": "313"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Shrug_Emote",
+          "parameter_id": "305"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Smile",
+          "parameter_id": "318"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Surprise_Emote",
+          "parameter_id": "302"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Tongue_Out",
+          "parameter_id": "301"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Toothsmile",
+          "parameter_id": "317"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Wink_Emote",
+          "parameter_id": "303"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Express_Worry_Emote",
+          "parameter_id": "311"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Eye_Spread",
+          "parameter_id": "194"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.2,
+          "minimum": -1.3,
+          "name": "Eyelid_Corner_Up",
+          "parameter_id": "20650"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.2,
+          "minimum": -1.3,
+          "name": "Eyelid_Inner_Corner_Up",
+          "parameter_id": "20880"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Fat_Head",
+          "parameter_id": "633"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": 0.0,
+          "name": "Fat_Lower_Lip",
+          "parameter_id": "798"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": 0.0,
+          "name": "Fat_Upper_Lip",
+          "parameter_id": "797"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Forehead_Round",
+          "parameter_id": "630"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Forehead_Slant",
+          "parameter_id": "631"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Frown_Mouth",
+          "parameter_id": "55"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.2,
+          "minimum": 0.0,
+          "name": "Frown_Mouth",
+          "parameter_id": "658"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Furrowed_Eyebrows",
+          "parameter_id": "51"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Head_Eyes_Big",
+          "parameter_id": "686"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.5,
+          "name": "High_Cheek_Bones",
+          "parameter_id": "20014"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.2,
+          "name": "Jaw_Angle",
+          "parameter_id": "20760"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Jaw_Jut",
+          "parameter_id": "20665"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.5,
+          "minimum": -0.5,
+          "name": "Jowls",
+          "parameter_id": "12"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.2,
+          "minimum": -0.5,
+          "name": "Lip_Cleft_Deep",
+          "parameter_id": "20764"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "name": "Lips_Fat",
+          "parameter_id": "28"
+        },
+        {
+          "default": 0.0,
+          "maximum": 0.7,
+          "minimum": 0.0,
+          "name": "Lips_Thin",
+          "parameter_id": "26"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Lipsync_Aah",
+          "parameter_id": "70"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Lipsync_Ooh",
+          "parameter_id": "71"
+        },
+        {
+          "default": 0.5,
+          "maximum": 1.5,
+          "minimum": -1.0,
+          "name": "Low_Septum_Nose",
+          "parameter_id": "20759"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": -1.5,
+          "name": "Lower_Bridge_Nose",
+          "parameter_id": "20758"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Lower_Eyebrows",
+          "parameter_id": "871"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Male_Head",
+          "parameter_id": "40"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Mouth_Height",
+          "parameter_id": "20506"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": -0.5,
+          "name": "Noble_Nose_Bridge",
+          "parameter_id": "20011"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.5,
+          "minimum": -0.8,
+          "name": "Nose_Big_Out",
+          "parameter_id": "20002"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Old",
+          "parameter_id": "41"
+        },
+        {
+          "default": 0.0,
+          "maximum": 3.0,
+          "minimum": -0.4,
+          "name": "Pointy_Ears",
+          "parameter_id": "20796"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.5,
+          "name": "Pointy_Eyebrows",
+          "parameter_id": "870"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": -1.3,
+          "name": "Pop_Eye",
+          "parameter_id": "664"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.5,
+          "minimum": -0.3,
+          "name": "Puffy_Lower_Lids",
+          "parameter_id": "20765"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.5,
+          "minimum": -1.5,
+          "name": "Puffy_Upper_Cheeks",
+          "parameter_id": "20018"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Round_Head",
+          "parameter_id": "189"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Shear_Head",
+          "parameter_id": "660"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -2.0,
+          "name": "Shift_Mouth",
+          "parameter_id": "20663"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Smile_Mouth",
+          "parameter_id": "57"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.4,
+          "minimum": 0.0,
+          "name": "Smile_Mouth",
+          "parameter_id": "657"
+        },
+        {
+          "default": 0.0,
+          "maximum": 0.7,
+          "minimum": 0.0,
+          "name": "Square_Head",
+          "parameter_id": "188"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.5,
+          "name": "Square_Jaw",
+          "parameter_id": "20017"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.5,
+          "name": "Squash_Stretch_Head",
+          "parameter_id": "187"
+        },
+        {
+          "default": 0.0,
+          "maximum": 3.0,
+          "minimum": -1.5,
+          "name": "Sunken_Cheeks",
+          "parameter_id": "20010"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Surprised_Eyebrows",
+          "parameter_id": "53"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.0,
+          "name": "Tall_Lips",
+          "parameter_id": "20653"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": -0.2,
+          "name": "Upper_Eyelid_Fold",
+          "parameter_id": "20021"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.5,
+          "name": "Upturned_Nose_Tip",
+          "parameter_id": "20019"
+        },
+        {
+          "default": 0.0,
+          "maximum": 0.5,
+          "minimum": -0.5,
+          "name": "Weak_Chin",
+          "parameter_id": "20007"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.5,
+          "name": "Wide_Eyes",
+          "parameter_id": "20024"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": -0.8,
+          "name": "Wide_Lip_Cleft",
+          "parameter_id": "20025"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": -0.7,
+          "name": "Wide_Lower_Lip",
+          "parameter_id": "30"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -0.5,
+          "name": "Wide_Nose",
+          "parameter_id": "20517"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.2,
+          "minimum": -1.3,
+          "name": "Wide_Nose_Bridge",
+          "parameter_id": "20027"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": -0.7,
+          "name": "Wide_Upper_Lip",
+          "parameter_id": "29"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Worried_Eyebrows",
+          "parameter_id": "54"
+        }
+      ],
+      "sha256": "2cee010a3b15cff6e6489d34bed7fe6127167ce82fe98dadce49f6936231939e",
+      "size_bytes": 1665493,
+      "vertices": 1132
+    },
+    {
+      "excluded_masked_payloads": [
+        "Displace_Loose_Lowerbody",
+        "Leg_Longcuffs",
+        "Leg_Pantflair",
+        "Low_Crotch"
+      ],
+      "faces": 1654,
+      "file_name": "avatar_lower_body.llm",
+      "mesh_types": [
+        "lowerBodyMesh"
+      ],
+      "morphs": [
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Big_Belly_Legs",
+          "parameter_id": "156"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Big_Butt_Legs",
+          "parameter_id": "151"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "name": "Bowed_Legs",
+          "parameter_id": "853"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Fat_Legs",
+          "parameter_id": "635"
+        },
+        {
+          "default": 0.0,
+          "maximum": 3.0,
+          "minimum": -1.0,
+          "name": "Foot_Size",
+          "parameter_id": "515"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Male_Legs",
+          "parameter_id": "153"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -0.5,
+          "name": "Male_Package",
+          "parameter_id": "20879"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": 0.0,
+          "name": "Muscular_Legs",
+          "parameter_id": "152"
+        },
+        {
+          "default": 0.0,
+          "maximum": 3.0,
+          "minimum": -0.5,
+          "name": "Saddlebags",
+          "parameter_id": "854"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": 0.0,
+          "name": "Scrawny_Legs",
+          "parameter_id": "651"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Shoe_Heel_Height",
+          "parameter_id": "500"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Shoe_Heel_Point",
+          "parameter_id": "509"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Shoe_Heel_Thick",
+          "parameter_id": "510"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Shoe_Platform_Height",
+          "parameter_id": "501"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.0,
+          "name": "Shoe_Platform_Width",
+          "parameter_id": "508"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Shoe_Toe_Point",
+          "parameter_id": "511"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Shoe_Toe_Square",
+          "parameter_id": "512"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "name": "Shoe_Toe_Thick",
+          "parameter_id": "654"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Small_Butt",
+          "parameter_id": "794"
+        }
+      ],
+      "sha256": "836a2c65c5b3516f7323a27abfde26f2e7e55162fe12caeb72d8d83bf724dd72",
+      "size_bytes": 337125,
+      "vertices": 977
+    },
+    {
+      "excluded_masked_payloads": [],
+      "faces": 294,
+      "file_name": "avatar_skirt.llm",
+      "mesh_types": [
+        "skirtMesh"
+      ],
+      "morphs": [
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "skirt_belly",
+          "parameter_id": "849"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "skirt_bigbutt",
+          "parameter_id": "852"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": -1.0,
+          "name": "skirt_bowlegs",
+          "parameter_id": "847"
+        },
+        {
+          "default": 0.2,
+          "maximum": 2.0,
+          "minimum": 0.0,
+          "name": "skirt_bustle",
+          "parameter_id": "848"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "skirt_chubby",
+          "parameter_id": "851"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "skirt_loose",
+          "parameter_id": "846"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.0,
+          "name": "skirt_lovehandles",
+          "parameter_id": "856"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "skirt_male",
+          "parameter_id": "857"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.5,
+          "minimum": 0.0,
+          "name": "skirt_poofy",
+          "parameter_id": "845"
+        },
+        {
+          "default": 0.0,
+          "maximum": 3.0,
+          "minimum": -0.5,
+          "name": "skirt_saddlebags",
+          "parameter_id": "850"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "skirt_smallbutt",
+          "parameter_id": "867"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "skirt_tight",
+          "parameter_id": "866"
+        }
+      ],
+      "sha256": "55ed21d4e45500ba1d350693492b95f824c578dbab90bbef16d8932bffc0b01b",
+      "size_bytes": 72497,
+      "vertices": 182
+    },
+    {
+      "excluded_masked_payloads": [
+        "Displace_Loose_Upperbody",
+        "Shirtsleeve_flair"
+      ],
+      "faces": 3688,
+      "file_name": "avatar_upper_body.llm",
+      "mesh_types": [
+        "upperBodyMesh"
+      ],
+      "morphs": [
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Big_Belly_Torso",
+          "parameter_id": "104"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Big_Chest",
+          "parameter_id": "626"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": -0.3,
+          "name": "Breast_Female_Cleavage",
+          "parameter_id": "684"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.5,
+          "name": "Breast_Gravity",
+          "parameter_id": "507"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.1,
+          "minimum": -0.5,
+          "name": "Chest_Male_No_Pecs",
+          "parameter_id": "685"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Fat_Torso",
+          "parameter_id": "634"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Fist",
+          "parameter_id": "103"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Fist_L",
+          "parameter_id": "668"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Fist_R",
+          "parameter_id": "671"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Peace_R",
+          "parameter_id": "791"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Point",
+          "parameter_id": "102"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Point_L",
+          "parameter_id": "667"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Point_R",
+          "parameter_id": "670"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Relaxed",
+          "parameter_id": "101"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Relaxed_L",
+          "parameter_id": "666"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Relaxed_R",
+          "parameter_id": "669"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Salute_R",
+          "parameter_id": "766"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Spread_R",
+          "parameter_id": "792"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Hands_Typing",
+          "parameter_id": "672"
+        },
+        {
+          "default": 0.0,
+          "maximum": 2.0,
+          "minimum": -1.0,
+          "name": "Love_Handles",
+          "parameter_id": "855"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Male_Torso",
+          "parameter_id": "100"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.4,
+          "minimum": 0.0,
+          "name": "Muscular_Torso",
+          "parameter_id": "106"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.4,
+          "minimum": 0.0,
+          "name": "Muscular_Torso",
+          "parameter_id": "107"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "No_Chest",
+          "parameter_id": "843"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": 0.0,
+          "name": "Scrawny_Torso",
+          "parameter_id": "648"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.3,
+          "minimum": 0.0,
+          "name": "Scrawny_Torso_Male",
+          "parameter_id": "677"
+        },
+        {
+          "default": 0.0,
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "name": "Small_Chest",
+          "parameter_id": "627"
+        }
+      ],
+      "sha256": "6a6e6598783e08cd68b34418fd8b9c9c24cab7d8e2383524ac3445f6df1e0df4",
+      "size_bytes": 929297,
+      "vertices": 2211
+    }
+  ],
+  "source_path": "indra/newview/character/avatar_lad.xml",
+  "viewer_revision": "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7"
+}

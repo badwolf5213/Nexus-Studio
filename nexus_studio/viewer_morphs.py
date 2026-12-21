@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Small, pinned Second Life `.llm` surface-morph reference slice.
+"""Pinned Second Life `.llm` surface-morph reference preview data.
 
 This reads sparse morph channels from the pinned head mesh and applies one
-named target to copies of its vertex attributes. It is reference-data tooling;
-it does not alter imported meshes, skin binds, or skeleton metadata.
+catalogued target to copies of its vertex attributes. It is reference-data
+tooling; it does not alter imported meshes, skin binds, or skeleton metadata.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import hashlib
+import json
 import math
 from pathlib import Path
 import struct
@@ -24,6 +26,7 @@ MAX_FACES = 100_000
 MAX_MORPHS = 2_000
 MAX_TOTAL_MORPH_VERTICES = 1_000_000
 NORMAL_SOFTEN_FACTOR = 0.65
+REFERENCE_MESH_CATALOG = "reference_mesh_catalog.json"
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,23 @@ class ViewerReferencePreview:
     weight: float
     positions: tuple[tuple[float, float, float], ...]
     faces: tuple[tuple[int, int, int], ...]
+
+
+@dataclass(frozen=True)
+class ViewerReferenceMorphOption:
+    parameter_id: str
+    name: str
+    minimum: float
+    maximum: float
+    default: float
+
+
+@dataclass(frozen=True)
+class ViewerReferenceMeshOption:
+    file_name: str
+    mesh_types: tuple[str, ...]
+    vertices: int
+    faces: int
 
 
 class _Reader:
@@ -189,23 +209,134 @@ def apply_viewer_morph(mesh: ViewerMesh, morph_name: str, weight: float):
     return tuple(tuple(value) for value in positions), tuple(normalized_normals), tuple(tuple(value) for value in uvs)
 
 
-def build_big_brow_reference_preview(weight: float) -> ViewerReferencePreview:
-    """Build an immutable Big_Brow preview from the pinned head only."""
-    from .avatar_shape import validate_shape_values
+@lru_cache(maxsize=1)
+def _reference_mesh_catalog() -> dict:
+    path = Path(__file__).with_name("data") / "viewer" / REFERENCE_MESH_CATALOG
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RiggingError(f"Pinned Viewer reference mesh catalog is unavailable: {exc}") from exc
+    if document.get("viewer_revision") != REFERENCE_ID.removeprefix("secondlife-avatar_lad-"):
+        raise RiggingError("Pinned Viewer reference mesh catalog has an unexpected source revision")
+    if not isinstance(document.get("meshes"), list):
+        raise RiggingError("Pinned Viewer reference mesh catalog is malformed")
+    return document
 
-    validate_shape_values({"20001": weight}, "female")
-    mesh = pinned_head_mesh()
-    positions, _normals, _uvs = apply_viewer_morph(mesh, "Big_Brow", weight)
+
+def pinned_viewer_reference_meshes() -> tuple[ViewerReferenceMeshOption, ...]:
+    """List individually previewable, hash-verified pinned Viewer meshes."""
+    records = {item.get("file_name"): item for item in _reference_mesh_catalog()["meshes"]
+               if isinstance(item, dict)}
+    order = (
+        "avatar_head.llm", "avatar_hair.llm", "avatar_eyelashes.llm",
+        "avatar_upper_body.llm", "avatar_lower_body.llm", "avatar_eye.llm", "avatar_skirt.llm",
+    )
+    result = []
+    for file_name in order:
+        record = records.get(file_name)
+        if record is None:
+            continue
+        mesh = pinned_viewer_mesh(file_name)
+        if (len(mesh.positions) != record.get("vertices")
+                or len(mesh.faces) != record.get("faces")):
+            raise RiggingError(f"Pinned Viewer mesh catalog geometry mismatch: {file_name}")
+        result.append(ViewerReferenceMeshOption(
+            file_name, tuple(record.get("mesh_types", ())),
+            len(mesh.positions), len(mesh.faces),
+        ))
+    if not result or result[0].file_name != "avatar_head.llm":
+        raise RiggingError("Pinned Viewer reference mesh catalog has no verified avatar head")
+    return tuple(result)
+
+
+def pinned_viewer_morph_options(mesh_name: str) -> tuple[ViewerReferenceMorphOption, ...]:
+    """Return exact pinned param_morph IDs whose unmasked payload exists in a mesh."""
+    record = next((item for item in _reference_mesh_catalog()["meshes"]
+                   if item.get("file_name") == mesh_name), None)
+    if record is None:
+        raise RiggingError(f"Viewer reference mesh is not allowlisted: {mesh_name!r}")
+    mesh = pinned_viewer_mesh(mesh_name)
+    payload_names = {morph.name for morph in mesh.morphs}
+    options = []
+    seen_ids = set()
+    for item in record.get("morphs", []):
+        try:
+            parameter_id = str(item["parameter_id"])
+            name = str(item["name"])
+            minimum = float(item["minimum"])
+            maximum = float(item["maximum"])
+            default = float(item["default"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RiggingError(f"Pinned Viewer morph catalog is malformed for {mesh_name}") from exc
+        if (parameter_id in seen_ids or name not in payload_names
+                or not all(math.isfinite(value) for value in (minimum, maximum, default))
+                or not minimum <= default <= maximum):
+            raise RiggingError(f"Pinned Viewer morph mapping is invalid for {mesh_name}: {name}")
+        seen_ids.add(parameter_id)
+        options.append(ViewerReferenceMorphOption(
+            parameter_id, name, minimum, maximum, default,
+        ))
+    return tuple(options)
+
+
+@lru_cache(maxsize=8)
+def pinned_viewer_mesh(mesh_name: str) -> ViewerMesh:
+    """Read one allowlisted reference mesh and verify its pinned Viewer bytes."""
+    record = next((item for item in _reference_mesh_catalog()["meshes"]
+                   if item.get("file_name") == mesh_name), None)
+    if record is None:
+        raise RiggingError(f"Viewer reference mesh is not allowlisted: {mesh_name!r}")
+    path = Path(__file__).with_name("data") / "viewer" / mesh_name
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise RiggingError(f"Pinned Viewer mesh is unavailable ({mesh_name}): {exc}") from exc
+    if (len(raw) != record.get("size_bytes")
+            or hashlib.sha256(raw).hexdigest() != record.get("sha256")):
+        raise RiggingError(f"Pinned Viewer mesh bytes do not match the reference catalog: {mesh_name}")
+    mesh = parse_viewer_llm(raw)
+    payload_names = {morph.name for morph in mesh.morphs}
+    if not payload_names:
+        raise RiggingError(f"Pinned Viewer mesh has no morph payloads: {mesh_name}")
+    return mesh
+
+
+def pinned_head_morph_options() -> tuple[ViewerReferenceMorphOption, ...]:
+    """Compatibility helper for the pinned head morph selector."""
+    return pinned_viewer_morph_options("avatar_head.llm")
+
+
+def build_viewer_reference_preview(
+    parameter_id: str, weight: float, *, mesh_name: str = "avatar_head.llm",
+) -> ViewerReferencePreview:
+    """Build an immutable preview for one exact mesh, catalog ID, and payload."""
+    if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight):
+        raise RiggingError("Viewer morph weight must be finite")
+    option = next((item for item in pinned_viewer_morph_options(mesh_name)
+                   if item.parameter_id == str(parameter_id)), None)
+    if option is None:
+        raise RiggingError(
+            f"Viewer mesh {mesh_name!r} has no unambiguous morph parameter {parameter_id!r}"
+        )
+    if not option.minimum <= weight <= option.maximum:
+        raise RiggingError(
+            f"Viewer morph weight is outside {option.name} range "
+            f"[{option.minimum:g}, {option.maximum:g}]"
+        )
+    mesh = pinned_viewer_mesh(mesh_name)
+    positions, _normals, _uvs = apply_viewer_morph(mesh, option.name, weight)
     return ViewerReferencePreview(
-        REFERENCE_ID, "avatar_head.llm", "20001", "Big_Brow", float(weight),
+        REFERENCE_ID, mesh_name, option.parameter_id, option.name, float(weight),
         positions, mesh.faces,
     )
 
 
+def build_big_brow_reference_preview(weight: float) -> ViewerReferencePreview:
+    """Compatibility wrapper for the original ID 20001 reference target."""
+    return build_viewer_reference_preview("20001", weight)
+
+
 @lru_cache(maxsize=1)
 def pinned_head_mesh() -> ViewerMesh:
-    path = Path(__file__).with_name("data") / "viewer" / "avatar_head.llm"
-    try:
-        return parse_viewer_llm(path.read_bytes())
-    except OSError as exc:
-        raise RiggingError(f"Pinned Viewer head morph data is unavailable: {exc}") from exc
+    """Compatibility helper for the pinned Viewer head base mesh."""
+    return pinned_viewer_mesh("avatar_head.llm")
