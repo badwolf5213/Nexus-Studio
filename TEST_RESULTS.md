@@ -33,6 +33,16 @@ Focused checks in `C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9, `PySide6-E
 - `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_avatar_shape_ui.py -v` - **10 passed, 0 failed, 0 skipped**. Exercises all 21 eligible selectors and raw/skin switching; project switching with skin enabled on `avatar_upper_body_3.llm`, cancellation, and unchanged scene/save data are also covered.
 - `git diff --check` - passed.
 
+## Pinned Viewer header and model-view placement assessment (2026-12-21)
+
+Placement remains unapplied because the pinned source does not establish a safe avatar-local transform composition for these weighted temporary previews. `indra/llappearance/llpolymesh.cpp` reads the stored position, rotation, and scale and forces the stored rotation-order value to zero before making the mesh rotation. `indra/llappearance/llavatarjointmesh.cpp::setMesh` assigns those values to the mesh joint. However, `indra/newview/llviewerjointmesh.cpp::drawShape` uses the weighted path to upload the skeleton joint palette; `uploadJointMatrices` multiplies each skeleton joint world matrix by `LLDrawPoolAvatar::getModelView()`. The non-weighted branch instead explicitly multiplies by the mesh joint's `getWorldMatrix()`. `LLDrawPoolAvatar::getModelView()` snapshots the live global `gGLModelView`, including Viewer render state not represented by the project-independent avatar-local preview. The sources reviewed here do not establish whether or how each mesh-joint header transform is composed into the weighted palette path. Applying the header values directly to copied weighted positions could therefore double or misapply a transform.
+
+No header transform or Viewer model-view matrix was added. Raw preview remains the default; the existing temporary camera continues to render avatar-local reference coordinates. There is no Viewer runtime output or parity claim. The eye remains raw-only for skinning, and unavailable eye/eyelashes LOD selectors remain excluded.
+
+Pinned source revision: `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`. Relevant source hashes: `llpolymesh.cpp` `ebe99549e9c4207a806e55e2361aa54b3e2f6ce5ab0440d39269dee5313b12a8`; `llavatarjointmesh.cpp` `a7c41ad9a1a5aa5a21294e32dd702f350705d7127501f66450910cd94af0d561`; `llviewerjointmesh.cpp` `8efb8c4a673ef7ff2ed3f32bfcc9ccaf9c28bf744015156d8fb671c37404a2f1`; `lldrawpoolavatar.cpp` `e62752f16041881739b39b47010b8643338d750572ee7bcd59ba6f86ec9e544f`.
+
+Focused isolated tests rerun: `test_viewer_morphs.py` verifies non-finite and truncated transform rejection; `test_viewer_skinning.py` checks all six weighted bases and all 15 LOD selectors keep raw positions equal to the morph-only base output before optional skinning; `test_avatar_shape_ui.py` covers all 21 selectors, cancellation, switching, cleanup, and unchanged project/save data. Exact commands and final counts are recorded in the neutral skinning section above.
+
 ## Pinned Viewer skeleton pivot reference (2026-12-21)
 
 Added the exact `indra/newview/character/avatar_skeleton.xml` asset from
@@ -1445,8 +1455,10 @@ No assembled preview was added. Source inspection used pinned Viewer revision
   report `(0, 0, 0)`. All have zero rotation and unit scale. Viewer
   `llavatarjointmesh.cpp` (12,332 bytes, SHA-256
   `a7c41ad9a1a5aa5a21294e32dd702f350705d7127501f66450910cd94af0d561`)
-  applies each mesh header transform and resolves its joint names for weighted
-  skinning. `llpolymesh.cpp` (43,768 bytes, SHA-256
+  assigns each mesh header transform to its mesh joint and resolves joint names. The
+  weighted draw path uploads skeleton palette matrices multiplied by live GL
+  modelview; source does not show the mesh-joint matrix composed into that
+  palette. `llpolymesh.cpp` (43,768 bytes, SHA-256
   `ebe99549e9c4207a806e55e2361aa54b3e2f6ce5ab0440d39269dee5313b12a8`)
   confirms LODs share the referenced LOD 0 coordinate, normal, UV, and weight
   arrays while retaining their own faces.

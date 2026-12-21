@@ -230,6 +230,12 @@ class ViewerMorphTests(unittest.TestCase):
         with self.assertRaises(RiggingError):
             parse_viewer_llm(self._minimal_llm(transform=(float("inf"), 0, 0, 0, 0, 0, 0, 1, 1, 1)))
         with self.assertRaises(RiggingError):
+            parse_viewer_llm(self._minimal_llm(transform=(0, 0, 0, float("nan"), 0, 0, 0, 1, 1, 1)))
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(self._minimal_llm(transform=(0, 0, 0, 0, 0, 0, 0, 1, float("inf"), 1)))
+        with self.assertRaises(RiggingError):
+            parse_viewer_llm(valid[:48])
+        with self.assertRaises(RiggingError):
             parse_viewer_llm(self._minimal_llm(weights=(float("nan"),)))
         with self.assertRaises(RiggingError):
             parse_viewer_llm(self._minimal_llm(joint_names=tuple("mHead" for _ in range(MAX_JOINT_NAMES + 1))))

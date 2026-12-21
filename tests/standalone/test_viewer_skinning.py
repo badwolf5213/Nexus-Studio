@@ -6,6 +6,7 @@ import unittest
 
 from nexus_studio.rigging import RiggingError
 from nexus_studio.viewer_morphs import (
+    apply_viewer_morph,
     build_viewer_reference_preview,
     pinned_viewer_mesh,
     pinned_viewer_lod_mesh,
@@ -145,6 +146,8 @@ class ViewerSkinningTests(unittest.TestCase):
                 self.assertEqual(len(base.positions), len(skinned.positions))
                 self.assertEqual("raw", raw.skin_mode)
                 self.assertEqual("viewer_neutral_palette", skinned.skin_mode)
+                expected_raw = apply_viewer_morph(base, option.name, option.default)[0]
+                self.assertEqual(expected_raw, raw.positions)
                 expected = skin_pinned_viewer_neutral(base, raw.positions)
                 self.assertEqual(expected, skinned.positions)
                 self.assertIs(original_positions, base.positions)
