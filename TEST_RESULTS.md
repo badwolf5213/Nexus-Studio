@@ -1315,3 +1315,52 @@ pin changes:
 - `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` - **13 passed, 0 failed, 0 skipped**.
 - `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` - **9 passed, 0 failed, 0 skipped**. The project-switch case opened an LOD 3 reference preview, then confirmed temporary state cleared and replacement scene data stayed unchanged.
 - `git diff --check` - passed.
+
+
+### Assembled reference-avatar preview assessment (2026-12-20)
+
+No assembled preview was added. Source inspection used pinned Viewer revision
+`6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`:
+
+- `avatar_lad.xml` (354,436 bytes, SHA-256
+  `ace7a7aebac5bee593d2ec2f5a487404cf53859e54537d00e53173c8fa1ee2cd`)
+  declares mesh types and LOD files. Its nonzero-LOD `reference` attributes
+  identify the LOD 0 vertex source; they do not provide a complete assembled
+  transform or wearable visibility state.
+- `avatar_skeleton.xml` (43,221 bytes, SHA-256
+  `adf352f0f4a65f19cbfd4665fc71c0450bc0a23a489ac6eb52987e343f221e19`)
+  defines joint transforms including `mSkull`, `mEyeLeft`, and `mEyeRight`.
+  `llavatarappearance.cpp` (74,167 bytes, SHA-256
+  `91403fe08eaf4a0f16525aa95b2d2edb153828b4a0a35bff5c1e8c08825abbab`,
+  `loadSkeletonNode`) parents head, eyelashes, upper body, lower body, and skirt
+  mesh joints under the avatar root, hair under `mSkull`, and left/right eye
+  meshes under their corresponding eye joints.
+- The pinned base mesh headers contain different stored positions: head, hair,
+  upper body, lower body, and skirt report `(0, 9, 0)`; eye and eyelashes
+  report `(0, 0, 0)`. All have zero rotation and unit scale. Viewer
+  `llavatarjointmesh.cpp` (12,332 bytes, SHA-256
+  `a7c41ad9a1a5aa5a21294e32dd702f350705d7127501f66450910cd94af0d561`)
+  applies each mesh header transform and resolves its joint names for weighted
+  skinning. `llpolymesh.cpp` (43,768 bytes, SHA-256
+  `ebe99549e9c4207a806e55e2361aa54b3e2f6ce5ab0440d39269dee5313b12a8`)
+  confirms LODs share the referenced LOD 0 coordinate, normal, UV, and weight
+  arrays while retaining their own faces.
+- `llvoavatar.cpp` (441,794 bytes, SHA-256
+  `f852e00818aaa612603a64aa40c300cfc4829c15847eccce8f50b237f3d75e1a`)
+  includes avatar-state visibility behavior such as hair/skirt hiding; the
+  skirt's texture handling also depends on whether a skirt wearable is active.
+
+The existing `parse_viewer_llm` skips the stored mesh transform, per-vertex
+weight fields, and joint-name records. The temporary viewport applies morphs
+to copied arrays but does not reproduce Viewer skeleton skinning or wearable
+visibility. Thus a correct assembly cannot be established by concatenating or
+placing the current parsed arrays. No mesh was assembled and no placement was
+inferred. The current separate one-mesh reference preview remains unchanged.
+
+The existing focused tests were rerun in isolated environment
+`C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9,
+`PySide6-Essentials==6.12.1`, offscreen Qt):
+
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` - **13 passed, 0 failed, 0 skipped**.
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` - **9 passed, 0 failed, 0 skipped**. Existing coverage confirms single-mesh cancellation, project-switch cleanup, and unchanged scene/save data; it does not test assembled placement because assembly is blocked.
+- `git diff --check` - passed.
