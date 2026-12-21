@@ -2,7 +2,7 @@
 
 ## Current NLG evidence boundary (2026-12-20)
 
-Neutral-pose reference preview status (2026-12-21): the temporary single-mesh preview still displays raw reference geometry with morph deltas applied to copied arrays. It does not apply `.llm` header transforms or skin weights and must not be described as a neutral-skeleton-pose preview. Pinned Viewer sets the mesh-joint header transform, reads joint names, derives skin offsets from skeleton `pivot` attributes, builds a joint matrix palette, and interprets each vertex's scalar weight as an interpolated palette index. Nexus's tracked skeleton compatibility JSON omits the pinned `pivot` attributes required for that path. Keep those fields unapplied until pinned pivot data and the matrix-palette behavior have focused source-derived tests; do not assemble meshes or deform imported meshes.
+Pinned neutral-pose preview status (2026-12-21): the exact pinned `avatar_skeleton.xml` and a bounded, hash-checked parser now provide all 133 joint names, hierarchy links, support classes, and finite pivot triples. The temporary single-mesh preview remains raw reference geometry with selected morph deltas on copied arrays; it does not apply `.llm` header transforms or skin weights and is not a neutral-skeleton-pose preview. Viewer assigns header transforms to mesh joints, derives skin offsets from skeleton pivots, builds a joint matrix palette, and interprets each vertex scalar weight as a palette coordinate. Future work still needs focused source-derived transform/palette math and regression tests before applying these fields. Do not assemble meshes or deform imported meshes.
 
 `TEST_RESULTS.md` records user-reported in-world acceptance for these exact files:
 

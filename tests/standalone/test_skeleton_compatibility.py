@@ -1,14 +1,21 @@
 import copy
+import hashlib
+import math
 import unittest
 import uuid
+from pathlib import Path
 
-from nexus_studio.rigging import Bone, Skeleton
+from nexus_studio.rigging import Bone, RiggingError, Skeleton
 from nexus_studio.skeleton_compatibility import (
+    MAX_VIEWER_SKELETON_XML_BYTES,
+    VIEWER_SKELETON_XML_SHA256,
+    _parse_viewer_skeleton_pivots,
     _expected_bones,
     _reference_matrix,
     format_skeleton_compatibility_report,
     skeleton_compatibility_report,
     viewer_skeleton_reference,
+    viewer_skeleton_skin_reference,
 )
 
 
@@ -60,6 +67,60 @@ def _multiply(a, b):
 
 
 class SkeletonCompatibilityTests(unittest.TestCase):
+    def test_exact_pinned_joint_pivots_names_and_hierarchy(self):
+        asset = (Path(__file__).parents[2] / "nexus_studio" / "data" / "viewer"
+                 / "avatar_skeleton.xml")
+        raw = asset.read_bytes()
+        self.assertEqual(43_221, len(raw))
+        self.assertEqual(VIEWER_SKELETON_XML_SHA256, hashlib.sha256(raw).hexdigest())
+
+        reference = viewer_skeleton_reference()
+        skin_reference = viewer_skeleton_skin_reference()
+        self.assertEqual(
+            "https://github.com/secondlife/viewer/blob/"
+            "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/"
+            "indra/newview/character/avatar_skeleton.xml",
+            reference["source_url"],
+        )
+        self.assertEqual("LGPL-2.1-derived-reference-data", reference["license"])
+        self.assertEqual(reference["viewer_revision"], skin_reference["viewer_revision"])
+        self.assertEqual(43_221, skin_reference["source_size_bytes"])
+        self.assertEqual(VIEWER_SKELETON_XML_SHA256, skin_reference["source_sha256"])
+        self.assertEqual(133, len(skin_reference["bones"]))
+        expected = {item["name"]: item for item in reference["bones"]}
+        actual = {item["name"]: item for item in skin_reference["bones"]}
+        self.assertEqual(set(expected), set(actual))
+        for name, item in actual.items():
+            self.assertEqual(expected[name]["parent"], item["parent"])
+            self.assertEqual(expected[name]["support"], item["support"])
+            self.assertEqual(3, len(item["pivot"]))
+            self.assertTrue(all(math.isfinite(value) for value in item["pivot"]))
+        self.assertEqual((0.0, 0.0, 1.067015), actual["mPelvis"]["pivot"])
+        self.assertEqual("mHead", actual["mSkull"]["parent"])
+        actual["mPelvis"]["pivot"] = (99.0, 99.0, 99.0)
+        self.assertEqual((0.0, 0.0, 1.067015),
+                         viewer_skeleton_skin_reference()["bones"][0]["pivot"])
+
+    def test_pinned_joint_pivot_parser_rejects_unbounded_malformed_and_unmatched_data(self):
+        asset = (Path(__file__).parents[2] / "nexus_studio" / "data" / "viewer"
+                 / "avatar_skeleton.xml")
+        raw = asset.read_bytes()
+        with self.assertRaises(RiggingError):
+            _parse_viewer_skeleton_pivots(b" " * (MAX_VIEWER_SKELETON_XML_BYTES + 1))
+        with self.assertRaises(RiggingError):
+            _parse_viewer_skeleton_pivots(raw.replace(
+                b'pivot="0.000000 0.000000 1.067015"',
+                b'pivot="0.000000 nan 1.067015"', 1,
+            ))
+        with self.assertRaises(RiggingError):
+            _parse_viewer_skeleton_pivots(raw.replace(
+                b'name="mSkull"', b'name="mHead"', 1,
+            ))
+        with self.assertRaises(RiggingError):
+            _parse_viewer_skeleton_pivots(raw.replace(
+                b'<linden_skeleton ', b'<!DOCTYPE linden_skeleton><linden_skeleton ', 1,
+            ))
+
     def test_exact_pinned_classic_bento_and_fitted_references(self):
         for family in ("classic", "bento", "fitted_mesh"):
             with self.subTest(family=family):

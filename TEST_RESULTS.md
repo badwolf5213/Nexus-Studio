@@ -1,6 +1,41 @@
 # Test results
 
+## Pinned Viewer skeleton pivot reference (2026-12-21)
+
+Added the exact `indra/newview/character/avatar_skeleton.xml` asset from
+Second Life Viewer revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7` at
+`nexus_studio/data/viewer/avatar_skeleton.xml`. Its size is **43,221 bytes**
+and SHA-256 is
+`adf352f0f4a65f19cbfd4665fc71c0450bc0a23a489ac6eb52987e343f221e19`.
+The existing skeleton reference catalog records the pinned source URL, LGPL
+derived-reference attribution, asset path, size, and digest.
+
+`viewer_skeleton_skin_reference()` reads the asset only after exact byte-size
+and SHA-256 checks. Its bounded XML parser rejects oversized input, DTD/entity
+declarations, malformed roots, missing or invalid fields, non-finite pivots,
+duplicate/incomplete names, and any name, hierarchy, or support-class mismatch
+against the existing attributed 133-joint catalog. It returns detached records
+with joint name, parent, support class, and pivot. Pinned Viewer
+`LLSkinJoint::setupSkinJoint` uses these skeleton pivots through
+`totalSkinOffset` to derive joint and parent skin offsets. No skin weights or
+mesh header transforms are applied by this change; the raw single-mesh preview
+and project lifecycle are unchanged.
+
+Focused checks in `C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9,
+`PySide6-Essentials==6.12.1`):
+
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_skeleton_compatibility.py -v` — **7 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_bvh_export.py -v` — **10 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_morphs.py -v` — **16 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_avatar_shape_ui.py -v` — **9 passed, 0 failed, 0 skipped**.
+- `git diff --check` — passed.
+
 ## Neutral-pose reference preview assessment (2026-12-21)
+
+This earlier same-day assessment is superseded by the pinned pivot-reference
+section above: the exact skeleton XML is now tracked and its joint pivots are
+available through a verified parser. Transform and skin-weight application
+remain unimplemented.
 
 No source or preview behavior changed. Inspection at pinned Viewer revision
 `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7` confirmed:

@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import math
 from functools import lru_cache
 from importlib.resources import files
 from typing import Any
+import xml.etree.ElementTree as ET
 import uuid
 
 from .animation import AnimationClip, AnimationCurve, AnimationKeyframe
@@ -16,6 +18,9 @@ from .rigging import Bone, RiggingError, Skeleton, transform_provenance_summary
 
 
 VIEWER_ANIMATION_PROFILE_ID = "secondlife_viewer_animation_133_6ecec638"
+VIEWER_SKELETON_XML_SIZE_BYTES = 43_221
+VIEWER_SKELETON_XML_SHA256 = "adf352f0f4a65f19cbfd4665fc71c0450bc0a23a489ac6eb52987e343f221e19"
+MAX_VIEWER_SKELETON_XML_BYTES = 128 * 1024
 
 
 @lru_cache(maxsize=1)
@@ -29,6 +34,17 @@ def _reference() -> dict[str, Any]:
     volumes = data.get("collision_volumes")
     if (data.get("schema_version") != 1
             or data.get("viewer_revision") != "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7"
+            or data.get("source_url") != (
+                "https://github.com/secondlife/viewer/blob/"
+                "6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7/"
+                "indra/newview/character/avatar_skeleton.xml"
+            )
+            or data.get("license") != "LGPL-2.1-derived-reference-data"
+            or data.get("source_asset") != {
+                "path": "viewer/avatar_skeleton.xml",
+                "size_bytes": VIEWER_SKELETON_XML_SIZE_BYTES,
+                "sha256": VIEWER_SKELETON_XML_SHA256,
+            }
             or not isinstance(bones, list) or len(bones) != 133
             or not isinstance(volumes, list) or len(volumes) != 26
             or len({item.get("name") for item in bones}) != len(bones)
@@ -44,6 +60,84 @@ def _reference() -> dict[str, Any]:
         if any(value == 0 for value in item["scale"]):
             raise RiggingError("Pinned Viewer skeleton scale is singular")
     return data
+
+
+def _parse_viewer_skeleton_pivots(raw: bytes) -> dict[str, Any]:
+    """Parse bounded pinned skeleton joint pivots and verify catalog identity."""
+    if not isinstance(raw, bytes) or len(raw) > MAX_VIEWER_SKELETON_XML_BYTES:
+        raise RiggingError("Pinned Viewer skeleton XML exceeds the supported size")
+    if b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+        raise RiggingError("Pinned Viewer skeleton XML cannot contain declarations")
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise RiggingError("Pinned Viewer skeleton XML is malformed") from exc
+    if (root.tag != "linden_skeleton" or root.get("version") != "2.0"
+            or root.get("num_bones") != "133"):
+        raise RiggingError("Pinned Viewer skeleton XML header is invalid")
+
+    records: list[dict[str, Any]] = []
+
+    def read_bone(element: ET.Element, parent: str | None):
+        name = element.get("name")
+        support = element.get("support")
+        raw_pivot = element.get("pivot")
+        if (not name or len(name) > 64 or support not in {"base", "extended"}
+                or raw_pivot is None):
+            raise RiggingError("Pinned Viewer skeleton joint is missing required fields")
+        try:
+            values = tuple(float(value) for value in raw_pivot.split())
+        except (TypeError, ValueError) as exc:
+            raise RiggingError("Pinned Viewer skeleton joint pivot is invalid") from exc
+        if len(values) != 3 or any(not math.isfinite(value) for value in values):
+            raise RiggingError("Pinned Viewer skeleton joint pivot is invalid")
+        records.append({"name": name, "parent": parent, "support": support, "pivot": values})
+        if len(records) > 133:
+            raise RiggingError("Pinned Viewer skeleton contains too many joints")
+        for child in element:
+            if child.tag == "bone":
+                read_bone(child, name)
+
+    for element in root:
+        if element.tag == "bone":
+            read_bone(element, None)
+    names = [record["name"] for record in records]
+    if len(records) != 133 or len(set(names)) != len(names):
+        raise RiggingError("Pinned Viewer skeleton joint names are incomplete or duplicated")
+
+    expected = {item["name"]: item for item in _reference()["bones"]}
+    actual = {record["name"]: record for record in records}
+    if set(actual) != set(expected):
+        raise RiggingError("Pinned Viewer skeleton joint names do not match the attributed catalog")
+    for name, record in actual.items():
+        reference = expected[name]
+        if (record["parent"] != reference["parent"]
+                or record["support"] != reference["support"]):
+            raise RiggingError("Pinned Viewer skeleton hierarchy does not match the attributed catalog")
+    return {
+        "viewer_revision": _reference()["viewer_revision"],
+        "source_sha256": hashlib.sha256(raw).hexdigest(),
+        "source_size_bytes": len(raw),
+        "bones": records,
+    }
+
+
+@lru_cache(maxsize=1)
+def _viewer_skeleton_pivots() -> dict[str, Any]:
+    path = files("nexus_studio").joinpath("data/viewer/avatar_skeleton.xml")
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise RiggingError("Pinned Viewer skeleton XML is unavailable") from exc
+    if (len(raw) != VIEWER_SKELETON_XML_SIZE_BYTES
+            or hashlib.sha256(raw).hexdigest() != VIEWER_SKELETON_XML_SHA256):
+        raise RiggingError("Pinned Viewer skeleton XML bytes do not match the attributed source")
+    return _parse_viewer_skeleton_pivots(raw)
+
+
+def viewer_skeleton_skin_reference() -> dict[str, Any]:
+    """Return detached pinned joint names, hierarchy, and Viewer pivot values."""
+    return copy.deepcopy(_viewer_skeleton_pivots())
 
 
 def viewer_skeleton_reference() -> dict[str, Any]:
