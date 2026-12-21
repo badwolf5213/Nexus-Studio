@@ -94,6 +94,57 @@ class ViewerMorphTests(unittest.TestCase):
             parameter_id for parameter_id, _name, _weight in preview.morph_parameters
         ))
 
+    def test_multiple_pinned_sources_compose_and_shared_outputs_fail_closed(self):
+        _effective, report = evaluate_parameter_drivers(
+            {"1": 1.0, "31": 1.0}, "female",
+        )
+        targets = resolve_viewer_driver_morph_targets("avatar_head.llm", report["generated"])
+        self.assertEqual(("20001", "872"), tuple(parameter_id for parameter_id, _ in targets))
+        preview = build_viewer_reference_preview(
+            "20001", 0.0, morph_targets=(), driver_morph_targets=targets,
+        )
+        self.assertEqual(("20001", "872"), tuple(
+            parameter_id for parameter_id, _name, _weight in preview.driver_morph_parameters
+        ))
+        self.assertEqual(1.0, preview.driver_morph_parameters[0][2])
+        self.assertEqual(0.5, preview.driver_morph_parameters[1][2])
+
+        shared_edges = [
+            {"source": source, "target": "20001", "source_min": 0.0, "source_max": 1.0,
+             "min1": 0.0, "max1": 1.0, "max2": 1.0, "min2": 1.0}
+            for source in ("1", "2")
+        ]
+        _effective, conflicting = evaluate_parameter_drivers(
+            {"1": 0.5, "2": 0.75}, "female", shared_edges,
+        )
+        self.assertNotIn("20001", conflicting["generated"])
+        self.assertIn("20001", conflicting["unsupported_targets"])
+        sex_disjoint_edges = [
+            {"source": source, "target": "20001", "source_min": 0.0, "source_max": 1.0,
+             "min1": 0.0, "max1": 1.0, "max2": 1.0, "min2": 1.0,
+             "source_sex": source_sex}
+            for source, source_sex in (("1", "female"), ("2", "male"))
+        ]
+        _effective, sex_disjoint = evaluate_parameter_drivers(
+            {"1": 0.5, "2": 0.75}, "female", sex_disjoint_edges,
+        )
+        self.assertIn("20001", sex_disjoint["generated"])
+        self.assertNotIn("20001", sex_disjoint["unsupported_targets"])
+        chained_shared_edges = [
+            {"source": "1", "target": "2", "source_min": 0.0, "source_max": 1.0,
+             "min1": 0.0, "max1": 1.0, "max2": 1.0, "min2": 1.0},
+            {"source": "3", "target": "20001", "source_min": 0.0, "source_max": 1.0,
+             "min1": 0.0, "max1": 1.0, "max2": 1.0, "min2": 1.0},
+            {"source": "2", "target": "20001", "source_min": 0.0, "source_max": 1.0,
+             "min1": 0.0, "max1": 1.0, "max2": 1.0, "min2": 1.0},
+        ]
+        effective, chained_shared = evaluate_parameter_drivers(
+            {"1": 0.5, "3": 0.5}, "female", chained_shared_edges,
+        )
+        self.assertNotIn("20001", chained_shared["generated"])
+        self.assertNotIn("20001", effective)
+        self.assertIn("20001", chained_shared["unsupported_targets"])
+
     @staticmethod
     def _minimal_llm(*, flags=(1, 1), transform=(0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0, 1.0, 1.0, 1.0),
                      weights=(1.0,), joint_names=("mHead",)):

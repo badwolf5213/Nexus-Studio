@@ -473,7 +473,7 @@ class AvatarShapePanelTests(unittest.TestCase):
         rig.avatar_shape_values = {}
         rig.avatar_shape_sex = "female"
         self.window.viewer_reference_morph_selector.setCurrentIndex(
-            self.window.viewer_reference_morph_selector.findData("872")
+            self.window.viewer_reference_morph_selector.findData("22")
         )
         self.window.viewer_reference_morph_weight.setValue(0.25)
         self.assertFalse(self.window.viewer_reference_shape_drivers.isChecked())
@@ -483,7 +483,15 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(-0.3, self.window.viewer_reference_driver_source_value.minimum())
         self.assertEqual(2.0, self.window.viewer_reference_driver_source_value.maximum())
         self.window.viewer_reference_driver_source_value.setValue(1.0)
-        self.assertEqual({"1": 1.0}, rig.avatar_shape_values)
+        second_source_index = self.window.viewer_reference_driver_source_selector.findData("31")
+        self.assertGreaterEqual(second_source_index, 0)
+        self.window.viewer_reference_driver_source_selector.setCurrentIndex(second_source_index)
+        self.assertEqual(0.0, self.window.viewer_reference_driver_source_value.minimum())
+        self.assertEqual(2.0, self.window.viewer_reference_driver_source_value.maximum())
+        self.window.viewer_reference_driver_source_value.setValue(1.0)
+        self.assertEqual({"1": 1.0, "31": 1.0}, rig.avatar_shape_values)
+        self.assertIn("Brow Size (ID 1) 1", self.window.viewer_reference_driver_source_status.text())
+        self.assertIn("Eyebrow Arc (ID 31) 1", self.window.viewer_reference_driver_source_status.text())
         before_scene = self.window.scene.to_dict()
         before_layout = self.window.layout.to_dict()
         before_dirty = self.window.dirty
@@ -498,26 +506,43 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.assertEqual((), raw_preview.driver_morph_parameters)
             self.window.viewer_reference_shape_drivers.setChecked(True)
             driven_preview = self.window._viewer_morph_reference_preview
-            self.assertEqual((("20001", "Big_Brow", 1.0),),
+            self.assertEqual((("20001", "Big_Brow", 1.0),
+                              ("872", "Arced_Eyebrows", 0.5)),
                              driven_preview.driver_morph_parameters)
-            self.assertEqual((("872", "Arced_Eyebrows", 0.25),
-                              ("20001", "Big_Brow", 1.0)),
+            self.assertEqual((("22", "Attached_Earlobes", 0.25),
+                              ("20001", "Big_Brow", 1.0),
+                              ("872", "Arced_Eyebrows", 0.5)),
                              driven_preview.morph_parameters)
             self.assertNotEqual(raw_preview.positions, driven_preview.positions)
-            self.assertIn("Shape drivers: Big_Brow (ID 20001) weight 1",
+            self.assertIn("Shape drivers: Big_Brow (ID 20001) weight 1; "
+                          "Arced_Eyebrows (ID 872) weight 0.5; shared-target conflicts are excluded",
                           self.window.viewer_reference_preview_status.text())
             self.window.viewer_reference_morph_selector.setCurrentIndex(
                 self.window.viewer_reference_morph_selector.findData("20001")
             )
             self.window.viewer_reference_morph_weight.setValue(0.25)
             overridden = self.window._viewer_morph_reference_preview
-            self.assertEqual((), overridden.driver_morph_parameters)
+            self.assertEqual((("872", "Arced_Eyebrows", 0.5),),
+                             overridden.driver_morph_parameters)
             self.assertEqual(("20001", "Big_Brow", 0.25), overridden.morph_parameters[0])
             self.assertEqual(before_scene, self.window.scene.to_dict())
             self.assertEqual(before_layout, self.window.layout.to_dict())
             self.assertEqual(before_dirty, self.window.dirty)
             with open(source_path, "rb") as stream:
                 self.assertEqual(saved_before, stream.read())
+            self.window.undo()
+            self.assertEqual({"1": 1.0}, self.window.scene.skeletons[self.rig_id].avatar_shape_values)
+            self.assertEqual((), tuple(
+                parameter_id for parameter_id, _name, _weight
+                in self.window._viewer_morph_reference_preview.driver_morph_parameters
+            ))
+            self.window.redo()
+            self.assertEqual({"1": 1.0, "31": 1.0},
+                             self.window.scene.skeletons[self.rig_id].avatar_shape_values)
+            self.assertEqual(("872",), tuple(
+                parameter_id for parameter_id, _name, _weight
+                in self.window._viewer_morph_reference_preview.driver_morph_parameters
+            ))
             self.window.close_viewer_morph_reference_preview()
             self.assertIsNone(self.window._viewer_morph_reference_preview)
             self.assertEqual(before_scene, self.window.scene.to_dict())

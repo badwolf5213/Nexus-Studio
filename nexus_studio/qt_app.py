@@ -2785,6 +2785,14 @@ class NexusMainWindow(QMainWindow):
         del blocker
         self.viewer_reference_driver_source_value.setEnabled(bool(options and rig))
         self.viewer_reference_driver_source_selector.setEnabled(bool(options))
+        stored_sources = [
+            f"{option.name} (ID {option.parameter_id}) {rig.avatar_shape_values[option.parameter_id]:g}"
+            for option in options
+            if rig is not None and option.parameter_id in rig.avatar_shape_values
+        ]
+        self.viewer_reference_driver_source_status.setText(
+            "Stored source values for this mesh: " + ("; ".join(stored_sources) or "none")
+        )
         if not options:
             self.viewer_reference_driver_source_selector.setPlaceholderText(
                 "No supported source for this mesh and sex"
@@ -2854,11 +2862,11 @@ class NexusMainWindow(QMainWindow):
     @staticmethod
     def _viewer_reference_driver_summary(preview: ViewerReferencePreview) -> str:
         if not preview.driver_morph_parameters:
-            return "no supported driver outputs"
+            return "no supported driver outputs; shared-target conflicts are excluded"
         return "; ".join(
             f"{name} (ID {parameter_id}) weight {weight:g}"
             for parameter_id, name, weight in preview.driver_morph_parameters
-        )
+        ) + "; shared-target conflicts are excluded"
 
     def _select_viewer_reference_mesh(self, *_args):
         mesh_name = self.viewer_reference_mesh_selector.currentData()
@@ -5435,6 +5443,9 @@ class NexusMainWindow(QMainWindow):
             self._apply_viewer_driver_source_value
         )
         shape_form.addRow("Driver source value", self.viewer_reference_driver_source_value)
+        self.viewer_reference_driver_source_status = QLabel("Stored source values for this mesh: none")
+        self.viewer_reference_driver_source_status.setWordWrap(True)
+        shape_form.addRow("Stored driver sources", self.viewer_reference_driver_source_status)
         self.viewer_reference_mesh_selector.currentIndexChanged.connect(
             self._select_viewer_reference_mesh
         )

@@ -501,7 +501,7 @@ def pinned_viewer_driver_source_options(
     """List source parameters whose sex-valid driver paths reach exact mesh payloads."""
     if sex not in {"female", "male"}:
         raise RiggingError("Viewer driver source sex must be female or male")
-    from .avatar_shape import driver_edges, parameter_catalog
+    from .avatar_shape import _driver_graph, driver_edges, parameter_catalog
 
     options = pinned_viewer_morph_options(mesh_name)
     payload_counts: dict[str, int] = {}
@@ -520,19 +520,22 @@ def pinned_viewer_driver_source_options(
         option.parameter_id for option in options
         if payload_counts.get(option.name) == 1 and unique_variant(option.parameter_id) is not None
     }
+    graph, conflicts, _ordered = _driver_graph(driver_edges())
     reverse: dict[str, set[str]] = {}
-    for edge in driver_edges():
-        if edge.get("source_sex", "both") not in {"both", sex}:
-            continue
-        source, target = edge.get("source"), edge.get("target")
-        if isinstance(source, str) and isinstance(target, str):
-            reverse.setdefault(target, set()).add(source)
-    pending = list(payload_ids)
+    for source, outgoing in graph.items():
+        for edge in outgoing:
+            if edge.get("source_sex", "both") not in {"both", sex}:
+                continue
+            target = edge.get("target")
+            if target not in conflicts:
+                reverse.setdefault(target, set()).add(source)
+    pending = [parameter_id for parameter_id in payload_ids if parameter_id not in conflicts]
     reaching_sources: set[str] = set()
     while pending:
         target = pending.pop()
         for source in reverse.get(target, ()):
-            if source not in reaching_sources:
+            if (source not in conflicts and unique_variant(source) is not None
+                    and source not in reaching_sources):
                 reaching_sources.add(source)
                 pending.append(source)
     result = []

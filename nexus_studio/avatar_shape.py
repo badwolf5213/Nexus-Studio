@@ -203,6 +203,9 @@ def evaluate_parameter_drivers(values: dict[str, float], sex: str,
                     raise RiggingError("Avatar parameter driver default is nonfinite")
                 effective[source] = value
                 default_inputs[source] = value
+    base_effective = dict(effective)
+    active_sources_by_target: dict[str, set[str]] = {}
+    ambiguous_targets: set[str] = set()
     generated: dict[str, float] = {}
     for source in ordered:
         source_value = effective.get(source)
@@ -212,8 +215,19 @@ def evaluate_parameter_drivers(values: dict[str, float], sex: str,
             target = edge["target"]
             if edge.get("source_sex", "both") not in {"both", sex}:
                 continue
-            if target in conflicts:
+            if target in conflicts or target in ambiguous_targets:
                 unsupported.add(target)
+                continue
+            active_sources = active_sources_by_target.setdefault(target, set())
+            active_sources.add(source)
+            if len(active_sources) > 1:
+                ambiguous_targets.add(target)
+                unsupported.add(target)
+                generated.pop(target, None)
+                if target in base_effective:
+                    effective[target] = base_effective[target]
+                else:
+                    effective.pop(target, None)
                 continue
             target_definition = _unique_variant(target, sex)
             if target_definition is None:
