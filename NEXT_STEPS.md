@@ -2,6 +2,8 @@
 
 ## Current NLG evidence boundary (2026-12-20)
 
+Neutral-pose reference preview status (2026-12-21): the temporary single-mesh preview still displays raw reference geometry with morph deltas applied to copied arrays. It does not apply `.llm` header transforms or skin weights and must not be described as a neutral-skeleton-pose preview. Pinned Viewer sets the mesh-joint header transform, reads joint names, derives skin offsets from skeleton `pivot` attributes, builds a joint matrix palette, and interprets each vertex's scalar weight as an interpolated palette index. Nexus's tracked skeleton compatibility JSON omits the pinned `pivot` attributes required for that path. Keep those fields unapplied until pinned pivot data and the matrix-palette behavior have focused source-derived tests; do not assemble meshes or deform imported meshes.
+
 `TEST_RESULTS.md` records user-reported in-world acceptance for these exact files:
 
 - `Test Output/Ruth2v4Body_Nexus_WeightEdit/Ruth2v4Body_Nexus_WeightEdit.dae` and `Test Output/Ruth2v4_Nexus_WeightEdit/Ruth2v4_Nexus_WeightEdit.dae`.

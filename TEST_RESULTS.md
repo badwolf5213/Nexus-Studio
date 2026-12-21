@@ -1,5 +1,42 @@
 # Test results
 
+## Neutral-pose reference preview assessment (2026-12-21)
+
+No source or preview behavior changed. Inspection at pinned Viewer revision
+`6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7` confirmed:
+
+- `llpolymesh.cpp` reads the header rotation-order byte and forces order zero
+  before constructing the mesh-joint rotation.
+- `llavatarjointmesh.cpp` assigns the mesh header transform, resolves the
+  stored joint names, and has `LLSkinJoint::setupSkinJoint` derive the joint
+  and parent skin offsets via `totalSkinOffset`.
+- `llviewerjointmesh.cpp` builds the palette from the resolved skeleton world
+  matrices and those skin offsets. `avatarSkinV.glsl` treats each vertex's
+  scalar weight as a palette index with fractional interpolation; it is not
+  a conventional set of blend weights.
+- The pinned `avatar_skeleton.xml` is 43,221 bytes with SHA-256
+  `adf352f0f4a65f19cbfd4665fc71c0450bc0a23a489ac6eb52987e343f221e19`.
+  The tracked `viewer_skeleton_compatibility.json` records rest transforms but
+  omits its bone `pivot` attributes. Those values are required to reproduce
+  Viewer skin offsets. Header transform application also depends on the mesh
+  joint hierarchy and palette/model-view composition; no neutral-pose output
+  was produced or compared.
+
+Therefore the existing single-mesh preview remains raw reference geometry
+(plus the selected morph on copied arrays), not a neutral-skeleton-pose
+preview. Header transforms and weights remain unapplied until attributed
+pivot data is available in the tracked reference and the source-derived
+matrix/palette equations have focused regression coverage. No multi-mesh
+assembly or imported-mesh deformation was added. No Viewer output, parity,
+or in-world acceptance is claimed.
+
+Focused checks in `C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9,
+`PySide6-Essentials==6.12.1`):
+
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_morphs.py` — **16 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_avatar_shape_ui.py` — **9 passed, 0 failed, 0 skipped**. Existing tests cover temporary preview cleanup and unchanged scene/save data; they do not assert neutral-pose skinning.
+- `git diff --check` — passed.
+
 ## Nexus Studio product rename and artwork wiring (2026-12-20)
 
 Current first-party product names and path identifiers use Nexus Studio,
