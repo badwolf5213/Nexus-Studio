@@ -22,7 +22,7 @@ from nexus_studio.viewer_morphs import (
     parse_viewer_llm, parse_viewer_lod_llm, pinned_head_mesh, pinned_head_morph_options,
     pinned_viewer_lod_mesh, pinned_viewer_mesh, pinned_viewer_morph_options,
     pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
-    resolve_viewer_driver_morph_targets,
+    pinned_viewer_driver_source_options, resolve_viewer_driver_morph_targets,
 )
 
 
@@ -35,6 +35,9 @@ class ViewerMorphTests(unittest.TestCase):
                 "avatar_head.llm", report["generated"], (("872", 0.25),),
             )
         ))
+        self.assertEqual((), resolve_viewer_driver_morph_targets(
+            "avatar_head.llm", {"20001": 1.0}, (("20001", 0.25),),
+        ))  # the manually selected payload owns its weight
         self.assertEqual((), resolve_viewer_driver_morph_targets(
             "avatar_head.llm", {"55": 0.5, "658": 0.7},
         ))  # two parameter IDs alias the same head payload
@@ -51,6 +54,13 @@ class ViewerMorphTests(unittest.TestCase):
             "avatar_upper_body.llm", female_report["generated"],
         )
         self.assertIn(("626", 1.0), resolved)
+        female_sources = pinned_viewer_driver_source_options("avatar_upper_body.llm", "female")
+        male_sources = pinned_viewer_driver_source_options("avatar_upper_body.llm", "male")
+        female_chest = next(item for item in female_sources if item.parameter_id == "105")
+        self.assertEqual((0.0, 1.0, 0.5),
+                         (female_chest.minimum, female_chest.maximum, female_chest.default))
+        self.assertNotIn("105", {item.parameter_id for item in male_sources})
+        self.assertEqual((), pinned_viewer_driver_source_options("avatar_eye.llm", "female"))
         # The pinned evaluator clamps an out-of-range source to the edge endpoint.
         edge = {"source": "900001", "target": "20001", "source_min": 0.0,
                 "source_max": 1.0, "min1": 0.0, "max1": 0.5,

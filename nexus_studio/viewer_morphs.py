@@ -99,6 +99,15 @@ class ViewerReferenceMorphOption:
 
 
 @dataclass(frozen=True)
+class ViewerDriverSourceOption:
+    parameter_id: str
+    name: str
+    minimum: float
+    maximum: float
+    default: float
+
+
+@dataclass(frozen=True)
 class ViewerReferenceMeshOption:
     file_name: str
     mesh_types: tuple[str, ...]
@@ -484,6 +493,64 @@ def pinned_viewer_mesh(mesh_name: str) -> ViewerMesh:
 def pinned_head_morph_options() -> tuple[ViewerReferenceMorphOption, ...]:
     """Compatibility helper for the pinned head morph selector."""
     return pinned_viewer_morph_options("avatar_head.llm")
+
+
+def pinned_viewer_driver_source_options(
+    mesh_name: str, sex: str,
+) -> tuple[ViewerDriverSourceOption, ...]:
+    """List source parameters whose sex-valid driver paths reach exact mesh payloads."""
+    if sex not in {"female", "male"}:
+        raise RiggingError("Viewer driver source sex must be female or male")
+    from .avatar_shape import driver_edges, parameter_catalog
+
+    options = pinned_viewer_morph_options(mesh_name)
+    payload_counts: dict[str, int] = {}
+    for option in options:
+        payload_counts[option.name] = payload_counts.get(option.name, 0) + 1
+    catalog = parameter_catalog()
+
+    def unique_variant(parameter_id: str):
+        variants = [item for item in catalog.get(parameter_id, [])
+                    if item.get("sex", "both") in {"both", sex}]
+        signatures = {(item.get("minimum"), item.get("maximum"), item.get("default"))
+                      for item in variants}
+        return variants[0] if len(signatures) == 1 and variants else None
+
+    payload_ids = {
+        option.parameter_id for option in options
+        if payload_counts.get(option.name) == 1 and unique_variant(option.parameter_id) is not None
+    }
+    reverse: dict[str, set[str]] = {}
+    for edge in driver_edges():
+        if edge.get("source_sex", "both") not in {"both", sex}:
+            continue
+        source, target = edge.get("source"), edge.get("target")
+        if isinstance(source, str) and isinstance(target, str):
+            reverse.setdefault(target, set()).add(source)
+    pending = list(payload_ids)
+    reaching_sources: set[str] = set()
+    while pending:
+        target = pending.pop()
+        for source in reverse.get(target, ()):
+            if source not in reaching_sources:
+                reaching_sources.add(source)
+                pending.append(source)
+    result = []
+    for parameter_id in sorted(reaching_sources, key=int):
+        definition = unique_variant(parameter_id)
+        if definition is None:
+            continue
+        minimum, maximum, default = (definition.get("minimum"), definition.get("maximum"),
+                                     definition.get("default"))
+        if (any(isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) for value in (minimum, maximum, default))
+                or minimum > maximum):
+            continue
+        result.append(ViewerDriverSourceOption(
+            parameter_id, str(definition.get("label") or definition.get("name") or parameter_id),
+            float(minimum), float(maximum), float(default),
+        ))
+    return tuple(result)
 
 
 def resolve_viewer_driver_morph_targets(

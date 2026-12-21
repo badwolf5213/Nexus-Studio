@@ -470,12 +470,20 @@ class AvatarShapePanelTests(unittest.TestCase):
         from nexus_studio.scene_project import save_scene_project
 
         rig = self.window.scene.skeletons[self.rig_id]
-        rig.avatar_shape_values = {"1": 1.0}
+        rig.avatar_shape_values = {}
         rig.avatar_shape_sex = "female"
         self.window.viewer_reference_morph_selector.setCurrentIndex(
             self.window.viewer_reference_morph_selector.findData("872")
         )
         self.window.viewer_reference_morph_weight.setValue(0.25)
+        self.assertFalse(self.window.viewer_reference_shape_drivers.isChecked())
+        source_index = self.window.viewer_reference_driver_source_selector.findData("1")
+        self.assertGreaterEqual(source_index, 0)
+        self.window.viewer_reference_driver_source_selector.setCurrentIndex(source_index)
+        self.assertEqual(-0.3, self.window.viewer_reference_driver_source_value.minimum())
+        self.assertEqual(2.0, self.window.viewer_reference_driver_source_value.maximum())
+        self.window.viewer_reference_driver_source_value.setValue(1.0)
+        self.assertEqual({"1": 1.0}, rig.avatar_shape_values)
         before_scene = self.window.scene.to_dict()
         before_layout = self.window.layout.to_dict()
         before_dirty = self.window.dirty
@@ -498,6 +506,13 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.assertNotEqual(raw_preview.positions, driven_preview.positions)
             self.assertIn("Shape drivers: Big_Brow (ID 20001) weight 1",
                           self.window.viewer_reference_preview_status.text())
+            self.window.viewer_reference_morph_selector.setCurrentIndex(
+                self.window.viewer_reference_morph_selector.findData("20001")
+            )
+            self.window.viewer_reference_morph_weight.setValue(0.25)
+            overridden = self.window._viewer_morph_reference_preview
+            self.assertEqual((), overridden.driver_morph_parameters)
+            self.assertEqual(("20001", "Big_Brow", 0.25), overridden.morph_parameters[0])
             self.assertEqual(before_scene, self.window.scene.to_dict())
             self.assertEqual(before_layout, self.window.layout.to_dict())
             self.assertEqual(before_dirty, self.window.dirty)

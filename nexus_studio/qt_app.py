@@ -71,7 +71,7 @@ from .viewer_morphs import (
     ViewerReferencePreview, build_viewer_reference_preview, pinned_viewer_mesh,
     pinned_viewer_morph_options, pinned_viewer_reference_base_name,
     pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
-    resolve_viewer_driver_morph_targets,
+    pinned_viewer_driver_source_options, resolve_viewer_driver_morph_targets,
 )
 from .viewer_skinning import SKINNED_REFERENCE_PREVIEW_MESHES
 from .scene_project import load_scene_project, save_scene_project
@@ -2762,6 +2762,86 @@ class NexusMainWindow(QMainWindow):
             self._viewer_reference_morph_targets(),
         )
 
+    def _refresh_viewer_driver_source_options(self):
+        if not hasattr(self, "viewer_reference_driver_source_selector"):
+            return
+        mesh_name = self.viewer_reference_mesh_selector.currentData()
+        rig = self._active_shape_rig()
+        sex = rig.avatar_shape_sex if rig else self.avatar_shape_sex.currentData()
+        options = pinned_viewer_driver_source_options(mesh_name, sex)
+        previous_id = self.viewer_reference_driver_source_selector.currentData()
+        blocker = QSignalBlocker(self.viewer_reference_driver_source_selector)
+        self.viewer_reference_driver_source_selector.clear()
+        for option in options:
+            self.viewer_reference_driver_source_selector.addItem(
+                f"{option.name} (ID {option.parameter_id})", option.parameter_id,
+            )
+        selected_id = previous_id if any(item.parameter_id == previous_id for item in options) else (
+            options[0].parameter_id if options else None
+        )
+        self.viewer_reference_driver_source_selector.setCurrentIndex(
+            self.viewer_reference_driver_source_selector.findData(selected_id)
+        )
+        del blocker
+        self.viewer_reference_driver_source_value.setEnabled(bool(options and rig))
+        self.viewer_reference_driver_source_selector.setEnabled(bool(options))
+        if not options:
+            self.viewer_reference_driver_source_selector.setPlaceholderText(
+                "No supported source for this mesh and sex"
+            )
+        if selected_id is None:
+            self.viewer_reference_driver_source_value.setRange(0.0, 0.0)
+            self.viewer_reference_driver_source_value.setValue(0.0)
+            return
+        self._set_viewer_driver_source_value(selected_id, options=options, rig=rig)
+
+    def _set_viewer_driver_source_value(self, parameter_id, *, options=None, rig=None):
+        active_rig = rig if rig is not None else self._active_shape_rig()
+        if options is None:
+            sex = active_rig.avatar_shape_sex if active_rig else self.avatar_shape_sex.currentData()
+            options = pinned_viewer_driver_source_options(
+                self.viewer_reference_mesh_selector.currentData(), sex,
+            )
+        option = next((item for item in options if item.parameter_id == parameter_id), None)
+        if option is None:
+            return
+        active_rig = rig or self._active_shape_rig()
+        value = (active_rig.avatar_shape_values.get(option.parameter_id, option.default)
+                 if active_rig else option.default)
+        blocker = QSignalBlocker(self.viewer_reference_driver_source_value)
+        self.viewer_reference_driver_source_value.setRange(option.minimum, option.maximum)
+        self.viewer_reference_driver_source_value.setValue(value)
+        self.viewer_reference_driver_source_value.setToolTip(
+            f"Pinned Viewer range {option.minimum:g} to {option.maximum:g}; "
+            f"default {option.default:g}. Stored through the rig's normal shape operation."
+        )
+        del blocker
+
+    def _select_viewer_driver_source(self, *_args):
+        self._set_viewer_driver_source_value(
+            self.viewer_reference_driver_source_selector.currentData(),
+        )
+
+    def _apply_viewer_driver_source_value(self, value: float):
+        if self._avatar_shape_refreshing:
+            return
+        rig = self._active_shape_rig()
+        parameter_id = self.viewer_reference_driver_source_selector.currentData()
+        if rig is None or parameter_id is None:
+            return
+        options = pinned_viewer_driver_source_options(
+            self.viewer_reference_mesh_selector.currentData(), rig.avatar_shape_sex,
+        )
+        option = next((item for item in options if item.parameter_id == parameter_id), None)
+        if option is None:
+            return
+        values = dict(rig.avatar_shape_values)
+        if math.isclose(value, option.default, abs_tol=1e-9):
+            values.pop(option.parameter_id, None)
+        else:
+            values[option.parameter_id] = float(value)
+        self._commit_avatar_shape(values, rig.avatar_shape_sex)
+
     @staticmethod
     def _viewer_reference_morph_summary(preview: ViewerReferencePreview) -> str:
         if not preview.morph_parameters:
@@ -2786,6 +2866,7 @@ class NexusMainWindow(QMainWindow):
             skin_available = mesh_name in SKINNED_REFERENCE_PREVIEW_MESHES
             self._viewer_reference_extra_morph_weights = {}
             self._set_viewer_reference_morph_options(mesh_name)
+            self._refresh_viewer_driver_source_options()
             if not skin_available and self.viewer_reference_skin_neutral.isChecked():
                 blocker = QSignalBlocker(self.viewer_reference_skin_neutral)
                 self.viewer_reference_skin_neutral.setChecked(False)
@@ -5343,6 +5424,17 @@ class NexusMainWindow(QMainWindow):
             self._update_viewer_morph_reference_preview
         )
         shape_form.addRow(self.viewer_reference_shape_drivers)
+        self.viewer_reference_driver_source_selector = QComboBox()
+        self.viewer_reference_driver_source_selector.currentIndexChanged.connect(
+            self._select_viewer_driver_source
+        )
+        shape_form.addRow("Driver source parameter", self.viewer_reference_driver_source_selector)
+        self.viewer_reference_driver_source_value = self._number(0.0, 0.0, 0.0)
+        self.viewer_reference_driver_source_value.setDecimals(3)
+        self.viewer_reference_driver_source_value.valueChanged.connect(
+            self._apply_viewer_driver_source_value
+        )
+        shape_form.addRow("Driver source value", self.viewer_reference_driver_source_value)
         self.viewer_reference_mesh_selector.currentIndexChanged.connect(
             self._select_viewer_reference_mesh
         )
@@ -5367,6 +5459,7 @@ class NexusMainWindow(QMainWindow):
         self.avatar_shape_sex.addItem("Male shape parameters", "male")
         self.avatar_shape_sex.currentIndexChanged.connect(self._apply_avatar_shape_sex)
         shape_form.addRow("Shape definition", self.avatar_shape_sex)
+        self._refresh_viewer_driver_source_options()
         self.avatar_shape_category = QComboBox()
         self.avatar_shape_category.currentIndexChanged.connect(self._refresh_avatar_shape_parameters)
         shape_form.addRow("Category", self.avatar_shape_category)
@@ -6022,6 +6115,7 @@ class NexusMainWindow(QMainWindow):
                 )
         finally:
             self._avatar_shape_refreshing = False
+        self._refresh_viewer_driver_source_options()
         if getattr(self, "_viewer_morph_reference_preview", None) is not None:
             self._update_viewer_morph_reference_preview()
 
