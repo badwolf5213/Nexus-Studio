@@ -22,6 +22,87 @@ from nexus_studio.viewer_morphs import (
 
 
 class ViewerMorphTests(unittest.TestCase):
+    @staticmethod
+    def _viewer_source_single_morph_reference(mesh, morph, weight):
+        """Translate pinned LLPolyMorphTarget::apply from a neutral base.
+
+        Viewer stores scaled normals from initializeForMorph(), adds the
+        softened sparse normal delta, then normalizes only touched vertices.
+        This is a source-level expectation, not output captured from a running
+        Viewer binary.
+        """
+        positions = [list(value) for value in mesh.positions]
+        normals = [list(value) for value in mesh.normals]
+        uvs = [list(value) for value in mesh.uvs]
+        for index, dp, dn, duv in zip(
+            morph.vertex_indices,
+            morph.position_deltas,
+            morph.normal_deltas,
+            morph.uv_deltas,
+        ):
+            for axis in range(3):
+                positions[index][axis] = positions[index][axis] + dp[axis] * weight
+                normals[index][axis] = normals[index][axis] + dn[axis] * weight * 0.65
+            normal_length = sum(value * value for value in normals[index]) ** 0.5
+            normals[index] = [value / normal_length for value in normals[index]]
+            for axis in range(2):
+                uvs[index][axis] = uvs[index][axis] + duv[axis] * weight
+        return positions, normals, uvs
+
+    def test_single_morph_math_matches_pinned_viewer_source_formula(self):
+        # One exact selector target per standard mesh, plus Pop_Eye's two
+        # distinct mesh-specific ID 664 ranges, all at partial weights.
+        cases = []
+        for mesh_option in pinned_viewer_reference_meshes():
+            option = pinned_viewer_morph_options(mesh_option.file_name)[0]
+            weight = option.minimum + (option.maximum - option.minimum) * 0.37
+            cases.append((mesh_option.file_name, option.parameter_id, weight))
+        cases.extend((
+            ("avatar_head.llm", "664", -0.338),
+            ("avatar_eyelashes.llm", "664", -0.52),
+        ))
+
+        for mesh_name, parameter_id, weight in cases:
+            with self.subTest(mesh=mesh_name, parameter_id=parameter_id, weight=weight):
+                mesh = pinned_viewer_mesh(mesh_name)
+                option = next(
+                    item for item in pinned_viewer_morph_options(mesh_name)
+                    if item.parameter_id == parameter_id
+                )
+                self.assertGreater(weight, option.minimum)
+                self.assertLess(weight, option.maximum)
+                morph = next(item for item in mesh.morphs if item.name == option.name)
+                source_positions, source_normals, source_uvs = (
+                    self._viewer_source_single_morph_reference(mesh, morph, weight)
+                )
+
+                original_positions = mesh.positions
+                original_normals = mesh.normals
+                original_uvs = mesh.uvs
+                positions, normals, uvs = apply_viewer_morph(mesh, option.name, weight)
+                self.assertIs(original_positions, mesh.positions)
+                self.assertIs(original_normals, mesh.normals)
+                self.assertIs(original_uvs, mesh.uvs)
+
+                max_position_error = max(
+                    abs(actual[axis] - expected[axis])
+                    for actual, expected in zip(positions, source_positions)
+                    for axis in range(3)
+                )
+                max_normal_error = max(
+                    abs(actual[axis] - expected[axis])
+                    for actual, expected in zip(normals, source_normals)
+                    for axis in range(3)
+                )
+                max_uv_error = max(
+                    abs(actual[axis] - expected[axis])
+                    for actual, expected in zip(uvs, source_uvs)
+                    for axis in range(2)
+                )
+                self.assertLessEqual(max_position_error, 1e-7)
+                self.assertLessEqual(max_normal_error, 1e-7)
+                self.assertLessEqual(max_uv_error, 1e-7)
+
     def test_pinned_head_big_brow_sparse_morph_changes_a_copy(self):
         asset = Path(__file__).parents[2] / "nexus_studio" / "data" / "viewer" / "avatar_head.llm"
         raw = asset.read_bytes()

@@ -1044,6 +1044,59 @@ Focused validation used the existing isolated environment `C:\src\.aurora-nexus-
 
 No Viewer output, Viewer parity, in-world/grid acceptance, Avastar acceptance, or installer validation was performed.
 
+### Single-morph math compared with pinned Viewer source (2026-12-20)
+
+The branch's pre-change `apply_viewer_morph` implementation was compared with
+a small source-level reference harness translating pinned Viewer
+`LLPolyMesh::initializeForMorph` and `LLPolyMorphTarget::apply`, from a neutral
+base and one selected morph. At each sparse index the harness applies the
+weight-scaled position delta, adds `normal_delta * weight * 0.65` to the base
+scaled normal and normalizes it, and applies the weight-scaled UV delta. This
+matches the pinned code's neutral-base, single-morph path. It does not emulate
+Viewer SIMD `normalize3fast` bit-for-bit, sequential morph accumulation, skin or
+joint deformation, masked weights, or baked textures. It is not an output
+comparison with a running Viewer.
+
+The regression uses all seven exact catalog mesh/name targets at an interior
+partial weight, and checks both mesh-specific ID 664 `Pop_Eye` mappings:
+
+| Mesh | ID / morph | Weight | Sparse indices |
+| --- | --- | ---: | ---: |
+| `avatar_head.llm` | 872 / `Arced_Eyebrows` | 0.37 | 26 |
+| `avatar_hair.llm` | 149 / `Bangs_Back_Down` | 0.74 | 74 |
+| `avatar_eyelashes.llm` | 58 / `Blink_Left` | 0.37 | 13 |
+| `avatar_upper_body.llm` | 104 / `Big_Belly_Torso` | 0.37 | 148 |
+| `avatar_lower_body.llm` | 156 / `Big_Belly_Legs` | 0.37 | 94 |
+| `avatar_eye.llm` | 679 / `Eyeball_Size` | -0.1205 | 145 |
+| `avatar_skirt.llm` | 849 / `skirt_belly` | 0.37 | 129 |
+| `avatar_head.llm` | 664 / `Pop_Eye`, range [-1.3, 1.3] | -0.338 | 251 |
+| `avatar_eyelashes.llm` | 664 / `Pop_Eye`, range [-2, 2] | -0.52 | 45 |
+
+For all vertices and the three checked channels, maximum absolute differences
+from the source-level formula were: position `0.0`, normal
+`3.368952372628797e-08`, UV `0.0`. Assertions use absolute tolerance `1e-7`.
+The input `ViewerMesh` position, normal and UV tuples retain object identity and
+values after each application. No discrepancy warranting a source change was
+found. These results validate the implemented neutral-base formula against
+the source translation; they do not establish Viewer parity or rendered output
+equivalence.
+
+Pinned implementation references at revision
+`6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`:
+
+- `indra/llappearance/llpolymorph.cpp`, SHA-256
+  `c589ea52c67354bbd1389d34bed7fe6127167ce82fe98dadce49f6936231939e`:
+  `NORMAL_SOFTEN_FACTOR` at line 42 and morph application at line 542.
+- `indra/llappearance/llpolymesh.cpp`, SHA-256
+  `ebe99549e9c4207a806e55e2361aa54b3e2f6ce5ab0440d39269dee5313b12a8`:
+  neutral morph-array initialization at line 983.
+
+Validation in the existing isolated `C:\src\.aurora-nexus-ui-test-env`
+(CPython 3.11.9, `PySide6-Essentials==6.12.1`):
+
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **8 passed, 0 failed, 0 skipped**.
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` — **8 passed, 0 failed, 0 skipped**.
+
 ### Investigation of the seven mask-dependent morphs (2026-12-20)
 
 The authoritative source checked was Second Life Viewer revision
