@@ -24,8 +24,9 @@ new location are never overwritten. Alice credential reads continue to check
 the former Credential Manager targets until a new target is saved. Existing
 `.nexus` projects, old embedded source-document media types, and older custom
 COLLADA profile identifiers remain readable. New saves use Nexus Studio
-identifiers. The local checkout directory remains `Aurora-Nexus`; the existing
-`origin` remote remains `badwolf5213/Nexus-Studio`.
+identifiers. The GitHub repository identity remains `badwolf5213/Nexus-Studio`;
+`Aurora-Nexus` is the local checkout directory. The existing `origin` remote
+points to the Nexus-Studio repository.
 
 Historical test-build paths retain their literal names so they still identify
 the existing untouched artifacts. `logo.svg`, `logo-mono.svg`, `wordmark.svg`,

@@ -1,10 +1,10 @@
 # Nexus Studio â€” Development Notes
 
 <p align="center">
-  <img src="../build_files/nexus_studio/branding/Nexus_Emblem.png" alt="Nexus Studio emblem" width="140">
+  <img src="../build_files/nexus_studio/branding/Nexus_Emblem_Clean.png" alt="Nexus Studio emblem" width="140">
 </p>
 <p align="center">
-  <img src="../build_files/nexus_studio/branding/Nexus_Logo.png" alt="Nexus Studio â€” Imagine it. Create it. Bring it to life." width="500">
+  <img src="../build_files/nexus_studio/branding/Nexus_Banner.png" alt="Nexus Studio â€” Imagine it. Create it. Bring it to life." width="500">
 </p>
 
 Nexus Studio is being redesigned as a **standalone 3D creation application** by Aurora Systems. The standalone product is intended to own its UI, viewport, scene/modeling services, and `.nexus` project format, without installing, bundling, linking, or calling Blender.
@@ -27,7 +27,7 @@ Do not dispatch GitHub Actions or start a build, package, installer, or release 
 
 ## Artwork and licensing
 
-Canonical Nexus artwork is stored in `../build_files/nexus_studio/branding`: `Nexus_Emblem.png` is for app/interface icons and `Nexus_Logo.png` is the full startup/wordmark logo.
+Canonical Nexus artwork is stored in `../build_files/nexus_studio/branding`: `Nexus_Emblem_Clean.png` is the raster app/interface emblem and `Nexus_Banner.png` is the startup banner and wordmark.
 
 The standalone executable prototype does not call or bundle a Blender runtime. However, this repository still contains Blender-derived legacy code and third-party components. That repository content remains subject to its existing GPL and other applicable license terms. Preserve notices and follow each component's license; consult the repository license files and [Blender licensing information](https://www.blender.org/about/license/). Nexus Studio is independent and is not an official Blender Foundation product.
 

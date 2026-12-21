@@ -10,8 +10,8 @@ from pathlib import Path
 from xml.dom import minidom
 
 from nexus_studio.avatar_shape import (
-    REFERENCE_ID, _driver_graph, evaluate_parameter_drivers, export_shape_xml,
-    parse_shape_xml, parameter_catalog, parameter_map,
+    REFERENCE_ID, _driver_graph, driver_edges, evaluate_parameter_drivers,
+    export_shape_xml, parse_shape_xml, parameter_catalog, parameter_map,
 )
 from nexus_studio.operations import OperationEngine
 from nexus_studio.rigging import Bone, RiggingError, Skeleton
@@ -97,6 +97,30 @@ class AvatarShapeXmlTests(unittest.TestCase):
         male_result, male_report = evaluate_parameter_drivers({"1": 0.5}, "male", female_only)
         self.assertNotIn("2", male_result)
         self.assertEqual({}, male_report["generated"])
+
+    def test_pinned_driver_graph_ranges_are_unambiguous_for_each_sex(self):
+        edges = driver_edges()
+        self.assertEqual(359, len(edges))
+        _graph, conflicts, order = _driver_graph(edges)
+        self.assertEqual([], conflicts)
+        driver_ids = {edge[role] for edge in edges for role in ("source", "target")}
+        self.assertEqual(len(driver_ids), len(order))
+
+        catalog = parameter_catalog()
+        for sex in ("female", "male"):
+            applicable = [edge for edge in edges
+                          if edge.get("source_sex", "both") in {"both", sex}]
+            for edge in applicable:
+                for role in ("source", "target"):
+                    ident = edge[role]
+                    variants = [record for record in catalog.get(ident, [])
+                                if record.get("sex", "both") in {"both", sex}]
+                    signatures = {(item["minimum"], item["maximum"], item["default"])
+                                  for item in variants}
+                    self.assertEqual(
+                        1, len(signatures),
+                        f"pinned {sex} driver {role} {ident} must have one Viewer range",
+                    )
 
     def test_sex_specific_parameters_are_keyed_by_numeric_id(self):
         female = parse_shape_xml(

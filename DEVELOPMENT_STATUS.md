@@ -8,8 +8,9 @@ Alice. Current standalone and native UI branding uses the owner-provided
 Existing `.nexus` projects remain compatible; missing preferences and user
 files are copied non-destructively to the Nexus Studio namespace. Existing
 files and legacy credentials remain readable. Historical paths are retained
-only where they identify untouched prior test artifacts, and the repository
-remote stays `badwolf5213/Nexus-Studio` as requested.
+only where they identify untouched prior test artifacts. The GitHub repository
+identity and `origin` remote remain `badwolf5213/Nexus-Studio`; `Aurora-Nexus`
+is the local checkout directory.
 
 ## Ruth2 skin-map resolution workflow - source update (2026-12-18)
 

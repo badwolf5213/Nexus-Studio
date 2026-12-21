@@ -244,7 +244,7 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 - XML rejects DTD/entity declarations, NUL/UTF-16/32 input, malformed or unsupported versions, conflicting duplicate IDs, nonfinite known/unknown values, malformed texture indices, files above 4 MiB, and documents above 100,000 elements. Texture UUIDs are preserved as opaque data and never fetched. Import is previewed before applying through one undoable operation; `.nexus` save/reopen and undo/redo retain original XML bytes.
 - Real fixture: `Test Files/Nexus_Rig_03.blend` (19 bound meshes, 208 bones, 12,985 vertices). Applying viewer Body Fat driver ID 637 at `0.5` generated Fat Torso/Fat Legs parameters 634/635, moved all 12,985 vertices (max `0.0287204 m`, mean `0.0082448 m`, RMS `0.0095147 m`), preserved source weights, and reset to neutral exactly. This is an implementation measurement using the pinned mapping and real rig, not a numerical comparison against a running Second Life viewer. Ruth2 remains unbound pending source-map ownership resolution.
 - Focused suite: **27 tests passed** across shape XML parsing/drivers, real-rig shape deformation, Avatar offscreen UI, and COLLADA export preservation. The full isolated PySide6 offscreen suite passed **334 tests**. `compileall` and `git diff --check` passed. No authentic viewer-generated archetype fixture was available; XML fixtures are controlled, and `minidom` checks the generated output independently. No desktop visual review, viewer/grid check, build, package, installer, workflow, release, or push occurred.
-- Remaining: complete surface morph targets and appearance/material effects, driver targets without safe range metadata, authoritative viewer comparison, an actual shape XML sample from a viewer, Avastar custom bind data, clothing-fit diagnostics, Ruth2 ownership, and desktop/viewer/grid validation. This increment does not claim full Second Life/OpenSim shape or Fitted Mesh compatibility.
+- Remaining: complete surface morph targets and appearance/material effects for the driven parameter IDs that lack modeled effect payloads, authoritative viewer comparison, an actual shape XML sample from a viewer, Avastar custom bind data, clothing-fit diagnostics, Ruth2 ownership, and desktop/viewer/grid validation. A later pinned-catalog audit found unambiguous ranges for all 359 driver edges; see the 2026-12-20 audit below. This increment does not claim full Second Life/OpenSim shape or Fitted Mesh compatibility.
 
 # Fitted avatar shape preview slice (2026-12-18)
 
@@ -975,3 +975,24 @@ Output files under `Test Output/SL_Viewer_Looping_Walk_BVH_Test/`: `SL_Viewer_Lo
 Nikki reports that `Test Output/SL_Viewer_Looping_Walk_BVH_Test/SL_Viewer_Looping_Walk.bvh` works in Northern Lights Grid. The file SHA-256 is `3CAE625B9C5B6D9B5D7DB8C9BE6CCA6A1E3BEF6E2F7E7480FC781EF0487840F2`. No additional upload conditions are asserted.
 
 This user-reported in-world result applies to this exact BVH only. It is distinct from independent `pybvh` parsing, synthetic pose/FK validation, and offscreen Motion UI tests. The cycle's terminal pose matches its first motion sample, enabling seamless looping; BVH itself does not encode a loop flag, so looping is a separate upload setting. This does not claim acceptance of other clips, skeletons, or Viewer configurations, and does not establish `.anim` playback acceptance.
+
+
+## Pinned avatar morph/driver evidence audit (2026-12-20)
+
+Reviewed `nexus_studio/avatar_shape.py`, `nexus_studio/rigging.py`, `nexus_studio/data/avatar_shape_parameters.json`, and the focused shape tests against the project-pinned Second Life Viewer revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`. The derived JSON contains 672 catalog IDs, 359 driver edges, and 42 direct bone/collision transform records; every direct record has `body_surface_morph_supported: false`. A new XML-driver regression checks that the 359-edge graph is acyclic and each applicable source and target has one unambiguous range for female and male shape contexts. All edges can produce driven parameter values, but only 26 edges target one of the 42 modeled transforms. Parameter ranges do not provide missing visual effects.
+
+The sibling NLG Viewer checkout supplied a candidate `avatar_head.llm`. Its bytes were compared against `indra/newview/character/avatar_head.llm` at pinned Viewer revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`: both are 1,665,493 bytes with SHA-256 `2cee010a3b15cff6e6489d34bed7fe6127167ce82fe98dadce49f6936231939e`. The exact pinned file is now tracked at `nexus_studio/data/viewer/avatar_head.llm` with its Second Life Viewer artwork notice and attribution in `licenses/SL_AVATAR_SHAPE_ATTRIBUTION.md`. Pinned `avatar_lad.xml` maps head parameter ID 20001 (`Big_Brow`) to the same-named sparse mesh target. `nexus_studio/viewer_morphs.py` parses base positions/normals/binormals/UVs, face indices, and sparse morph records, then applies this target's position, softened-normal, and UV deltas to copied arrays. The source mesh and original shape records remain unchanged.
+
+This first slice is data-layer only; Avatar Studio's imported-mesh preview does not invoke it. Binormal deltas are retained by the parser but are not applied. Seam remapping, masked and synthesized physics morphs, other mesh targets, broader driver appearance effects, and Viewer-derived end-to-end outputs remain unimplemented or unverified. No Viewer, grid, Avastar, desktop GUI, installer, or release validation was performed.
+
+Validation commands and results:
+
+- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape.py'` ? **14 passed, 0 failed, 0 skipped**.
+- `python -m unittest discover -s tests/standalone -p 'test_avatar_shape_xml.py'` ? **14 passed, 0 failed, 0 skipped**.
+- `git diff --check` ? passed. No full suite, Viewer, grid, desktop, Avastar, or installer validation was performed.
+
+Evidence needed to connect surface morphs to imported Avatar Studio geometry: an explicit, tested correspondence from an imported mesh to the exact Viewer mesh vertex order and compatible coordinate frame, plus reference outputs for the chosen morph and weight. Broader driver appearance behavior still needs its target payloads and parameter/material semantics.
+
+Focused morph validation:
+
+- `python -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **2 passed**. The regression checks the exact pinned asset size/hash, 1,132 base vertices, 1,844 faces, 62 sparse `Big_Brow` entries, ID 20001 catalog mapping, half-weight position/UV change, normalized softened normal, immutable source arrays, and invalid target/weight rejection.

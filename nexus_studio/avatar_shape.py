@@ -2,7 +2,8 @@
 """Versioned, evidence-backed subset of Second Life avatar shape effects.
 
 Only bone distortions and collision-volume transforms in the pinned public
-viewer definition are evaluated. Viewer vertex morph targets are not included.
+viewer definition are evaluated here. One separate reference-data morph slice
+is implemented in viewer_morphs.py; it is not wired into this shape preview.
 """
 
 from __future__ import annotations
