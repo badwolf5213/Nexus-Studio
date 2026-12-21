@@ -2654,7 +2654,13 @@ class NexusMainWindow(QMainWindow):
     def _select_viewer_reference_mesh(self, *_args):
         mesh_name = self.viewer_reference_mesh_selector.currentData()
         try:
+            skin_available = mesh_name == "avatar_head.llm"
             self._set_viewer_reference_morph_options(mesh_name)
+            if not skin_available and self.viewer_reference_skin_neutral.isChecked():
+                blocker = QSignalBlocker(self.viewer_reference_skin_neutral)
+                self.viewer_reference_skin_neutral.setChecked(False)
+                del blocker
+            self.viewer_reference_skin_neutral.setEnabled(skin_available)
             if self._viewer_morph_reference_preview is not None:
                 self._focus_viewer_reference_mesh(mesh_name)
                 self._update_viewer_morph_reference_preview()
@@ -2672,6 +2678,7 @@ class NexusMainWindow(QMainWindow):
             parameter_id = self.viewer_reference_morph_selector.currentData()
             preview = build_viewer_reference_preview(
                 parameter_id, self.viewer_reference_morph_weight.value(), mesh_name=mesh_name,
+                skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
             )
             viewport_states = {
                 state.viewport_id: ViewportState.from_dict(state.to_dict())
@@ -2684,7 +2691,10 @@ class NexusMainWindow(QMainWindow):
             self.viewer_reference_preview_status.setText(
                 f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
                 f"{preview.parameter_name} (ID {preview.parameter_id}) weight {preview.weight:g}. "
-                "The scene is hidden; preview camera changes and mesh are temporary and not saved."
+                + ("Neutral Viewer skin palette is applied in avatar-local space. "
+                   "Header/model-view placement is outside this preview. "
+                   if preview.skin_mode == "viewer_neutral_palette" else "")
+                + "The scene is hidden; preview camera changes and mesh are temporary and not saved."
             )
         except (ValueError, OSError, TypeError) as exc:
             self.close_viewer_morph_reference_preview()
@@ -2704,12 +2714,17 @@ class NexusMainWindow(QMainWindow):
             mesh_name = self.viewer_reference_mesh_selector.currentData()
             self._viewer_morph_reference_preview = build_viewer_reference_preview(
                 parameter_id, weight, mesh_name=mesh_name,
+                skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
             )
             self.viewer_reference_preview_status.setText(
                 f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
                 f"{self._viewer_morph_reference_preview.parameter_name} "
                 f"(ID {self._viewer_morph_reference_preview.parameter_id}) weight {weight:g}. "
-                "The scene is hidden; preview camera changes and mesh are temporary and not saved."
+                + ("Neutral Viewer skin palette is applied in avatar-local space. "
+                   "Header/model-view placement is outside this preview. "
+                   if self._viewer_morph_reference_preview.skin_mode == "viewer_neutral_palette"
+                   else "")
+                + "The scene is hidden; preview camera changes and mesh are temporary and not saved."
             )
         except (ValueError, OSError, TypeError) as exc:
             self.close_viewer_morph_reference_preview()
@@ -5138,6 +5153,18 @@ class NexusMainWindow(QMainWindow):
             self._update_viewer_morph_reference_preview
         )
         shape_form.addRow("Reference morph weight", self.viewer_reference_morph_weight)
+        self.viewer_reference_skin_neutral = QCheckBox(
+            "Apply pinned neutral Viewer skin palette (head only)"
+        )
+        self.viewer_reference_skin_neutral.setToolTip(
+            "Uses pinned head joint names, scalar weights, skeleton transforms, and pivots. "
+            "Header/model-view placement remains outside this avatar-local preview."
+        )
+        self.viewer_reference_skin_neutral.setChecked(False)
+        self.viewer_reference_skin_neutral.toggled.connect(
+            self._update_viewer_morph_reference_preview
+        )
+        shape_form.addRow(self.viewer_reference_skin_neutral)
         self.viewer_reference_mesh_selector.currentIndexChanged.connect(
             self._select_viewer_reference_mesh
         )

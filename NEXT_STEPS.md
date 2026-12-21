@@ -2,7 +2,7 @@
 
 ## Current NLG evidence boundary (2026-12-20)
 
-Pinned neutral-pose preview status (2026-12-21): the exact pinned `avatar_skeleton.xml` and a bounded, hash-checked parser now provide all 133 joint names, hierarchy links, support classes, and finite pivot triples. The temporary single-mesh preview remains raw reference geometry with selected morph deltas on copied arrays; it does not apply `.llm` header transforms or skin weights and is not a neutral-skeleton-pose preview. Viewer assigns header transforms to mesh joints, derives skin offsets from skeleton pivots, builds a joint matrix palette, and interprets each vertex scalar weight as a palette coordinate. Future work still needs focused source-derived transform/palette math and regression tests before applying these fields. Do not assemble meshes or deform imported meshes.
+Pinned neutral-pose preview status (2026-12-21): an opt-in avatar-local neutral Viewer skin palette is implemented for the exact pinned `avatar_head.llm` only. It uses the verified `mHead`/`mNeck` names and per-vertex scalar weights with the pinned skeleton hierarchy/pivots and Viewer palette source formula. The raw reference preview remains the default and is selectable. The `.llm` header/model-view placement is outside this slice and remains unapplied. Focused tests cover palette construction/validation, partial scalar interpolation, rest-pose output, UI mode switching, cancellation, and unchanged project saves. This is a source-formula result; no running Viewer output or parity is claimed. Do not apply this path to other reference meshes or imported meshes.
 
 `TEST_RESULTS.md` records user-reported in-world acceptance for these exact files:
 

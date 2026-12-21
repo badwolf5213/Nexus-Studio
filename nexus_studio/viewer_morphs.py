@@ -83,6 +83,7 @@ class ViewerReferencePreview:
     weight: float
     positions: tuple[tuple[float, float, float], ...]
     faces: tuple[tuple[int, int, int], ...]
+    skin_mode: str = "raw"
 
 
 @dataclass(frozen=True)
@@ -462,6 +463,7 @@ def pinned_head_morph_options() -> tuple[ViewerReferenceMorphOption, ...]:
 
 def build_viewer_reference_preview(
     parameter_id: str, weight: float, *, mesh_name: str = "avatar_head.llm",
+    skin_neutral: bool = False,
 ) -> ViewerReferencePreview:
     """Build an immutable preview for one exact mesh, catalog ID, and payload."""
     if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight):
@@ -480,12 +482,20 @@ def build_viewer_reference_preview(
     source_mesh_name = pinned_viewer_reference_base_name(mesh_name)
     mesh = pinned_viewer_mesh(source_mesh_name)
     positions, _normals, _uvs = apply_viewer_morph(mesh, option.name, weight)
+    skin_mode = "raw"
+    if skin_neutral:
+        if mesh_name != "avatar_head.llm":
+            raise RiggingError("Neutral Viewer skinning is available only for avatar_head.llm")
+        from .viewer_skinning import skin_pinned_viewer_head_neutral
+
+        positions = skin_pinned_viewer_head_neutral(mesh, positions)
+        skin_mode = "viewer_neutral_palette"
     lod_record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])
                        if isinstance(item, dict) and item.get("file_name") == mesh_name), None)
     faces = pinned_viewer_lod_mesh(mesh_name).faces if lod_record else mesh.faces
     return ViewerReferencePreview(
         REFERENCE_ID, mesh_name, option.parameter_id, option.name, float(weight),
-        positions, faces,
+        positions, faces, skin_mode,
     )
 
 

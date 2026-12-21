@@ -1,5 +1,41 @@
 # Test results
 
+## Single-mesh neutral Viewer skinning formula (2026-12-21)
+
+Added an opt-in skin mode for the exact pinned `avatar_head.llm`. It resolves
+the Viewer `LLSkinJoint` hierarchy in depth-first skeleton order, includes the
+base ancestor render entry, derives parent/joint offsets with the pinned XML
+pivots, and builds the neutral avatar-local 3x4 palette. The pinned head uses
+`mHead` and `mNeck`; its 1,132 scalar weights address palette entries 1 and 2
+and include fractional values. The implementation follows
+`LLAvatarJointMesh::setupJoint`, `LLSkinJoint::setupSkinJoint`,
+`totalSkinOffset`, `LLViewerJointMesh::uploadJointMatrices`, and
+`avatarSkinV.glsl` floor/next/fract interpolation. Weight indices and adjacent
+palette entries are validated before application.
+
+Skinning applies only to copied reference positions after the selected morph.
+Raw mode remains the default and stays available in the UI. The UI enables the
+skin toggle only for `avatar_head.llm`, clears it when switching to another
+mesh, and keeps render state temporary. The selector does not apply skinning
+to imported meshes or project objects. Neutral matrix translations differ
+from zero by at most `0.000368` due to three-decimal Viewer rest positions
+versus six-decimal pivots; the focused test bounds this at `0.0004`.
+
+The `.llm` header transform and current model-view/avatar placement are not
+applied in this avatar-local slice. The Viewer render path combines joint
+world matrices with `LLDrawPoolAvatar::getModelView()`; no runtime Viewer
+matrix output was captured. This is a pinned source-formula implementation,
+not Viewer output or parity.
+
+Focused checks in `C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9,
+`PySide6-Essentials==6.12.1`):
+
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_skinning.py -v` — **6 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_morphs.py -v` — **16 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_avatar_shape_ui.py -v` — **10 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_skeleton_compatibility.py -v` — **7 passed, 0 failed, 0 skipped**.
+- `git diff --check` — passed.
+
 ## Pinned Viewer skeleton pivot reference (2026-12-21)
 
 Added the exact `indra/newview/character/avatar_skeleton.xml` asset from

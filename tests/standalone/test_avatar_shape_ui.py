@@ -213,6 +213,77 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertEqual(before_layout, self.window.layout.to_dict())
         self.assertEqual(before_dirty, self.window.dirty)
 
+    def test_neutral_head_skin_palette_is_temporary_and_raw_mode_stays_available(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from nexus_studio.scene_project import load_scene_project, save_scene_project
+
+        before_scene = self.window.scene.to_dict()
+        before_layout = self.window.layout.to_dict()
+        before_dirty = self.window.dirty
+        self.assertTrue(self.window.viewer_reference_skin_neutral.isEnabled())
+        self.assertFalse(self.window.viewer_reference_skin_neutral.isChecked())
+        self.assertTrue(self.window.open_viewer_morph_reference_preview())
+        self.assertEqual("raw", self.window._viewer_morph_reference_preview.skin_mode)
+
+        self.window.viewer_reference_skin_neutral.setChecked(True)
+        preview = self.window._viewer_morph_reference_preview
+        self.assertEqual("viewer_neutral_palette", preview.skin_mode)
+        self.assertIn("avatar-local space", self.window.viewer_reference_preview_status.text())
+        self.assertIn("Header/model-view placement is outside", self.window.viewer_reference_preview_status.text())
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "neutral-skin-preview.nexus")
+            save_scene_project(path, name="neutral-skin-preview", scene=self.window.scene,
+                               project_id=str(uuid.uuid4()), viewport_layout=self.window.layout)
+            saved = load_scene_project(path)
+            self.assertEqual(before_scene, saved.scene.to_dict())
+            self.assertEqual(before_layout, saved.viewport_layout.to_dict())
+
+        self.window.viewer_reference_skin_neutral.setChecked(False)
+        self.assertEqual("raw", self.window._viewer_morph_reference_preview.skin_mode)
+        self.window.viewer_reference_skin_neutral.setChecked(True)
+        self.window.viewer_reference_mesh_selector.setCurrentIndex(
+            self.window.viewer_reference_mesh_selector.findData("avatar_hair.llm")
+        )
+        self.assertFalse(self.window.viewer_reference_skin_neutral.isChecked())
+        self.assertFalse(self.window.viewer_reference_skin_neutral.isEnabled())
+        self.assertEqual("raw", self.window._viewer_morph_reference_preview.skin_mode)
+
+        QTest.keyClick(next(iter(self.window._canvases.values())), Qt.Key.Key_Escape)
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
+
+        from nexus_studio.scene import Scene
+        self.window.viewer_reference_mesh_selector.setCurrentIndex(
+            self.window.viewer_reference_mesh_selector.findData("avatar_head.llm")
+        )
+        self.assertTrue(self.window.viewer_reference_skin_neutral.isEnabled())
+        self.window.viewer_reference_skin_neutral.setChecked(True)
+        self.assertTrue(self.window.open_viewer_morph_reference_preview())
+        self.assertEqual("viewer_neutral_palette", self.window._viewer_morph_reference_preview.skin_mode)
+        replacement = Scene()
+        replacement.add_box("Replacement", (1.0, 1.0, 1.0))
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "replacement.nexus")
+            save_scene_project(path, name="replacement", scene=replacement,
+                               project_id=str(uuid.uuid4()))
+            expected = load_scene_project(path).scene.to_dict()
+            canvas = next(iter(self.window._canvases.values()))
+            canvas._frame = object()
+            self.assertTrue(self.window._open_project_path(path, add_recent=False))
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertIsNone(canvas._frame)
+        self.assertEqual(expected, self.window.scene.to_dict())
+        self.assertFalse(self.window.dirty)
+
     def test_escape_cancels_reference_preview_and_clears_temporary_state(self):
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
