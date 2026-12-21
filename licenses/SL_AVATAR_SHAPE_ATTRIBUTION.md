@@ -100,3 +100,15 @@ wearable texture and layer-state fixtures are unavailable. Payloads without an e
 appearance/material effects, seams, masked/physics morph behavior, and the
 complete avatar visual-parameter system are not included. The extracted records
 therefore do not establish full Second Life appearance equivalence.
+
+Five pinned LOD 1 face-only meshes are also bundled for separate reference
+previews: `avatar_head_1.llm`, `avatar_hair_1.llm`,
+`avatar_upper_body_1.llm`, `avatar_lower_body_1.llm`, and
+`avatar_skirt_1.llm`. Their exact byte counts and SHA-256 values, and each
+pinned XML `reference` mapping to its LOD 0 vertex source, are recorded in
+`nexus_studio/data/viewer/reference_mesh_catalog.json`. The LOD1 files supply
+their own faces; Viewer source references the declared LOD0 arrays for vertex
+attributes. No cross-LOD correspondence is inferred. The eye LOD1 asset has no
+usable reference/morph mapping, and no eyelashes LOD1 asset exists in the
+pinned revision, so neither is exposed. Existing Linden attribution above
+covers these additional Viewer mesh assets.

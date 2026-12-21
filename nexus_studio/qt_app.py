@@ -69,7 +69,8 @@ from .avatar_shape import (
 )
 from .viewer_morphs import (
     ViewerReferencePreview, build_viewer_reference_preview, pinned_viewer_mesh,
-    pinned_viewer_morph_options, pinned_viewer_reference_meshes,
+    pinned_viewer_morph_options, pinned_viewer_reference_base_name,
+    pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
 )
 from .scene_project import load_scene_project, save_scene_project
 from .source_documents import SourceDocument
@@ -2620,7 +2621,7 @@ class NexusMainWindow(QMainWindow):
         return self._viewer_morph_reference_viewports.get(viewport_id)
 
     def _focus_viewer_reference_mesh(self, mesh_name: str):
-        mesh = pinned_viewer_mesh(mesh_name)
+        mesh = pinned_viewer_mesh(pinned_viewer_reference_base_name(mesh_name))
         minimum = tuple(min(vertex[axis] for vertex in mesh.positions) for axis in range(3))
         maximum = tuple(max(vertex[axis] for vertex in mesh.positions) for axis in range(3))
         target = tuple((minimum[axis] + maximum[axis]) * 0.5 for axis in range(3))
@@ -5107,8 +5108,9 @@ class NexusMainWindow(QMainWindow):
         shape_notice.setWordWrap(True)
         shape_form.addRow(shape_notice)
         self.viewer_reference_mesh_selector = QComboBox()
-        for mesh in pinned_viewer_reference_meshes():
-            self.viewer_reference_mesh_selector.addItem(mesh.file_name, mesh.file_name)
+        for mesh in (*pinned_viewer_reference_meshes(), *pinned_viewer_reference_lod_meshes()):
+            label = f"LOD {mesh.lod}: {mesh.file_name}" if mesh.lod else mesh.file_name
+            self.viewer_reference_mesh_selector.addItem(label, mesh.file_name)
         shape_form.addRow("Reference mesh", self.viewer_reference_mesh_selector)
         self.viewer_reference_morph_selector = QComboBox()
         reference_morph_options = pinned_viewer_morph_options("avatar_head.llm")

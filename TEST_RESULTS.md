@@ -1044,6 +1044,43 @@ Focused validation used the existing isolated environment `C:\src\.aurora-nexus-
 
 No Viewer output, Viewer parity, in-world/grid acceptance, Avastar acceptance, or installer validation was performed.
 
+### Pinned standard Viewer LOD 1 reference previews (2026-12-20)
+
+Five LOD 1 face-only assets were fetched from pinned Viewer revision
+`6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7` and recorded separately in
+`nexus_studio/data/viewer/reference_mesh_catalog.json`. Each file's byte count
+and SHA-256 match the raw pinned source file. The matching `avatar_lad.xml`
+LOD 1 `<mesh>` entry has an explicit `reference` attribute to the LOD 0 source
+listed below. Viewer `LLPolyMeshSharedData::setupLOD` shares the referenced
+base coordinate, normal, binormal, UV, and skin arrays while keeping this LOD's
+own face list. Nexus therefore parses the LOD file's independent faces and
+uses only the exact declared base's copied vertex arrays and morph mapping; it
+does not infer vertex correspondence. These LOD1 assets have no morph payload
+of their own.
+
+| LOD 1 file | Explicit XML reference | Vertices from reference | LOD 1 faces | Bytes | SHA-256 |
+| --- | --- | ---: | ---: | ---: | --- |
+| `avatar_head_1.llm` | `avatar_head.llm` | 1,132 | 1,290 | 7,875 | `2dd607f388b4b39698c8dfb7e2c269cbfadd059075ca81ac1547f5d3d5f92955` |
+| `avatar_hair_1.llm` | `avatar_hair.llm` | 627 | 816 | 5,031 | `dd2d764f2e1ba0217530e3ae2c5bb5e48ca891e0439463b8bc919dfbd2c3924b` |
+| `avatar_lower_body_1.llm` | `avatar_lower_body.llm` | 977 | 1,158 | 7,083 | `e2387b3f7d62f91c93ea882e9305e49f30aac1faf86bf8a8db296ac030bff7e6` |
+| `avatar_skirt_1.llm` | `avatar_skirt.llm` | 182 | 294 | 1,899 | `65750cfb86580d7ef52e1dc24fd546b55da211f4ddb658c98c50330f9fdf3f90` |
+| `avatar_upper_body_1.llm` | `avatar_upper_body.llm` | 2,211 | 2,582 | 15,627 | `66ae869e8365c9e546905a5b30853ffad153f3531d3e6b9f320889f6ffd5f496` |
+
+The exact `avatar_eye_1.llm` asset exists at the pinned revision, but its XML
+entries have no `reference` attribute and their `param_morph` nodes are empty.
+No eye vertex mapping or morph payload was inferred, so it is not selectable.
+The pinned revision has no `avatar_eyelashes_1.llm` file or XML entry; it is
+also unsupported. LOD 0 mappings and existing partial-weight source-formula
+evidence are unchanged. No Viewer output, parity, or in-world result is claimed.
+
+Focused tests in the existing isolated PySide6 environment
+`C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9,
+`PySide6-Essentials==6.12.1`):
+
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **11 passed, 0 failed, 0 skipped**. Covers hashes/sizes, explicit references, LOD index bounds, payload mapping/application and the existing source-formula checks.
+- `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` — **9 passed, 0 failed, 0 skipped**. Includes LOD1 selection/application, unchanged scene/layout/save data, Escape cleanup, and project-switch cleanup.
+- `git diff --check` — passed.
+
 ### Single-morph math compared with pinned Viewer source (2026-12-20)
 
 The branch's pre-change `apply_viewer_morph` implementation was compared with

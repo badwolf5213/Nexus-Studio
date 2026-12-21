@@ -77,6 +77,15 @@ class ViewerReferenceMeshOption:
     mesh_types: tuple[str, ...]
     vertices: int
     faces: int
+    lod: int = 0
+    reference_mesh: str | None = None
+
+
+@dataclass(frozen=True)
+class ViewerLodMesh:
+    file_name: str
+    reference_mesh: str
+    faces: tuple[tuple[int, int, int], ...]
 
 
 class _Reader:
@@ -180,6 +189,39 @@ def parse_viewer_llm(data: bytes) -> ViewerMesh:
     return ViewerMesh(positions, normals, binormals, uvs, faces, tuple(morphs))
 
 
+def parse_viewer_lod_llm(
+    data: bytes, *, file_name: str, reference_mesh: str, reference_vertex_count: int,
+) -> ViewerLodMesh:
+    """Parse a pinned face-only LOD mesh against its explicit Viewer reference."""
+    if isinstance(reference_vertex_count, bool) or not isinstance(reference_vertex_count, int):
+        raise RiggingError("Viewer LOD reference vertex count is invalid")
+    if not 0 < reference_vertex_count <= MAX_VERTICES:
+        raise RiggingError("Viewer LOD reference vertex count is outside the supported bound")
+    r = _Reader(data)
+    if r.take(24).rstrip(b"\0") != HEADER:
+        raise RiggingError("Viewer LOD mesh is not Linden Binary Mesh 1.0")
+    has_weights, has_detail_uvs = r.unpack("<BB")
+    if has_detail_uvs not in (0, 1) or has_weights not in (0, 1):
+        raise RiggingError("Viewer LOD mesh header flags are invalid")
+    r.take(12 + 12 + 1 + 12)  # Viewer LOD transform/header fields.
+    face_count, = r.unpack("<H")
+    if face_count == 0 or face_count > MAX_FACES:
+        raise RiggingError("Viewer LOD face count is outside the supported bound")
+    faces = tuple(r.unpack("<HHH") for _ in range(face_count))
+    if any(index >= reference_vertex_count for face in faces for index in face):
+        raise RiggingError("Viewer LOD face index is outside its explicit reference mesh")
+    if has_weights:
+        joint_count, = r.unpack("<H")
+        if joint_count != 0:
+            raise RiggingError("Viewer face-only LOD unexpectedly contains joint names")
+    if r.take(64).split(b"\0", 1)[0] != b"End Morphs":
+        raise RiggingError("Viewer LOD mesh trailer is invalid")
+    remap_count, = r.unpack("<i")
+    if remap_count != 0 or r.at != len(data):
+        raise RiggingError("Viewer LOD mesh contains unsupported trailing data")
+    return ViewerLodMesh(file_name, reference_mesh, faces)
+
+
 def apply_viewer_morph(mesh: ViewerMesh, morph_name: str, weight: float):
     """Return morphed positions, softened normalized normals, and UVs.
 
@@ -249,8 +291,67 @@ def pinned_viewer_reference_meshes() -> tuple[ViewerReferenceMeshOption, ...]:
     return tuple(result)
 
 
+def pinned_viewer_reference_lod_meshes() -> tuple[ViewerReferenceMeshOption, ...]:
+    """List exact LOD 1 face sets with explicit pinned Viewer base references."""
+    result = []
+    for record in _reference_mesh_catalog().get("lod_meshes", []):
+        if (not isinstance(record, dict) or record.get("lod") != 1
+                or not isinstance(record.get("reference_mesh"), str)):
+            raise RiggingError("Pinned Viewer LOD catalog is malformed")
+        lod = pinned_viewer_lod_mesh(record["file_name"])
+        reference = pinned_viewer_mesh(lod.reference_mesh)
+        result.append(ViewerReferenceMeshOption(
+            lod.file_name, tuple(record.get("mesh_types", ())),
+            len(reference.positions), len(lod.faces), 1, lod.reference_mesh,
+        ))
+    return tuple(result)
+
+
+def pinned_viewer_reference_base_name(mesh_name: str) -> str:
+    """Return only an LOD base explicitly named by the pinned catalog/XML."""
+    lod_record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])
+                       if isinstance(item, dict) and item.get("file_name") == mesh_name), None)
+    if lod_record is not None:
+        reference = lod_record.get("reference_mesh")
+        if not isinstance(reference, str):
+            raise RiggingError(f"Pinned Viewer LOD has no explicit base reference: {mesh_name}")
+        return reference
+    if any(item.get("file_name") == mesh_name for item in _reference_mesh_catalog()["meshes"]):
+        return mesh_name
+    raise RiggingError(f"Viewer reference mesh is not allowlisted: {mesh_name!r}")
+
+
+@lru_cache(maxsize=8)
+def pinned_viewer_lod_mesh(mesh_name: str) -> ViewerLodMesh:
+    """Load a hash-verified face-only LOD and validate it against its declared base."""
+    record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])
+                   if isinstance(item, dict) and item.get("file_name") == mesh_name), None)
+    if record is None:
+        raise RiggingError(f"Viewer LOD mesh is not allowlisted: {mesh_name!r}")
+    reference_name = record.get("reference_mesh")
+    if not isinstance(reference_name, str):
+        raise RiggingError(f"Pinned Viewer LOD has no explicit base reference: {mesh_name}")
+    reference = pinned_viewer_mesh(reference_name)
+    path = Path(__file__).with_name("data") / "viewer" / mesh_name
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise RiggingError(f"Pinned Viewer LOD mesh is unavailable ({mesh_name}): {exc}") from exc
+    if (len(raw) != record.get("size_bytes")
+            or hashlib.sha256(raw).hexdigest() != record.get("sha256")):
+        raise RiggingError(f"Pinned Viewer LOD bytes do not match the reference catalog: {mesh_name}")
+    lod = parse_viewer_lod_llm(
+        raw, file_name=mesh_name, reference_mesh=reference_name,
+        reference_vertex_count=len(reference.positions),
+    )
+    if len(lod.faces) != record.get("faces"):
+        raise RiggingError(f"Pinned Viewer LOD catalog face count mismatch: {mesh_name}")
+    return lod
+
+
 def pinned_viewer_morph_options(mesh_name: str) -> tuple[ViewerReferenceMorphOption, ...]:
     """Return exact pinned param_morph IDs whose unmasked payload exists in a mesh."""
+    mesh_name = pinned_viewer_reference_base_name(mesh_name)
     record = next((item for item in _reference_mesh_catalog()["meshes"]
                    if item.get("file_name") == mesh_name), None)
     if record is None:
@@ -323,11 +424,15 @@ def build_viewer_reference_preview(
             f"Viewer morph weight is outside {option.name} range "
             f"[{option.minimum:g}, {option.maximum:g}]"
         )
-    mesh = pinned_viewer_mesh(mesh_name)
+    source_mesh_name = pinned_viewer_reference_base_name(mesh_name)
+    mesh = pinned_viewer_mesh(source_mesh_name)
     positions, _normals, _uvs = apply_viewer_morph(mesh, option.name, weight)
+    lod_record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])
+                       if isinstance(item, dict) and item.get("file_name") == mesh_name), None)
+    faces = pinned_viewer_lod_mesh(mesh_name).faces if lod_record else mesh.faces
     return ViewerReferencePreview(
         REFERENCE_ID, mesh_name, option.parameter_id, option.name, float(weight),
-        positions, mesh.faces,
+        positions, faces,
     )
 
 

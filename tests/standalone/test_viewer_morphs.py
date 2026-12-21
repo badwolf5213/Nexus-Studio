@@ -16,8 +16,9 @@ from nexus_studio.viewport import ViewportState
 from nexus_studio.viewport_render import project_reference_surface
 from nexus_studio.viewer_morphs import (
     apply_viewer_morph, build_big_brow_reference_preview, build_viewer_reference_preview,
-    parse_viewer_llm, pinned_head_mesh, pinned_head_morph_options, pinned_viewer_mesh,
-    pinned_viewer_morph_options, pinned_viewer_reference_meshes,
+    parse_viewer_llm, parse_viewer_lod_llm, pinned_head_mesh, pinned_head_morph_options,
+    pinned_viewer_lod_mesh, pinned_viewer_mesh, pinned_viewer_morph_options,
+    pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
 )
 
 
@@ -272,6 +273,88 @@ class ViewerMorphTests(unittest.TestCase):
         self.assertAlmostEqual(expected, preview.positions[index][0], places=7)
         with self.assertRaises(RiggingError):
             build_viewer_reference_preview("22", 0.5, mesh_name="avatar_hair.llm")
+
+    def test_pinned_lod1_assets_have_explicit_base_mappings_and_exact_hashes(self):
+        data_dir = Path(__file__).parents[2] / "nexus_studio" / "data" / "viewer"
+        expected = {
+            "avatar_head_1.llm": (
+                "avatar_head.llm", 1290, 7875,
+                "2dd607f388b4b39698c8dfb7e2c269cbfadd059075ca81ac1547f5d3d5f92955",
+            ),
+            "avatar_hair_1.llm": (
+                "avatar_hair.llm", 816, 5031,
+                "dd2d764f2e1ba0217530e3ae2c5bb5e48ca891e0439463b8bc919dfbd2c3924b",
+            ),
+            "avatar_lower_body_1.llm": (
+                "avatar_lower_body.llm", 1158, 7083,
+                "e2387b3f7d62f91c93ea882e9305e49f30aac1faf86bf8a8db296ac030bff7e6",
+            ),
+            "avatar_skirt_1.llm": (
+                "avatar_skirt.llm", 294, 1899,
+                "65750cfb86580d7ef52e1dc24fd546b55da211f4ddb658c98c50330f9fdf3f90",
+            ),
+            "avatar_upper_body_1.llm": (
+                "avatar_upper_body.llm", 2582, 15627,
+                "66ae869e8365c9e546905a5b30853ffad153f3531d3e6b9f320889f6ffd5f496",
+            ),
+        }
+        lod_options = pinned_viewer_reference_lod_meshes()
+        self.assertEqual(set(expected), {item.file_name for item in lod_options})
+        for item in lod_options:
+            reference_name, face_count, size, digest = expected[item.file_name]
+            raw = (data_dir / item.file_name).read_bytes()
+            parsed = pinned_viewer_lod_mesh(item.file_name)
+            self.assertEqual(size, len(raw))
+            self.assertEqual(digest, hashlib.sha256(raw).hexdigest())
+            self.assertEqual(reference_name, parsed.reference_mesh)
+            self.assertEqual(face_count, len(parsed.faces))
+            self.assertEqual(face_count, item.faces)
+            self.assertEqual(len(pinned_viewer_mesh(reference_name).positions), item.vertices)
+            lod_ids = {option.parameter_id for option in pinned_viewer_morph_options(item.file_name)}
+            base_ids = {option.parameter_id for option in pinned_viewer_morph_options(reference_name)}
+            self.assertEqual(base_ids, lod_ids)
+        self.assertNotIn("avatar_eye_1.llm", {item.file_name for item in lod_options})
+        self.assertNotIn("avatar_eyelashes_1.llm", {item.file_name for item in lod_options})
+        eye_lod = json.loads((data_dir / "reference_mesh_catalog.json").read_text(encoding="utf-8"))
+        self.assertIn("avatar_eye_1.llm", eye_lod["unsupported_lod_meshes"])
+        self.assertIn("avatar_eyelashes_1.llm", eye_lod["unsupported_lod_meshes"])
+
+    def test_lod_parser_rejects_faces_outside_explicit_reference(self):
+        raw = (Path(__file__).parents[2] / "nexus_studio" / "data" / "viewer" / "avatar_head_1.llm").read_bytes()
+        with self.assertRaises(RiggingError):
+            parse_viewer_lod_llm(
+                raw, file_name="avatar_head_1.llm", reference_mesh="avatar_head.llm",
+                reference_vertex_count=100,
+            )
+
+    def test_lod1_morph_preview_uses_only_its_explicit_reference_and_own_faces(self):
+        for lod_option in pinned_viewer_reference_lod_meshes():
+            with self.subTest(lod=lod_option.file_name):
+                morph_option = pinned_viewer_morph_options(lod_option.file_name)[0]
+                weight = morph_option.minimum + (morph_option.maximum - morph_option.minimum) * 0.37
+                lod_preview = build_viewer_reference_preview(
+                    morph_option.parameter_id, weight, mesh_name=lod_option.file_name,
+                )
+                source_preview = build_viewer_reference_preview(
+                    morph_option.parameter_id, weight, mesh_name=lod_option.reference_mesh,
+                )
+                self.assertEqual(lod_option.file_name, lod_preview.mesh_name)
+                self.assertEqual(lod_option.faces, len(lod_preview.faces))
+                self.assertEqual(source_preview.positions, lod_preview.positions)
+                self.assertEqual(pinned_viewer_lod_mesh(lod_option.file_name).faces, lod_preview.faces)
+
+        base = pinned_viewer_mesh("avatar_head.llm")
+        base_lod = pinned_viewer_lod_mesh("avatar_head_1.llm")
+        base_preview = build_viewer_reference_preview("20001", 0.5, mesh_name="avatar_head.llm")
+        lod_preview = build_viewer_reference_preview("20001", 0.5, mesh_name="avatar_head_1.llm")
+        self.assertEqual("avatar_head_1.llm", lod_preview.mesh_name)
+        self.assertEqual(base_lod.faces, lod_preview.faces)
+        self.assertEqual(1290, len(lod_preview.faces))
+        self.assertEqual(len(base.positions), len(lod_preview.positions))
+        self.assertEqual(base_preview.positions, lod_preview.positions)
+        self.assertNotEqual(base.faces, lod_preview.faces)
+        with self.assertRaises(RiggingError):
+            build_viewer_reference_preview("20001", 0.5, mesh_name="avatar_eye_1.llm")
 
 
 if __name__ == "__main__":

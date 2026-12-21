@@ -219,7 +219,11 @@ class AvatarShapePanelTests(unittest.TestCase):
 
         before_scene = self.window.scene.to_dict()
         before_layout = self.window.layout.to_dict()
+        lod_index = self.window.viewer_reference_mesh_selector.findData("avatar_head_1.llm")
+        self.assertGreaterEqual(lod_index, 0)
+        self.window.viewer_reference_mesh_selector.setCurrentIndex(lod_index)
         self.assertTrue(self.window.open_viewer_morph_reference_preview())
+        self.assertEqual("avatar_head_1.llm", self.window._viewer_morph_reference_preview.mesh_name)
         self.assertTrue(self.window._viewer_morph_reference_viewports)
         canvas = next(iter(self.window._canvases.values()))
         QTest.keyClick(canvas, Qt.Key.Key_Escape)
@@ -240,8 +244,13 @@ class AvatarShapePanelTests(unittest.TestCase):
             save_scene_project(path, name="replacement", scene=replacement,
                                project_id=str(uuid.uuid4()))
             expected_scene = load_scene_project(path).scene.to_dict()
+            lod_index = self.window.viewer_reference_mesh_selector.findData("avatar_upper_body_1.llm")
+            self.assertGreaterEqual(lod_index, 0)
+            self.window.viewer_reference_mesh_selector.setCurrentIndex(lod_index)
             self.window.viewer_reference_morph_weight.setValue(0.5)
             self.assertTrue(self.window.open_viewer_morph_reference_preview())
+            self.assertEqual("avatar_upper_body_1.llm",
+                             self.window._viewer_morph_reference_preview.mesh_name)
             canvas = next(iter(self.window._canvases.values()))
             canvas._frame = object()
             self.assertTrue(self.window._open_project_path(path, add_recent=False))
@@ -250,6 +259,50 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertIsNone(canvas._frame)
         self.assertEqual(expected_scene, self.window.scene.to_dict())
         self.assertFalse(self.window.dirty)
+
+    def test_lod1_reference_preview_morph_is_temporary_and_saves_no_lod_data(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from nexus_studio.scene_project import load_scene_project, save_scene_project
+
+        before_scene = self.window.scene.to_dict()
+        before_layout = self.window.layout.to_dict()
+        before_dirty = self.window.dirty
+        lod_index = self.window.viewer_reference_mesh_selector.findData("avatar_head_1.llm")
+        self.assertGreaterEqual(lod_index, 0)
+        self.window.viewer_reference_mesh_selector.setCurrentIndex(lod_index)
+        brow_index = self.window.viewer_reference_morph_selector.findData("20001")
+        self.assertGreaterEqual(brow_index, 0)
+        self.window.viewer_reference_morph_selector.setCurrentIndex(brow_index)
+        self.window.viewer_reference_morph_weight.setValue(0.5)
+        self.assertTrue(self.window.open_viewer_morph_reference_preview())
+        preview = self.window._viewer_morph_reference_preview
+        self.assertEqual("avatar_head_1.llm", preview.mesh_name)
+        self.assertEqual("Big_Brow", preview.parameter_name)
+        self.assertEqual("20001", preview.parameter_id)
+        self.assertEqual(1290, len(preview.faces))
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
+
+        with tempfile.TemporaryDirectory() as directory:
+            baseline_path = os.path.join(directory, "baseline.nexus")
+            preview_path = os.path.join(directory, "lod-preview.nexus")
+            save_scene_project(baseline_path, name="baseline", scene=self.window.scene,
+                               project_id=str(uuid.uuid4()), viewport_layout=self.window.layout)
+            save_scene_project(preview_path, name="lod preview", scene=self.window.scene,
+                               project_id=str(uuid.uuid4()), viewport_layout=self.window.layout)
+            baseline = load_scene_project(baseline_path)
+            saved = load_scene_project(preview_path)
+            self.assertEqual(baseline.scene.to_dict(), saved.scene.to_dict())
+            self.assertEqual(baseline.viewport_layout.to_dict(), saved.viewport_layout.to_dict())
+
+        QTest.keyClick(next(iter(self.window._canvases.values())), Qt.Key.Key_Escape)
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
 
     def test_reference_preview_build_error_clears_render_state_without_dirtying_project(self):
         from unittest.mock import patch
