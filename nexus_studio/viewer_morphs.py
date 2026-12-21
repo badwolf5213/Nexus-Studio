@@ -85,6 +85,7 @@ class ViewerReferencePreview:
     positions: tuple[tuple[float, float, float], ...]
     faces: tuple[tuple[int, int, int], ...]
     skin_mode: str = "raw"
+    morph_parameters: tuple[tuple[str, str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -271,33 +272,55 @@ def parse_viewer_lod_llm(
     )
 
 
-def apply_viewer_morph(mesh: ViewerMesh, morph_name: str, weight: float):
-    """Return morphed positions, softened normalized normals, and UVs.
-
-    The source mesh and morph records are immutable. Binormal deltas are
-    preserved by the parser but are outside this first application slice.
-    """
-    if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight):
-        raise RiggingError("Viewer morph weight must be finite")
-    morph = next((item for item in mesh.morphs if item.name == morph_name), None)
-    if morph is None:
-        raise RiggingError(f"Viewer mesh has no morph named {morph_name!r}")
+def apply_viewer_morphs(
+    mesh: ViewerMesh,
+    morph_targets: tuple[tuple[str, float], ...],
+):
+    """Apply uniquely named target deltas to detached copies of base arrays."""
+    if not isinstance(morph_targets, (tuple, list)):
+        raise RiggingError("Viewer morph targets must be a sequence")
+    morphs = {item.name: item for item in mesh.morphs}
+    seen_names = set()
     positions = [list(position) for position in mesh.positions]
-    normals = [list(normal) for normal in mesh.normals]
+    scaled_normals = [list(normal) for normal in mesh.normals]
     uvs = [list(uv) for uv in mesh.uvs]
-    for index, dp, dn, duv in zip(morph.vertex_indices, morph.position_deltas,
-                                  morph.normal_deltas, morph.uv_deltas):
-        for axis in range(3):
-            positions[index][axis] += dp[axis] * weight
-            normals[index][axis] += dn[axis] * weight * NORMAL_SOFTEN_FACTOR
-        for axis in range(2):
-            uvs[index][axis] += duv[axis] * weight
-    normalized_normals = []
-    for normal in normals:
+    touched_normals = set()
+    for target in morph_targets:
+        if not isinstance(target, (tuple, list)) or len(target) != 2:
+            raise RiggingError("Viewer morph target entries must contain a name and weight")
+        morph_name, weight = target
+        if (not isinstance(morph_name, str) or morph_name in seen_names
+                or morph_name not in morphs):
+            raise RiggingError(f"Viewer morph target is unknown or duplicated: {morph_name!r}")
+        if (isinstance(weight, bool) or not isinstance(weight, (int, float))
+                or not math.isfinite(weight)):
+            raise RiggingError("Viewer morph weight must be finite")
+        seen_names.add(morph_name)
+        if weight == 0:
+            continue
+        morph = morphs[morph_name]
+        for index, dp, dn, duv in zip(morph.vertex_indices, morph.position_deltas,
+                                      morph.normal_deltas, morph.uv_deltas):
+            for axis in range(3):
+                positions[index][axis] += dp[axis] * weight
+                scaled_normals[index][axis] += dn[axis] * weight * NORMAL_SOFTEN_FACTOR
+            for axis in range(2):
+                uvs[index][axis] += duv[axis] * weight
+            touched_normals.add(index)
+    normals = [list(normal) for normal in mesh.normals]
+    for index in touched_normals:
+        normal = scaled_normals[index]
         length = math.sqrt(sum(component * component for component in normal))
-        normalized_normals.append(tuple(component / length for component in normal)
-                                  if length > 1e-30 else (0.0, 0.0, 1.0))
-    return tuple(tuple(value) for value in positions), tuple(normalized_normals), tuple(tuple(value) for value in uvs)
+        normals[index] = (tuple(component / length for component in normal)
+                          if length > 1e-30 else (0.0, 0.0, 1.0))
+    return (tuple(tuple(value) for value in positions),
+            tuple(tuple(value) for value in normals),
+            tuple(tuple(value) for value in uvs))
+
+
+def apply_viewer_morph(mesh: ViewerMesh, morph_name: str, weight: float):
+    """Compatibility wrapper for one source-backed target application."""
+    return apply_viewer_morphs(mesh, ((morph_name, weight),))
 
 
 @lru_cache(maxsize=1)
@@ -465,24 +488,50 @@ def pinned_head_morph_options() -> tuple[ViewerReferenceMorphOption, ...]:
 def build_viewer_reference_preview(
     parameter_id: str, weight: float, *, mesh_name: str = "avatar_head.llm",
     skin_neutral: bool = False,
+    morph_targets: tuple[tuple[str, float], ...] | None = None,
 ) -> ViewerReferencePreview:
     """Build an immutable preview for one exact mesh, catalog ID, and payload."""
-    if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight):
-        raise RiggingError("Viewer morph weight must be finite")
-    option = next((item for item in pinned_viewer_morph_options(mesh_name)
-                   if item.parameter_id == str(parameter_id)), None)
-    if option is None:
-        raise RiggingError(
-            f"Viewer mesh {mesh_name!r} has no unambiguous morph parameter {parameter_id!r}"
-        )
-    if not option.minimum <= weight <= option.maximum:
-        raise RiggingError(
-            f"Viewer morph weight is outside {option.name} range "
-            f"[{option.minimum:g}, {option.maximum:g}]"
-        )
+    options = pinned_viewer_morph_options(mesh_name)
+    options_by_id = {item.parameter_id: item for item in options}
+    requested = ((parameter_id, weight),) if morph_targets is None else morph_targets
+    if not isinstance(requested, (tuple, list)):
+        raise RiggingError("Viewer preview morph targets must be a sequence")
+    selected_options = []
+    seen_ids = set()
+    seen_names = set()
+    for target in requested:
+        if not isinstance(target, (tuple, list)) or len(target) != 2:
+            raise RiggingError("Viewer preview morph entries must contain an ID and weight")
+        selected_id, selected_weight = target
+        option = options_by_id.get(str(selected_id))
+        if option is None:
+            raise RiggingError(
+                f"Viewer mesh {mesh_name!r} has no unambiguous morph parameter {selected_id!r}"
+            )
+        if option.parameter_id in seen_ids:
+            raise RiggingError(f"Viewer morph parameter {option.parameter_id} is duplicated")
+        if option.name in seen_names:
+            raise RiggingError(
+                f"Viewer payload {option.name!r} has multiple selected parameter IDs"
+            )
+        if (isinstance(selected_weight, bool) or not isinstance(selected_weight, (int, float))
+                or not math.isfinite(selected_weight)):
+            raise RiggingError("Viewer morph weight must be finite")
+        if not option.minimum <= selected_weight <= option.maximum:
+            raise RiggingError(
+                f"Viewer morph weight is outside {option.name} range "
+                f"[{option.minimum:g}, {option.maximum:g}]"
+            )
+        seen_ids.add(option.parameter_id)
+        seen_names.add(option.name)
+        selected_options.append((option, float(selected_weight)))
     source_mesh_name = pinned_viewer_reference_base_name(mesh_name)
     mesh = pinned_viewer_mesh(source_mesh_name)
-    positions, _normals, _uvs = apply_viewer_morph(mesh, option.name, weight)
+    selected_targets = tuple((option.parameter_id, option.name, selected_weight)
+                             for option, selected_weight in selected_options)
+    positions, _normals, _uvs = apply_viewer_morphs(
+        mesh, tuple((name, selected_weight) for _parameter_id, name, selected_weight in selected_targets),
+    )
     skin_mode = "raw"
     if skin_neutral:
         from .viewer_skinning import (
@@ -507,9 +556,12 @@ def build_viewer_reference_preview(
     lod_record = next((item for item in _reference_mesh_catalog().get("lod_meshes", [])
                        if isinstance(item, dict) and item.get("file_name") == mesh_name), None)
     faces = pinned_viewer_lod_mesh(mesh_name).faces if lod_record else mesh.faces
+    parameter_ids = ",".join(parameter_id for parameter_id, _name, _value in selected_targets)
+    parameter_names = ", ".join(name for _parameter_id, name, _value in selected_targets)
+    first_weight = selected_targets[0][2] if selected_targets else 0.0
     return ViewerReferencePreview(
-        REFERENCE_ID, mesh_name, option.parameter_id, option.name, float(weight),
-        positions, faces, skin_mode,
+        REFERENCE_ID, mesh_name, parameter_ids, parameter_names or "No morph targets",
+        first_weight, positions, faces, skin_mode, selected_targets,
     )
 
 

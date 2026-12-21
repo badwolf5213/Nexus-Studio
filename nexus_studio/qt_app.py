@@ -2275,6 +2275,7 @@ class NexusMainWindow(QMainWindow):
         self._clothing_geometry_preview = None
         self._viewer_morph_reference_preview: ViewerReferencePreview | None = None
         self._viewer_morph_reference_viewports: dict[str, ViewportState] = {}
+        self._viewer_reference_extra_morph_weights: dict[str, float] = {}
         self._weight_transfer_worker = None
         self._weight_transfer_progress_dialog = None
         self._weight_locked_bone_ids = set()
@@ -2651,11 +2652,114 @@ class NexusMainWindow(QMainWindow):
         self.viewer_reference_morph_weight.setRange(option.minimum, option.maximum)
         self.viewer_reference_morph_weight.setValue(option.default)
         del blocker
+        if hasattr(self, "viewer_reference_extra_morph_table"):
+            self._refresh_viewer_reference_extra_morphs(mesh_name)
+
+    def _refresh_viewer_reference_extra_morphs(self, mesh_name: str | None = None):
+        if mesh_name is None:
+            mesh_name = self.viewer_reference_mesh_selector.currentData()
+        options = pinned_viewer_morph_options(mesh_name)
+        primary_id = str(self.viewer_reference_morph_selector.currentData())
+        options_by_id = {item.parameter_id: item for item in options}
+        primary_option = options_by_id.get(primary_id)
+        seen_names = {primary_option.name} if primary_option is not None else set()
+        valid_extras = {}
+        for parameter_id, weight in self._viewer_reference_extra_morph_weights.items():
+            option = options_by_id.get(parameter_id)
+            if option is not None and option.name not in seen_names:
+                valid_extras[parameter_id] = weight
+                seen_names.add(option.name)
+        self._viewer_reference_extra_morph_weights = valid_extras
+        blocker = QSignalBlocker(self.viewer_reference_extra_morph_table)
+        self.viewer_reference_extra_morph_table.setRowCount(0)
+        for parameter_id, weight in self._viewer_reference_extra_morph_weights.items():
+            option = options_by_id[parameter_id]
+            row = self.viewer_reference_extra_morph_table.rowCount()
+            self.viewer_reference_extra_morph_table.insertRow(row)
+            item = QTableWidgetItem(f"{option.name} (ID {parameter_id})")
+            item.setData(Qt.ItemDataRole.UserRole, parameter_id)
+            item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.viewer_reference_extra_morph_table.setItem(row, 0, item)
+            value = QDoubleSpinBox(self.viewer_reference_extra_morph_table)
+            value.setDecimals(3)
+            value.setRange(option.minimum, option.maximum)
+            value.setValue(weight)
+            value.valueChanged.connect(
+                lambda updated, key=parameter_id: self._set_viewer_reference_extra_morph_weight(
+                    key, updated,
+                )
+            )
+            self.viewer_reference_extra_morph_table.setCellWidget(row, 1, value)
+        del blocker
+        selector_blocker = QSignalBlocker(self.viewer_reference_extra_morph_selector)
+        self.viewer_reference_extra_morph_selector.clear()
+        for option in options:
+            if (option.parameter_id != primary_id
+                    and option.parameter_id not in self._viewer_reference_extra_morph_weights
+                    and option.name not in seen_names):
+                self.viewer_reference_extra_morph_selector.addItem(
+                    f"{option.name} (ID {option.parameter_id})", option.parameter_id,
+                )
+        del selector_blocker
+        self.viewer_reference_extra_morph_remove.setEnabled(
+            self.viewer_reference_extra_morph_table.rowCount() > 0
+        )
+
+    def _add_viewer_reference_extra_morph(self):
+        parameter_id = str(self.viewer_reference_extra_morph_selector.currentData())
+        mesh_name = self.viewer_reference_mesh_selector.currentData()
+        option = next((item for item in pinned_viewer_morph_options(mesh_name)
+                       if item.parameter_id == parameter_id), None)
+        if option is None:
+            return
+        self._viewer_reference_extra_morph_weights[option.parameter_id] = option.default
+        self._refresh_viewer_reference_extra_morphs(mesh_name)
+        row = next((index for index in range(self.viewer_reference_extra_morph_table.rowCount())
+                    if self.viewer_reference_extra_morph_table.item(index, 0).data(
+                        Qt.ItemDataRole.UserRole) == option.parameter_id), -1)
+        if row >= 0:
+            self.viewer_reference_extra_morph_table.selectRow(row)
+        self._update_viewer_morph_reference_preview()
+
+    def _remove_viewer_reference_extra_morph(self):
+        row = self.viewer_reference_extra_morph_table.currentRow()
+        if row < 0:
+            return
+        item = self.viewer_reference_extra_morph_table.item(row, 0)
+        if item is None:
+            return
+        self._viewer_reference_extra_morph_weights.pop(
+            str(item.data(Qt.ItemDataRole.UserRole)), None,
+        )
+        self._refresh_viewer_reference_extra_morphs()
+        self._update_viewer_morph_reference_preview()
+
+    def _set_viewer_reference_extra_morph_weight(self, parameter_id: str, weight: float):
+        if parameter_id not in self._viewer_reference_extra_morph_weights:
+            return
+        self._viewer_reference_extra_morph_weights[parameter_id] = float(weight)
+        self._update_viewer_morph_reference_preview()
+
+    def _viewer_reference_morph_targets(self):
+        targets = [(str(self.viewer_reference_morph_selector.currentData()),
+                    self.viewer_reference_morph_weight.value())]
+        targets.extend(self._viewer_reference_extra_morph_weights.items())
+        return tuple(targets)
+
+    @staticmethod
+    def _viewer_reference_morph_summary(preview: ViewerReferencePreview) -> str:
+        if not preview.morph_parameters:
+            return "no morph targets"
+        return "; ".join(
+            f"{name} (ID {parameter_id}) weight {weight:g}"
+            for parameter_id, name, weight in preview.morph_parameters
+        )
 
     def _select_viewer_reference_mesh(self, *_args):
         mesh_name = self.viewer_reference_mesh_selector.currentData()
         try:
             skin_available = mesh_name in SKINNED_REFERENCE_PREVIEW_MESHES
+            self._viewer_reference_extra_morph_weights = {}
             self._set_viewer_reference_morph_options(mesh_name)
             if not skin_available and self.viewer_reference_skin_neutral.isChecked():
                 blocker = QSignalBlocker(self.viewer_reference_skin_neutral)
@@ -2680,6 +2784,7 @@ class NexusMainWindow(QMainWindow):
             preview = build_viewer_reference_preview(
                 parameter_id, self.viewer_reference_morph_weight.value(), mesh_name=mesh_name,
                 skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
+                morph_targets=self._viewer_reference_morph_targets(),
             )
             viewport_states = {
                 state.viewport_id: ViewportState.from_dict(state.to_dict())
@@ -2691,7 +2796,7 @@ class NexusMainWindow(QMainWindow):
             self.viewer_reference_preview_close_button.setEnabled(True)
             self.viewer_reference_preview_status.setText(
                 f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
-                f"{preview.parameter_name} (ID {preview.parameter_id}) weight {preview.weight:g}. "
+                f"{self._viewer_reference_morph_summary(preview)}. "
                 + ("Neutral Viewer skin palette is applied in avatar-local space. "
                    "Header/model-view placement is outside this preview. "
                    if preview.skin_mode == "viewer_neutral_palette" else "")
@@ -2716,11 +2821,11 @@ class NexusMainWindow(QMainWindow):
             self._viewer_morph_reference_preview = build_viewer_reference_preview(
                 parameter_id, weight, mesh_name=mesh_name,
                 skin_neutral=self.viewer_reference_skin_neutral.isChecked(),
+                morph_targets=self._viewer_reference_morph_targets(),
             )
             self.viewer_reference_preview_status.setText(
                 f"REFERENCE ONLY: bundled Second Life Viewer {mesh_name}; "
-                f"{self._viewer_morph_reference_preview.parameter_name} "
-                f"(ID {self._viewer_morph_reference_preview.parameter_id}) weight {weight:g}. "
+                f"{self._viewer_reference_morph_summary(self._viewer_morph_reference_preview)}. "
                 + ("Neutral Viewer skin palette is applied in avatar-local space. "
                    "Header/model-view placement is outside this preview. "
                    if self._viewer_morph_reference_preview.skin_mode == "viewer_neutral_palette"
@@ -2743,15 +2848,21 @@ class NexusMainWindow(QMainWindow):
         if option is None:
             self.close_viewer_morph_reference_preview()
             return
+        self._viewer_reference_extra_morph_weights.pop(option.parameter_id, None)
         blocker = QSignalBlocker(self.viewer_reference_morph_weight)
         self.viewer_reference_morph_weight.setRange(option.minimum, option.maximum)
         self.viewer_reference_morph_weight.setValue(option.default)
         del blocker
+        self._refresh_viewer_reference_extra_morphs(mesh_name)
         self._update_viewer_morph_reference_preview()
 
     def close_viewer_morph_reference_preview(self, *, error: str | None = None):
         self._viewer_morph_reference_preview = None
         self._viewer_morph_reference_viewports = {}
+        self._viewer_reference_extra_morph_weights = {}
+        if hasattr(self, "viewer_reference_extra_morph_table"):
+            self.viewer_reference_extra_morph_table.setRowCount(0)
+            self._refresh_viewer_reference_extra_morphs()
         if hasattr(self, "viewer_reference_preview_close_button"):
             self.viewer_reference_preview_close_button.setEnabled(False)
             self.viewer_reference_preview_status.setText(
@@ -5154,6 +5265,29 @@ class NexusMainWindow(QMainWindow):
             self._update_viewer_morph_reference_preview
         )
         shape_form.addRow("Reference morph weight", self.viewer_reference_morph_weight)
+        self.viewer_reference_extra_morph_selector = QComboBox()
+        self.viewer_reference_extra_morph_add = QPushButton("Add target")
+        self.viewer_reference_extra_morph_add.clicked.connect(
+            self._add_viewer_reference_extra_morph
+        )
+        extra_morph_add_row = QHBoxLayout()
+        extra_morph_add_row.addWidget(self.viewer_reference_extra_morph_selector)
+        extra_morph_add_row.addWidget(self.viewer_reference_extra_morph_add)
+        shape_form.addRow("Additional supported morph", extra_morph_add_row)
+        self.viewer_reference_extra_morph_table = QTableWidget(0, 2)
+        self.viewer_reference_extra_morph_table.setHorizontalHeaderLabels(
+            ["Additional target", "Weight"]
+        )
+        self.viewer_reference_extra_morph_table.setMaximumHeight(130)
+        self.viewer_reference_extra_morph_table.setColumnWidth(0, 240)
+        self.viewer_reference_extra_morph_table.setColumnWidth(1, 90)
+        shape_form.addRow("Active additional morphs", self.viewer_reference_extra_morph_table)
+        self.viewer_reference_extra_morph_remove = QPushButton("Remove selected target")
+        self.viewer_reference_extra_morph_remove.setEnabled(False)
+        self.viewer_reference_extra_morph_remove.clicked.connect(
+            self._remove_viewer_reference_extra_morph
+        )
+        shape_form.addRow(self.viewer_reference_extra_morph_remove)
         self.viewer_reference_skin_neutral = QCheckBox(
             "Apply pinned neutral Viewer skin palette (weighted reference LOD 0-3)"
         )
@@ -5185,6 +5319,7 @@ class NexusMainWindow(QMainWindow):
         self.viewer_reference_preview_status = QLabel("Closed; scene and project data are unchanged.")
         self.viewer_reference_preview_status.setWordWrap(True)
         shape_form.addRow("Reference preview", self.viewer_reference_preview_status)
+        self._refresh_viewer_reference_extra_morphs("avatar_head.llm")
         self.avatar_shape_sex = QComboBox()
         self.avatar_shape_sex.addItem("Female shape parameters", "female")
         self.avatar_shape_sex.addItem("Male shape parameters", "male")

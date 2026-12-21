@@ -17,7 +17,8 @@ from nexus_studio.scene import Scene
 from nexus_studio.viewport import ViewportState
 from nexus_studio.viewport_render import project_reference_surface
 from nexus_studio.viewer_morphs import (
-    apply_viewer_morph, build_big_brow_reference_preview, build_viewer_reference_preview,
+    apply_viewer_morph, apply_viewer_morphs,
+    build_big_brow_reference_preview, build_viewer_reference_preview,
     parse_viewer_llm, parse_viewer_lod_llm, pinned_head_mesh, pinned_head_morph_options,
     pinned_viewer_lod_mesh, pinned_viewer_mesh, pinned_viewer_morph_options,
     pinned_viewer_reference_lod_meshes, pinned_viewer_reference_meshes,
@@ -132,6 +133,76 @@ class ViewerMorphTests(unittest.TestCase):
                 self.assertLessEqual(max_position_error, 1e-7)
                 self.assertLessEqual(max_normal_error, 1e-7)
                 self.assertLessEqual(max_uv_error, 1e-7)
+
+    def test_multiple_morphs_accumulate_position_normal_and_uv_deltas_on_copies(self):
+        mesh = pinned_viewer_mesh("avatar_head.llm")
+        options = {option.parameter_id: option
+                   for option in pinned_viewer_morph_options("avatar_head.llm")}
+        targets = (("872", 0.31), ("20001", 0.47))
+        morphs = [(
+            options[parameter_id],
+            next(item for item in mesh.morphs
+                 if item.name == options[parameter_id].name),
+            weight,
+        ) for parameter_id, weight in targets]
+        self.assertTrue(set(morphs[0][1].vertex_indices).intersection(morphs[1][1].vertex_indices))
+
+        expected_positions = [list(value) for value in mesh.positions]
+        expected_scaled_normals = [list(value) for value in mesh.normals]
+        expected_uvs = [list(value) for value in mesh.uvs]
+        touched = set()
+        for _option, morph, weight in morphs:
+            for index, dp, dn, duv in zip(
+                morph.vertex_indices, morph.position_deltas,
+                morph.normal_deltas, morph.uv_deltas,
+            ):
+                for axis in range(3):
+                    expected_positions[index][axis] += dp[axis] * weight
+                    expected_scaled_normals[index][axis] += dn[axis] * weight * 0.65
+                for axis in range(2):
+                    expected_uvs[index][axis] += duv[axis] * weight
+                touched.add(index)
+        expected_normals = [tuple(value) for value in mesh.normals]
+        for index in touched:
+            normal = expected_scaled_normals[index]
+            length = math.sqrt(sum(component * component for component in normal))
+            expected_normals[index] = tuple(component / length for component in normal)
+
+        source_arrays = (mesh.positions, mesh.normals, mesh.uvs)
+        positions, normals, uvs = apply_viewer_morphs(
+            mesh, tuple((option.name, weight) for option, _morph, weight in morphs),
+        )
+        self.assertEqual(tuple(tuple(value) for value in expected_positions), positions)
+        self.assertEqual(tuple(expected_normals), normals)
+        self.assertEqual(tuple(tuple(value) for value in expected_uvs), uvs)
+        self.assertEqual(source_arrays, (mesh.positions, mesh.normals, mesh.uvs))
+        zero_weight = apply_viewer_morphs(mesh, (("Big_Brow", 0.0),))
+        self.assertEqual(source_arrays, zero_weight)
+
+    def test_preview_multiple_target_weights_and_unsupported_targets_fail_closed(self):
+        first = build_viewer_reference_preview(
+            "872", 0.31, mesh_name="avatar_head.llm",
+            morph_targets=(("872", 0.31), ("20001", 0.47)),
+        )
+        changed = build_viewer_reference_preview(
+            "872", 0.31, mesh_name="avatar_head.llm",
+            morph_targets=(("872", 0.31), ("20001", 0.73)),
+        )
+        self.assertEqual((("872", "Arced_Eyebrows", 0.31),
+                          ("20001", "Big_Brow", 0.47)), first.morph_parameters)
+        self.assertNotEqual(first.positions, changed.positions)
+        for invalid_targets in (
+            (("872", 0.31), ("872", 0.4)),
+            (("400", 0.31),),  # pinned mask-dependent target is excluded
+            (("not-a-pinned-id", 0.2),),
+            (("20001", 100.0),),
+            (("55", 0.3), ("658", 0.4)),  # two IDs alias one payload name
+        ):
+            with self.subTest(targets=invalid_targets), self.assertRaises(RiggingError):
+                build_viewer_reference_preview(
+                    "20001", 0.0, mesh_name="avatar_head.llm",
+                    morph_targets=invalid_targets,
+                )
 
     def test_pinned_head_big_brow_sparse_morph_changes_a_copy(self):
         asset = Path(__file__).parents[2] / "nexus_studio" / "data" / "viewer" / "avatar_head.llm"

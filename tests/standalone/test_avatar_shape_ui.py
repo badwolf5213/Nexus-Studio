@@ -343,11 +343,15 @@ class AvatarShapePanelTests(unittest.TestCase):
             self.window.viewer_reference_skin_neutral.setChecked(True)
             self.assertEqual("viewer_neutral_palette",
                              self.window._viewer_morph_reference_preview.skin_mode)
+            self.window.viewer_reference_extra_morph_add.click()
+            self.assertTrue(self.window._viewer_reference_extra_morph_weights)
             canvas = next(iter(self.window._canvases.values()))
             canvas._frame = object()
             self.assertTrue(self.window._open_project_path(path, add_recent=False))
         self.assertIsNone(self.window._viewer_morph_reference_preview)
         self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertEqual({}, self.window._viewer_reference_extra_morph_weights)
+        self.assertEqual(0, self.window.viewer_reference_extra_morph_table.rowCount())
         self.assertIsNone(canvas._frame)
         self.assertEqual(expected_scene, self.window.scene.to_dict())
         self.assertFalse(self.window.dirty)
@@ -410,6 +414,57 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.assertIsNone(canvas._frame)
         self.assertEqual(before, self.window.scene.to_dict())
         self.assertFalse(self.window.dirty)
+
+    def test_multiple_reference_morph_targets_have_independent_weights_and_cleanup(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        before_scene = self.window.scene.to_dict()
+        before_layout = self.window.layout.to_dict()
+        before_dirty = self.window.dirty
+        self.window.viewer_reference_morph_weight.setValue(0.25)
+        self.assertTrue(self.window.open_viewer_morph_reference_preview())
+        self.assertEqual(("20001",), tuple(
+            parameter_id for parameter_id, _name, _weight
+            in self.window._viewer_morph_reference_preview.morph_parameters
+        ))
+
+        extra_index = self.window.viewer_reference_extra_morph_selector.findData("872")
+        self.assertGreaterEqual(extra_index, 0)
+        self.window.viewer_reference_extra_morph_selector.setCurrentIndex(extra_index)
+        self.window.viewer_reference_extra_morph_add.click()
+        preview = self.window._viewer_morph_reference_preview
+        self.assertEqual(("20001", "872"), tuple(
+            parameter_id for parameter_id, _name, _weight in preview.morph_parameters
+        ))
+        extra_weight = self.window.viewer_reference_extra_morph_table.cellWidget(0, 1)
+        self.assertIsNotNone(extra_weight)
+        extra_weight.setValue(0.45)
+        preview = self.window._viewer_morph_reference_preview
+        self.assertEqual(0.45, preview.morph_parameters[1][2])
+        self.assertIn("Big_Brow (ID 20001) weight 0.25", self.window.viewer_reference_preview_status.text())
+        self.assertIn("Arced_Eyebrows (ID 872) weight 0.45", self.window.viewer_reference_preview_status.text())
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
+
+        self.window.viewer_reference_extra_morph_table.selectRow(0)
+        self.window.viewer_reference_extra_morph_remove.click()
+        self.assertEqual(("20001",), tuple(
+            parameter_id for parameter_id, _name, _weight
+            in self.window._viewer_morph_reference_preview.morph_parameters
+        ))
+        QTest.keyClick(next(iter(self.window._canvases.values())), Qt.Key.Key_Escape)
+        self.assertIsNone(self.window._viewer_morph_reference_preview)
+        self.assertEqual({}, self.window._viewer_morph_reference_viewports)
+        self.assertEqual({}, self.window._viewer_reference_extra_morph_weights)
+        self.assertEqual(0, self.window.viewer_reference_extra_morph_table.rowCount())
+        self.assertGreaterEqual(
+            self.window.viewer_reference_extra_morph_selector.findData("872"), 0,
+        )
+        self.assertEqual(before_scene, self.window.scene.to_dict())
+        self.assertEqual(before_layout, self.window.layout.to_dict())
+        self.assertEqual(before_dirty, self.window.dirty)
 
     def test_shape_xml_import_original_export_current_export_and_undo(self):
         from unittest.mock import patch

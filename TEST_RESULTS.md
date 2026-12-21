@@ -2,7 +2,7 @@
 
 ## Neutral Viewer skinning across explicit weighted reference LODs (2026-12-21)
 
-At pinned Viewer revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`, the opt-in neutral skin mode accepts six verified weighted LOD 0 bases and 15 available face-only LOD 1-3 selectors. The pinned `avatar_lad.xml` references and the hash-verified mesh catalog provide each LOD's exact base mesh. The face-only LOD file contributes only its own face set; its referenced LOD 0 mesh supplies the positions, scalar weights, joint names, and morph payload. This follows the pinned Viewer `indra/llappearance/llpolymesh.cpp` `setupLOD` path, which shares the referenced LOD 0 coordinate and weight arrays. The mapping comes from the pinned XML and Viewer source, not inferred correspondence.
+At pinned Viewer revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7`, the opt-in neutral skin mode accepts six verified weighted LOD 0 bases and 15 available face-only LOD 1-3 selectors. The pinned `avatar_lad.xml` references and the hash-verified mesh catalog provide each LOD's exact base mesh. The face-only LOD file contributes only its own face set; its referenced LOD 0 mesh supplies the positions, scalar weights, joint names, and morph payload. This follows the pinned Viewer `indra/llappearance/llpolymesh.cpp` `setupLOD` path, which shares the referenced LOD 0 coordinate and weight arrays. The mapping comes from the pinned XML and Viewer source, not inferred correspondence. The preview also supports multiple uniquely selected targets on one mesh, each resolved by its exact pinned parameter ID, name, payload, and allowed weight range. Position and UV deltas are additive on copied arrays; softened normal deltas accumulate against copied base normals and touched normals are normalized after accumulation. Raw rendering remains the default and neutral skinning remains opt-in. Mask-dependent targets and distinct parameter IDs that alias the same morph payload name are rejected from simultaneous application.
 
 | LOD | Selector and explicit weighted base | Faces | Base vertices / weights | Palette entries |
 | ---: | --- | ---: | ---: | ---: |
@@ -29,8 +29,8 @@ Raw preview remains the default. Skinning applies the existing source-formula pa
 Focused checks in `C:\src\.aurora-nexus-ui-test-env` (CPython 3.11.9, `PySide6-Essentials==6.12.1`):
 
 - `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_skinning.py -v` - **8 passed, 0 failed, 0 skipped**. Exercises all six base palettes and all 15 LOD selectors, explicit base mapping, copied output, and invalid data.
-- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_morphs.py -v` - **16 passed, 0 failed, 0 skipped**.
-- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_avatar_shape_ui.py -v` - **10 passed, 0 failed, 0 skipped**. Exercises all 21 eligible selectors and raw/skin switching; project switching with skin enabled on `avatar_upper_body_3.llm`, cancellation, and unchanged scene/save data are also covered.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_viewer_morphs.py -v` - **18 passed, 0 failed, 0 skipped**.
+- `& 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p test_avatar_shape_ui.py -v` - **11 passed, 0 failed, 0 skipped**. Exercises independent target weights, removal, and preview cleanup, plus all 21 eligible selectors and raw/skin switching; project switching with skin enabled on `avatar_upper_body_3.llm`, cancellation, and unchanged scene/save data are also covered.
 - `git diff --check` - passed.
 
 ## Pinned Viewer header and model-view placement assessment (2026-12-21)
