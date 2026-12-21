@@ -1097,6 +1097,36 @@ Validation in the existing isolated `C:\src\.aurora-nexus-ui-test-env`
 - `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_viewer_morphs.py' -v` — **8 passed, 0 failed, 0 skipped**.
 - `$env:QT_QPA_PLATFORM='offscreen'; & 'C:\src\.aurora-nexus-ui-test-env\Scripts\python.exe' -m unittest discover -s tests/standalone -p 'test_avatar_shape_ui.py' -v` — **8 passed, 0 failed, 0 skipped**.
 
+### Runtime Viewer output availability check (2026-12-20)
+
+No numerical arrays from a running Viewer were produced in this environment.
+The pinned C++ source was inspected, but the inspected workspaces contain no
+build of revision `6ecec6386d172cf074d7b5ee7cf7ce41a4f3f7d7` or configured local
+checkout/build for that revision. The NLG checkout is Rust, with the live
+`scene::morph::morphed` path available in source, but it has no `target` build
+output or executable in the inspected checkout/build directory. `cargo`,
+`rustc`, CMake, and MSVC `cl` are unavailable on PATH, so that source path could
+not be compiled or invoked here. The NLG implementation is itself a translated
+and modified Viewer implementation; it was not used as a substitute runtime
+oracle.
+
+The seven NLG `.llm` files do byte-match the pinned meshes, but NLG's bundled
+`avatar_lad.xml` is different (371,349 bytes, SHA-256
+`33e0a61703cd757e641adb8e0a0a336357daf103cb774653c9391e4264da2d28`, compared
+with the pinned XML hash above). The available installed Firestorm executable
+reports version `7.2.5.81788` in `build_data.json`; no evidence ties that binary
+to the pinned source revision, and this check did not have an interface to
+export its intermediate geometry deterministically. It was not used for
+comparison.
+
+Blocker: a runtime output comparison needs either a build of the exact pinned
+Viewer source exposing neutral-base morph arrays, or an available NLG Rust
+toolchain plus a harness that feeds the exact pinned `avatar_lad.xml` and mesh
+bytes through its live `morphed` implementation. Until then, the claim remains
+limited to the source-level formula comparison above. No test result or
+implementation claim changed in this check; the focused Python tests were
+rerun and passed as recorded above.
+
 ### Investigation of the seven mask-dependent morphs (2026-12-20)
 
 The authoritative source checked was Second Life Viewer revision
