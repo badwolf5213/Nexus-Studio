@@ -1,5 +1,14 @@
 # Test results
 
+## First `qt_app.py` split: clothing fit workers (2026-12-22)
+
+`_ClothingFitWorker`, `_GeometryFitWorker` and their signal classes moved unchanged from `qt_app.py` to `clothing_fit_workers.py`; `qt_app.py` imports the two workers. No behavior change is intended.
+
+- Full `tests/standalone` suite on Linux, Python 3.13.18, PySide6 6.12.1, `QT_QPA_PLATFORM=offscreen`, with test classes (and individual tests from the slowest classes) run in separate processes: **526 run, 525 passed, 0 failed, 1 skipped** both before and after the move. The skip is `test_generated_3d_text_starts_without_uvs`, which needs Arial.
+- The moved code was compared with the original and is identical. `compileall` and `git diff --check` passed.
+- The offscreen UI tests start the clearance analysis and the surface-offset preview through the window. No UI test starts the smoothing or outside-clearance previews.
+- No Windows desktop, packaged build, Viewer or in-world check was performed.
+
 ## Temporary assembled Viewer reference preview with LOD 0 eyes (2026-12-21)
 
 Avatar Studio keeps the existing single-mesh raw reference preview as the default and has an optional temporary assembly mode. At LOD 0 it can show six hash-verified weighted references (head, hair, eyelashes, upper body, lower body, and skirt) plus separate left and right instances of the hash-verified, unweighted `avatar_eye.llm`. At LOD 1, 2, or 3 it shows only the five exact weighted face-only meshes (head, hair, upper body, lower body, and skirt); eyes and unavailable eyelashes are excluded at those LODs. Weighted mesh and left/right eye visibility controls are independent.
