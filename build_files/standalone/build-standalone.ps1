@@ -72,8 +72,7 @@ try {
         "--add-data", ((Join-Path $brand "Nexus_Emblem_Clean.png") + ";nexus-art"),
         "--add-data", ($icon + ";nexus-art"),
         "--add-data", ((Join-Path $brand "Nexus_Banner.png") + ";nexus-art"),
-        "--add-data", ((Join-Path $repo "nexus_studio\data\avatar_shape_parameters.json") + ";nexus_studio\data"),
-        "--add-data", ((Join-Path $repo "nexus_studio\data\viewer_collision_baselines.json") + ";nexus_studio\data"),
+        "--add-data", ((Join-Path $repo "nexus_studio\data") + ";nexus_studio\data"),
         "--add-data", ($buildInfo + ";.")
     )
     foreach ($document in $applicationDocs) {
