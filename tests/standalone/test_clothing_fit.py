@@ -163,6 +163,30 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
         with self.assertRaisesRegex(SceneError, "inside the body"):
             create_clearance_fit_preview(self.scene, self.body.id, self.garment.id, [1], 0.2)
 
+    def test_preview_displacement_is_reported_in_world_metres(self):
+        parent = self.scene.add_box("Parent", (1.0, 1.0, 1.0))
+        parent.scale = (2.0, 2.0, 2.0)
+        parent.rotation_degrees = (0.0, 30.0, 0.0)
+        self.garment.parent_id = parent.id
+        self.garment.scale = (0.1, 0.1, 0.1)
+        self.garment.rotation_degrees = (10.0, 0.0, 45.0)
+        preview = create_surface_offset_preview(self.scene, self.garment.id, [0, 1], 0.1)
+        self.assertAlmostEqual(0.1, preview.maximum_displacement, places=9)
+        self.assertAlmostEqual(0.1, preview.mean_displacement, places=9)
+
+        self.garment.parent_id = None
+        self.garment.rotation_degrees = (0.0, 0.0, 0.0)
+        self.garment.scale = (0.5, 0.5, 0.5)
+        self.garment.position = (1.3, 0.0, 0.0)  # nearest faces are 0.175 m from the body
+        clearance = create_clearance_fit_preview(
+            self.scene, self.body.id, self.garment.id, [0], 0.3)
+        self.assertAlmostEqual(0.125, clearance.maximum_displacement, places=9)
+
+        full = create_smooth_fit_preview(self.scene, self.garment.id, [0, 1, 2, 3])
+        self.garment.scale = (1.0, 1.0, 1.0)
+        unscaled = create_smooth_fit_preview(self.scene, self.garment.id, [0, 1, 2, 3])
+        self.assertAlmostEqual(unscaled.maximum_displacement * 0.5, full.maximum_displacement, places=9)
+
     def test_animation_batch_is_discrete_read_only_and_reports_worst_sample(self):
         rig = self.scene.create_skeleton("Garment rig")
         self.scene.bind_mesh(self.garment.id, rig.id)

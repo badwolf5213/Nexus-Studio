@@ -153,6 +153,12 @@ def _ensure_rest_fitting(scene: Scene, obj):
         raise SceneError("Committed fitting edits require the neutral rest pose with no active avatar shape")
 
 
+def _world_displacements(matrix, original, proposed, indices) -> list[float]:
+    """Measure vertex movement in world metres, independent of the garment's scale."""
+    return [math.dist(_transform_point(matrix, original[index]), _transform_point(matrix, proposed[index]))
+            for index in indices]
+
+
 def create_surface_offset_preview(scene: Scene, garment_id: str, vertex_indices,
                                   distance: float, *, cancel_event=None, progress=None) -> GeometryFitPreview:
     """Create a detached world-normal offset preview, committed in neutral rest space only."""
@@ -208,7 +214,7 @@ def create_surface_offset_preview(scene: Scene, garment_id: str, vertex_indices,
         local_delta = tuple(sum(inverse[row][column] * world_delta[column] for column in range(3))
                             for row in range(3))
         proposed[index] = tuple(obj.mesh.vertices[index][axis] + local_delta[axis] for axis in range(3))
-    changes = [math.dist(obj.mesh.vertices[index], proposed[index]) for index in selected]
+    changes = _world_displacements(matrix, obj.mesh.vertices, proposed, selected)
     _check_cancel(cancel_event)
     return GeometryFitPreview(garment_id, "surface_offset", _fit_fingerprint(scene, garment_id),
                               tuple(obj.mesh.vertices), tuple(proposed), tuple(selected),
@@ -259,7 +265,7 @@ def create_smooth_fit_preview(scene: Scene, garment_id: str, vertex_indices, *,
                                           + average[axis] * strength for axis in range(3))
         current = next_vertices
     changed = tuple(index for index in selected if current[index] != original[index])
-    displacement = [math.dist(original[index], current[index]) for index in changed]
+    displacement = _world_displacements(_world_matrices(scene)[garment_id], original, current, changed)
     _check_cancel(cancel_event)
     return GeometryFitPreview(garment_id, "smooth", _fit_fingerprint(scene, garment_id),
                               tuple(original), tuple(current), changed, max(displacement, default=0.0),
@@ -338,7 +344,7 @@ def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
         proposed[index] = tuple(garment.mesh.vertices[index][axis] + local_delta[axis]
                                 for axis in range(3))
         changed.append(index)
-    displacement = [math.dist(garment.mesh.vertices[index], proposed[index]) for index in changed]
+    displacement = _world_displacements(garment_matrix, garment.mesh.vertices, proposed, changed)
     _check_cancel(cancel_event)
     return GeometryFitPreview(
         garment_id, "clearance_adjustment", _fit_fingerprint(scene, garment_id, body_id),
