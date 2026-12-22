@@ -195,6 +195,27 @@ class AnimationPanelTests(unittest.TestCase):
             self.assertTrue(self.window.clothing_fit_apply_geometry_button.isEnabled())
             self.window.cancel_clothing_geometry_preview()
 
+    def test_every_fit_preview_button_builds_a_measured_preview(self):
+        _body, garment = self._measured_fit_scene()
+        self.window.clothing_fit_threshold.setValue(0.2)
+        before = list(garment.mesh.vertices)
+        for button, operation in (
+                (self.window.clothing_fit_offset_preview_button, "surface_offset"),
+                (self.window.clothing_fit_smooth_preview_button, "smooth"),
+                (self.window.clothing_fit_clearance_preview_button, "clearance_adjustment")):
+            with self.subTest(operation=operation):
+                button.click()
+                self._wait_for_fit_preview()
+                preview = self.window._clothing_geometry_preview
+                self.assertIsNotNone(preview, self.window.clothing_fit_report.text())
+                self.assertEqual(operation, preview.operation)
+                self.assertTrue(preview.affected_vertices)
+                self.assertIsNotNone(preview.comparison)
+                self.assertTrue(self.window.clothing_fit_apply_geometry_button.isEnabled())
+                self.assertEqual(before, garment.mesh.vertices)
+                self.window.clothing_fit_cancel_geometry_button.click()
+                self.assertIsNone(self.window._clothing_geometry_preview)
+
     def test_fit_preview_uses_falloff_controls(self):
         self._measured_fit_scene()
         self.assertEqual(0.0, self.window.clothing_fit_falloff_radius.value())

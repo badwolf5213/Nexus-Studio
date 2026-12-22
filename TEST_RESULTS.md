@@ -6,10 +6,19 @@ Offset, Smooth and Clearance previews now report movement in world metres, compa
 
 Tests compare each proposed report with a fresh analysis after approval, and cover curve values, radius 0, split seams, separate pieces, stale bodies and body parents, unusable bodies, cancel and undo. Validation ran on Linux (CPython 3.13.18, `PySide6-Essentials==6.12.1`, offscreen Qt):
 
-- `python -m pytest -q -n 4 tests/standalone` - **541 passed, 0 failed, 1 skipped**.
+- `python -m pytest -q -n 4 tests/standalone` - **542 passed, 0 failed, 1 skipped**, after merging the worker split below. The UI tests now start all three previews from their buttons.
 - Timing on synthetic spheres of 4,514 vertices each: Analyze took 7.4 s, a clearance preview of every vertex with comparison 15.2 s, and an offset preview of 200 vertices with comparison 7.3 s.
 
 OpenGL drawing was not available in that environment. No Windows desktop review, Viewer check or in-world check was performed.
+
+## First `qt_app.py` split: clothing fit workers (2026-12-22)
+
+`_ClothingFitWorker`, `_GeometryFitWorker` and their signal classes moved unchanged from `qt_app.py` to `clothing_fit_workers.py`; `qt_app.py` imports the two workers. No behavior change is intended.
+
+- Full `tests/standalone` suite on Linux, Python 3.13.18, PySide6 6.12.1, `QT_QPA_PLATFORM=offscreen`, with test classes (and individual tests from the slowest classes) run in separate processes: **526 run, 525 passed, 0 failed, 1 skipped** both before and after the move. The skip is `test_generated_3d_text_starts_without_uvs`, which needs Arial.
+- The moved code was compared with the original and is identical. `compileall` and `git diff --check` passed.
+- The offscreen UI tests start the clearance analysis and the surface-offset preview through the window. No UI test starts the smoothing or outside-clearance previews.
+- No Windows desktop, packaged build, Viewer or in-world check was performed.
 
 ## Temporary assembled Viewer reference preview with LOD 0 eyes (2026-12-21)
 
