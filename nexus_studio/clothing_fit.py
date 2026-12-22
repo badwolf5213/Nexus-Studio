@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import heapq
 import math
 import hashlib
 import json
@@ -140,6 +141,7 @@ class GeometryFitPreview:
     reference_body_id: str | None = None
     comparison: ClothingFitComparison | None = None
     comparison_unavailable: str = ""
+    falloff_vertices: tuple[int, ...] = ()
 
 
 def _fit_fingerprint(scene: Scene, object_id: str, reference_body_id: str | None = None) -> str:
@@ -187,6 +189,74 @@ def _ensure_rest_fitting(scene: Scene, obj):
         raise SceneError("Committed fitting edits require the neutral rest pose with no active avatar shape")
 
 
+FALLOFF_CURVES = ("smooth", "linear", "hard")
+
+
+@dataclass(frozen=True)
+class _Falloff:
+    """Influence spread over the garment surface from the selected vertices."""
+
+    weights: dict[int, float]  # selected vertices are 1.0
+    sources: dict[int, int]  # the position group each vertex follows
+    groups: list[int]  # vertices sharing a position share a group, so split seams move together
+
+
+def _surface_falloff(world_points, faces, selected, radius, curve, cancel_event=None) -> _Falloff | None:
+    """Weight vertices by distance along garment edges; None keeps the selection-only behavior."""
+    if (isinstance(radius, bool) or not isinstance(radius, (int, float))
+            or not math.isfinite(radius) or not 0.0 <= radius <= 1000):
+        raise SceneError("Falloff radius must be finite and between zero and 1,000 metres")
+    if curve not in FALLOFF_CURVES:
+        raise SceneError("Choose a smooth, linear, or hard falloff curve")
+    if radius == 0:
+        return None
+    lookup: dict[tuple, int] = {}
+    groups = []
+    positions = []
+    for index, point in enumerate(world_points):
+        key = tuple(round(value, 6) for value in point)
+        if key not in lookup:
+            lookup[key] = len(positions)
+            positions.append(point)
+        groups.append(lookup[key])
+    neighbors = [set() for _ in positions]
+    for face_index, face in enumerate(faces):
+        if face_index % 256 == 0:
+            _check_cancel(cancel_event)
+        for left, right in zip(face, face[1:] + face[:1]):
+            first, second = groups[left], groups[right]
+            if first != second:
+                neighbors[first].add(second)
+                neighbors[second].add(first)
+    distances = {groups[index]: 0.0 for index in selected}
+    sources = {group: group for group in distances}
+    queue = [(0.0, group) for group in sorted(distances)]
+    visited = 0
+    while queue:
+        distance, group = heapq.heappop(queue)
+        if distance > distances[group]:
+            continue
+        visited += 1
+        if visited % 256 == 0:
+            _check_cancel(cancel_event)
+        for neighbor in sorted(neighbors[group]):
+            reached = distance + math.dist(positions[group], positions[neighbor])
+            if reached <= radius and reached < distances.get(neighbor, math.inf):
+                distances[neighbor] = reached
+                sources[neighbor] = sources[group]
+                heapq.heappush(queue, (reached, neighbor))
+
+    def weight(distance):
+        amount = 1.0 - distance / radius
+        if curve == "hard":
+            return 1.0
+        return amount if curve == "linear" else amount * amount * (3.0 - 2.0 * amount)
+
+    weights = {index: weight(distances[group]) for index, group in enumerate(groups) if group in distances}
+    weights = {index: value for index, value in weights.items() if value > 0.0}
+    return _Falloff(weights, {index: sources[groups[index]] for index in weights}, groups)
+
+
 def _world_displacements(matrix, original, proposed, indices) -> list[float]:
     """Measure vertex movement in world metres, independent of the garment's scale."""
     return [math.dist(_transform_point(matrix, original[index]), _transform_point(matrix, proposed[index]))
@@ -194,7 +264,9 @@ def _world_displacements(matrix, original, proposed, indices) -> list[float]:
 
 
 def create_surface_offset_preview(scene: Scene, garment_id: str, vertex_indices,
-                                  distance: float, *, cancel_event=None, progress=None) -> GeometryFitPreview:
+                                  distance: float, *, falloff_radius: float = 0.0,
+                                  falloff_curve: str = "smooth", cancel_event=None,
+                                  progress=None) -> GeometryFitPreview:
     """Create a detached world-normal offset preview, committed in neutral rest space only."""
     obj = scene.objects.get(garment_id)
     if obj is None or obj.mesh is None:
@@ -217,6 +289,8 @@ def create_surface_offset_preview(scene: Scene, garment_id: str, vertex_indices,
         if index % 512 == 0:
             _check_cancel(cancel_event)
         world_points.append(_transform_point(matrix, point))
+    falloff = _surface_falloff(world_points, obj.mesh.faces, selected, falloff_radius, falloff_curve,
+                               cancel_event)
     normals = [[0.0, 0.0, 0.0] for _ in world_points]
     for face_index, face in enumerate(obj.mesh.faces):
         if face_index % 256 == 0:
@@ -234,30 +308,49 @@ def create_surface_offset_preview(scene: Scene, garment_id: str, vertex_indices,
                      a[0] * b[1] - a[1] * b[0])
             for vertex in (face[0], face[index], face[index + 1]):
                 normals[vertex] = [normals[vertex][axis] + cross[axis] for axis in range(3)]
+    if falloff is not None:
+        # Both sides of a split seam need one shared direction, or the offset would open it.
+        shared: dict[int, list[float]] = {}
+        for index in falloff.weights:
+            total = shared.setdefault(falloff.groups[index], [0.0, 0.0, 0.0])
+            for axis in range(3):
+                total[axis] += normals[index][axis]
+        for index in falloff.weights:
+            total = shared[falloff.groups[index]]
+            # Opposite-facing coincident layers cancel out; they keep their own directions.
+            if math.dist(total, (0.0, 0.0, 0.0)) > 1e-6 * math.dist(normals[index], (0.0, 0.0, 0.0)):
+                normals[index] = total
+    selected_set = set(selected)
+    affected = selected if falloff is None else sorted(falloff.weights)
     proposed = list(obj.mesh.vertices)
-    for selected_index, index in enumerate(selected):
+    for selected_index, index in enumerate(affected):
         if selected_index % 256 == 0:
             _check_cancel(cancel_event)
             if progress is not None:
-                progress(selected_index, max(1, len(selected)), "Preparing detached offset positions")
+                progress(selected_index, max(1, len(affected)), "Preparing detached offset positions")
         vector = normals[index]
         magnitude = math.sqrt(sum(value * value for value in vector))
         if magnitude <= 1e-12 or not math.isfinite(magnitude):
+            if index not in selected_set:
+                continue
             raise SceneError(f"Vertex {index} has no reliable adjacent surface normal")
-        world_delta = [float(distance) * value / magnitude for value in vector]
+        amount = float(distance) if falloff is None else float(distance) * falloff.weights[index]
+        world_delta = [amount * value / magnitude for value in vector]
         local_delta = tuple(sum(inverse[row][column] * world_delta[column] for column in range(3))
                             for row in range(3))
         proposed[index] = tuple(obj.mesh.vertices[index][axis] + local_delta[axis] for axis in range(3))
-    changes = _world_displacements(matrix, obj.mesh.vertices, proposed, selected)
+    changes = _world_displacements(matrix, obj.mesh.vertices, proposed, affected)
     _check_cancel(cancel_event)
     return GeometryFitPreview(garment_id, "surface_offset", _fit_fingerprint(scene, garment_id),
-                              tuple(obj.mesh.vertices), tuple(proposed), tuple(selected),
-                              max(changes, default=0.0), sum(changes) / len(changes))
+                              tuple(obj.mesh.vertices), tuple(proposed), tuple(affected),
+                              max(changes, default=0.0), sum(changes) / len(changes),
+                              falloff_vertices=tuple(sorted(set(affected) - selected_set)))
 
 
 def create_smooth_fit_preview(scene: Scene, garment_id: str, vertex_indices, *,
                               strength: float = 0.5, iterations: int = 1,
-                              preserve_boundary: bool = True, cancel_event=None,
+                              preserve_boundary: bool = True, falloff_radius: float = 0.0,
+                              falloff_curve: str = "smooth", cancel_event=None,
                               progress=None) -> GeometryFitPreview:
     """Create adjacency-based smoothing preview restricted to selected connected vertices."""
     obj = scene.objects.get(garment_id)
@@ -280,36 +373,59 @@ def create_smooth_fit_preview(scene: Scene, garment_id: str, vertex_indices, *,
         for left, right in zip(face, face[1:] + face[:1]):
             neighbors[left].add(right)
             neighbors[right].add(left)
-    selected_set = set(selected)
+    matrix = _world_matrices(scene)[garment_id]
+    falloff = _surface_falloff([_transform_point(matrix, point) for point in obj.mesh.vertices],
+                               obj.mesh.faces, selected, falloff_radius, falloff_curve, cancel_event)
+    region = selected
+    region_set = selected_set = set(selected)
+    if falloff is not None:
+        region = sorted(falloff.weights)
+        region_set = set(region)
+        # Average over one neighbor per position, shared by both sides of a split seam.
+        representative: dict[int, int] = {}
+        for index, group in enumerate(falloff.groups):
+            representative.setdefault(group, index)
+        shared: dict[int, set] = {}
+        for index in region:
+            shared.setdefault(falloff.groups[index], set()).update(
+                representative[falloff.groups[item]] for item in neighbors[index]
+                if falloff.groups[item] != falloff.groups[index])
+        for index in region:
+            neighbors[index] = shared[falloff.groups[index]]
     current = list(obj.mesh.vertices)
     original = list(obj.mesh.vertices)
     for iteration in range(iterations):
         _check_cancel(cancel_event)
         next_vertices = list(current)
-        for selected_index, index in enumerate(selected):
+        for selected_index, index in enumerate(region):
             if selected_index % 256 == 0 and progress is not None:
-                progress(iteration * len(selected) + selected_index,
-                         iterations * len(selected), "Smoothing selected garment region")
-            adjacent = sorted(neighbors[index] & selected_set)
+                progress(iteration * len(region) + selected_index,
+                         iterations * len(region), "Smoothing selected garment region")
+            adjacent = sorted(neighbors[index] & region_set)
             if not adjacent or (preserve_boundary and len(adjacent) < 2):
                 continue
             average = tuple(sum(current[item][axis] for item in adjacent) / len(adjacent)
                             for axis in range(3))
-            next_vertices[index] = tuple(current[index][axis] * (1.0 - strength)
-                                          + average[axis] * strength for axis in range(3))
+            blend = strength if falloff is None else strength * falloff.weights[index]
+            next_vertices[index] = tuple(current[index][axis] * (1.0 - blend)
+                                          + average[axis] * blend for axis in range(3))
         current = next_vertices
-    changed = tuple(index for index in selected if current[index] != original[index])
-    displacement = _world_displacements(_world_matrices(scene)[garment_id], original, current, changed)
+    changed = tuple(index for index in region if current[index] != original[index])
+    displacement = _world_displacements(matrix, original, current, changed)
     _check_cancel(cancel_event)
     return GeometryFitPreview(garment_id, "smooth", _fit_fingerprint(scene, garment_id),
                               tuple(original), tuple(current), changed, max(displacement, default=0.0),
-                              sum(displacement) / len(displacement) if displacement else 0.0)
+                              sum(displacement) / len(displacement) if displacement else 0.0,
+                              falloff_vertices=tuple(index for index in changed if index not in selected_set))
 
 
 def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
-                                 vertex_indices, clearance: float, *, cancel_event=None,
+                                 vertex_indices, clearance: float, *, falloff_radius: float = 0.0,
+                                 falloff_curve: str = "smooth", cancel_event=None,
                                  progress=None, body_surface=None) -> GeometryFitPreview:
     """Move selected outside garment vertices to clearance from a qualified closed body.
+
+    Falloff vertices follow the nearest selected vertex by a reduced amount.
 
     ``body_surface`` optionally reuses a surface already prepared from this same body.
     """
@@ -336,6 +452,8 @@ def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
         if index % 512 == 0:
             _check_cancel(cancel_event)
         garment_points.append(_transform_point(garment_matrix, point))
+    falloff = _surface_falloff(garment_points, garment.mesh.faces, selected, falloff_radius,
+                               falloff_curve, cancel_event)
     if body_surface is None:
         body_surface = _prepare_body_surface(scene, body_id, cancel_event, progress)
     body_points, tree, qualification = body_surface.points, body_surface.tree, body_surface.qualification
@@ -344,7 +462,7 @@ def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
                          + "; ".join(qualification.reasons[:4]))
     proposed = list(garment.mesh.vertices)
     changed = []
-    distances = []
+    selected_deltas = {}
     for selected_index, index in enumerate(selected):
         if selected_index % 64 == 0:
             _check_cancel(cancel_event)
@@ -359,7 +477,6 @@ def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
                      0.41421356237 / direction_length)
         if _ray_hits(tree, point, direction, cancel_event) % 2 == 1:
             raise SceneError(f"Vertex {index} is inside the body; automatic outward direction is not approved")
-        distances.append(distance)
         if distance + 1e-9 >= clearance:
             continue
         closest = tuple(sum(body_points[triangle[slot]][axis] * barycentric[slot]
@@ -374,13 +491,25 @@ def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
         proposed[index] = tuple(garment.mesh.vertices[index][axis] + local_delta[axis]
                                 for axis in range(3))
         changed.append(index)
+        if falloff is not None:
+            selected_deltas.setdefault(falloff.groups[index], local_delta)
+    followers = []
+    if falloff is not None:
+        for index in sorted(set(falloff.weights) - set(selected)):
+            local_delta = selected_deltas.get(falloff.sources[index])
+            if local_delta is None:
+                continue
+            proposed[index] = tuple(garment.mesh.vertices[index][axis] + local_delta[axis] * falloff.weights[index]
+                                    for axis in range(3))
+            followers.append(index)
+        changed = sorted(changed + followers)
     displacement = _world_displacements(garment_matrix, garment.mesh.vertices, proposed, changed)
     _check_cancel(cancel_event)
     return GeometryFitPreview(
         garment_id, "clearance_adjustment", _fit_fingerprint(scene, garment_id, body_id),
         tuple(garment.mesh.vertices), tuple(proposed), tuple(changed),
         max(displacement, default=0.0), sum(displacement) / len(displacement) if displacement else 0.0,
-        body_id,
+        body_id, falloff_vertices=tuple(followers),
     )
 
 
@@ -408,7 +537,8 @@ def _worsened_vertices(before: ClothingClearanceReport, after: ClothingClearance
 
 def build_clothing_fit_preview(scene: Scene, garment_id: str, operation: str, vertex_indices,
                                value: float = 0.0, *, body_id: str | None = None,
-                               threshold: float = 0.005, compare: bool = True, cancel_event=None,
+                               threshold: float = 0.005, compare: bool = True,
+                               falloff_radius: float = 0.0, falloff_curve: str = "smooth", cancel_event=None,
                                progress=None) -> GeometryFitPreview:
     """Create one detached fitting preview and measure it against the reference body.
 
@@ -418,19 +548,20 @@ def build_clothing_fit_preview(scene: Scene, garment_id: str, operation: str, ve
     if operation not in {"offset", "smooth", "clearance"}:
         raise SceneError("Choose an offset, smoothing, or clearance fitting preview")
     options = {"cancel_event": cancel_event, "progress": progress}
+    falloff = {"falloff_radius": falloff_radius, "falloff_curve": falloff_curve}
     surface = None
     if operation == "offset":
-        preview = create_surface_offset_preview(scene, garment_id, vertex_indices, value, **options)
+        preview = create_surface_offset_preview(scene, garment_id, vertex_indices, value, **falloff, **options)
     elif operation == "smooth":
         preview = create_smooth_fit_preview(scene, garment_id, vertex_indices, strength=0.35,
-                                            iterations=2, preserve_boundary=True, **options)
+                                            iterations=2, preserve_boundary=True, **falloff, **options)
     else:
         body = scene.objects.get(body_id)
         if (body is not None and body.mesh is not None and body_id != garment_id
                 and len(body.mesh.vertices) <= MAX_TRANSFER_VERTICES):
             surface = _prepare_body_surface(scene, body_id, cancel_event, progress)
         preview = create_clearance_fit_preview(scene, body_id, garment_id, vertex_indices, value,
-                                               body_surface=surface, **options)
+                                               body_surface=surface, **falloff, **options)
     if not compare:
         return replace(preview, comparison_unavailable="comparison is turned off")
     if body_id is None:

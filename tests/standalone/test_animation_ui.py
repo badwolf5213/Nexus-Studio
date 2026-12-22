@@ -191,6 +191,18 @@ class AnimationPanelTests(unittest.TestCase):
             self.assertTrue(self.window.clothing_fit_apply_geometry_button.isEnabled())
             self.window.cancel_clothing_geometry_preview()
 
+    def test_fit_preview_uses_falloff_controls(self):
+        self._measured_fit_scene()
+        self.assertEqual(0.0, self.window.clothing_fit_falloff_radius.value())
+        self.window.clothing_fit_falloff_radius.setValue(0.6)
+        self.window.clothing_fit_falloff_curve.setCurrentIndex(
+            self.window.clothing_fit_falloff_curve.findData("linear"))
+        self.window.preview_clothing_surface_offset()
+        self._wait_for_fit_preview()
+        self.assertEqual(4, len(self.window._clothing_geometry_preview.falloff_vertices))
+        self.assertIn("8 vertices (4 by falloff)", self.window.clothing_fit_report.text())
+        self.window.cancel_clothing_geometry_preview()
+
     def test_shape_batch_ui_runs_selected_neutral_configuration(self):
         import time
         from PySide6.QtCore import Qt

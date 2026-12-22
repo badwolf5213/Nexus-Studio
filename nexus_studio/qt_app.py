@@ -6135,6 +6135,17 @@ class NexusMainWindow(QMainWindow):
         self.clothing_fit_offset.setDecimals(5)
         self.clothing_fit_offset.setSuffix(" m")
         fit_form.addRow("Selected-region surface offset", self.clothing_fit_offset)
+        self.clothing_fit_falloff_radius = self._number(0.0, 0.0, 1000.0)
+        self.clothing_fit_falloff_radius.setDecimals(5)
+        self.clothing_fit_falloff_radius.setSuffix(" m")
+        self.clothing_fit_falloff_radius.setToolTip(
+            "Blend the adjustment into nearby vertices, measured along the garment surface. "
+            "0 moves only the selected vertices.")
+        fit_form.addRow("Falloff radius", self.clothing_fit_falloff_radius)
+        self.clothing_fit_falloff_curve = QComboBox()
+        for label, curve in (("Smooth", "smooth"), ("Linear", "linear"), ("Hard", "hard")):
+            self.clothing_fit_falloff_curve.addItem(label, curve)
+        fit_form.addRow("Falloff curve", self.clothing_fit_falloff_curve)
         self.clothing_fit_compare_toggle = QCheckBox("Measure fit before and after (slower on dense meshes)")
         self.clothing_fit_compare_toggle.setChecked(True)
         fit_form.addRow(self.clothing_fit_compare_toggle)
@@ -6868,6 +6879,8 @@ class NexusMainWindow(QMainWindow):
                 self._clothing_geometry_preview_completed, self._clothing_geometry_preview_progress,
                 body_id, fingerprint, {
                     "threshold": self.clothing_fit_threshold.value(), "compare": compare,
+                    "falloff_radius": self.clothing_fit_falloff_radius.value(),
+                    "falloff_curve": self.clothing_fit_falloff_curve.currentData(),
                 },
             )
         except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
@@ -6941,7 +6954,8 @@ class NexusMainWindow(QMainWindow):
         self.clothing_fit_apply_geometry_button.setEnabled(bool(preview.affected_vertices))
         self.clothing_fit_cancel_geometry_button.setEnabled(True)
         self.clothing_fit_report.setText(
-            f"Detached {preview.operation.replace('_', ' ')} preview: {len(preview.affected_vertices):,} vertices; "
+            f"Detached {preview.operation.replace('_', ' ')} preview: {len(preview.affected_vertices):,} vertices "
+            f"({len(preview.falloff_vertices):,} by falloff); "
             f"maximum displacement {preview.maximum_displacement:.6g} m, mean "
             f"{preview.mean_displacement:.6g} m. {self._fit_comparison_text(preview)} Teal wireframe shows proposed rest geometry. "
             "Bound garments require neutral pose and no active avatar shape; original geometry remains unchanged."

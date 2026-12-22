@@ -187,6 +187,99 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
         unscaled = create_smooth_fit_preview(self.scene, self.garment.id, [0, 1, 2, 3])
         self.assertAlmostEqual(unscaled.maximum_displacement * 0.5, full.maximum_displacement, places=9)
 
+    @staticmethod
+    def _strip(columns, *, start=0.0, split_at=None):
+        """A flat strip, 0.1 m between columns; split_at duplicates that column like an open seam."""
+        vertices, faces = [], []
+        xs = list(range(columns))
+        rows = [xs] if split_at is None else [xs[:split_at + 1], xs[split_at:]]
+        for row in rows:
+            base = len(vertices)
+            for x in row:
+                vertices.extend([(start + x * 0.1, 0.0, 0.0), (start + x * 0.1, 0.1, 0.0)])
+            faces.extend((base + 2 * i, base + 2 * i + 2, base + 2 * i + 3, base + 2 * i + 1)
+                         for i in range(len(row) - 1))
+        return MeshData(vertices, faces)
+
+    def test_zero_falloff_radius_matches_selection_only_output(self):
+        self.garment.position = (1.3, 0.0, 0.0)
+        self.garment.mesh.vertices[0] = (-0.28, -0.25, -0.25)
+        for curve in ("smooth", "linear", "hard"):
+            zero = {"falloff_radius": 0.0, "falloff_curve": curve}
+            self.assertEqual(create_surface_offset_preview(self.scene, self.garment.id, [0, 1], 0.1),
+                             create_surface_offset_preview(self.scene, self.garment.id, [0, 1], 0.1, **zero))
+            self.assertEqual(create_smooth_fit_preview(self.scene, self.garment.id, [0, 1, 2, 3]),
+                             create_smooth_fit_preview(self.scene, self.garment.id, [0, 1, 2, 3], **zero))
+            self.assertEqual(
+                create_clearance_fit_preview(self.scene, self.body.id, self.garment.id, [0], 0.2),
+                create_clearance_fit_preview(self.scene, self.body.id, self.garment.id, [0], 0.2, **zero))
+
+    def test_falloff_curves_give_known_values_in_world_metres(self):
+        self.garment.mesh = self._strip(7)
+        self.garment.scale = (2.0, 2.0, 2.0)  # columns are 0.2 m apart in the world
+        expected = {"linear": (1.0, 0.75, 0.5, 0.25, 0.0), "hard": (1.0, 1.0, 1.0, 1.0, 1.0, 0.0),
+                    "smooth": (1.0, 0.84375, 0.5, 0.15625, 0.0)}
+        for curve, weights in expected.items():
+            preview = create_surface_offset_preview(
+                self.scene, self.garment.id, [0, 1], 0.1, falloff_radius=0.8000001, falloff_curve=curve)
+            for column, weight in enumerate(weights):
+                self.assertAlmostEqual(0.05 * weight, preview.proposed_vertices[column * 2][2], places=6)
+            self.assertAlmostEqual(0.1, preview.maximum_displacement, places=9)
+            self.assertFalse({0, 1} & set(preview.falloff_vertices))
+            self.assertIn(2, preview.falloff_vertices)
+
+    def test_falloff_follows_the_surface_and_leaves_separate_pieces_alone(self):
+        strip, other = self._strip(3), self._strip(3)
+        offset = len(strip.vertices)
+        self.garment.mesh = MeshData(
+            strip.vertices + [(x, y, z + 0.01) for x, y, z in other.vertices],
+            strip.faces + [tuple(index + offset for index in face) for face in other.faces])
+        preview = create_surface_offset_preview(
+            self.scene, self.garment.id, [0, 1], 0.05, falloff_radius=5.0)
+        self.assertEqual(set(range(offset)), set(preview.affected_vertices))
+
+    def test_falloff_keeps_split_seams_together(self):
+        self.garment.position = (1.05, 0.0, 0.0)
+        mesh = self._strip(5, split_at=2)
+        # Fold the second half so both sides of the seam have different normals.
+        mesh.vertices[6:] = [(x, y, (x - 0.2) * 0.7) for x, y, _z in mesh.vertices[6:]]
+        self.garment.mesh = mesh
+        self.assertEqual(mesh.vertices[4:6], mesh.vertices[6:8])
+        for selected in ([0, 1], [4, 5], [2, 3, 8]):
+            for operation, value in (("offset", 0.05), ("smooth", 0.0), ("clearance", 0.3)):
+                with self.subTest(selected=selected, operation=operation):
+                    preview = build_clothing_fit_preview(
+                        self.scene, self.garment.id, operation, selected, value, body_id=self.body.id,
+                        falloff_radius=0.35, falloff_curve="linear")
+                    self.assertNotEqual(tuple(mesh.vertices[4:6]), preview.proposed_vertices[4:6])
+                    for first, second in ((4, 6), (5, 7)):
+                        self.assertLess(math.dist(preview.proposed_vertices[first],
+                                                  preview.proposed_vertices[second]), 1e-12)
+
+    def test_clearance_falloff_follows_nearest_selected_vertex_and_can_be_undone(self):
+        self.garment.position = (1.05, 0.0, 0.0)
+        self.garment.mesh = self._strip(5)
+        before = list(self.garment.mesh.vertices)
+        preview = build_clothing_fit_preview(
+            self.scene, self.garment.id, "clearance", [0, 1], 0.15, body_id=self.body.id,
+            threshold=0.15, falloff_radius=0.4, falloff_curve="linear")
+        for column, moved in enumerate((0.1, 0.075, 0.05, 0.025, 0.0)):
+            self.assertAlmostEqual(before[column * 2][0] + moved,
+                                   preview.proposed_vertices[column * 2][0], places=9)
+        engine = self._apply(preview)
+        self.assertEqual(preview.comparison.after, analyze_clothing_clearance(
+            self.scene, self.body.id, self.garment.id, threshold=0.15))
+        self.assertTrue(engine.undo())
+        self.assertEqual(before, self.scene.objects[self.garment.id].mesh.vertices)
+
+    def test_falloff_rejects_invalid_settings(self):
+        for radius in (-0.1, float("nan"), float("inf"), True):
+            with self.assertRaisesRegex(SceneError, "Falloff radius"):
+                create_surface_offset_preview(self.scene, self.garment.id, [0], 0.1, falloff_radius=radius)
+        with self.assertRaisesRegex(SceneError, "falloff curve"):
+            create_smooth_fit_preview(self.scene, self.garment.id, [0], falloff_radius=0.1,
+                                      falloff_curve="sharp")
+
     def _apply(self, preview):
         from nexus_studio.operations import OperationEngine
         engine = OperationEngine(self.scene)
