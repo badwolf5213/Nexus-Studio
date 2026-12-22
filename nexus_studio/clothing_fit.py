@@ -8,6 +8,7 @@ import math
 import hashlib
 import json
 from dataclasses import dataclass, replace
+from functools import cached_property
 
 from .scene import Scene, SceneError
 from .skin_transfer import MAX_TRANSFER_VERTICES, _TriangleTree, _check_cancel
@@ -101,6 +102,17 @@ class ClothingFitBatchReport:
         }
 
 
+def fit_vertex_states(report: ClothingClearanceReport) -> dict[int, str]:
+    """Name each garment vertex's clearance state for viewport coloring."""
+    states = dict.fromkeys(range(report.sampled_vertices), "clear")
+    for state, indices in (("insufficient", report.insufficient_clearance_vertices),
+                           ("near", report.inside_candidate_vertices),  # parity labels stay provisional
+                           ("crossing", report.intersecting_garment_vertices)):
+        for index in indices:
+            states[index] = state
+    return states
+
+
 @dataclass(frozen=True)
 class ClothingFitComparison:
     """Clearance of the current garment and of a detached proposal, against one body."""
@@ -108,6 +120,10 @@ class ClothingFitComparison:
     before: ClothingClearanceReport
     after: ClothingClearanceReport
     worsened_vertices: tuple[int, ...]
+
+    @cached_property
+    def proposed_states(self) -> dict[int, str]:
+        return fit_vertex_states(self.after)
 
     @staticmethod
     def _measurements(report: ClothingClearanceReport) -> dict:

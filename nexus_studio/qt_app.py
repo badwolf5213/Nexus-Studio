@@ -107,7 +107,7 @@ from .weight_occlusion import (
 )
 from .clothing_fit import (
     ClothingFitBatchReport, analyze_clothing_clearance, analyze_clothing_fit_animation,
-    analyze_clothing_fit_matrix, build_clothing_fit_preview, _fit_fingerprint,
+    analyze_clothing_fit_matrix, build_clothing_fit_preview, fit_vertex_states, _fit_fingerprint,
 )
 from .skin_mirror import match_mirrored_vertices
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
@@ -1208,7 +1208,8 @@ class ViewportCanvas(QOpenGLWidget):
         if preview_edges is not None:
             for line in project_mesh_preview_edges(
                     self.window.scene, preview_edges[0], preview_edges[1], self.state,
-                    max(1, self.width()), max(1, self.height()), color=preview_edges[2]):
+                    max(1, self.width()), max(1, self.height()), color=preview_edges[2],
+                    vertex_states=preview_edges[3]):
                 painter.setPen(QPen(QColor(*line.color), line.width))
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
         if self.window._gpu_texture_errors:
@@ -1240,7 +1241,8 @@ class ViewportCanvas(QOpenGLWidget):
         painter.drawText(left + width - 22, top + 24, "1.0")
 
     def _draw_fit_legend(self, painter):
-        if not self.window._active_fit_visualization():
+        preview = self.window._active_detached_mesh_preview()
+        if not self.window._active_fit_visualization() and (preview is None or preview[3] is None):
             return
         labels = (("Crossing", "#e02d26"), ("Low clearance", "#f2701c"),
                   ("Provisional", "#f2cc30"), ("Clear", "#2eb84d"), ("Unknown", "#7a858f"))
@@ -1403,7 +1405,8 @@ class ViewportCanvas(QOpenGLWidget):
             if preview_edges is not None:
                 for line in project_mesh_preview_edges(
                         self.window.scene, preview_edges[0], preview_edges[1], self.state,
-                    max(1, self.width()), max(1, self.height()), color=preview_edges[2]):
+                    max(1, self.width()), max(1, self.height()), color=preview_edges[2],
+                    vertex_states=preview_edges[3]):
                     painter.setPen(QPen(_color(line.color), line.width))
                     painter.drawLine(QPointF(*line.start), QPointF(*line.end))
             for vertex in frame.vertices:
@@ -2623,7 +2626,8 @@ class NexusMainWindow(QMainWindow):
         if fit is not None and self.scene.active_object_id == fit.garment_id:
             try:
                 if _fit_fingerprint(self.scene, fit.garment_id, fit.reference_body_id) == fit.fingerprint:
-                    return fit.garment_id, fit.proposed_vertices, (53, 220, 203)
+                    states = fit.comparison.proposed_states if fit.comparison is not None else None
+                    return fit.garment_id, fit.proposed_vertices, (53, 220, 203), states
             except (ValueError, KeyError, TypeError):
                 pass
         pending = self._weight_transfer_preview
@@ -2635,7 +2639,7 @@ class NexusMainWindow(QMainWindow):
                 or not preview.proposed_vertices
                 or len(preview.proposed_vertices) != len(target.mesh.vertices)):
             return None
-        return preview.target_id, preview.proposed_vertices, (255, 166, 64)
+        return preview.target_id, preview.proposed_vertices, (255, 166, 64), None
 
     def _viewer_reference_viewport(self, viewport_id: str) -> ViewportState | None:
         if self._viewer_morph_reference_preview is None:
@@ -3217,13 +3221,7 @@ class NexusMainWindow(QMainWindow):
                 or self._clothing_fit_report_data is None):
             return None
         report = self._clothing_fit_report_data
-        states = {index: ("clear" if distance >= report.threshold else "insufficient")
-                  for index, distance in enumerate(report.distances)}
-        for index in report.inside_candidate_vertices:
-            states[index] = "near"  # ray-parity labels remain provisional
-        for index in report.intersecting_garment_vertices:
-            states[index] = "crossing"
-        return report.garment_id, states
+        return report.garment_id, fit_vertex_states(report)
 
     def _set_fit_visualization(self, enabled):
         self._fit_visualization_enabled = bool(enabled)
@@ -6957,7 +6955,9 @@ class NexusMainWindow(QMainWindow):
             f"Detached {preview.operation.replace('_', ' ')} preview: {len(preview.affected_vertices):,} vertices "
             f"({len(preview.falloff_vertices):,} by falloff); "
             f"maximum displacement {preview.maximum_displacement:.6g} m, mean "
-            f"{preview.mean_displacement:.6g} m. {self._fit_comparison_text(preview)} Teal wireframe shows proposed rest geometry. "
+            f"{preview.mean_displacement:.6g} m.\n{self._fit_comparison_text(preview)}\n"
+            + ("The wireframe shows proposed rest geometry in the clearance colors. "
+               if preview.comparison is not None else "Teal wireframe shows proposed rest geometry. ") +
             "Bound garments require neutral pose and no active avatar shape; original geometry remains unchanged."
         )
         for canvas in self._canvases.values():
@@ -6969,19 +6969,20 @@ class NexusMainWindow(QMainWindow):
         summary = preview.comparison.summary()
         before, after = summary["before"], summary["after"]
         body = self.scene.objects[preview.reference_body_id].name
-        inside = (f"inside the body {before['inside_vertices']:,} → {after['inside_vertices']:,} vertices "
+        inside = (f"Inside the body: {before['inside_vertices']:,} → {after['inside_vertices']:,} vertices "
                   f"(deepest {before['deepest_inside']:.6g} → {after['deepest_inside']:.6g} m)"
                   if before["inside_vertices"] is not None
-                  else "inside/outside is unknown because the body is not a reliable solid")
-        return (
-            f"Fit against {body}, before → after: smallest surface distance "
-            f"{before['minimum_distance']:.6g} → {after['minimum_distance']:.6g} m; average "
-            f"{before['mean_distance']:.6g} → {after['mean_distance']:.6g} m; below "
-            f"{summary['threshold']:.6g} m clearance {before['below_threshold_vertices']:,} → "
-            f"{after['below_threshold_vertices']:,} vertices; {inside}; crossing faces "
-            f"{before['crossing_faces']:,} → {after['crossing_faces']:,}. "
-            f"{summary['worsened_vertices']:,} vertices got worse."
-        )
+                  else "Inside or outside is unknown because the body is not a reliable solid")
+        return "\n".join((
+            f"Fit against {body}, before → after:",
+            f"• Smallest surface distance: {before['minimum_distance']:.6g} → {after['minimum_distance']:.6g} m",
+            f"• Average surface distance: {before['mean_distance']:.6g} → {after['mean_distance']:.6g} m",
+            f"• Below {summary['threshold']:.6g} m clearance: {before['below_threshold_vertices']:,} → "
+            f"{after['below_threshold_vertices']:,} vertices",
+            f"• {inside}",
+            f"• Crossing faces: {before['crossing_faces']:,} → {after['crossing_faces']:,}",
+            f"• Vertices that got worse: {summary['worsened_vertices']:,}",
+        ))
 
     def cancel_clothing_geometry_preview(self):
         self._clothing_geometry_preview = None

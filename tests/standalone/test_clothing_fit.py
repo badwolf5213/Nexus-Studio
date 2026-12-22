@@ -280,6 +280,23 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
             create_smooth_fit_preview(self.scene, self.garment.id, [0], falloff_radius=0.1,
                                       falloff_curve="sharp")
 
+    def test_preview_wireframe_uses_the_worse_end_of_each_edge(self):
+        from nexus_studio.viewport import ViewportState
+        from nexus_studio.viewport_render import FIT_STATE_COLORS, project_mesh_preview_edges
+        self.garment.position = (1.3, 0.0, 0.0)
+        near = {index for index, point in enumerate(self.garment.mesh.vertices) if point[0] < 0}
+        preview = build_clothing_fit_preview(
+            self.scene, self.garment.id, "offset", sorted(near), 0.01, body_id=self.body.id, threshold=0.1)
+        states = preview.comparison.proposed_states
+        self.assertEqual({index: "insufficient" if index in near else "clear" for index in range(8)}, states)
+        viewport = ViewportState("test", "perspective", "perspective")
+        lines = project_mesh_preview_edges(self.scene, self.garment.id, preview.proposed_vertices,
+                                           viewport, 640, 480, vertex_states=states)
+        self.assertEqual(12, len(lines))
+        for line in lines:
+            expected = "insufficient" if near & set(line.edge_indices) else "clear"
+            self.assertEqual(FIT_STATE_COLORS[expected], line.color)
+
     def _apply(self, preview):
         from nexus_studio.operations import OperationEngine
         engine = OperationEngine(self.scene)
