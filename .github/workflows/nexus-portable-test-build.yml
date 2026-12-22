@@ -6,7 +6,7 @@ on:
     paths: ['build_files/standalone/TEST_BUILD_REQUEST.md']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   portable:
     runs-on: windows-latest
@@ -49,14 +49,15 @@ jobs:
           python -m pip install pywinauto==0.6.9
           Expand-Archive "$env:RUNNER_TEMP/$env:NAME.zip" "$env:RUNNER_TEMP/unzipped"
           python build_files/standalone/smoke_test_portable.py "$env:RUNNER_TEMP/unzipped/$env:NAME/NexusStudio.exe" "$env:RUNNER_TEMP/screenshots"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: screenshots
-          path: ${{ runner.temp }}/screenshots
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.NAME }}
-          path: ${{ runner.temp }}/${{ env.NAME }}.zip
-          compression-level: 0
-          if-no-files-found: error
+      # A draft release is visible only to repository collaborators and creates no tag.
+      # Workflow artifacts are not used because their storage quota is shared and small.
+      - name: Save the build as a private draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $shots = Get-ChildItem "$env:RUNNER_TEMP/screenshots" -Filter *.png | ForEach-Object FullName
+          gh release create "portable-test-${{ github.run_id }}" "$env:RUNNER_TEMP/$env:NAME.zip" @shots `
+            --repo "${{ github.repository }}" --draft --prerelease --target "${{ github.sha }}" `
+            --title "$env:NAME" --notes "Portable test build. Not an installer or a release."
+          if ($LASTEXITCODE -ne 0) { throw "Could not save the build." }
