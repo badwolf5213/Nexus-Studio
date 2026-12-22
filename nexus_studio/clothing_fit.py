@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .scene import Scene, SceneError
 from .skin_transfer import MAX_TRANSFER_VERTICES, _TriangleTree, _check_cancel
@@ -101,6 +101,33 @@ class ClothingFitBatchReport:
 
 
 @dataclass(frozen=True)
+class ClothingFitComparison:
+    """Clearance of the current garment and of a detached proposal, against one body."""
+
+    before: ClothingClearanceReport
+    after: ClothingClearanceReport
+    worsened_vertices: tuple[int, ...]
+
+    @staticmethod
+    def _measurements(report: ClothingClearanceReport) -> dict:
+        qualified = report.body_qualification is not None and report.body_qualification.status == "suitable"
+        return {
+            "minimum_distance": report.minimum_distance,
+            "mean_distance": report.mean_distance,
+            "below_threshold_vertices": len(report.insufficient_clearance_vertices),
+            # None means unknown: this body cannot support an inside/outside answer.
+            "inside_vertices": len(report.inside_candidate_vertices) if qualified else None,
+            "deepest_inside": (max((report.distances[index] for index in report.inside_candidate_vertices),
+                                   default=0.0) if qualified else None),
+            "crossing_faces": len(report.crossing_garment_faces),
+        }
+
+    def summary(self) -> dict:
+        return {"threshold": self.before.threshold, "before": self._measurements(self.before),
+                "after": self._measurements(self.after), "worsened_vertices": len(self.worsened_vertices)}
+
+
+@dataclass(frozen=True)
 class GeometryFitPreview:
     garment_id: str
     operation: str
@@ -111,22 +138,28 @@ class GeometryFitPreview:
     maximum_displacement: float
     mean_displacement: float
     reference_body_id: str | None = None
+    comparison: ClothingFitComparison | None = None
+    comparison_unavailable: str = ""
 
 
 def _fit_fingerprint(scene: Scene, object_id: str, reference_body_id: str | None = None) -> str:
     obj = scene.objects.get(object_id)
     if obj is None or obj.mesh is None:
         raise SceneError("Choose a garment mesh for fitting")
-    ancestors = {}
-    parent_id = obj.parent_id
-    while parent_id is not None and parent_id not in ancestors:
-        parent = scene.objects.get(parent_id)
-        if parent is None:
-            raise SceneError("Garment parent transform is unavailable")
-        ancestors[parent_id] = parent.to_dict()
-        parent_id = parent.parent_id
+
+    def ancestors(item, label):
+        found = {}
+        parent_id = item.parent_id
+        while parent_id is not None and parent_id not in found:
+            parent = scene.objects.get(parent_id)
+            if parent is None:
+                raise SceneError(f"{label} parent transform is unavailable")
+            found[parent_id] = parent.to_dict()
+            parent_id = parent.parent_id
+        return found
+
     payload = {
-        "object": obj.to_dict(), "parents": ancestors,
+        "object": obj.to_dict(), "parents": ancestors(obj, "Garment"),
         "skeleton": (scene.skeletons[obj.skin_binding.skeleton_id].to_dict()
                      if obj.skin_binding else None),
     }
@@ -135,6 +168,7 @@ def _fit_fingerprint(scene: Scene, object_id: str, reference_body_id: str | None
         if reference is None or reference.mesh is None:
             raise SceneError("Reference body is unavailable")
         payload["reference_body"] = reference.to_dict()
+        payload["reference_body_parents"] = ancestors(reference, "Reference body")
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
                                      allow_nan=False).encode("utf-8")).hexdigest()
 
@@ -274,8 +308,11 @@ def create_smooth_fit_preview(scene: Scene, garment_id: str, vertex_indices, *,
 
 def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
                                  vertex_indices, clearance: float, *, cancel_event=None,
-                                 progress=None) -> GeometryFitPreview:
-    """Move selected outside garment vertices to clearance from a qualified closed body."""
+                                 progress=None, body_surface=None) -> GeometryFitPreview:
+    """Move selected outside garment vertices to clearance from a qualified closed body.
+
+    ``body_surface`` optionally reuses a surface already prepared from this same body.
+    """
     body, garment = scene.objects.get(body_id), scene.objects.get(garment_id)
     if body is None or body.mesh is None or garment is None or garment.mesh is None or body_id == garment_id:
         raise SceneError("Choose distinct reference-body and garment meshes")
@@ -291,27 +328,20 @@ def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
     if not selected or any(type(index) is not int or not 0 <= index < len(garment.mesh.vertices)
                            for index in selected):
         raise SceneError("Select valid garment vertices before clearance adjustment")
-    from .viewport_render import _world_matrices, _transform_point
-    from .skin_transfer import _TriangleTree, _inverse_affine_matrix
-    body_matrix = _world_matrices(scene)[body_id]
+    from .skin_transfer import _inverse_affine_matrix
     garment_matrix = _world_matrices(scene)[garment_id]
     inverse = _inverse_affine_matrix(garment_matrix, "Garment world transform")
-    body_points, garment_points = [], []
-    for index, point in enumerate(body.mesh.vertices):
-        if index % 512 == 0:
-            _check_cancel(cancel_event)
-        body_points.append(_transform_point(body_matrix, point))
+    garment_points = []
     for index, point in enumerate(garment.mesh.vertices):
         if index % 512 == 0:
             _check_cancel(cancel_event)
         garment_points.append(_transform_point(garment_matrix, point))
-    qualification = qualify_body_surface(
-        body_points, body.mesh.faces, cancel_event=cancel_event, progress=progress,
-    )
+    if body_surface is None:
+        body_surface = _prepare_body_surface(scene, body_id, cancel_event, progress)
+    body_points, tree, qualification = body_surface.points, body_surface.tree, body_surface.qualification
     if qualification.status != "suitable":
         raise SceneError("Automatic clearance direction requires a body that passes solid qualification: "
                          + "; ".join(qualification.reasons[:4]))
-    tree = _TriangleTree(body_points, body.mesh.faces, cancel_event=cancel_event)
     proposed = list(garment.mesh.vertices)
     changed = []
     distances = []
@@ -352,6 +382,71 @@ def create_clearance_fit_preview(scene: Scene, body_id: str, garment_id: str,
         max(displacement, default=0.0), sum(displacement) / len(displacement) if displacement else 0.0,
         body_id,
     )
+
+
+def _worsened_vertices(before: ClothingClearanceReport, after: ClothingClearanceReport) -> tuple[int, ...]:
+    """Vertices that moved into a worse state, or closer to the body while still short of clearance."""
+    def severity(report):
+        levels = [0] * report.sampled_vertices
+        for level, indices in ((1, report.insufficient_clearance_vertices),
+                               (2, report.inside_candidate_vertices),
+                               (3, report.intersecting_garment_vertices)):
+            for index in indices:
+                levels[index] = level
+        return levels
+
+    old_levels, new_levels = severity(before), severity(after)
+    worsened = []
+    for index, (old_level, new_level) in enumerate(zip(old_levels, new_levels)):
+        old, new = before.signed_clearances[index], after.signed_clearances[index]
+        if old is None or new is None:
+            old, new = before.distances[index], after.distances[index]
+        if new_level > old_level or (new_level and new_level == old_level and new < old - 1e-7):
+            worsened.append(index)
+    return tuple(worsened)
+
+
+def build_clothing_fit_preview(scene: Scene, garment_id: str, operation: str, vertex_indices,
+                               value: float = 0.0, *, body_id: str | None = None,
+                               threshold: float = 0.005, compare: bool = True, cancel_event=None,
+                               progress=None) -> GeometryFitPreview:
+    """Create one detached fitting preview and measure it against the reference body.
+
+    Offset and smoothing previews stay usable without a measurable body; the
+    preview then records why its before/after comparison is unavailable.
+    """
+    if operation not in {"offset", "smooth", "clearance"}:
+        raise SceneError("Choose an offset, smoothing, or clearance fitting preview")
+    options = {"cancel_event": cancel_event, "progress": progress}
+    surface = None
+    if operation == "offset":
+        preview = create_surface_offset_preview(scene, garment_id, vertex_indices, value, **options)
+    elif operation == "smooth":
+        preview = create_smooth_fit_preview(scene, garment_id, vertex_indices, strength=0.35,
+                                            iterations=2, preserve_boundary=True, **options)
+    else:
+        body = scene.objects.get(body_id)
+        if (body is not None and body.mesh is not None and body_id != garment_id
+                and len(body.mesh.vertices) <= MAX_TRANSFER_VERTICES):
+            surface = _prepare_body_surface(scene, body_id, cancel_event, progress)
+        preview = create_clearance_fit_preview(scene, body_id, garment_id, vertex_indices, value,
+                                               body_surface=surface, **options)
+    if not compare:
+        return replace(preview, comparison_unavailable="comparison is turned off")
+    if body_id is None:
+        return replace(preview, comparison_unavailable="choose a reference body different from the garment")
+    try:
+        before, surface = _measure_clearance(scene, body_id, garment_id, threshold,
+                                             body_surface=surface, **options)
+        after, _surface = _measure_clearance(scene, body_id, garment_id, threshold, body_surface=surface,
+                                             proposed_vertices=preview.proposed_vertices,
+                                             unchanged_from=before, **options)
+    except SceneError as exc:
+        if cancel_event is not None and cancel_event.is_set():
+            raise
+        return replace(preview, comparison_unavailable=str(exc))
+    return replace(preview, reference_body_id=body_id, fingerprint=_fit_fingerprint(scene, garment_id, body_id),
+                   comparison=ClothingFitComparison(before, after, _worsened_vertices(before, after)))
 
 
 def analyze_clothing_fit_animation(scene: Scene, body_id: str, garment_id: str, clip_id: str,
@@ -780,6 +875,32 @@ def _ray_hits(tree: _TriangleTree, origin, direction, cancel_event=None) -> int:
     return len(unique)
 
 
+@dataclass(frozen=True)
+class _BodySurface:
+    """World-space body data shared by the measurements of one fitting job."""
+
+    points: list
+    tree: _TriangleTree
+    qualification: BodySurfaceQualification
+
+
+def _prepare_body_surface(scene: Scene, body_id: str, cancel_event=None, progress=None) -> _BodySurface:
+    body = scene.objects[body_id]
+    matrix = _world_matrices(scene)[body_id]
+    points = []
+    for index, point in enumerate(body.mesh.vertices):
+        if index % 512 == 0:
+            _check_cancel(cancel_event)
+        points.append(_transform_point(matrix, point))
+    if any(not math.isfinite(value) for point in points for value in point):
+        raise SceneError("Fit diagnostics found a nonfinite object transform")
+    tree = _TriangleTree(points, body.mesh.faces, cancel_event=cancel_event)
+    if tree.root is None:
+        raise SceneError("Body mesh has no usable triangles")
+    qualification = qualify_body_surface(points, body.mesh.faces, cancel_event=cancel_event, progress=progress)
+    return _BodySurface(points, tree, qualification)
+
+
 def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
                                threshold: float = 0.005, cancel_event=None,
                                progress=None) -> ClothingClearanceReport:
@@ -789,6 +910,19 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
     incident faces. This is a topology check, not a self-intersection proof;
     candidates are provisional. The algorithm samples garment vertices, not
     triangle/triangle intersections or continuous animation between states.
+    """
+    report, _surface = _measure_clearance(scene, body_id, garment_id, threshold,
+                                          cancel_event=cancel_event, progress=progress)
+    return report
+
+
+def _measure_clearance(scene: Scene, body_id: str, garment_id: str, threshold: float, *,
+                       cancel_event=None, progress=None, body_surface: _BodySurface | None = None,
+                       proposed_vertices=None, unchanged_from: ClothingClearanceReport | None = None):
+    """Measure the garment, or detached proposed local vertices, and return (report, body surface).
+
+    ``unchanged_from`` is this garment's current report. Vertices and triangles
+    that the proposal leaves in place copy their results from it.
     """
     if body_id == garment_id:
         raise SceneError("Choose different body and garment meshes")
@@ -802,19 +936,17 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
     if len(garment.mesh.vertices) > MAX_TRANSFER_VERTICES:
         raise SceneError(f"Fit diagnostics are limited to {MAX_TRANSFER_VERTICES:,} garment vertices")
     matrices = _world_matrices(scene)
-    body_points = [_transform_point(matrices[body_id], point) for point in body.mesh.vertices]
-    garment_points = [_transform_point(matrices[garment_id], point) for point in garment.mesh.vertices]
-    if any(not math.isfinite(value) for point in (*body_points, *garment_points) for value in point):
+    local_vertices = garment.mesh.vertices if proposed_vertices is None else proposed_vertices
+    garment_points = [_transform_point(matrices[garment_id], point) for point in local_vertices]
+    if any(not math.isfinite(value) for point in garment_points for value in point):
         raise SceneError("Fit diagnostics found a nonfinite object transform")
-    tree = _TriangleTree(body_points, body.mesh.faces, cancel_event=cancel_event)
-    if tree.root is None:
-        raise SceneError("Body mesh has no usable triangles")
+    if body_surface is None:
+        body_surface = _prepare_body_surface(scene, body_id, cancel_event, progress)
+    body_points, tree, qualification = body_surface.points, body_surface.tree, body_surface.qualification
+    unchanged = ([tuple(old) == tuple(new) for old, new in zip(garment.mesh.vertices, local_vertices)]
+                 if unchanged_from is not None else [False] * len(garment_points))
+    previous_inside = set(unchanged_from.inside_candidate_vertices) if unchanged_from is not None else set()
     body_closed = _watertight(body.mesh)
-    qualification = qualify_body_surface(
-        body_points, body.mesh.faces, cancel_event=cancel_event,
-        progress=(lambda done, total, phase: progress(done, total, phase)
-                  if progress is not None else None),
-    )
     direction_length = math.sqrt(1.0 + 0.61803398875 ** 2 + 0.41421356237 ** 2)
     direction = (1.0 / direction_length, 0.61803398875 / direction_length,
                  0.41421356237 / direction_length)
@@ -826,19 +958,23 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
             _check_cancel(cancel_event)
             if progress is not None:
                 progress(index, total, "Measuring garment vertex clearance")
-        _triangle, distance, _barycentric = tree.nearest(point)
-        if not math.isfinite(distance):
-            raise SceneError(f"Could not measure garment vertex {index}")
+        if unchanged[index]:
+            distance, inside = unchanged_from.distances[index], index in previous_inside
+        else:
+            _triangle, distance, _barycentric = tree.nearest(point)
+            if not math.isfinite(distance):
+                raise SceneError(f"Could not measure garment vertex {index}")
+            inside = (qualification.status == "suitable"
+                      and _ray_hits(tree, point, direction, cancel_event) % 2 == 1)
         distances.append(distance)
-        inside = qualification.status == "suitable" and (_ray_hits(tree, point, direction, cancel_event) % 2 == 1)
         signed.append(-distance if inside else distance if qualification.status == "suitable" else None)
         if inside:
             penetrating.append(index)
-        elif distance < threshold:
+        elif distance + 1e-9 < threshold:  # same rounding tolerance as the clearance adjustment
             insufficient.append(index)
         else:
             clear.append(index)
-    body_triangles = _TriangleTree(body_points, body.mesh.faces, cancel_event=cancel_event)
+    body_triangles = tree
     garment_triangles = _TriangleTree(garment_points, garment.mesh.faces, cancel_event=cancel_event)
     crossing_triangles: set[int] = set()
     coplanar_triangles: set[int] = set()
@@ -849,6 +985,9 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
     candidate_pairs = 0
     pair_limit = 5_000_000
     epsilon = max(1e-9, min(float(threshold) * 1e-4, 1e-6))
+    previous_crossing = set(unchanged_from.crossing_garment_triangles) if unchanged_from is not None else set()
+    previous_coplanar = (set(unchanged_from.coplanar_contact_garment_triangles)
+                         if unchanged_from is not None else set())
     triangle_to_face = []
     for face_index, face in enumerate(garment.mesh.faces):
         triangle_to_face.extend([face_index] * max(0, len(face) - 2))
@@ -858,6 +997,16 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
             if progress is not None:
                 progress(garment_triangle_id, max(1, len(garment_triangles.triangles)),
                          "Checking triangle surface crossings")
+        if all(unchanged[index] for index in indices):
+            if garment_triangle_id in previous_crossing:
+                crossing_triangles.add(garment_triangle_id)
+                crossing_faces.add(triangle_to_face[garment_triangle_id])
+                crossing_vertices.update(indices)
+            if garment_triangle_id in previous_coplanar:
+                coplanar_triangles.add(garment_triangle_id)
+                coplanar_faces.add(triangle_to_face[garment_triangle_id])
+                crossing_vertices.update(indices)
+            continue
         tri = tuple(garment_points[index] for index in indices)
         low, high = _triangle_bounds(tri)
         for body_triangle_id in body_triangles.overlapping_triangles(low, high, epsilon, cancel_event):
@@ -887,7 +1036,7 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
     _check_cancel(cancel_event)
     if progress is not None:
         progress(total, total, "Clearance report complete")
-    return ClothingClearanceReport(
+    report = ClothingClearanceReport(
         body_id, garment_id, float(threshold), body_closed, total,
         tuple(penetrating), tuple(insufficient), tuple(clear), tuple(distances), tuple(signed),
         min(distances), sum(distances) / total, max(distances),
@@ -895,3 +1044,4 @@ def analyze_clothing_clearance(scene: Scene, body_id: str, garment_id: str, *,
         tuple(sorted(crossing_vertices)), tuple(sorted(crossing_faces)), tuple(sorted(coplanar_faces)),
         qualification,
     )
+    return report, body_surface

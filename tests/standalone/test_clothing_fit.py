@@ -11,7 +11,7 @@ import unittest
 from nexus_studio.clothing_fit import (
     analyze_clothing_clearance, analyze_clothing_fit_animation, qualify_body_surface,
     analyze_clothing_fit_matrix, create_surface_offset_preview, create_smooth_fit_preview,
-    create_clearance_fit_preview,
+    build_clothing_fit_preview, create_clearance_fit_preview,
 )
 from nexus_studio.animation import AnimationClip, AnimationCurve, AnimationKeyframe
 from nexus_studio.scene import MeshData, Scene, SceneError
@@ -186,6 +186,101 @@ class ClothingFitDiagnosticTests(unittest.TestCase):
         self.garment.scale = (1.0, 1.0, 1.0)
         unscaled = create_smooth_fit_preview(self.scene, self.garment.id, [0, 1, 2, 3])
         self.assertAlmostEqual(unscaled.maximum_displacement * 0.5, full.maximum_displacement, places=9)
+
+    def _apply(self, preview):
+        from nexus_studio.operations import OperationEngine
+        engine = OperationEngine(self.scene)
+        engine.execute("apply_clothing_fit_geometry", {
+            "object_id": preview.garment_id, "vertex_indices": list(preview.affected_vertices),
+            "positions": [preview.proposed_vertices[index] for index in preview.affected_vertices],
+            "expected_fingerprint": preview.fingerprint, "reference_body_id": preview.reference_body_id,
+        })
+        return engine
+
+    def test_comparison_matches_fresh_analysis_before_and_after_approval(self):
+        self.garment.position = (1.2, 0.0, 0.0)
+        self.garment.rotation_degrees = (0.0, 12.0, 30.0)
+        original = copy.deepcopy(self.scene.to_dict())
+        for operation, value in (("offset", 0.07), ("offset", -0.05), ("smooth", 0.0)):
+            with self.subTest(operation=operation, value=value):
+                scene_before = analyze_clothing_clearance(
+                    self.scene, self.body.id, self.garment.id, threshold=0.1)
+                preview = build_clothing_fit_preview(
+                    self.scene, self.garment.id, operation, [0, 1, 2, 3], value,
+                    body_id=self.body.id, threshold=0.1)
+                self.assertEqual(original, self.scene.to_dict())
+                self.assertEqual(scene_before, preview.comparison.before)
+                engine = self._apply(preview)
+                self.assertEqual(preview.comparison.after, analyze_clothing_clearance(
+                    self.scene, self.body.id, self.garment.id, threshold=0.1))
+                self.assertTrue(engine.undo())
+                self.assertEqual(original["objects"], self.scene.to_dict()["objects"])
+
+    def test_clearance_comparison_reports_improvement(self):
+        self.garment.position = (1.3, 0.0, 0.0)
+        near = [index for index, point in enumerate(self.garment.mesh.vertices) if point[0] < 0]
+        preview = build_clothing_fit_preview(
+            self.scene, self.garment.id, "clearance", near, 0.2, body_id=self.body.id, threshold=0.2)
+        summary = preview.comparison.summary()
+        self.assertEqual(4, summary["before"]["below_threshold_vertices"])
+        self.assertAlmostEqual(0.05, summary["before"]["minimum_distance"], places=6)
+        self.assertAlmostEqual(0.2, summary["after"]["minimum_distance"], places=6)
+        self.assertEqual(0, summary["after"]["below_threshold_vertices"])
+        self.assertEqual(0, summary["worsened_vertices"])
+
+    def test_comparison_reports_a_worse_fit_as_worse(self):
+        self.garment.position = (1.3, 0.0, 0.0)
+        near = [index for index, point in enumerate(self.garment.mesh.vertices) if point[0] < 0]
+        preview = build_clothing_fit_preview(
+            self.scene, self.garment.id, "offset", near, 0.2, body_id=self.body.id, threshold=0.01)
+        summary = preview.comparison.summary()
+        self.assertEqual(0, summary["before"]["inside_vertices"])
+        self.assertEqual(4, summary["after"]["inside_vertices"])
+        self.assertGreater(summary["after"]["deepest_inside"], 0.0)
+        self.assertGreater(summary["after"]["crossing_faces"], 0)
+        self.assertTrue(set(near) <= set(preview.comparison.worsened_vertices))
+
+    def test_comparison_is_unavailable_or_unknown_without_a_usable_body(self):
+        self.garment.position = (1.3, 0.0, 0.0)
+        alone = build_clothing_fit_preview(self.scene, self.garment.id, "offset", [0], 0.01)
+        self.assertIsNone(alone.comparison)
+        self.assertIn("reference body", alone.comparison_unavailable)
+        self._apply(alone)
+        self.body.mesh.faces.pop()
+        opened = build_clothing_fit_preview(
+            self.scene, self.garment.id, "offset", [0], 0.01, body_id=self.body.id)
+        self.assertIsNone(opened.comparison.summary()["before"]["inside_vertices"])
+        self.body.mesh.faces.clear()
+        empty = build_clothing_fit_preview(
+            self.scene, self.garment.id, "offset", [0], 0.01, body_id=self.body.id)
+        self.assertIsNone(empty.comparison)
+        self.assertTrue(empty.comparison_unavailable)
+        self.assertTrue(empty.affected_vertices)
+
+    def test_measured_preview_is_stale_after_body_or_its_parent_moves(self):
+        parent = self.scene.add_box("Body parent", (1.0, 1.0, 1.0))
+        self.body.parent_id = parent.id
+        self.garment.position = (1.3, 0.0, 0.0)
+        for moved_id in (self.body.id, parent.id):
+            preview = build_clothing_fit_preview(
+                self.scene, self.garment.id, "offset", [0], 0.01, body_id=self.body.id)
+            self.scene.objects[moved_id].position = (0.01, 0.0, 0.0)
+            with self.assertRaisesRegex(ValueError, "stale"):
+                self._apply(preview)
+
+    def test_measured_preview_cancels_during_comparison(self):
+        self.garment.position = (1.3, 0.0, 0.0)
+        cancelled = threading.Event()
+
+        def progress(_done, _total, phase):
+            if phase == "Checking triangle surface crossings":
+                cancelled.set()
+
+        before = copy.deepcopy(self.scene.to_dict())
+        with self.assertRaisesRegex(SceneError, "cancelled"):
+            build_clothing_fit_preview(self.scene, self.garment.id, "offset", [0], 0.01,
+                                       body_id=self.body.id, cancel_event=cancelled, progress=progress)
+        self.assertEqual(before, self.scene.to_dict())
 
     def test_animation_batch_is_discrete_read_only_and_reports_worst_sample(self):
         rig = self.scene.create_skeleton("Garment rig")

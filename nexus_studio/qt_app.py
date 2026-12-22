@@ -107,8 +107,7 @@ from .weight_occlusion import (
 )
 from .clothing_fit import (
     ClothingFitBatchReport, analyze_clothing_clearance, analyze_clothing_fit_animation,
-    analyze_clothing_fit_matrix, create_clearance_fit_preview, create_smooth_fit_preview,
-    create_surface_offset_preview, _fit_fingerprint,
+    analyze_clothing_fit_matrix, build_clothing_fit_preview, _fit_fingerprint,
 )
 from .skin_mirror import match_mirrored_vertices
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
@@ -834,7 +833,7 @@ class _GeometryFitWorker(QRunnable):
     """Build a detached rest-geometry preview without blocking the viewport thread."""
 
     def __init__(self, scene_data, object_id, operation, indices, value,
-                 receiver, progress_receiver, reference_body_id=None, fingerprint=None):
+                 receiver, progress_receiver, reference_body_id=None, fingerprint=None, options=None):
         super().__init__()
         self.scene_data = scene_data
         self.object_id = object_id
@@ -842,6 +841,7 @@ class _GeometryFitWorker(QRunnable):
         self.indices = tuple(indices)
         self.value = value
         self.reference_body_id = reference_body_id
+        self.options = dict(options or {})
         self.cancel_event = threading.Event()
         self.signals = _GeometryFitSignals()
         self.signals.completed.connect(receiver)
@@ -853,21 +853,11 @@ class _GeometryFitWorker(QRunnable):
         try:
             scene = Scene.from_dict(self.scene_data)
             progress = lambda done, total, phase: self.signals.progress.emit(self, done, total, phase)
-            if self.operation == "offset":
-                preview = create_surface_offset_preview(
-                    scene, self.object_id, self.indices, self.value,
-                    cancel_event=self.cancel_event, progress=progress,
-                )
-            elif self.operation == "clearance":
-                preview = create_clearance_fit_preview(
-                    scene, self.reference_body_id, self.object_id, self.indices, self.value,
-                    cancel_event=self.cancel_event, progress=progress,
-                )
-            else:
-                preview = create_smooth_fit_preview(
-                    scene, self.object_id, self.indices, strength=0.35, iterations=2,
-                    preserve_boundary=True, cancel_event=self.cancel_event, progress=progress,
-                )
+            preview = build_clothing_fit_preview(
+                scene, self.object_id, self.operation, self.indices, self.value,
+                body_id=self.reference_body_id, cancel_event=self.cancel_event, progress=progress,
+                **self.options,
+            )
             self.signals.completed.emit(self, preview, None, False)
         except Exception as exc:
             self.signals.completed.emit(self, None, str(exc) or type(exc).__name__,
@@ -6145,6 +6135,9 @@ class NexusMainWindow(QMainWindow):
         self.clothing_fit_offset.setDecimals(5)
         self.clothing_fit_offset.setSuffix(" m")
         fit_form.addRow("Selected-region surface offset", self.clothing_fit_offset)
+        self.clothing_fit_compare_toggle = QCheckBox("Measure fit before and after (slower on dense meshes)")
+        self.clothing_fit_compare_toggle.setChecked(True)
+        fit_form.addRow(self.clothing_fit_compare_toggle)
         fit_adjustments = QHBoxLayout()
         self.clothing_fit_offset_preview_button = QPushButton("Preview Offset")
         self.clothing_fit_offset_preview_button.clicked.connect(self.preview_clothing_surface_offset)
@@ -6861,7 +6854,10 @@ class NexusMainWindow(QMainWindow):
         if self._clothing_geometry_worker is not None:
             self.report_error("Wait for or cancel the current fitting preview first.")
             return
-        body_id = self.clothing_fit_body.currentData() if operation == "clearance" else None
+        body_id = self.clothing_fit_body.currentData()
+        compare = self.clothing_fit_compare_toggle.isChecked()
+        if operation != "clearance" and (body_id == object_id or not compare):
+            body_id = None
         value = (self.clothing_fit_offset.value() if operation == "offset"
                  else self.clothing_fit_threshold.value() if operation == "clearance" else 0.0)
         try:
@@ -6870,7 +6866,9 @@ class NexusMainWindow(QMainWindow):
             worker = _GeometryFitWorker(
                 scene_data, object_id, operation, self.scene.selected_vertex_indices, value,
                 self._clothing_geometry_preview_completed, self._clothing_geometry_preview_progress,
-                body_id, fingerprint,
+                body_id, fingerprint, {
+                    "threshold": self.clothing_fit_threshold.value(), "compare": compare,
+                },
             )
         except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
             self.report_error(f"Fitting preview was not created: {exc}")
@@ -6930,7 +6928,7 @@ class NexusMainWindow(QMainWindow):
             self.clothing_fit_report.setText(f"No fitting preview was created: {error}")
             return
         try:
-            current = _fit_fingerprint(self.scene, preview.garment_id, preview.reference_body_id)
+            current = _fit_fingerprint(self.scene, preview.garment_id, worker.reference_body_id)
         except (ValueError, KeyError, TypeError):
             current = None
         if current != worker.fingerprint:
@@ -6945,11 +6943,31 @@ class NexusMainWindow(QMainWindow):
         self.clothing_fit_report.setText(
             f"Detached {preview.operation.replace('_', ' ')} preview: {len(preview.affected_vertices):,} vertices; "
             f"maximum displacement {preview.maximum_displacement:.6g} m, mean "
-            f"{preview.mean_displacement:.6g} m. Teal wireframe shows proposed rest geometry. "
+            f"{preview.mean_displacement:.6g} m. {self._fit_comparison_text(preview)} Teal wireframe shows proposed rest geometry. "
             "Bound garments require neutral pose and no active avatar shape; original geometry remains unchanged."
         )
         for canvas in self._canvases.values():
             canvas.update()
+
+    def _fit_comparison_text(self, preview):
+        if preview.comparison is None:
+            return f"Before/after fit is unavailable: {preview.comparison_unavailable.rstrip('.')}."
+        summary = preview.comparison.summary()
+        before, after = summary["before"], summary["after"]
+        body = self.scene.objects[preview.reference_body_id].name
+        inside = (f"inside the body {before['inside_vertices']:,} → {after['inside_vertices']:,} vertices "
+                  f"(deepest {before['deepest_inside']:.6g} → {after['deepest_inside']:.6g} m)"
+                  if before["inside_vertices"] is not None
+                  else "inside/outside is unknown because the body is not a reliable solid")
+        return (
+            f"Fit against {body}, before → after: smallest surface distance "
+            f"{before['minimum_distance']:.6g} → {after['minimum_distance']:.6g} m; average "
+            f"{before['mean_distance']:.6g} → {after['mean_distance']:.6g} m; below "
+            f"{summary['threshold']:.6g} m clearance {before['below_threshold_vertices']:,} → "
+            f"{after['below_threshold_vertices']:,} vertices; {inside}; crossing faces "
+            f"{before['crossing_faces']:,} → {after['crossing_faces']:,}. "
+            f"{summary['worsened_vertices']:,} vertices got worse."
+        )
 
     def cancel_clothing_geometry_preview(self):
         self._clothing_geometry_preview = None
