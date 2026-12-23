@@ -49,6 +49,7 @@ from .background_workers import (
     _AliceAuthWorker, _AliceRequestWorker, _AutoRecoveryWorker, _ExportWorker, _ImportWorker,
     _LiveMeshBuildWorker, _MAX_UV_PREVIEW_IMAGE_PIXELS,
 )
+from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
 from .user_data_migration import copy_missing_settings, copy_missing_user_files
 from .anim_export import AnimExportError, export_sl_anim
 from .bvh_export import BvhExportError, export_bvh
@@ -117,30 +118,6 @@ from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, 
 
 # How long the splash screen stays up once the main window is open.
 _SPLASH_DELAY_MS = 3000
-# Purple and dark blue from the Nexus logo, ending in turquoise.
-_TITLE_BAR_COLORS = ((0.0, "#6b1fd6"), (0.45, "#123fc4"), (1.0, "#00b0bd"))
-
-_STYLE = """
-QMainWindow, QWidget { background: #111820; color: #dce6ed; }
-QToolBar, QMenuBar, QMenu { background: #17232d; color: #dce6ed; border: 0; }
-QMenuBar::item:selected { background: #22535b; color: #f1fbfc; }
-QMenu::item { padding: 5px 28px 5px 22px; }
-QMenu::item:selected { background: #22535b; color: #f1fbfc; }
-QToolButton, QPushButton { background: #20313c; color: #e4eef3; border: 1px solid #304550;
-  border-radius: 3px; padding: 5px 8px; }
-QToolButton:hover, QPushButton:hover { background: #29444e; border-color: #38b9aa; }
-QPushButton:pressed { background: #176d67; }
-QTabWidget::pane { border: 1px solid #263b47; }
-QTabBar::tab { background: #1a2832; color: #a9bdc8; padding: 7px 9px; border: 1px solid #263b47; }
-QTabBar::tab:selected { color: #f1fbfc; background: #20434a; border-bottom: 2px solid #35c3b0; }
-QDockWidget::title { background: #1b2a34; padding: 6px; }
-QTreeWidget, QTextEdit, QPlainTextEdit, QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox {
-  background: #18242d; color: #e0e9ed; border: 1px solid #30424c; padding: 4px;
-}
-QStatusBar { background: #15222b; color: #8ccbc5; }
-QGroupBox { border: 1px solid #30424c; margin-top: 10px; padding-top: 8px; }
-QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #53c8ba; }
-"""
 
 
 def _distance_to_segment(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
@@ -151,47 +128,6 @@ def _distance_to_segment(px: float, py: float, ax: float, ay: float, bx: float, 
     amount = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length_sq))
     return math.hypot(px - (ax + amount * dx), py - (ay + amount * dy))
 
-
-class CollapsibleSection(QWidget):
-    """Compact section with an explicit arrow control and independently hidden content."""
-
-    def __init__(self, title: str, content: QWidget, *, expanded: bool = False, parent=None):
-        super().__init__(parent)
-        self.setObjectName(f"NexusSection_{title.replace(' ', '')}")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 2, 0, 2)
-        layout.setSpacing(3)
-        self.toggle = QToolButton(self)
-        self.toggle.setText(title)
-        self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
-        self.toggle.setCheckable(True)
-        self.toggle.setChecked(expanded)
-        self.toggle.setStyleSheet(
-            "QToolButton { color: #53c8ba; font-weight: 600; text-align: left; "
-            "padding: 5px 7px; border: 1px solid #304550; border-radius: 3px; }"
-            "QToolButton:hover { background: #20313c; }"
-        )
-        self.content = content
-        self.toggle.toggled.connect(self._set_expanded)
-        layout.addWidget(self.toggle)
-        layout.addWidget(self.content)
-        self.content.setVisible(expanded)
-
-    def _set_expanded(self, expanded: bool):
-        self.content.setVisible(expanded)
-        self.toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
-
-    @classmethod
-    def from_group(cls, group: QGroupBox, *, expanded: bool = False):
-        """Move a group box's title onto the section button."""
-        title = group.title()
-        group.setTitle("")
-        return cls(title, group, expanded=expanded)
-
-    @property
-    def expanded(self) -> bool:
-        return self.toggle.isChecked()
 
 # Embedded project media is kept in memory so a scene edit can be saved without
 # dropping textures. Keep this UI-side working set bounded until project assets
@@ -1525,18 +1461,6 @@ class UVEditorCanvas(QWidget):
         factor = 1.15 if event.angleDelta().y() > 0 else 1 / 1.15
         self.zoom = min(8.0, max(.2, self.zoom * factor))
         self.update()
-
-
-class _ButtonGrid(QGridLayout):
-    """Rows of equal-width buttons, so narrow panels do not cut off their labels."""
-
-    def __init__(self, columns: int):
-        super().__init__()
-        self._columns = columns
-
-    def append(self, button: QWidget):
-        row, column = divmod(self.count(), self._columns)
-        self.addWidget(button, row, column)
 
 
 class NexusMainWindow(QMainWindow):
