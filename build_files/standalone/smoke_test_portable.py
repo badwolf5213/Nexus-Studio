@@ -38,14 +38,16 @@ def screenshot_box(executable: Path, shots: Path) -> None:
     """Show a solid-shaded, selected box; the unsaved scene is then discarded."""
     process = subprocess.Popen([str(executable)], cwd=executable.parent)
     try:
-        def box_button():
+        def find(kind, title):
             for window in Desktop(backend="uia").windows(process=process.pid):
-                found = window.descendants(control_type="Button", title="Box")
+                found = window.descendants(control_type=kind, title=title)
                 if found:
                     return found[0]
             return None
 
-        wait_for("the Box button", box_button).invoke()
+        # The app reopens on the last used tab, which was Avatar.
+        wait_for("the Create tab", lambda: find("TabItem", "Create")).select()
+        wait_for("the Box button", lambda: find("Button", "Box"), timeout=20).invoke()
         time.sleep(3)
         screenshot(shots, "4-shaded-box")
     finally:
