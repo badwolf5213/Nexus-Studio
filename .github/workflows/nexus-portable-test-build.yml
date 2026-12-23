@@ -32,8 +32,12 @@ jobs:
         shell: pwsh
         run: |
           $name = "Nexus-Studio-Test-Build-$(Get-Date -Format yyyyMMdd)"
+          # The newest request line decides whether this is a software graphics build.
+          $request = Get-Content build_files/standalone/TEST_BUILD_REQUEST.md | Where-Object { $_ -match '^- \d{4}-' } | Select-Object -First 1
+          $software = $request -match '\[software graphics\]'
+          if ($software) { $name += "-Safe-Graphics" }
           $out = Join-Path $env:RUNNER_TEMP "nexus-build"
-          ./build_files/standalone/build-standalone.ps1 -Python python -OutputRoot $out
+          ./build_files/standalone/build-standalone.ps1 -Python python -OutputRoot $out -SoftwareGraphics:$software
           $package = Join-Path $env:RUNNER_TEMP "package"
           New-Item -ItemType Directory -Path $package | Out-Null
           Move-Item (Join-Path $out "NexusStudio") (Join-Path $package $name)

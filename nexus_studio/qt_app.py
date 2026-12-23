@@ -50,6 +50,7 @@ from .anim_export import AnimExportError, export_sl_anim
 from .bvh_export import BvhExportError, export_bvh
 from .alice_service import AliceError, AliceProposal, AliceService, ChatGPTWorkspaceProvider, redact_error
 from .diagnostics import configure_diagnostics, install_exception_logging
+from .graphics_mode import software_graphics_requested
 from .collada_export import (
     EXPORT_PROFILES, export_collada, rigged_collada_preflight,
     _collada_controller_review_approved,
@@ -950,6 +951,7 @@ class ViewportCanvas(QOpenGLWidget):
             self._grid_buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
             self.context().aboutToBeDestroyed.connect(self._cleanup_gl)
             self._gpu_ready = True
+            self.window._log_graphics_details(self._gl)
         except Exception as exc:  # Driver/API failures must not prevent project access.
             self._record_gpu_failure("initialization", exc)
             self._gpu_ready = False
@@ -1019,8 +1021,8 @@ class ViewportCanvas(QOpenGLWidget):
             matrix = view_projection(self.state, max(1, self.width()), max(1, self.height()))
             self._program.bind()
             self._program.setUniformValue("u_mvp", QMatrix4x4(*sum(matrix, ())))
-            self._program.setUniformValue("u_lighting", 0)
-            self._program.setUniformValue("u_use_texture", 0)
+            self._program.setUniformValue1i("u_lighting", 0)
+            self._program.setUniformValue1i("u_use_texture", 0)
             if self._grid_vertices:
                 self._gl.glDisable(0x0B71)  # grid is a background guide, not an occluder
                 self._draw(self._grid_buffer, self._grid_vertices, 7, 0x0001, 0, 0, 3)
@@ -1028,7 +1030,7 @@ class ViewportCanvas(QOpenGLWidget):
             if self.state.shading != "wireframe" and (
                 self._geometry.triangle_vertices or self._geometry.textured_vertex_counts
             ):
-                self._program.setUniformValue("u_lighting", 0 if self.state.shading == "material" else 1)
+                self._program.setUniformValue1i("u_lighting", 0 if self.state.shading == "material" else 1)
                 if self._geometry.triangle_vertices:
                     self._draw(triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
                 self._gl.glDepthFunc(0x0203)  # allow texture fragments at the base pass depth
@@ -1037,20 +1039,20 @@ class ViewportCanvas(QOpenGLWidget):
                     if texture is None:
                         if error:
                             self.window._gpu_texture_errors[asset_id] = error
-                        self._program.setUniformValue("u_use_texture", 0)
+                        self._program.setUniformValue1i("u_use_texture", 0)
                         self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
                                    12, 0x0004, 0, 3, 6, uv_offset=10)
                         continue
                     texture.bind(0)
                     self._program.bind()
-                    self._program.setUniformValue("u_use_texture", 1)
-                    self._program.setUniformValue("u_diffuse_texture", 0)
+                    self._program.setUniformValue1i("u_use_texture", 1)
+                    self._program.setUniformValue1i("u_diffuse_texture", 0)
                     self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
                                12, 0x0004, 0, 3, 6, uv_offset=10)
                     texture.release()
-                self._program.setUniformValue("u_use_texture", 0)
+                self._program.setUniformValue1i("u_use_texture", 0)
                 self._gl.glDepthFunc(0x0201)
-                self._program.setUniformValue("u_lighting", 0)
+                self._program.setUniformValue1i("u_lighting", 0)
             if self._geometry.edge_vertices:
                 self._gl.glDepthFunc(0x0203)  # GL_LEQUAL keeps coplanar selection edges visible
                 if self._geometry.regular_edges:
@@ -1080,7 +1082,7 @@ class ViewportCanvas(QOpenGLWidget):
               color_offset, uniform_color=None, uv_offset=None):
         stride = stride_floats * 4
         self._program.bind()
-        self._program.setUniformValue("u_override_color", int(uniform_color is not None))
+        self._program.setUniformValue1i("u_override_color", int(uniform_color is not None))
         if uniform_color is not None:
             self._program.setUniformValue("u_color", QVector4D(*uniform_color))
         buffer.bind()
@@ -2234,6 +2236,7 @@ class NexusMainWindow(QMainWindow):
         self._alice_auth_cancel_event: threading.Event | None = None
         self._alice_auth_dialog = None
         self._alice_auth_status = None
+        self._graphics_details_logged = False
         self._gpu_geometry_cache = {}
         # QOpenGLWidget contexts inside this top-level window share OpenGL
         # resources. Keep one set of scene buffers for all viewport canvases;
@@ -3660,6 +3663,16 @@ class NexusMainWindow(QMainWindow):
             )
         except (ValueError, KeyError, IndexError) as exc:
             self.report_error(f"Weight stroke failed; no weight changes were kept: {exc}")
+
+    def _log_graphics_details(self, gl):
+        """Record once which graphics hardware and driver draw the viewports."""
+        if self._graphics_details_logged:
+            return
+        self._graphics_details_logged = True
+        vendor, renderer, version = (gl.glGetString(name) for name in (0x1F00, 0x1F01, 0x1F02))
+        logging.getLogger("nexus_studio").info(
+            "Viewport OpenGL vendor=%s; renderer=%s; version=%s", vendor, renderer, version
+        )
 
     def _gpu_buffers_for(self, key, geometry, upload):
         """Return scene VBOs shared by the window's OpenGL viewport contexts.
@@ -12618,6 +12631,12 @@ def main(argv: list[str] | None = None) -> int:
     surface_format.setVersion(2, 1)
     surface_format.setDepthBufferSize(24)
     QSurfaceFormat.setDefaultFormat(surface_format)
+    software_graphics = software_graphics_requested(
+        Path(__file__).resolve().parents[1], os.environ
+    )
+    if software_graphics:
+        # Must be set before QApplication exists. Used by diagnostic builds only.
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseSoftwareOpenGL)
     # Windows otherwise groups a Python-launched build under a generic host
     # process in the taskbar. Give Nexus its own stable shell identity.
     if sys.platform == "win32":
@@ -12640,6 +12659,8 @@ def main(argv: list[str] | None = None) -> int:
     install_exception_logging(logger)
     logger.info("Nexus Studio standalone session started; platform=%s python=%s Qt=%s",
                 sys.platform, platform.python_version(), qVersion())
+    logger.info("Viewport graphics mode: %s",
+                "software OpenGL (graphics driver bypassed)" if software_graphics else "graphics driver")
     application.aboutToQuit.connect(lambda: logger.info("Nexus Studio standalone session ended"))
     branding_candidates = tuple(filter(None, (
         Path(getattr(sys, "_MEIPASS")) / "nexus-art"

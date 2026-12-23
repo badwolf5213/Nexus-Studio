@@ -8,6 +8,7 @@ when the window, the preview, or a clean exit is missing.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -99,6 +100,14 @@ def main() -> int:
 
     if not log_text or " ERROR " in log_text or " CRITICAL " in log_text:
         raise RuntimeError("The application log is missing or records an error")
+    build_info = json.loads(
+        (executable.parent / "_internal" / "nexus-build-info.json").read_text(encoding="utf-8"))
+    if build_info.get("software_graphics"):
+        if "software OpenGL (graphics driver bypassed)" not in log_text or "renderer=llvmpipe" not in log_text:
+            raise RuntimeError("The software graphics build did not draw with software OpenGL")
+        if "using CPU renderer" in log_text:
+            raise RuntimeError("Software OpenGL failed and the viewport used its fallback")
+        print("Software OpenGL confirmed; the graphics driver was bypassed.")
     print("Portable build started, opened the avatar preview and closed cleanly.")
     return 0
 
