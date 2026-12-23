@@ -586,7 +586,11 @@ def _creator_approved_collada_transfer_export_context(
     """
     metadata = obj.source_metadata or {}
     transfer = metadata.get("creator_approved_collada_transfer") if isinstance(metadata, dict) else None
-    if binding.binding_origin != "creator_approved_transfer" and transfer is None:
+    if transfer is None and binding.controller_bind_globals is None:
+        # Nearest-surface and nearest-vertex clothing transfers share this
+        # binding origin but bind straight to the skeleton, like a manual
+        # bind. Exact controller transfers always carry controller globals,
+        # so one that lost its provenance still fails the checks below.
         return None
     if (binding.binding_origin != "creator_approved_transfer" or not isinstance(transfer, dict)
             or transfer.get("status") != "approved"

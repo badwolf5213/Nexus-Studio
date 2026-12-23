@@ -11,8 +11,10 @@ import tempfile
 import threading
 import unittest
 import uuid
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from nexus_studio.collada_export import ColladaExportError, export_collada
 from nexus_studio.operations import OperationEngine, OperationError
 from nexus_studio.rigging import SkinBinding
 from nexus_studio.scene import Scene, SceneError
@@ -338,6 +340,98 @@ class WeightPaintModelTests(unittest.TestCase):
         self.assertIsNotNone(bound.skin_binding.mesh_to_skeleton_matrix)
         self.assertEqual(target.mesh.vertices, bound.skin_binding.rest_vertices)
         self.scene.validate()
+
+    def _transfer_clothing(self, target, method="nearest_surface", maximum_distance=10.0):
+        preview = preview_clothing_binding_transfer(
+            self.scene, self.mesh.id, target.id, self.rig.id,
+            method=method, policy="replace", maximum_distance=maximum_distance,
+        )
+        self.engine.execute("approve_clothing_binding_transfer", {
+            "source_id": self.mesh.id, "target_id": target.id, "skeleton_id": self.rig.id,
+            "method": preview.method, "policy": preview.policy,
+            "maximum_distance": preview.maximum_distance,
+            "expected_fingerprint": preview.fingerprint,
+            "vertex_weights": preview.vertex_weights,
+            "influence_limit": preview.influence_limit,
+        })
+        return self.scene.objects[target.id]
+
+    def test_transferred_clothing_exports_the_same_shape_weights_and_binds(self):
+        dae = "{http://www.collada.org/2005/11/COLLADASchema}"
+        self.mesh.skin_binding.weights = [
+            {self.bone_a: 0.75, self.bone_b: 0.25} if point[2] < 0 else {self.bone_a: 0.2, self.bone_b: 0.8}
+            for point in self.mesh.mesh.vertices]
+        for method in ("nearest_surface", "nearest_vertex"):
+            with self.subTest(method=method), tempfile.TemporaryDirectory() as directory:
+                target = self.scene.add_box(f"Garment {method}", (1.0, 1.0, 1.0))
+                target.position = (0.25, 0.5, -0.1)
+                target.rotation_degrees = (0.0, 0.0, 90.0)
+                target.scale = (1.1, 0.9, 1.2)
+                bound = self._transfer_clothing(target, method)
+                # Save and reopen first, as a creator would.
+                project = Path(directory) / "clothing.nexus"
+                save_scene_project(project, name="Clothing", scene=self.scene)
+                scene = load_scene_project(project).scene
+                # A preview pose must not leak into the exported bind shape.
+                scene.pose_bone_transform(self.rig.id, self.bone_b, (0.0, 0.0, 0.5), (0.0, 0.0, 30.0))
+                root = ET.parse(export_collada(Path(directory) / "garment.dae", scene, (bound.id,),
+                                               target_profile="opensim_custom")).getroot()
+                arrays = {item.get("id").split("-")[0]: [float(value) for value in item.text.split()]
+                          for item in root.iter(dae + "float_array")}
+                # Turned 90 degrees about Z: x' = -0.9y + 0.25, y' = 1.1x + 0.5, z' = 1.2z - 0.1.
+                expected = [value for x, y, z in bound.skin_binding.rest_vertices
+                            for value in (-0.9 * y + 0.25, 1.1 * x + 0.5, 1.2 * z - 0.1)]
+                self.assertEqual(len(expected), len(arrays["positions"]))
+                for first, second in zip(expected, arrays["positions"]):
+                    self.assertAlmostEqual(first, second, places=6)
+                names = root.find(f".//{dae}Name_array").text.split()
+                heads = {bone.name: bone.head for bone in self.rig.bones}
+                for index, name in enumerate(names):
+                    x, y, z = heads[name]
+                    self.assertEqual([1, 0, 0, -x, 0, 1, 0, -y, 0, 0, 1, -z, 0, 0, 0, 1],
+                                     arrays["bind"][index * 16:index * 16 + 16])
+                block = root.find(f".//{dae}vertex_weights")
+                values = iter(int(value) for value in block.findtext(dae + "v").split())
+                bone_names = {bone.id: bone.name for bone in self.rig.bones}
+                counts = [int(value) for value in block.findtext(dae + "vcount").split()]
+                self.assertEqual(len(bound.skin_binding.weights), len(counts))
+                for count, row in zip(counts, bound.skin_binding.weights):
+                    actual = {names[next(values)]: arrays["weights"][next(values)] for _ in range(count)}
+                    self.assertEqual({bone_names[key] for key in row}, set(actual))
+                    for key, value in row.items():
+                        self.assertAlmostEqual(value, actual[bone_names[key]], places=6)
+
+    def test_transferred_clothing_exports_together_with_its_body(self):
+        target = self.scene.add_box("Garment", (1.1, 1.1, 1.1))
+        self._transfer_clothing(target)
+        with tempfile.TemporaryDirectory() as directory:
+            root = ET.parse(export_collada(Path(directory) / "outfit.dae", self.scene,
+                                           target_profile="opensim_custom")).getroot()
+        self.assertEqual(2, sum(item.tag.endswith("}controller") for item in root.iter()))
+
+    def test_transferred_clothing_export_still_refuses_unsafe_weights(self):
+        target = self.scene.add_box("Garment", (1.0, 1.0, 1.0))
+        bound = self._transfer_clothing(target)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "refused.dae"
+
+            def refused(message):
+                with self.assertRaisesRegex(ColladaExportError, message):
+                    export_collada(path, self.scene, (bound.id,), target_profile="opensim_custom")
+                self.assertFalse(path.exists())
+
+            row = bound.skin_binding.weights[0]
+            bound.skin_binding.weights[0] = {}
+            refused("every vertex needs")
+            bound.skin_binding.weights[0] = row
+            # An exact DAE transfer that lost its approval record keeps its
+            # controller frame, and must not pass as ordinary clothing.
+            identity = tuple(tuple(float(r == c) for c in range(4)) for r in range(4))
+            bound.skin_binding.controller_bind_globals = {self.bone_a: identity, self.bone_b: identity}
+            refused("provenance is missing")
+            bound.skin_binding.controller_bind_globals = None
+            bound.source_metadata = {"creator_approved_collada_transfer": {"status": "approved"}}
+            refused("provenance is missing")
 
     def test_transform_aware_deformation_matches_skeleton_space_reference(self):
         from nexus_studio.rigging import deformed_vertices
