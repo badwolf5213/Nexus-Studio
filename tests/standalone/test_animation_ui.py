@@ -281,7 +281,7 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertIn("20,000 triangles", self.window.weight_visible_surface_only.toolTip())
 
     def test_coalesced_brush_stamps_keep_path_order_and_exact_endpoint(self):
-        from nexus_studio.qt_app import _weight_brush_stamps
+        from nexus_studio.weight_painting_workers import _weight_brush_stamps
         samples = _weight_brush_stamps((10.0, 15.0), (110.0, 65.0), 20.0, 0.2)
         self.assertGreater(len(samples), 1)
         self.assertEqual((110.0, 65.0), samples[-1])
@@ -358,7 +358,7 @@ class AnimationPanelTests(unittest.TestCase):
         canvas = self._prepare_visible_paint()
         self._finish_visible_preparation()
         self.assertTrue(self.window._weight_stroke["async_visibility"])
-        from nexus_studio.qt_app import _visible_weight_vertex
+        from nexus_studio.weight_painting_workers import _visible_weight_vertex
         stroke = self.window._weight_stroke
         target = next(
             (x, y) for entries in stroke["bins"].values() for _index, x, y, _depth in entries
@@ -422,7 +422,7 @@ class AnimationPanelTests(unittest.TestCase):
         from unittest.mock import patch
         canvas = self._force_async_visible_stroke()
         before = self.window.scene.objects[self.mesh_id].skin_binding.to_dict()
-        with patch("nexus_studio.qt_app.MAX_VISIBLE_STROKE_CANDIDATES", 0), \
+        with patch("nexus_studio.weight_painting_workers.MAX_VISIBLE_STROKE_CANDIDATES", 0), \
                 patch.object(self.window, "report_error") as report:
             self._finish_visible_stroke_worker()
             self.assertTrue(report.called)
