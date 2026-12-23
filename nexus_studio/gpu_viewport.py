@@ -290,7 +290,8 @@ def build_mesh_geometry(
                            points.tobytes(), len(points) // 7)
 
 
-def build_grid_buffer(viewport: ViewportState) -> tuple[bytes, int]:
+def build_grid_buffer(viewport: ViewportState,
+                      line_color=(0.23, 0.27, 0.32, 1.0)) -> tuple[bytes, int]:
     """Prepare only the per-view grid; model geometry can be shared by views."""
     viewport.validate()
     grid = array("f")
@@ -310,22 +311,22 @@ def build_grid_buffer(viewport: ViewportState) -> tuple[bytes, int]:
                          (viewport.target[0] + offset, viewport.target[1] - span, viewport.target[2]))
                 second = ((viewport.target[0] + span, viewport.target[1] + offset, viewport.target[2]),
                           (viewport.target[0] + offset, viewport.target[1] + span, viewport.target[2]))
-                colors = ((0.68, 0.29, 0.31, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0),
-                          (0.25, 0.59, 0.40, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0))
+                colors = ((0.68, 0.29, 0.31, 1.0) if index == 0 else line_color,
+                          (0.25, 0.59, 0.40, 1.0) if index == 0 else line_color)
             elif viewport.view_type in ("front", "back"):
                 first = ((viewport.target[0] - span, viewport.target[1], viewport.target[2] + offset),
                          (viewport.target[0] + offset, viewport.target[1], viewport.target[2] - span))
                 second = ((viewport.target[0] + span, viewport.target[1], viewport.target[2] + offset),
                           (viewport.target[0] + offset, viewport.target[1], viewport.target[2] + span))
-                colors = ((0.68, 0.29, 0.31, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0),
-                          (0.32, 0.53, 0.75, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0))
+                colors = ((0.68, 0.29, 0.31, 1.0) if index == 0 else line_color,
+                          (0.32, 0.53, 0.75, 1.0) if index == 0 else line_color)
             else:
                 first = ((viewport.target[0], viewport.target[1] - span, viewport.target[2] + offset),
                          (viewport.target[0], viewport.target[1] + offset, viewport.target[2] - span))
                 second = ((viewport.target[0], viewport.target[1] + span, viewport.target[2] + offset),
                           (viewport.target[0], viewport.target[1] + offset, viewport.target[2] + span))
-                colors = ((0.25, 0.59, 0.40, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0),
-                          (0.32, 0.53, 0.75, 1.0) if index == 0 else (0.23, 0.27, 0.32, 1.0))
+                colors = ((0.25, 0.59, 0.40, 1.0) if index == 0 else line_color,
+                          (0.32, 0.53, 0.75, 1.0) if index == 0 else line_color)
             put_edge(grid, first[0], second[0], colors[0])
             put_edge(grid, first[1], second[1], colors[1])
     return grid.tobytes(), len(grid) // 7

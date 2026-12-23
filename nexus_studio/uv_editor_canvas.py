@@ -15,6 +15,7 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
         "from requirements-standalone-ui.txt."
     ) from exc
 
+from .appearance import view_color
 from .background_workers import _MAX_UV_PREVIEW_IMAGE_PIXELS
 
 
@@ -208,14 +209,17 @@ class UVEditorCanvas(QWidget):
         """Compatibility alias retained for existing callers and focused tests."""
         return self._material_map_preview(obj)
 
+    def _color(self, *rgb):
+        return QColor(*view_color(rgb, getattr(self.window, "light_mode", False)))
+
     def paintEvent(self, event):  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor(14, 21, 28))
+        painter.fillRect(self.rect(), self._color(14, 21, 28))
         low, high = self._screen_point((0, 0)), self._screen_point((1, 1))
         x0, x1 = sorted((low.x(), high.x()))
         y0, y1 = sorted((low.y(), high.y()))
-        painter.fillRect(int(x0), int(y0), max(1, int(x1 - x0)), max(1, int(y1 - y0)), QColor(23, 34, 42))
+        painter.fillRect(int(x0), int(y0), max(1, int(x1 - x0)), max(1, int(y1 - y0)), self._color(23, 34, 42))
         obj, map_name, uv_faces = self._active_uv()
         self._sync_selection_context(obj, map_name)
         texture_error = None
@@ -228,17 +232,17 @@ class UVEditorCanvas(QWidget):
                 painter.restore()
                 role = self.window.material_map_role.currentData() if hasattr(self.window, "material_map_role") else "diffuse"
                 if role and role != "diffuse":
-                    painter.setPen(QColor(220, 231, 235))
+                    painter.setPen(self._color(220, 231, 235))
                     painter.drawText(12, 22, f"Raw {role} map image (inspection only; not material shading)")
-        painter.setPen(QPen(QColor(46, 64, 73), 1))
+        painter.setPen(QPen(self._color(46, 64, 73), 1))
         for step in range(5):
             value = step / 4
             painter.drawLine(self._screen_point((value, 0)), self._screen_point((value, 1)))
             painter.drawLine(self._screen_point((0, value)), self._screen_point((1, value)))
-        painter.setPen(QPen(QColor(55, 194, 177), 2))
+        painter.setPen(QPen(self._color(55, 194, 177), 2))
         painter.drawRect(int(x0), int(y0), int(x1 - x0), int(y1 - y0))
         if obj is None or uv_faces is None:
-            painter.setPen(QColor(166, 185, 195))
+            painter.setPen(self._color(166, 185, 195))
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Select a mesh with an active UV map")
             return
         selected = self.selected_uv_faces
@@ -247,7 +251,7 @@ class UVEditorCanvas(QWidget):
         face_indices = sorted(selected) if preview_limited else range(len(uv_faces))
         drawn_loops = 0
         if texture_error:
-            painter.setPen(QColor(255, 190, 86))
+            painter.setPen(self._color(255, 190, 86))
             painter.drawText(12, 22, texture_error)
         for face_index in face_indices:
             uv_face = uv_faces[face_index]
@@ -262,7 +266,7 @@ class UVEditorCanvas(QWidget):
                 if self._transform_drag and face_index in selected else uv
             ) for uv in uv_face]
             active = face_index in selected
-            painter.setPen(QPen(QColor(52, 195, 177) if active else QColor(103, 122, 132), 2 if active else 1))
+            painter.setPen(QPen(self._color(52, 195, 177) if active else self._color(103, 122, 132), 2 if active else 1))
             painter.drawPolygon(QPolygonF(points))
             for corner_index, uv in enumerate(uv_face):
                 key = (obj.id, map_name, face_index, corner_index)
@@ -274,17 +278,17 @@ class UVEditorCanvas(QWidget):
                     )
                 point = self._screen_point(display_uv)
                 chosen = key == self.selected_corner
-                painter.setBrush(QColor(255, 190, 86) if chosen else
-                                 QColor(82, 220, 200) if active else QColor(163, 181, 189))
-                painter.setPen(QPen(QColor(14, 21, 28), 1))
+                painter.setBrush(self._color(255, 190, 86) if chosen else
+                                 self._color(82, 220, 200) if active else self._color(163, 181, 189))
+                painter.setPen(QPen(self._color(14, 21, 28), 1))
                 radius = 4.5 if chosen else 3.0
                 painter.drawEllipse(point, radius, radius)
         if selected:
             center = self._uv_selection_center(uv_faces, selected)
             if center is not None:
                 origin = self._screen_point(center)
-                painter.setPen(QPen(QColor("#40d8c4"), 2))
-                painter.setBrush(QColor("#40d8c4"))
+                painter.setPen(QPen(self._color(64, 216, 196), 2))
+                painter.setBrush(self._color(64, 216, 196))
                 if self.tool == "move":
                     painter.drawLine(origin, QPointF(origin.x() + 42, origin.y()))
                     painter.drawLine(origin, QPointF(origin.x(), origin.y() - 42))
@@ -296,15 +300,15 @@ class UVEditorCanvas(QWidget):
                 elif self.tool == "scale":
                     painter.drawRect(QRectF(origin.x() + 30, origin.y() - 5, 10, 10))
                     painter.drawRect(QRectF(origin.x() - 5, origin.y() - 40, 10, 10))
-                painter.setPen(QColor(188, 198, 205))
+                painter.setPen(self._color(188, 198, 205))
                 painter.drawText(12, 42 if texture_error else 22,
                                  f"{len(selected)} UV polygon(s) selected · {self.tool.title()} tool")
         else:
-            painter.setPen(QColor(188, 198, 205))
+            painter.setPen(self._color(188, 198, 205))
             painter.drawText(12, 42 if texture_error else 22,
                              "Select UV polygons here; use the toolbar to move, rotate, or scale them")
         if selected and preview_limited:
-            painter.setPen(QColor(255, 190, 86))
+            painter.setPen(self._color(255, 190, 86))
             painter.drawText(12, 42 if texture_error else 22,
                              "Large map: showing selected UVs up to 100,000 corners; edits still affect the full selection")
 

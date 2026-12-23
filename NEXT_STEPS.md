@@ -23,9 +23,13 @@ Each result applies only to its listed file. It does not establish broad Avastar
 Pinned avatar-shape status (2026-12-21): the catalog contains 672 IDs and 359 driver edges; the 42 runtime effect records still mark imported-mesh surface morph support false. Seven LOD 0 assets and five explicit face-only assets per LOD 1-3 are byte-verified. Single-mesh raw preview remains the default. Optional temporary assembly supports the six weighted LOD 0 meshes and two separately placed eye instances, or five weighted meshes at LOD 1-3. Eye attachment translations derive from the pinned skeleton hierarchy and Viewer mesh-parent/draw path. Exact morph and driver payloads use pinned IDs and ranges; neutral palette skinning remains opt-in for weighted meshes only. Eye LOD 1-3 remain unavailable. Mask-dependent morphs, imported-mesh morphing, mesh parity, and broad Viewer/in-world claims remain unavailable. See `nexus_studio/data/viewer/reference_mesh_catalog.json` and `TEST_RESULTS.md`.
 
 
+## Dark and light looks (2026-12-23)
+
+The Quick Access toolbar and the View menu have a Light Mode / Dark Mode button. Dark is the default. Light uses an off-white background, also in the 3D views and the UV editor, and Nexus remembers the choice. Colors live in `nexus_studio/appearance.py`: a new style sheet color needs a light counterpart there. The title bar and splash screen do not change.
+
 ## Ready-made avatar weights (2026-12-23)
 
-The Avatar tab can weight clothing, or a creator's own avatar, from Ruth2 v4 (Flat, Medium or High feet) or Roth2 v2 without importing either body. It previews first, applies as one undoable step and exports with the bodies' official bind matrices. Not yet checked: a real garment, a Viewer upload or anything in-world. Known gap: garments weighted through Controlled Weight Transfer still cannot be exported as DAE.
+The Avatar tab can weight clothing, or a creator's own avatar, from Ruth2 v4 (Flat, Medium or High feet) or Roth2 v2 without importing either body. It previews first, applies as one undoable step and exports with the bodies' official bind matrices. Not yet checked: a real garment, a Viewer upload or anything in-world. Garments weighted through Controlled Weight Transfer (nearest surface or nearest vertex) can now be exported as DAE too, checked with synthetic garments only.
 
 ## Clothing Fit Studio - current source boundary (2026-12-18)
 

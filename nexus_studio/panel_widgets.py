@@ -36,6 +36,13 @@ QTreeWidget, QTextEdit, QPlainTextEdit, QLineEdit, QDoubleSpinBox, QSpinBox, QCo
 QStatusBar { background: #15222b; color: #8ccbc5; }
 QGroupBox { border: 1px solid #30424c; margin-top: 10px; padding-top: 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #53c8ba; }
+QToolButton[nexusRole="section"] { color: #53c8ba; font-weight: 600; text-align: left;
+  padding: 5px 7px; border: 1px solid #304550; border-radius: 3px; }
+QToolButton[nexusRole="section"]:hover { background: #20313c; }
+QLabel[nexusRole="notice"] { color: #ffca8a; padding: 8px; }
+QLabel[nexusRole="hint"] { color: #9fb4bd; padding: 6px; }
+QLabel[nexusRole="warning-title"] { color: #ffca8a; font-weight: bold; }
+QLabel[nexusRole="heading"] { font-size: 18px; font-weight: 700; color: #53c8ba; }
 """
 
 
@@ -54,11 +61,7 @@ class CollapsibleSection(QWidget):
         self.toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
         self.toggle.setCheckable(True)
         self.toggle.setChecked(expanded)
-        self.toggle.setStyleSheet(
-            "QToolButton { color: #53c8ba; font-weight: 600; text-align: left; "
-            "padding: 5px 7px; border: 1px solid #304550; border-radius: 3px; }"
-            "QToolButton:hover { background: #20313c; }"
-        )
+        self.toggle.setProperty("nexusRole", "section")
         self.content = content
         self.toggle.toggled.connect(self._set_expanded)
         layout.addWidget(self.toggle)

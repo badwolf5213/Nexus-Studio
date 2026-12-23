@@ -11,6 +11,7 @@ PREFERENCES_SCHEMA = 4
 
 DEFAULTS: dict[str, Any] = {
     "standalone/default_display_unit": "m",
+    "standalone/appearance": "dark",
     "standalone/auto_recovery_enabled": True,
     "standalone/auto_recovery_interval_minutes": 5,
     "standalone/auto_recovery_retention": 5,
@@ -69,6 +70,8 @@ class Preferences:
         unit = self.backend.value("standalone/default_display_unit", "m")
         if unit not in {"m", "cm", "in"}:
             self.backend.setValue("standalone/default_display_unit", "m")
+        if self.backend.value("standalone/appearance", "dark") not in {"dark", "light"}:
+            self.backend.setValue("standalone/appearance", "dark")
         for key, default, lower, upper in (
             ("standalone/auto_recovery_interval_minutes", 5, 1, 60),
             ("standalone/auto_recovery_retention", 5, 1, 20),

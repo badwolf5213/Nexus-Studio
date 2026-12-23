@@ -49,6 +49,7 @@ from .background_workers import (
     _AliceAuthWorker, _AliceRequestWorker, _AutoRecoveryWorker, _ExportWorker, _ImportWorker,
     _LiveMeshBuildWorker, _MAX_UV_PREVIEW_IMAGE_PIXELS,
 )
+from .appearance import style_color, style_sheet, view_color
 from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
 from .uv_editor_canvas import UVEditorCanvas
@@ -236,11 +237,12 @@ class ViewportCanvas(QOpenGLWidget):
                 uniform int u_lighting;
                 uniform int u_override_color;
                 uniform vec4 u_color;
+                uniform float u_point_size;
                 varying vec2 v_uv;
                 varying vec4 v_color;
                 void main() {
                     gl_Position = u_mvp * vec4(a_position, 1.0);
-                    gl_PointSize = 7.0;
+                    gl_PointSize = u_point_size;
                     float light = u_lighting == 0 ? 1.0 :
                         (0.30 + 0.70 * max(0.0, dot(normalize(a_normal), normalize(vec3(0.35, -0.45, 0.82)))));
                     v_color = u_override_color == 0 ? vec4(a_color.rgb * light, a_color.a) : u_color;
@@ -330,12 +332,14 @@ class ViewportCanvas(QOpenGLWidget):
                 geometry_signature, geometry, self._upload
             )
             grid_signature = (self.state.view_type, self.state.grid_visible,
-                              self.state.target, self.state.distance)
+                              self.state.target, self.state.distance, self.window.light_mode)
             if self._grid_signature != grid_signature:
-                grid_data, self._grid_vertices = build_grid_buffer(self.state)
+                grid_data, self._grid_vertices = (
+                    build_grid_buffer(self.state, self._view_color_f(57, 67, 81))
+                    if self.window.light_mode else build_grid_buffer(self.state))
                 self._upload(self._grid_buffer, grid_data)
                 self._grid_signature = grid_signature
-            self._gl.glClearColor(27 / 255, 33 / 255, 43 / 255, 1.0)
+            self._gl.glClearColor(*self._view_color_f(27, 33, 43))
             self._gl.glClear(0x00004000 | 0x00000100)
             self._gl.glEnable(0x0B71)  # depth test
             self._gl.glDisable(0x0B44)  # keep open surfaces visible from either side
@@ -381,18 +385,35 @@ class ViewportCanvas(QOpenGLWidget):
                                3, 0x0001, 0, 0, 0, (0.10, 0.13, 0.17, 1.0))
                 if self._geometry.selected_edges:
                     self._draw(selected_edge_buffer, len(self._geometry.selected_edges) // 12,
-                               3, 0x0001, 0, 0, 0, (0.14, 0.82, 0.76, 1.0))
+                               3, 0x0001, 0, 0, 0,
+                               self._view_color_f(36, 207, 193) if self.window.light_mode
+                               else (0.14, 0.82, 0.76, 1.0))
                 self._gl.glDepthFunc(0x0201)  # restore GL_LESS for the next frame's geometry
             if self._geometry.point_vertices:
                 # QOpenGLFunctions has no glPointSize; the shader sets the size.
                 self._gl.glEnable(0x8642)  # GL_PROGRAM_POINT_SIZE
+                if self.window.light_mode:
+                    # Pale points need a dark rim on a pale background.
+                    self._gl.glDepthFunc(0x0203)
+                    self._program.setUniformValue1f("u_point_size", 10.0)
+                    self._draw(point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 0,
+                               (0.05, 0.08, 0.11, 1.0))
+                self._program.setUniformValue1f("u_point_size", 7.0)
                 self._draw(point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 3)
+                self._gl.glDepthFunc(0x0201)
             self._program.release()
             self._draw_labels()
         except Exception as exc:
             self._record_gpu_failure("rendering", exc)
             self._gpu_ready = False
             self._paint_cpu_fallback()
+
+    def _view_color(self, *rgb) -> QColor:
+        return QColor(*view_color(rgb, self.window.light_mode))
+
+    def _view_color_f(self, *rgb) -> tuple[float, float, float, float]:
+        red, green, blue = view_color(rgb, self.window.light_mode)
+        return red / 255, green / 255, blue / 255, 1.0
 
     @staticmethod
     def _upload(buffer: QOpenGLBuffer, data: bytes):
@@ -439,14 +460,14 @@ class ViewportCanvas(QOpenGLWidget):
                     self.window.scene, preview_edges[0], preview_edges[1], self.state,
                     max(1, self.width()), max(1, self.height()), color=preview_edges[2],
                     vertex_states=preview_edges[3]):
-                painter.setPen(QPen(QColor(*line.color), line.width))
+                painter.setPen(QPen(self._view_color(*line.color), line.width))
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
         if self.window._gpu_texture_errors:
-            painter.setPen(QColor("#ffc66d"))
+            painter.setPen(self._view_color(255, 198, 109))
             reason = next(iter(self.window._gpu_texture_errors.values()))
             painter.drawText(10, 44, f"Texture preview: {reason[:100]}")
         if self.window.layout.active_viewport_id == self.state.viewport_id:
-            painter.setPen(QPen(QColor("#39c9b7"), 2))
+            painter.setPen(QPen(self._view_color(57, 201, 183), 2))
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
         self._draw_interaction_overlay(painter)
@@ -487,7 +508,7 @@ class ViewportCanvas(QOpenGLWidget):
     def _draw_interaction_overlay(self, painter):
         if self._selection_rect is not None:
             rectangle = QRectF(self._selection_rect).normalized()
-            painter.setPen(QPen(QColor("#43d2c2"), 1, Qt.PenStyle.DashLine))
+            painter.setPen(QPen(self._view_color(67, 210, 194), 1, Qt.PenStyle.DashLine))
             painter.setBrush(QColor(54, 191, 178, 42))
             painter.drawRect(rectangle)
         if (getattr(self.window, "transform_tool", None) is None
@@ -564,16 +585,16 @@ class ViewportCanvas(QOpenGLWidget):
         painter = QPainter(self)
         try:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            painter.fillRect(self.rect(), _color(frame.background))
+            painter.fillRect(self.rect(), self._view_color(*frame.background))
             for line in frame.grid:
-                painter.setPen(QPen(_color(line.color), line.width))
+                painter.setPen(QPen(self._view_color(*line.color), line.width))
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
             for face in frame.faces:
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(_color(face.color))
                 painter.drawPolygon(QPolygonF([QPointF(*point) for point in face.points]))
             for line in frame.edges:
-                painter.setPen(QPen(_color(line.color), line.width))
+                painter.setPen(QPen(self._view_color(*line.color), line.width))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
             painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
@@ -618,9 +639,9 @@ class ViewportCanvas(QOpenGLWidget):
                 fit_visualization=fit_view,
             )
             self._frame = frame
-            painter.fillRect(self.rect(), _color(frame.background))
+            painter.fillRect(self.rect(), self._view_color(*frame.background))
             for line in frame.grid:
-                painter.setPen(QPen(_color(line.color), line.width))
+                painter.setPen(QPen(self._view_color(*line.color), line.width))
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
             if self.state.shading != "wireframe":
                 for face in frame.faces:
@@ -629,7 +650,7 @@ class ViewportCanvas(QOpenGLWidget):
                     painter.drawPolygon(QPolygonF([QPointF(*point) for point in face.points]))
                 self._cpu_texture_note = self._paint_cpu_texture_faces(painter, frame)
             for line in frame.edges:
-                painter.setPen(QPen(_color(line.color), line.width))
+                painter.setPen(QPen(self._view_color(*line.color), line.width))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
             if preview_edges is not None:
@@ -637,7 +658,7 @@ class ViewportCanvas(QOpenGLWidget):
                         self.window.scene, preview_edges[0], preview_edges[1], self.state,
                     max(1, self.width()), max(1, self.height()), color=preview_edges[2],
                     vertex_states=preview_edges[3]):
-                    painter.setPen(QPen(_color(line.color), line.width))
+                    painter.setPen(QPen(self._view_color(*line.color), line.width))
                     painter.drawLine(QPointF(*line.start), QPointF(*line.end))
             for vertex in frame.vertices:
                 painter.setPen(QPen(QColor("#0d141c"), 1))
@@ -647,12 +668,12 @@ class ViewportCanvas(QOpenGLWidget):
             painter.setPen(QColor("#d8e9ed"))
             painter.drawText(15, 23, frame.view_name.upper())
             if self._gpu_error:
-                painter.setPen(QColor("#e6b96f"))
+                painter.setPen(self._view_color(230, 185, 111))
                 painter.drawText(10, 44, "OpenGL unavailable; CPU fallback (hover for details)")
                 if self._cpu_texture_note:
                     painter.drawText(10, 62, self._cpu_texture_note)
             if self.window.layout.active_viewport_id == self.state.viewport_id:
-                painter.setPen(QPen(QColor("#39c9b7"), 2))
+                painter.setPen(QPen(self._view_color(57, 201, 183), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(self.rect().adjusted(1, 1, -2, -2))
             self._draw_interaction_overlay(painter)
@@ -1133,6 +1154,7 @@ class NexusMainWindow(QMainWindow):
         ))
         if self.display_unit not in {"m", "cm", "in"}:
             self.display_unit = "m"
+        self.light_mode = self.settings.value("standalone/appearance", "dark") == "light"
         self._scene_generation = 0
         self._move_drag = None
         self._weight_paint_enabled = False
@@ -1239,7 +1261,7 @@ class NexusMainWindow(QMainWindow):
         self._auto_recovery_timer.timeout.connect(self._create_auto_recovery_snapshot)
         self._configure_recovery_timer()
         self._apply_display_unit_ranges()
-        self.setStyleSheet(_STYLE)
+        self._apply_appearance()
         self.dirty = False
         self.statusBar().showMessage("Nexus standalone core • no Blender runtime", 5000)
         self.update_status()
@@ -1263,6 +1285,22 @@ class NexusMainWindow(QMainWindow):
             section.toggle.toggled.connect(lambda _expanded: self._schedule_session_save())
         self._restore_application_session()
         self._session_restoring = False
+
+    def set_light_mode(self, enabled: bool):
+        """Switch between the dark and light looks and remember the choice."""
+        self.light_mode = bool(enabled)
+        self.settings.setValue("standalone/appearance", "light" if self.light_mode else "dark")
+        self._apply_appearance()
+
+    def _apply_appearance(self):
+        self.setStyleSheet(style_sheet(_STYLE, self.light_mode))
+        self.appearance_action.setText("Dark Mode" if self.light_mode else "Light Mode")
+        self.appearance_action.setToolTip(
+            "Switch Nexus back to dark colors" if self.light_mode
+            else "Switch Nexus to a soft off-white background")
+        self._refresh_material_swatch()
+        for canvas in (*self._canvases.values(), self.uv_canvas):
+            canvas.update()
 
     def _load_saved_viewport_layout(self) -> ViewportLayout:
         raw = self.settings.value("standalone/viewport_layout", "")
@@ -7896,7 +7934,7 @@ class NexusMainWindow(QMainWindow):
         page, layout = NexusMainWindow._page_layout("Standalone migration status")
         label = QLabel(message)
         label.setWordWrap(True)
-        label.setStyleSheet("color: #ffca8a; padding: 8px")
+        label.setProperty("nexusRole", "notice")
         layout.addWidget(label)
         layout.addStretch(1)
         return page
@@ -8106,14 +8144,14 @@ class NexusMainWindow(QMainWindow):
     def _notice_label(message: str):
         label = QLabel(message)
         label.setWordWrap(True)
-        label.setStyleSheet("color: #9fb4bd; padding: 6px")
+        label.setProperty("nexusRole", "hint")
         return label
 
     def _build_alice_panel(self):
         self.alice_panel = QWidget()
         layout = QVBoxLayout(self.alice_panel)
         title = QLabel("ChatGPT workspace: not connected")
-        title.setStyleSheet("color: #ffca8a; font-weight: bold")
+        title.setProperty("nexusRole", "warning-title")
         title.setWordWrap(True)
         self.alice_connection_status = title
         layout.addWidget(title)
@@ -8512,6 +8550,7 @@ class NexusMainWindow(QMainWindow):
         self.display_menu.addAction("Unhide All Objects", lambda: self._run("unhide_all", {}))
         self.display_menu_button.setMenu(self.display_menu)
         toolbar.addWidget(self.display_menu_button)
+        toolbar.addAction(self.appearance_action)
         self.quick_access_toolbar = toolbar
 
 
@@ -8643,6 +8682,9 @@ class NexusMainWindow(QMainWindow):
         )
         self.rotate_view_action.toggled.connect(self._rotate_view_toggled)
         view_menu.addAction(self.rotate_view_action)
+        self.appearance_action = QAction("Light Mode", self)
+        self.appearance_action.triggered.connect(lambda: self.set_light_mode(not self.light_mode))
+        view_menu.addAction(self.appearance_action)
         view_menu.addSeparator()
         for dock in self._docks.values():
             if dock is not self.command_dock:
@@ -8927,7 +8969,7 @@ class NexusMainWindow(QMainWindow):
         dialog.resize(680, 520)
         layout = QVBoxLayout(dialog)
         heading = QLabel("Nexus Studio — 3D Modeling")
-        heading.setStyleSheet("font-size: 18px; font-weight: 700; color: #53c8ba")
+        heading.setProperty("nexusRole", "heading")
         layout.addWidget(heading)
         docs_root = Path(__file__).resolve().parents[1]
         build_info = {}
@@ -9583,7 +9625,9 @@ class NexusMainWindow(QMainWindow):
             )
         else:
             self.material_color_swatch.setText("No material selected")
-            self.material_color_swatch.setStyleSheet("background: #17232c; color: #b9c7ce;")
+            self.material_color_swatch.setStyleSheet(
+                f"background: {style_color('#17232c', self.light_mode)}; "
+                f"color: {style_color('#b9c7ce', self.light_mode)};")
 
     def _material_picker_changed(self, *_args):
         self._refresh_material_swatch()
