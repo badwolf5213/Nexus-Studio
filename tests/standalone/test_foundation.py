@@ -22,6 +22,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 import zipfile
 
+from nexus_studio import __version__
 from nexus_studio.blend_file import BlendFileError, inspect_blend_file
 from nexus_studio.blend_io import BlendImportError, _read_blend_node_maps, _rotation_degrees, import_blend
 from nexus_studio.auto_recovery import AutoRecoveryStore
@@ -4094,7 +4095,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                 self.assertEqual(4, len(pages))
                 page_text = [page.toPlainText() for page in pages]
                 all_text = "\n".join(page_text)
-                self.assertIn("no standalone release version assigned", all_text)
+                self.assertIn(f"Version {__version__}", all_text)
                 self.assertIn("not embedded", all_text)
                 self.assertIn("GNU GENERAL PUBLIC LICENSE", all_text)
                 self.assertIn("Blender Foundation", all_text)

@@ -25,7 +25,7 @@ try:
         QStandardPaths, QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot, qVersion,
     )
     from PySide6.QtGui import (
-        QAction, QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient,
+        QAction, QBrush, QColor, QDesktopServices, QFont, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient,
         QMatrix4x4, QPainter,
         QPainterPath, QPen, QPixmap, QPolygonF, QShortcut, QSurfaceFormat, QTransform, QVector4D,
     )
@@ -84,6 +84,7 @@ from .skeleton_import import SkeletonImportError, import_skeleton_file
 from .live_mesh import LiveMeshClient, LiveMeshError, build_snapshot, capture_snapshot_source
 from .stl_io import export_stl
 from .text_geometry import create_text_mesh
+from . import __version__
 from .universal_import import import_asset
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
@@ -9967,7 +9968,7 @@ class NexusMainWindow(QMainWindow):
         )
         build_date = os.environ.get("NEXUS_BUILD_DATE") or build_info.get("build_date", "Not embedded")
         details = (
-            "Standalone development build — no standalone release version assigned\n"
+            f"Standalone development build\nVersion {__version__}\n"
             f"Source revision: {commit}\nBuild date: {build_date}\n"
             f"Platform: {platform.platform()}\nPython: {platform.python_version()}\n"
             f"Qt: {qVersion()}\n\n"
@@ -12810,8 +12811,8 @@ def main(argv: list[str] | None = None) -> int:
     log_directory = app_data / "logs"
     logger, _ = configure_diagnostics(log_directory)
     install_exception_logging(logger)
-    logger.info("Nexus Studio standalone session started; platform=%s python=%s Qt=%s",
-                sys.platform, platform.python_version(), qVersion())
+    logger.info("Nexus Studio standalone session started; version=%s platform=%s python=%s Qt=%s",
+                __version__, sys.platform, platform.python_version(), qVersion())
     logger.info("Viewport graphics mode: %s",
                 "software OpenGL (graphics driver bypassed)" if software_graphics else "graphics driver")
     application.aboutToQuit.connect(lambda: logger.info("Nexus Studio standalone session ended"))
@@ -12839,6 +12840,13 @@ def main(argv: list[str] | None = None) -> int:
             painter = QPainter(splash_pixmap)
             painter.drawPixmap((splash_pixmap.width() - fitted_logo.width()) // 2,
                                (splash_pixmap.height() - fitted_logo.height()) // 2, fitted_logo)
+            version_font = QFont("Segoe UI")
+            version_font.setPixelSize(17)
+            painter.setFont(version_font)
+            painter.setPen(QColor("#a9bdc8"))
+            painter.drawText(splash_pixmap.rect().adjusted(0, 0, -24, -18),
+                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
+                             f"Version {__version__}")
             painter.end()
             splash = QSplashScreen(splash_pixmap)
             splash.show()
