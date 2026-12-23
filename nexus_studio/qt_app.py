@@ -2144,6 +2144,18 @@ class UVEditorCanvas(QWidget):
         self.update()
 
 
+class _ButtonGrid(QGridLayout):
+    """Rows of equal-width buttons, so narrow panels do not cut off their labels."""
+
+    def __init__(self, columns: int):
+        super().__init__()
+        self._columns = columns
+
+    def append(self, button: QWidget):
+        row, column = divmod(self.count(), self._columns)
+        self.addWidget(button, row, column)
+
+
 class NexusMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -4937,7 +4949,7 @@ class NexusMainWindow(QMainWindow):
         self.motion_skeleton_combo = QComboBox()
         self.motion_skeleton_combo.currentIndexChanged.connect(self._refresh_motion_bones)
         clip_form.addRow("Animation target skeleton", self.motion_skeleton_combo)
-        target_buttons = QHBoxLayout()
+        target_buttons = _ButtonGrid(1)
         self.add_viewer_animation_target_button = QPushButton("Add canonical SL animation skeleton")
         self.add_viewer_animation_target_button.setToolTip(
             "Adds the pinned single-root Viewer animation hierarchy as a separate, unbound target. "
@@ -4948,15 +4960,15 @@ class NexusMainWindow(QMainWindow):
         self.viewer_arm_raise_button.clicked.connect(self.create_viewer_arm_raise_example)
         self.viewer_walk_button = QPushButton("Create looping walk-in-place example")
         self.viewer_walk_button.clicked.connect(self.create_viewer_walk_example)
-        target_buttons.addWidget(self.add_viewer_animation_target_button)
-        target_buttons.addWidget(self.viewer_arm_raise_button)
-        target_buttons.addWidget(self.viewer_walk_button)
+        target_buttons.append(self.add_viewer_animation_target_button)
+        target_buttons.append(self.viewer_arm_raise_button)
+        target_buttons.append(self.viewer_walk_button)
         clip_form.addRow("Canonical SL target", target_buttons)
         self.motion_bone_combo = QComboBox()
         clip_form.addRow("Target joint for pose key", self.motion_bone_combo)
         self.animation_frame_control = self._number(1.0, -1_000_000.0, 1_000_000.0)
         clip_form.addRow("Frame", self.animation_frame_control)
-        playback = QHBoxLayout()
+        playback = _ButtonGrid(3)
         self.animation_play_button = QPushButton("Play")
         self.animation_pause_button = QPushButton("Pause")
         self.animation_stop_button = QPushButton("Stop / Restore")
@@ -4970,7 +4982,7 @@ class NexusMainWindow(QMainWindow):
         for button in (self.animation_play_button, self.animation_pause_button,
                        self.animation_stop_button, self.animation_previous_button,
                        self.animation_next_button):
-            playback.addWidget(button)
+            playback.append(button)
         clip_form.addRow("Playback", playback)
         playback_options = QHBoxLayout()
         self.animation_loop_checkbox = QCheckBox("Loop")
@@ -5622,10 +5634,10 @@ class NexusMainWindow(QMainWindow):
         self.viewer_reference_morph_selector.currentIndexChanged.connect(
             self._select_viewer_reference_morph
         )
-        reference_preview_actions = QHBoxLayout()
+        reference_preview_actions = _ButtonGrid(2)
         self.viewer_reference_preview_button = QPushButton("Preview Pinned Viewer Mesh")
         self.viewer_reference_preview_button.clicked.connect(self.open_viewer_morph_reference_preview)
-        reference_preview_actions.addWidget(self.viewer_reference_preview_button)
+        reference_preview_actions.append(self.viewer_reference_preview_button)
         self.viewer_reference_preview_close_button = QPushButton("Close Reference Preview")
         self.viewer_reference_preview_close_button.setEnabled(False)
         self.viewer_reference_preview_close_button.clicked.connect(self.close_viewer_morph_reference_preview)
@@ -5634,12 +5646,12 @@ class NexusMainWindow(QMainWindow):
         self.viewer_reference_preview_escape.setEnabled(False)
         self.viewer_reference_preview_escape.activated.connect(
             lambda: self.close_viewer_morph_reference_preview())
-        reference_preview_actions.addWidget(self.viewer_reference_preview_close_button)
+        reference_preview_actions.append(self.viewer_reference_preview_close_button)
         self.viewer_reference_preview_reset_button = QPushButton("Reset preview controls")
         self.viewer_reference_preview_reset_button.clicked.connect(
             self.reset_viewer_reference_preview_controls
         )
-        reference_preview_actions.addWidget(self.viewer_reference_preview_reset_button)
+        reference_preview_actions.append(self.viewer_reference_preview_reset_button)
         shape_form.addRow(reference_preview_actions)
         self.viewer_reference_preview_status = QLabel("Closed; scene and project data are unchanged.")
         self.viewer_reference_preview_status.setWordWrap(True)
@@ -5787,7 +5799,7 @@ class NexusMainWindow(QMainWindow):
         self.collada_apply_bind_trs_button.clicked.connect(self.apply_collada_bind_trs_to_matrix)
         unresolved_form.addRow(transform_row)
         unresolved_form.addRow(self.collada_apply_bind_trs_button)
-        bind_override_buttons = QHBoxLayout()
+        bind_override_buttons = _ButtonGrid(2)
         self.collada_save_bind_override_button = QPushButton("Save Joint Override")
         self.collada_save_bind_override_button.clicked.connect(self.save_collada_bind_override)
         self.collada_preview_bind_override_button = QPushButton("Preview Override")
@@ -5803,9 +5815,9 @@ class NexusMainWindow(QMainWindow):
                        self.collada_reset_bind_override_button,
                        self.collada_approve_bind_override_button,
                        self.collada_clear_bind_override_button):
-            bind_override_buttons.addWidget(button)
+            bind_override_buttons.append(button)
         unresolved_form.addRow(bind_override_buttons)
-        unresolved_buttons = QHBoxLayout()
+        unresolved_buttons = _ButtonGrid(2)
         self.unresolved_preview_button = QPushButton("Preview Candidate")
         self.unresolved_preview_button.clicked.connect(self.preview_unresolved_skin)
         self.unresolved_diagnostic_pose_button = QPushButton("Preview Diagnostic Pose")
@@ -5830,12 +5842,12 @@ class NexusMainWindow(QMainWindow):
         self.unresolved_batch_cancel_button.clicked.connect(self.cancel_selected_unresolved_preview)
         self.unresolved_batch_approve_button.setEnabled(False)
         self.unresolved_batch_cancel_button.setEnabled(False)
-        unresolved_buttons.addWidget(self.unresolved_preview_button)
-        unresolved_buttons.addWidget(self.unresolved_diagnostic_pose_button)
-        unresolved_buttons.addWidget(self.unresolved_cancel_preview_button)
-        unresolved_buttons.addWidget(self.unresolved_bind_button)
-        unresolved_buttons.addWidget(self.unresolved_reject_button)
-        unresolved_buttons.addWidget(self.unresolved_return_button)
+        unresolved_buttons.append(self.unresolved_preview_button)
+        unresolved_buttons.append(self.unresolved_diagnostic_pose_button)
+        unresolved_buttons.append(self.unresolved_cancel_preview_button)
+        unresolved_buttons.append(self.unresolved_bind_button)
+        unresolved_buttons.append(self.unresolved_reject_button)
+        unresolved_buttons.append(self.unresolved_return_button)
         unresolved_form.addRow(self.unresolved_batch_preview_button,
                                self.unresolved_batch_approve_button)
         unresolved_form.addRow(self.unresolved_batch_cancel_button)
@@ -6079,7 +6091,7 @@ class NexusMainWindow(QMainWindow):
         self.clothing_fit_compare_toggle = QCheckBox("Measure fit before and after (slower on dense meshes)")
         self.clothing_fit_compare_toggle.setChecked(True)
         fit_form.addRow(self.clothing_fit_compare_toggle)
-        fit_adjustments = QHBoxLayout()
+        fit_adjustments = _ButtonGrid(2)
         self.clothing_fit_offset_preview_button = QPushButton("Preview Offset")
         self.clothing_fit_offset_preview_button.clicked.connect(self.preview_clothing_surface_offset)
         self.clothing_fit_smooth_preview_button = QPushButton("Preview Smooth")
@@ -6095,7 +6107,7 @@ class NexusMainWindow(QMainWindow):
         for button in (self.clothing_fit_offset_preview_button, self.clothing_fit_smooth_preview_button,
                        self.clothing_fit_clearance_preview_button,
                        self.clothing_fit_apply_geometry_button, self.clothing_fit_cancel_geometry_button):
-            fit_adjustments.addWidget(button)
+            fit_adjustments.append(button)
         fit_form.addRow(fit_adjustments)
         self.clothing_fit_clip = QComboBox()
         fit_form.addRow("Animation clip", self.clothing_fit_clip)
@@ -6118,7 +6130,7 @@ class NexusMainWindow(QMainWindow):
         self.clothing_fit_clips = QListWidget()
         self.clothing_fit_clips.setMaximumHeight(90)
         fit_form.addRow("Additional clips (check to sample)", self.clothing_fit_clips)
-        fit_actions = QHBoxLayout()
+        fit_actions = _ButtonGrid(2)
         self.clothing_fit_analyze_button = QPushButton("Analyze Current Pose")
         self.clothing_fit_analyze_button.clicked.connect(self.analyze_clothing_fit)
         self.clothing_fit_batch_button = QPushButton("Sample Shapes + Animations")
@@ -6132,11 +6144,11 @@ class NexusMainWindow(QMainWindow):
         self.clothing_fit_select_faces_button = QPushButton("Select Crossing Faces")
         self.clothing_fit_select_faces_button.setEnabled(False)
         self.clothing_fit_select_faces_button.clicked.connect(self.select_clothing_fit_faces)
-        fit_actions.addWidget(self.clothing_fit_analyze_button)
-        fit_actions.addWidget(self.clothing_fit_batch_button)
-        fit_actions.addWidget(self.clothing_fit_cancel_button)
-        fit_actions.addWidget(self.clothing_fit_select_button)
-        fit_actions.addWidget(self.clothing_fit_select_faces_button)
+        fit_actions.append(self.clothing_fit_analyze_button)
+        fit_actions.append(self.clothing_fit_batch_button)
+        fit_actions.append(self.clothing_fit_cancel_button)
+        fit_actions.append(self.clothing_fit_select_button)
+        fit_actions.append(self.clothing_fit_select_faces_button)
         fit_form.addRow(fit_actions)
         self.clothing_fit_overlay_toggle = QCheckBox("Show clearance overlay on garment")
         self.clothing_fit_overlay_toggle.toggled.connect(self._set_fit_visualization)
@@ -12693,9 +12705,9 @@ def main(argv: list[str] | None = None) -> int:
         application.setWindowIcon(icon)
         logo = QPixmap(str(branding_dir / "Nexus_Banner.png"))
         if not logo.isNull():
-            splash_pixmap = QPixmap(1400, 560)
+            splash_pixmap = QPixmap(1050, 420)
             splash_pixmap.fill(QColor("#090c16"))
-            fitted_logo = logo.scaled(960, 375, Qt.AspectRatioMode.KeepAspectRatio,
+            fitted_logo = logo.scaled(720, 281, Qt.AspectRatioMode.KeepAspectRatio,
                                       Qt.TransformationMode.SmoothTransformation)
             painter = QPainter(splash_pixmap)
             painter.drawPixmap((splash_pixmap.width() - fitted_logo.width()) // 2,

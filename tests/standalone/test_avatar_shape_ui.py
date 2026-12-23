@@ -66,6 +66,27 @@ class AvatarShapePanelTests(unittest.TestCase):
                 self.assertIsNone(self.window._viewer_morph_reference_preview)
                 self.assertFalse(self.window.viewer_reference_preview_escape.isEnabled())
 
+    def test_panel_buttons_are_not_cut_off_at_the_usual_width(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QAbstractButton
+        window = self.window
+        # Offscreen fallback fonts can be much wider than the desktop font, so
+        # scale the usual 490 px panel (where this label needs 82 px) to match,
+        # with some slack because their proportions differ.
+        advance = window.dimensions_label.fontMetrics().horizontalAdvance("Dimensions (m)")
+        width = round(490 * max(1.0, 1.15 * advance / 82))
+        window.resize(width + 1500, 1030)
+        window.show()
+        window.resizeDocks([window.command_dock], [width], Qt.Orientation.Horizontal)
+        tabs = window.command_tabs
+        for index in range(tabs.count()):
+            tabs.setCurrentIndex(index)
+            self.app.processEvents()
+            for button in tabs.widget(index).findChildren(QAbstractButton):
+                if button.text() and button.isVisible():
+                    with self.subTest(tab=tabs.tabText(index), button=button.text()):
+                        self.assertGreaterEqual(button.width(), button.sizeHint().width())
+
     def test_panel_labels_are_not_cut_off(self):
         from PySide6.QtCore import Qt
         self.window.resize(1920, 1030)
