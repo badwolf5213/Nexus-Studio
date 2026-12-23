@@ -92,7 +92,7 @@ from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
     ViewportRenderError, _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_origin,
     pick_scene, project_reference_surface, project_reference_surfaces, project_scene, project_world_point,
-    hidden_object_ids, projected_components_in_rect, projected_object_rects, project_mesh_preview_edges,
+    hidden_object_ids, orbit_viewport, projected_components_in_rect, projected_object_rects, project_mesh_preview_edges,
     scene_bounds, viewport_drag_delta,
     translate_object_world,
 )
@@ -206,6 +206,7 @@ class ViewportCanvas(QOpenGLWidget):
         self._selection_rect = None
         self._press_additive = False
         self._right_press_point = None
+        self._orbit = None
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._frame = None
         self._cpu_texture_note = None
@@ -726,6 +727,7 @@ class ViewportCanvas(QOpenGLWidget):
             self._right_press_point = None
             self._drag_button = event.button()
             self._last = event.position()
+            self._orbit = {"pivot": None, "moved": False} if self._is_orbit_press(event) else None
             if self.isVisible():
                 self.grabMouse()
             event.accept()
@@ -742,7 +744,10 @@ class ViewportCanvas(QOpenGLWidget):
         self._right_press_point = None
         self._drag_button = event.button()
         self._last = event.position()
-        if event.button() == Qt.MouseButton.LeftButton:
+        self._orbit = None
+        if self._is_orbit_press(event):
+            self._begin_orbit(event)
+        elif event.button() == Qt.MouseButton.LeftButton:
             if self.window._weight_paint_enabled:
                 self.window._begin_weight_stroke(self, event.position())
                 self._press_point = None
@@ -751,11 +756,49 @@ class ViewportCanvas(QOpenGLWidget):
                 self._press_additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
                 if self.window._begin_transform_drag(self, event.position()):
                     self._press_point = None
-        elif event.button() == Qt.MouseButton.RightButton:
-            self._right_press_point = event.position()
         if self.isVisible():
             self.grabMouse()
         event.accept()
+
+    def _is_orbit_press(self, event) -> bool:
+        """Right-drag, Alt + left-drag, or left-drag while Rotate View is switched on."""
+        if event.button() == Qt.MouseButton.RightButton:
+            return True
+        return event.button() == Qt.MouseButton.LeftButton and (
+            bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
+            or self.window.rotate_view_action.isChecked()
+        )
+
+    def _begin_orbit(self, event):
+        self._orbit = {"press": event.position(), "pivot": None, "moved": False,
+                       "click_selects": (event.button() == Qt.MouseButton.LeftButton
+                                         and not event.modifiers() & Qt.KeyboardModifier.AltModifier
+                                         and not self.window._weight_paint_enabled),
+                       "additive": bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)}
+        if event.button() == Qt.MouseButton.RightButton:
+            self._right_press_point = event.position()
+
+    def _orbit_moved(self, position: QPointF) -> bool:
+        """Turn the view for one mouse move; a tiny wobble still counts as a click."""
+        orbit = self._orbit
+        if not orbit["moved"]:
+            travel = position - orbit["press"]
+            if math.hypot(travel.x(), travel.y()) < 5.0:
+                return False
+            orbit["moved"] = True
+            if self.state.view_type != "perspective":
+                self.window.statusBar().showMessage(
+                    f"{self.state.view_type.title()} is a flat view and stays still. "
+                    "Rotate the view in Perspective.", 5000)
+            else:
+                orbit["pivot"] = self.window.orbit_pivot(self)
+        delta = position - self._last
+        self._last = position
+        if not orbit_viewport(self.state, max(1, self.width()), max(1, self.height()),
+                              delta.x(), delta.y(), orbit["pivot"]):
+            return False
+        self.window.mark_dirty()
+        return True
 
     def mouseMoveEvent(self, event):  # noqa: N802
         if self.window._viewer_morph_reference_preview is not None:
@@ -765,17 +808,19 @@ class ViewportCanvas(QOpenGLWidget):
             if self._drag_button == Qt.MouseButton.MiddleButton:
                 delta = event.position() - self._last
                 self._pan(delta.x(), delta.y(), state=state)
-            elif self._drag_button == Qt.MouseButton.RightButton and state.view_type == "perspective":
+            elif self._orbit is not None and state.view_type == "perspective":
                 delta = event.position() - self._last
-                azimuth, elevation = state.orbit_degrees
-                state.orbit_degrees = (
-                    azimuth + delta.x() * 0.5,
-                    max(-89.0, min(89.0, elevation - delta.y() * 0.5)),
-                )
+                orbit_viewport(state, max(1, self.width()), max(1, self.height()), delta.x(), delta.y())
             else:
                 return
             self._last = event.position()
             self.update()
+            event.accept()
+            return
+        if self._orbit is not None:
+            if self._orbit_moved(event.position()):
+                self.update()
+                self.window.update_status()
             event.accept()
             return
         pending = self.window._weight_occlusion_pending
@@ -812,12 +857,6 @@ class ViewportCanvas(QOpenGLWidget):
         elif self._drag_button == Qt.MouseButton.MiddleButton:
             delta = event.position() - self._last
             self._pan(delta.x(), delta.y())
-        elif self._drag_button == Qt.MouseButton.RightButton and self.state.view_type == "perspective":
-            delta = event.position() - self._last
-            azimuth, elevation = self.state.orbit_degrees
-            self.state.orbit_degrees = (azimuth + delta.x() * 0.5,
-                                        max(-89.0, min(89.0, elevation - delta.y() * 0.5)))
-            self.window.mark_dirty()
         else:
             return
         self._last = event.position()
@@ -831,6 +870,7 @@ class ViewportCanvas(QOpenGLWidget):
             self._press_point = None
             self._selection_rect = None
             self._right_press_point = None
+            self._orbit = None
             self._drag_button = Qt.MouseButton.NoButton
             if QWidget.mouseGrabber() is self:
                 self.releaseMouse()
@@ -838,8 +878,12 @@ class ViewportCanvas(QOpenGLWidget):
             event.accept()
             return
         show_context_menu = False
+        orbit, self._orbit = self._orbit, None
         try:
-            if button == Qt.MouseButton.LeftButton:
+            if orbit is not None and button == Qt.MouseButton.LeftButton:
+                if orbit["click_selects"] and not orbit["moved"]:
+                    self._select_at(event.position(), additive=orbit["additive"])
+            elif button == Qt.MouseButton.LeftButton:
                 if (self.window._weight_stroke is not None
                         and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
                     self.window._sample_weight_stroke(self, event.position())
@@ -864,7 +908,7 @@ class ViewportCanvas(QOpenGLWidget):
                     self.window._finish_transform_drag(self, event.position())
             elif button == Qt.MouseButton.RightButton and self._right_press_point is not None:
                 start = self._right_press_point
-                show_context_menu = math.hypot(
+                show_context_menu = not (orbit is not None and orbit["moved"]) and math.hypot(
                     event.position().x() - start.x(), event.position().y() - start.y()
                 ) < 5.0
         finally:
@@ -919,6 +963,10 @@ class ViewportCanvas(QOpenGLWidget):
             self.window._cancel_transform_drag(self)
             event.accept()
             return
+        if event.key() == Qt.Key.Key_Escape and self.window.rotate_view_action.isChecked():
+            self.window.rotate_view_action.setChecked(False)
+            event.accept()
+            return
         super().keyPressEvent(event)
 
     def contextMenuEvent(self, event):  # noqa: N802
@@ -926,6 +974,7 @@ class ViewportCanvas(QOpenGLWidget):
         event.ignore()
 
     def focusOutEvent(self, event):  # noqa: N802
+        self._orbit = None
         if (self.window._weight_stroke is not None
                 and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
             self.window._finish_weight_stroke(self, cancel=True)
@@ -1029,8 +1078,10 @@ class ViewportCanvas(QOpenGLWidget):
             tx, ty, tz = state.target
             state.target = (tx, ty + dx * units_per_pixel, tz + dy * units_per_pixel)
         else:
-            tx, ty, tz = state.target
-            state.target = (tx - dx * units_per_pixel, ty, tz + dy * units_per_pixel)
+            # Slide along the screen, whichever way the camera has been turned.
+            move = viewport_drag_delta(state, max(1, self.width()), max(1, self.height()),
+                                       state.target, -dx, -dy)
+            state.target = tuple(state.target[axis] + move[axis] for axis in range(3))
         if state is self.state:
             self.window.mark_dirty()
 
@@ -2164,6 +2215,7 @@ class NexusMainWindow(QMainWindow):
             "Weight Paint enabled: drag on a bound mesh; Escape cancels the current stroke."
             if enabled else "Weight Paint disabled.", 5000
         )
+        self._stop_rotate_view()
         for canvas in self._canvases.values():
             canvas.setCursor(Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor)
 
@@ -8400,6 +8452,7 @@ class NexusMainWindow(QMainWindow):
             toolbar.addAction(action)
             self._quick_tool_actions[mode] = action
         toolbar.addSeparator()
+        toolbar.addAction(self.rotate_view_action)
         frame_selected = QAction("Frame Selected", self)
         frame_selected.setToolTip("Center and zoom the active view around selected objects")
         frame_selected.triggered.connect(self.frame_selected)
@@ -8456,6 +8509,39 @@ class NexusMainWindow(QMainWindow):
         self.quick_access_toolbar = toolbar
 
 
+    def _rotate_view_toggled(self, enabled: bool):
+        for canvas in self._canvases.values():
+            canvas.setCursor(Qt.CursorShape.OpenHandCursor if enabled
+                             else Qt.CursorShape.CrossCursor if self._weight_paint_enabled
+                             else Qt.CursorShape.ArrowCursor)
+        if enabled:
+            self.statusBar().showMessage(
+                "Rotate View is on: drag in the Perspective view to look around your model.", 6000)
+
+    def orbit_pivot(self, canvas: ViewportCanvas):
+        """Center of the selection, or of everything, when it is in sight; otherwise ``None``."""
+        hidden = hidden_object_ids(self.scene)
+        ids = [item for item in self.scene.selected_object_ids
+               if item in self.scene.objects and item not in hidden]
+        width, height = max(1, canvas.width()), max(1, canvas.height())
+        try:
+            for bounds in ([object_bounds(self.scene, item) for item in ids], None):
+                if bounds is None:
+                    everything = scene_bounds(self.scene)
+                    bounds = [everything] if everything is not None else []
+                if not bounds:
+                    continue
+                center = tuple((min(box[0][axis] for box in bounds)
+                                + max(box[1][axis] for box in bounds)) * 0.5 for axis in range(3))
+                projected = project_world_point(canvas.state, width, height, center)
+                if projected is not None:
+                    (x, y), _depth = projected
+                    if 0.0 <= x <= width and 0.0 <= y <= height:
+                        return center
+        except (ValueError, KeyError):
+            return None
+        return None
+
     def _focus_transform_control(self, key: str):
         self.command_tabs.setCurrentIndex(1)
         fields = self.transform_fields.get(key, ())
@@ -8471,10 +8557,16 @@ class NexusMainWindow(QMainWindow):
         mode = self.transform_tool.itemData(index)
         if mode:
             self._sync_transform_tool_actions(mode)
+            self._stop_rotate_view()
             if mode != "select" and self.selection_mode.currentData() != "object":
                 self.selection_mode.setCurrentIndex(0)
             for canvas in self._canvases.values():
                 canvas.update()
+
+    def _stop_rotate_view(self):
+        """Picking another tool takes the left mouse button back from Rotate View."""
+        if hasattr(self, "rotate_view_action"):
+            self.rotate_view_action.setChecked(False)
 
     def _sync_transform_tool_actions(self, mode: str):
         for action_mode, action in getattr(self, "_quick_tool_actions", {}).items():
@@ -8488,6 +8580,7 @@ class NexusMainWindow(QMainWindow):
             return
         self.transform_tool.setCurrentIndex(index)
         self._sync_transform_tool_actions(mode)
+        self._stop_rotate_view()
         self._schedule_session_save()
         if mode != "select" and self.selection_mode.currentData() != "object":
             self.selection_mode.setCurrentIndex(0)
@@ -8535,6 +8628,16 @@ class NexusMainWindow(QMainWindow):
         preferences_action = edit_menu.addAction("Preferences…")
         preferences_action.triggered.connect(self.show_preferences)
         view_menu = self.menuBar().addMenu("View")
+        self.rotate_view_action = QAction("Rotate View", self)
+        self.rotate_view_action.setCheckable(True)
+        self.rotate_view_action.setToolTip(
+            "Turn the camera around your model; the model itself does not move.\n"
+            "Click this, then drag in the Perspective view. Click it again or press Escape to stop.\n"
+            "Any time: drag with the right mouse button, or hold Alt and drag."
+        )
+        self.rotate_view_action.toggled.connect(self._rotate_view_toggled)
+        view_menu.addAction(self.rotate_view_action)
+        view_menu.addSeparator()
         for dock in self._docks.values():
             if dock is not self.command_dock:
                 view_menu.addAction(dock.toggleViewAction())
@@ -11600,6 +11703,7 @@ class NexusMainWindow(QMainWindow):
             if widget is not None:
                 widget.hide()
                 widget.deleteLater()
+        self._stop_rotate_view()
         self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
 
     def closeEvent(self, event):  # noqa: N802

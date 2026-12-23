@@ -345,6 +345,40 @@ def _camera(viewport: ViewportState, width: int, height: int) -> _Camera:
     return _Camera(position, right, up, forward, False, scale, 0.0)
 
 
+def orbit_viewport(viewport: ViewportState, width: int, height: int,
+                   dx: float, dy: float, pivot: Vec3 | None = None) -> bool:
+    """Turn a perspective camera around ``pivot`` as if the model were dragged by the mouse.
+
+    The pivot keeps its place on screen, so starting to turn never makes the view jump.
+    Without a usable pivot the camera turns around its own target. Flat views do not turn.
+    """
+    if viewport.view_type != "perspective":
+        return False
+    if not all(math.isfinite(value) for value in (dx, dy)):
+        raise ViewportRenderError("Viewport drag must be finite")
+    before = _camera(viewport, width, height)
+    # Read the angles from the camera: a saved (0, 0) means the default three-quarter view.
+    azimuth = math.degrees(math.atan2(-before.forward[1], -before.forward[0]))
+    elevation = math.degrees(math.asin(max(-1.0, min(1.0, -before.forward[2]))))
+    azimuth = (azimuth - dx * 0.5 + 180.0) % 360.0 - 180.0
+    elevation = max(-89.0, min(89.0, elevation + dy * 0.5))
+    if abs(azimuth) < 1e-6 and abs(elevation) < 1e-6:
+        azimuth = 1e-6
+    offset = None
+    if pivot is not None:
+        relative = _sub(pivot, before.position)
+        offset = (_dot(relative, before.right), _dot(relative, before.up), _dot(relative, before.forward))
+    viewport.orbit_degrees = (azimuth, elevation)
+    if offset is not None:
+        after = _camera(viewport, width, height)
+        viewport.target = tuple(
+            pivot[axis] - offset[0] * after.right[axis] - offset[1] * after.up[axis]
+            + (viewport.distance - offset[2]) * after.forward[axis]
+            for axis in range(3)
+        )
+    return True
+
+
 def _project(point: Vec3, camera: _Camera, width: int, height: int):
     relative = _sub(point, camera.position)
     depth = _dot(relative, camera.forward)
