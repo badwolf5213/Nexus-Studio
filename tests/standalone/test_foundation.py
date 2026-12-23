@@ -4622,6 +4622,65 @@ class DesktopShellWiringTests(unittest.TestCase):
             second.deleteLater()
             self.app.processEvents()
 
+    def test_command_sections_and_scroll_positions_are_remembered(self):
+        settings_path = Path(self.settings_dir.name) / "sections.ini"
+        settings = self.qsettings_class(str(settings_path), self.qsettings_class.Format.IniFormat)
+
+        def open_window():
+            window = self._new_window(settings)
+            window._confirm_discard = lambda: True
+            window.resize(1400, 700)
+            window.show()
+            for _ in range(5):
+                self.app.processEvents()
+            return window
+
+        def close_window(window):
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+        first = open_window()
+        sections = first._command_sections()
+        self.assertTrue(sections["Create/Standard Primitives"].expanded)
+        self.assertFalse(sections["Avatar/Clothing Fit Diagnostics"].expanded)
+        sections["Create/Standard Primitives"].toggle.click()
+        sections["Modify/Transform"].toggle.click()
+        sections["Avatar/Clothing Fit Diagnostics"].toggle.click()
+        self.assertTrue(first._session_save_timer.isActive())
+        first.command_tabs.setCurrentIndex(6)
+        for _ in range(5):
+            self.app.processEvents()
+        bar = first.command_tabs.widget(6).verticalScrollBar()
+        self.assertGreater(bar.maximum(), 300)
+        bar.setValue(300)
+        expected = {key: section.expanded for key, section in sections.items()}
+        first.command_tabs.setCurrentIndex(0)
+        close_window(first)
+
+        # The Avatar tab is never opened here, so its place must survive as well.
+        second = open_window()
+        self.assertEqual(expected, {key: section.expanded
+                                    for key, section in second._command_sections().items()})
+        close_window(second)
+
+        third = open_window()
+        try:
+            self.assertEqual(0, third.command_tabs.currentIndex())
+            third.command_tabs.setCurrentIndex(6)
+            for _ in range(5):
+                self.app.processEvents()
+            self.assertEqual(300, third.command_tabs.widget(6).verticalScrollBar().value())
+        finally:
+            close_window(third)
+
+        for damaged in ("not json", "[]", '{"expanded":[],"scroll":7}',
+                        '{"expanded":{"Create/Standard Primitives":"no","Gone/Old":true},"scroll":{"Avatar":"x"}}'):
+            settings.setValue("standalone/command_panel", damaged)
+            window = open_window()
+            self.assertTrue(window._command_sections()["Create/Standard Primitives"].expanded)
+            close_window(window)
+
     def test_command_tabs_fit_narrow_panel_without_horizontal_scrolling(self):
         window = self._new_window()
         window._confirm_discard = lambda: True

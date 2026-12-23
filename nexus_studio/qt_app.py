@@ -2331,6 +2331,11 @@ class NexusMainWindow(QMainWindow):
             dock.topLevelChanged.connect(lambda _floating: self._schedule_session_save())
             dock.dockLocationChanged.connect(lambda _area: self._schedule_session_save())
         self.command_tabs.currentChanged.connect(lambda _index: self._schedule_session_save())
+        self._pending_tab_scroll: dict[str, int] = {}
+        self.command_tabs.currentChanged.connect(
+            lambda _index: QTimer.singleShot(0, self, self._apply_pending_tab_scroll))
+        for section in self._command_sections().values():
+            section.toggle.toggled.connect(lambda _expanded: self._schedule_session_save())
         self._restore_application_session()
         self._session_restoring = False
 
@@ -2369,7 +2374,56 @@ class NexusMainWindow(QMainWindow):
         except (TypeError, ValueError):
             self.snap_spacing.setValue(0.25)
         self._restore_last_used_controls()
+        self._restore_command_panel()
         self._sync_active_view_control()
+
+    def _command_sections(self) -> dict[str, CollapsibleSection]:
+        """Map "tab/section" titles to the sections of every command tab."""
+        return {
+            f"{self.command_tabs.tabText(index)}/{section.toggle.text()}": section
+            for index in range(self.command_tabs.count())
+            for section in self.command_tabs.widget(index).findChildren(CollapsibleSection)
+        }
+
+    def _restore_command_panel(self):
+        try:
+            saved = json.loads(self.settings.value("standalone/command_panel", "") or "{}")
+        except (ValueError, TypeError):
+            return
+        if not isinstance(saved, dict):
+            return
+        expanded, scroll = saved.get("expanded"), saved.get("scroll")
+        if isinstance(expanded, dict):
+            for key, section in self._command_sections().items():
+                if type(expanded.get(key)) is bool:
+                    section.toggle.setChecked(expanded[key])
+        if isinstance(scroll, dict):
+            self._pending_tab_scroll = {
+                key: value for key, value in scroll.items() if type(value) is int and value > 0}
+
+    def _apply_pending_tab_scroll(self):
+        """Scroll a tab back once it is on screen, when its real height is known."""
+        if not self.isVisible():
+            return
+        value = self._pending_tab_scroll.pop(
+            self.command_tabs.tabText(self.command_tabs.currentIndex()), None)
+        if value is not None:
+            self.command_tabs.currentWidget().verticalScrollBar().setValue(value)
+
+    def _command_panel_state(self) -> dict:
+        return {
+            "expanded": {key: section.expanded for key, section in self._command_sections().items()},
+            "scroll": {
+                title: self._pending_tab_scroll.get(
+                    title, self.command_tabs.widget(index).verticalScrollBar().value())
+                for index in range(self.command_tabs.count())
+                for title in (self.command_tabs.tabText(index),)
+            },
+        }
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self._apply_pending_tab_scroll)
 
     def _ensure_window_visible(self):
         screens = QApplication.screens()
@@ -2399,6 +2453,8 @@ class NexusMainWindow(QMainWindow):
         self.settings.setValue("standalone/window_geometry", self.saveGeometry())
         self.settings.setValue("standalone/window_state", self.saveState(1))
         self.settings.setValue("standalone/command_tab", self.command_tabs.currentIndex())
+        self.settings.setValue(
+            "standalone/command_panel", json.dumps(self._command_panel_state(), separators=(",", ":")))
         self.settings.setValue("standalone/transform_tool", self.transform_tool.currentData() or "select")
         self.settings.setValue("standalone/selection_mode", self.selection_mode.currentData() or "object")
         self.settings.setValue("standalone/snap_enabled", self.snap_toggle.isChecked())
