@@ -805,7 +805,7 @@ class PreferencesServiceTests(unittest.TestCase):
         backend = self.MemorySettings({"standalone/display_unit": "cm"})
         preferences = Preferences(backend)
         self.assertEqual("cm", preferences.value("standalone/default_display_unit"))
-        self.assertEqual(3, preferences.value("standalone/preferences_schema"))
+        self.assertEqual(4, preferences.value("standalone/preferences_schema"))
         for key, value in PREFERENCE_DEFAULTS.items():
             expected = "cm" if key == "standalone/default_display_unit" else value
             self.assertEqual(expected, preferences.value(key))

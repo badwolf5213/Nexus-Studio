@@ -45,6 +45,47 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.window.close()
         self.settings_dir.cleanup()
 
+    def test_escape_closes_reference_preview_from_the_panel(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        self.window.show()
+        self.window.activateWindow()
+        self.window.command_tabs.setCurrentIndex(self.window.command_tabs.count() - 1)
+        self.app.processEvents()
+        self.assertFalse(self.window.viewer_reference_preview_escape.isEnabled())
+        for floating in (False, True):
+            with self.subTest(floating=floating):
+                self.window.command_dock.setFloating(floating)
+                self.app.processEvents()
+                self.assertTrue(self.window.open_viewer_morph_reference_preview())
+                focus = self.window.viewer_reference_morph_weight
+                focus.window().activateWindow()
+                focus.setFocus()
+                self.app.processEvents()
+                QTest.keyClick(focus, Qt.Key.Key_Escape)
+                self.assertIsNone(self.window._viewer_morph_reference_preview)
+                self.assertFalse(self.window.viewer_reference_preview_escape.isEnabled())
+
+    def test_panel_labels_are_not_cut_off(self):
+        from PySide6.QtCore import Qt
+        self.window.resize(1920, 1030)
+        self.window.show()
+        tabs = self.window.command_tabs
+        for width in (320, 400, 490, 840):
+            self.window.resizeDocks([self.window.command_dock], [width], Qt.Orientation.Horizontal)
+            tabs.setCurrentIndex(0)
+            self.app.processEvents()
+            label = self.window.dimensions_label
+            with self.subTest(width=width, label=label.text()):
+                self.assertGreaterEqual(
+                    label.width(), label.fontMetrics().horizontalAdvance(label.text()))
+            tabs.setCurrentIndex(tabs.count() - 1)
+            self.app.processEvents()
+            for control in (*self.window.viewer_reference_assembly_visibility_controls.values(),
+                            *self.window.viewer_reference_eye_visibility_controls.values()):
+                with self.subTest(width=width, label=control.text()):
+                    self.assertGreaterEqual(control.width(), control.sizeHint().width())
+
     def test_shape_category_parameter_slider_and_undo(self):
         from nexus_studio.avatar_shape import parameter_map
         self.assertGreater(self.window.avatar_shape_category.count(), 0)

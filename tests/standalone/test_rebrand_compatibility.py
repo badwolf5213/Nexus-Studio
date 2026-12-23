@@ -9,6 +9,7 @@ import tempfile
 import unittest
 import zipfile
 
+from nexus_studio.preferences import Preferences
 from nexus_studio.project_format import load_project, save_project
 from nexus_studio.scene import Scene
 from nexus_studio.user_data_migration import copy_missing_settings, copy_missing_user_files
@@ -41,6 +42,36 @@ class ProductRenameCompatibilityTests(unittest.TestCase):
         self.assertEqual("m", new.value("display/unit"))
         self.assertEqual(["old.nexus"], new.value("recent"))
         self.assertEqual("cm", old.value("display/unit"))
+
+    def test_former_default_3d_text_is_renamed_once(self):
+        class Backend(dict):
+            def value(self, key, default=None):
+                return self.get(key, default)
+
+            def setValue(self, key, value):
+                self[key] = value
+
+            def sync(self):
+                pass
+
+        key = "standalone/last_used_controls"
+
+        def saved(text):
+            return json.dumps({"text/content": text, "create/name": "Aurora Nexus"})
+
+        backend = Backend({"standalone/preferences_schema": 3, key: saved("Aurora Nexus")})
+        Preferences(backend)
+        self.assertEqual(
+            {"text/content": "Nexus Studio", "create/name": "Aurora Nexus"}, json.loads(backend[key]))
+        # Text typed after the migration belongs to the user, even the old name.
+        backend[key] = saved("Aurora Nexus")
+        Preferences(backend)
+        self.assertEqual("Aurora Nexus", json.loads(backend[key])["text/content"])
+
+        for untouched in (saved("My sign"), "not json", "[]"):
+            backend = Backend({"standalone/preferences_schema": 3, key: untouched})
+            Preferences(backend)
+            self.assertEqual(untouched, backend[key])
 
     def test_legacy_nexus_project_format_remains_openable(self):
         scene = Scene()

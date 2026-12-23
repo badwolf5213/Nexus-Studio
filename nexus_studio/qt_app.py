@@ -25,8 +25,8 @@ try:
         QStandardPaths, QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot, qVersion,
     )
     from PySide6.QtGui import (
-        QAction, QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QMatrix4x4, QPainter,
-        QPainterPath, QPen, QPixmap, QPolygonF, QSurfaceFormat, QTransform, QVector4D,
+        QAction, QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QMatrix4x4, QPainter,
+        QPainterPath, QPen, QPixmap, QPolygonF, QShortcut, QSurfaceFormat, QTransform, QVector4D,
     )
     from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture
     from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -2992,6 +2992,7 @@ class NexusMainWindow(QMainWindow):
                 self._focus_viewer_reference_mesh(preview.mesh_name)
             self._viewer_morph_reference_preview = preview
             self.viewer_reference_preview_close_button.setEnabled(True)
+            self.viewer_reference_preview_escape.setEnabled(True)
             self.viewer_reference_preview_status.setText(self._viewer_reference_preview_summary(preview))
         except (ValueError, OSError, TypeError) as exc:
             self.close_viewer_morph_reference_preview()
@@ -3076,6 +3077,7 @@ class NexusMainWindow(QMainWindow):
             self._refresh_viewer_reference_extra_morphs()
         if hasattr(self, "viewer_reference_preview_close_button"):
             self.viewer_reference_preview_close_button.setEnabled(False)
+            self.viewer_reference_preview_escape.setEnabled(False)
             self.viewer_reference_preview_status.setText(
                 "Closed; scene and project data are unchanged."
                 if error is None else "Preview failed and was closed; scene and project data are unchanged."
@@ -3902,6 +3904,8 @@ class NexusMainWindow(QMainWindow):
         tabs = QTabWidget()
         tabs.setTabPosition(QTabWidget.TabPosition.North)
         tabs.addTab(self._command_scroll(self._create_page()), "Create")
+        # A wrapped form label can be squeezed narrower than its longest word.
+        self.dimensions_label.setWordWrap(False)
         modify_scroll = self._command_scroll(self._modify_page())
         self.modify_scroll = modify_scroll
         tabs.addTab(modify_scroll, "Modify")
@@ -4027,6 +4031,8 @@ class NexusMainWindow(QMainWindow):
     def _create_page(self):
         page, layout = self._page_layout("Create Geometry")
         form = QFormLayout()
+        # Drop the three dimension fields below their label when space is tight.
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.create_name = QLineEdit("Object")
         form.addRow("Name", self.create_name)
         self.dimensions = [self._number(2.0, 0.001, 100_000.0) for _ in range(3)]
@@ -5482,14 +5488,14 @@ class NexusMainWindow(QMainWindow):
         )
         shape_form.addRow(self.viewer_reference_assembly_enabled)
         assembly_visibility_widget = QWidget()
-        assembly_visibility_layout = QHBoxLayout(assembly_visibility_widget)
+        assembly_visibility_layout = QGridLayout(assembly_visibility_widget)
         assembly_visibility_layout.setContentsMargins(0, 0, 0, 0)
         self.viewer_reference_assembly_visibility_controls = {}
-        for mesh_name, label in (
+        for index, (mesh_name, label) in enumerate((
             ("avatar_head.llm", "Head"), ("avatar_hair.llm", "Hair"),
             ("avatar_eyelashes.llm", "Lashes"), ("avatar_upper_body.llm", "Upper"),
             ("avatar_lower_body.llm", "Lower"), ("avatar_skirt.llm", "Skirt"),
-        ):
+        )):
             control = QCheckBox(label)
             control.setChecked(True)
             control.toggled.connect(
@@ -5497,11 +5503,9 @@ class NexusMainWindow(QMainWindow):
                 self._set_viewer_reference_assembly_visibility(source_name, checked)
             )
             self.viewer_reference_assembly_visibility_controls[mesh_name] = control
-            assembly_visibility_layout.addWidget(control)
-        self.viewer_reference_assembly_visibility_status = QLabel("Choose visible weighted parts")
-        assembly_visibility_layout.addWidget(self.viewer_reference_assembly_visibility_status, 1)
+            assembly_visibility_layout.addWidget(control, index // 3, index % 3)
         self.viewer_reference_eye_visibility_controls = {}
-        for side, label in (("left", "Left eye"), ("right", "Right eye")):
+        for index, (side, label) in enumerate((("left", "Left eye"), ("right", "Right eye"))):
             control = QCheckBox(label)
             control.setChecked(True)
             control.toggled.connect(
@@ -5509,8 +5513,13 @@ class NexusMainWindow(QMainWindow):
                 self._set_viewer_reference_eye_visibility(source_side, checked)
             )
             self.viewer_reference_eye_visibility_controls[side] = control
-            assembly_visibility_layout.addWidget(control)
-        shape_form.addRow("Visible reference parts", assembly_visibility_widget)
+            assembly_visibility_layout.addWidget(control, 2, index)
+        self.viewer_reference_assembly_visibility_status = QLabel("Choose visible weighted parts")
+        assembly_visibility_layout.addWidget(
+            self.viewer_reference_assembly_visibility_status, 3, 0, 1, 3)
+        # Full-width rows keep every checkbox label readable in a narrow panel.
+        shape_form.addRow(QLabel("Visible reference parts"))
+        shape_form.addRow(assembly_visibility_widget)
         self._refresh_viewer_reference_assembly_controls()
         self.viewer_reference_morph_selector = QComboBox()
         reference_morph_options = pinned_viewer_morph_options("avatar_head.llm")
@@ -5609,6 +5618,11 @@ class NexusMainWindow(QMainWindow):
         self.viewer_reference_preview_close_button = QPushButton("Close Reference Preview")
         self.viewer_reference_preview_close_button.setEnabled(False)
         self.viewer_reference_preview_close_button.clicked.connect(self.close_viewer_morph_reference_preview)
+        # Only enabled while a preview is open, so Escape keeps its other uses.
+        self.viewer_reference_preview_escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        self.viewer_reference_preview_escape.setEnabled(False)
+        self.viewer_reference_preview_escape.activated.connect(
+            lambda: self.close_viewer_morph_reference_preview())
         reference_preview_actions.addWidget(self.viewer_reference_preview_close_button)
         self.viewer_reference_preview_reset_button = QPushButton("Reset preview controls")
         self.viewer_reference_preview_reset_button.clicked.connect(

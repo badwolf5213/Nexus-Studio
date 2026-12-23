@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 
-PREFERENCES_SCHEMA = 3
+PREFERENCES_SCHEMA = 4
 
 DEFAULTS: dict[str, Any] = {
     "standalone/default_display_unit": "m",
@@ -42,6 +43,8 @@ class Preferences:
             for key, value in DEFAULTS.items():
                 if self.backend.value(key, None) is None:
                     self.backend.setValue(key, value)
+        if version < 4:
+            self._rename_former_default_text()
         if version < PREFERENCES_SCHEMA:
             for key, value in DEFAULTS.items():
                 if self.backend.value(key, None) is None:
@@ -49,6 +52,18 @@ class Preferences:
             self.backend.setValue("standalone/preferences_schema", PREFERENCES_SCHEMA)
         self._normalize()
         self.backend.sync()
+
+    def _rename_former_default_text(self) -> None:
+        """Replace the 3D Text default saved before the product was renamed."""
+        raw = self.backend.value("standalone/last_used_controls", None)
+        try:
+            controls = json.loads(raw)
+        except (TypeError, ValueError):
+            return
+        if isinstance(controls, dict) and controls.get("text/content") == "Aurora Nexus":
+            controls["text/content"] = "Nexus Studio"
+            self.backend.setValue(
+                "standalone/last_used_controls", json.dumps(controls, separators=(",", ":")))
 
     def _normalize(self) -> None:
         unit = self.backend.value("standalone/default_display_unit", "m")
