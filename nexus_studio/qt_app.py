@@ -50,6 +50,7 @@ from .anim_export import AnimExportError, export_sl_anim
 from .bvh_export import BvhExportError, export_bvh
 from .alice_service import AliceError, AliceProposal, AliceService, ChatGPTWorkspaceProvider, redact_error
 from .diagnostics import configure_diagnostics, install_exception_logging
+from .graphics_mode import software_graphics_requested
 from .collada_export import (
     EXPORT_PROFILES, export_collada, rigged_collada_preflight,
     _collada_controller_review_approved,
@@ -105,7 +106,7 @@ from .weight_occlusion import (
     MAX_VISIBLE_SURFACE_TRIANGLES, MAX_VISIBLE_SURFACE_VERTICES,
     VisibilityTreeCache, prepare_visibility_tree,
 )
-from .clothing_fit import ClothingFitBatchReport, _fit_fingerprint
+from .clothing_fit import ClothingFitBatchReport, fit_vertex_states, _fit_fingerprint
 from .clothing_fit_workers import _ClothingFitWorker, _GeometryFitWorker
 from .skin_mirror import match_mirrored_vertices
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
@@ -950,6 +951,7 @@ class ViewportCanvas(QOpenGLWidget):
             self._grid_buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
             self.context().aboutToBeDestroyed.connect(self._cleanup_gl)
             self._gpu_ready = True
+            self.window._log_graphics_details(self._gl)
         except Exception as exc:  # Driver/API failures must not prevent project access.
             self._record_gpu_failure("initialization", exc)
             self._gpu_ready = False
@@ -1019,8 +1021,8 @@ class ViewportCanvas(QOpenGLWidget):
             matrix = view_projection(self.state, max(1, self.width()), max(1, self.height()))
             self._program.bind()
             self._program.setUniformValue("u_mvp", QMatrix4x4(*sum(matrix, ())))
-            self._program.setUniformValue("u_lighting", 0)
-            self._program.setUniformValue("u_use_texture", 0)
+            self._program.setUniformValue1i("u_lighting", 0)
+            self._program.setUniformValue1i("u_use_texture", 0)
             if self._grid_vertices:
                 self._gl.glDisable(0x0B71)  # grid is a background guide, not an occluder
                 self._draw(self._grid_buffer, self._grid_vertices, 7, 0x0001, 0, 0, 3)
@@ -1028,7 +1030,7 @@ class ViewportCanvas(QOpenGLWidget):
             if self.state.shading != "wireframe" and (
                 self._geometry.triangle_vertices or self._geometry.textured_vertex_counts
             ):
-                self._program.setUniformValue("u_lighting", 0 if self.state.shading == "material" else 1)
+                self._program.setUniformValue1i("u_lighting", 0 if self.state.shading == "material" else 1)
                 if self._geometry.triangle_vertices:
                     self._draw(triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
                 self._gl.glDepthFunc(0x0203)  # allow texture fragments at the base pass depth
@@ -1037,20 +1039,20 @@ class ViewportCanvas(QOpenGLWidget):
                     if texture is None:
                         if error:
                             self.window._gpu_texture_errors[asset_id] = error
-                        self._program.setUniformValue("u_use_texture", 0)
+                        self._program.setUniformValue1i("u_use_texture", 0)
                         self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
                                    12, 0x0004, 0, 3, 6, uv_offset=10)
                         continue
                     texture.bind(0)
                     self._program.bind()
-                    self._program.setUniformValue("u_use_texture", 1)
-                    self._program.setUniformValue("u_diffuse_texture", 0)
+                    self._program.setUniformValue1i("u_use_texture", 1)
+                    self._program.setUniformValue1i("u_diffuse_texture", 0)
                     self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
                                12, 0x0004, 0, 3, 6, uv_offset=10)
                     texture.release()
-                self._program.setUniformValue("u_use_texture", 0)
+                self._program.setUniformValue1i("u_use_texture", 0)
                 self._gl.glDepthFunc(0x0201)
-                self._program.setUniformValue("u_lighting", 0)
+                self._program.setUniformValue1i("u_lighting", 0)
             if self._geometry.edge_vertices:
                 self._gl.glDepthFunc(0x0203)  # GL_LEQUAL keeps coplanar selection edges visible
                 if self._geometry.regular_edges:
@@ -1080,7 +1082,7 @@ class ViewportCanvas(QOpenGLWidget):
               color_offset, uniform_color=None, uv_offset=None):
         stride = stride_floats * 4
         self._program.bind()
-        self._program.setUniformValue("u_override_color", int(uniform_color is not None))
+        self._program.setUniformValue1i("u_override_color", int(uniform_color is not None))
         if uniform_color is not None:
             self._program.setUniformValue("u_color", QVector4D(*uniform_color))
         buffer.bind()
@@ -1113,7 +1115,8 @@ class ViewportCanvas(QOpenGLWidget):
         if preview_edges is not None:
             for line in project_mesh_preview_edges(
                     self.window.scene, preview_edges[0], preview_edges[1], self.state,
-                    max(1, self.width()), max(1, self.height()), color=preview_edges[2]):
+                    max(1, self.width()), max(1, self.height()), color=preview_edges[2],
+                    vertex_states=preview_edges[3]):
                 painter.setPen(QPen(QColor(*line.color), line.width))
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
         if self.window._gpu_texture_errors:
@@ -1145,7 +1148,8 @@ class ViewportCanvas(QOpenGLWidget):
         painter.drawText(left + width - 22, top + 24, "1.0")
 
     def _draw_fit_legend(self, painter):
-        if not self.window._active_fit_visualization():
+        preview = self.window._active_detached_mesh_preview()
+        if not self.window._active_fit_visualization() and (preview is None or preview[3] is None):
             return
         labels = (("Crossing", "#e02d26"), ("Low clearance", "#f2701c"),
                   ("Provisional", "#f2cc30"), ("Clear", "#2eb84d"), ("Unknown", "#7a858f"))
@@ -1308,7 +1312,8 @@ class ViewportCanvas(QOpenGLWidget):
             if preview_edges is not None:
                 for line in project_mesh_preview_edges(
                         self.window.scene, preview_edges[0], preview_edges[1], self.state,
-                    max(1, self.width()), max(1, self.height()), color=preview_edges[2]):
+                    max(1, self.width()), max(1, self.height()), color=preview_edges[2],
+                    vertex_states=preview_edges[3]):
                     painter.setPen(QPen(_color(line.color), line.width))
                     painter.drawLine(QPointF(*line.start), QPointF(*line.end))
             for vertex in frame.vertices:
@@ -2231,6 +2236,7 @@ class NexusMainWindow(QMainWindow):
         self._alice_auth_cancel_event: threading.Event | None = None
         self._alice_auth_dialog = None
         self._alice_auth_status = None
+        self._graphics_details_logged = False
         self._gpu_geometry_cache = {}
         # QOpenGLWidget contexts inside this top-level window share OpenGL
         # resources. Keep one set of scene buffers for all viewport canvases;
@@ -2528,7 +2534,8 @@ class NexusMainWindow(QMainWindow):
         if fit is not None and self.scene.active_object_id == fit.garment_id:
             try:
                 if _fit_fingerprint(self.scene, fit.garment_id, fit.reference_body_id) == fit.fingerprint:
-                    return fit.garment_id, fit.proposed_vertices, (53, 220, 203)
+                    states = fit.comparison.proposed_states if fit.comparison is not None else None
+                    return fit.garment_id, fit.proposed_vertices, (53, 220, 203), states
             except (ValueError, KeyError, TypeError):
                 pass
         pending = self._weight_transfer_preview
@@ -2540,7 +2547,7 @@ class NexusMainWindow(QMainWindow):
                 or not preview.proposed_vertices
                 or len(preview.proposed_vertices) != len(target.mesh.vertices)):
             return None
-        return preview.target_id, preview.proposed_vertices, (255, 166, 64)
+        return preview.target_id, preview.proposed_vertices, (255, 166, 64), None
 
     def _viewer_reference_viewport(self, viewport_id: str) -> ViewportState | None:
         if self._viewer_morph_reference_preview is None:
@@ -3124,13 +3131,7 @@ class NexusMainWindow(QMainWindow):
                 or self._clothing_fit_report_data is None):
             return None
         report = self._clothing_fit_report_data
-        states = {index: ("clear" if distance >= report.threshold else "insufficient")
-                  for index, distance in enumerate(report.distances)}
-        for index in report.inside_candidate_vertices:
-            states[index] = "near"  # ray-parity labels remain provisional
-        for index in report.intersecting_garment_vertices:
-            states[index] = "crossing"
-        return report.garment_id, states
+        return report.garment_id, fit_vertex_states(report)
 
     def _set_fit_visualization(self, enabled):
         self._fit_visualization_enabled = bool(enabled)
@@ -3664,6 +3665,16 @@ class NexusMainWindow(QMainWindow):
             )
         except (ValueError, KeyError, IndexError) as exc:
             self.report_error(f"Weight stroke failed; no weight changes were kept: {exc}")
+
+    def _log_graphics_details(self, gl):
+        """Record once which graphics hardware and driver draw the viewports."""
+        if self._graphics_details_logged:
+            return
+        self._graphics_details_logged = True
+        vendor, renderer, version = (gl.glGetString(name) for name in (0x1F00, 0x1F01, 0x1F02))
+        logging.getLogger("nexus_studio").info(
+            "Viewport OpenGL vendor=%s; renderer=%s; version=%s", vendor, renderer, version
+        )
 
     def _gpu_buffers_for(self, key, geometry, upload):
         """Return scene VBOs shared by the window's OpenGL viewport contexts.
@@ -6054,6 +6065,20 @@ class NexusMainWindow(QMainWindow):
         self.clothing_fit_offset.setDecimals(5)
         self.clothing_fit_offset.setSuffix(" m")
         fit_form.addRow("Selected-region surface offset", self.clothing_fit_offset)
+        self.clothing_fit_falloff_radius = self._number(0.0, 0.0, 1000.0)
+        self.clothing_fit_falloff_radius.setDecimals(5)
+        self.clothing_fit_falloff_radius.setSuffix(" m")
+        self.clothing_fit_falloff_radius.setToolTip(
+            "Blend the adjustment into nearby vertices, measured along the garment surface. "
+            "0 moves only the selected vertices.")
+        fit_form.addRow("Falloff radius", self.clothing_fit_falloff_radius)
+        self.clothing_fit_falloff_curve = QComboBox()
+        for label, curve in (("Smooth", "smooth"), ("Linear", "linear"), ("Hard", "hard")):
+            self.clothing_fit_falloff_curve.addItem(label, curve)
+        fit_form.addRow("Falloff curve", self.clothing_fit_falloff_curve)
+        self.clothing_fit_compare_toggle = QCheckBox("Measure fit before and after (slower on dense meshes)")
+        self.clothing_fit_compare_toggle.setChecked(True)
+        fit_form.addRow(self.clothing_fit_compare_toggle)
         fit_adjustments = QHBoxLayout()
         self.clothing_fit_offset_preview_button = QPushButton("Preview Offset")
         self.clothing_fit_offset_preview_button.clicked.connect(self.preview_clothing_surface_offset)
@@ -6770,7 +6795,10 @@ class NexusMainWindow(QMainWindow):
         if self._clothing_geometry_worker is not None:
             self.report_error("Wait for or cancel the current fitting preview first.")
             return
-        body_id = self.clothing_fit_body.currentData() if operation == "clearance" else None
+        body_id = self.clothing_fit_body.currentData()
+        compare = self.clothing_fit_compare_toggle.isChecked()
+        if operation != "clearance" and (body_id == object_id or not compare):
+            body_id = None
         value = (self.clothing_fit_offset.value() if operation == "offset"
                  else self.clothing_fit_threshold.value() if operation == "clearance" else 0.0)
         try:
@@ -6779,7 +6807,11 @@ class NexusMainWindow(QMainWindow):
             worker = _GeometryFitWorker(
                 scene_data, object_id, operation, self.scene.selected_vertex_indices, value,
                 self._clothing_geometry_preview_completed, self._clothing_geometry_preview_progress,
-                body_id, fingerprint,
+                body_id, fingerprint, {
+                    "threshold": self.clothing_fit_threshold.value(), "compare": compare,
+                    "falloff_radius": self.clothing_fit_falloff_radius.value(),
+                    "falloff_curve": self.clothing_fit_falloff_curve.currentData(),
+                },
             )
         except (ValueError, KeyError, TypeError, ArithmeticError) as exc:
             self.report_error(f"Fitting preview was not created: {exc}")
@@ -6839,7 +6871,7 @@ class NexusMainWindow(QMainWindow):
             self.clothing_fit_report.setText(f"No fitting preview was created: {error}")
             return
         try:
-            current = _fit_fingerprint(self.scene, preview.garment_id, preview.reference_body_id)
+            current = _fit_fingerprint(self.scene, preview.garment_id, worker.reference_body_id)
         except (ValueError, KeyError, TypeError):
             current = None
         if current != worker.fingerprint:
@@ -6852,13 +6884,37 @@ class NexusMainWindow(QMainWindow):
         self.clothing_fit_apply_geometry_button.setEnabled(bool(preview.affected_vertices))
         self.clothing_fit_cancel_geometry_button.setEnabled(True)
         self.clothing_fit_report.setText(
-            f"Detached {preview.operation.replace('_', ' ')} preview: {len(preview.affected_vertices):,} vertices; "
+            f"Detached {preview.operation.replace('_', ' ')} preview: {len(preview.affected_vertices):,} vertices "
+            f"({len(preview.falloff_vertices):,} by falloff); "
             f"maximum displacement {preview.maximum_displacement:.6g} m, mean "
-            f"{preview.mean_displacement:.6g} m. Teal wireframe shows proposed rest geometry. "
+            f"{preview.mean_displacement:.6g} m.\n{self._fit_comparison_text(preview)}\n"
+            + ("The wireframe shows proposed rest geometry in the clearance colors. "
+               if preview.comparison is not None else "Teal wireframe shows proposed rest geometry. ") +
             "Bound garments require neutral pose and no active avatar shape; original geometry remains unchanged."
         )
         for canvas in self._canvases.values():
             canvas.update()
+
+    def _fit_comparison_text(self, preview):
+        if preview.comparison is None:
+            return f"Before/after fit is unavailable: {preview.comparison_unavailable.rstrip('.')}."
+        summary = preview.comparison.summary()
+        before, after = summary["before"], summary["after"]
+        body = self.scene.objects[preview.reference_body_id].name
+        inside = (f"Inside the body: {before['inside_vertices']:,} → {after['inside_vertices']:,} vertices "
+                  f"(deepest {before['deepest_inside']:.6g} → {after['deepest_inside']:.6g} m)"
+                  if before["inside_vertices"] is not None
+                  else "Inside or outside is unknown because the body is not a reliable solid")
+        return "\n".join((
+            f"Fit against {body}, before → after:",
+            f"• Smallest surface distance: {before['minimum_distance']:.6g} → {after['minimum_distance']:.6g} m",
+            f"• Average surface distance: {before['mean_distance']:.6g} → {after['mean_distance']:.6g} m",
+            f"• Below {summary['threshold']:.6g} m clearance: {before['below_threshold_vertices']:,} → "
+            f"{after['below_threshold_vertices']:,} vertices",
+            f"• {inside}",
+            f"• Crossing faces: {before['crossing_faces']:,} → {after['crossing_faces']:,}",
+            f"• Vertices that got worse: {summary['worsened_vertices']:,}",
+        ))
 
     def cancel_clothing_geometry_preview(self):
         self._clothing_geometry_preview = None
@@ -12589,6 +12645,12 @@ def main(argv: list[str] | None = None) -> int:
     surface_format.setVersion(2, 1)
     surface_format.setDepthBufferSize(24)
     QSurfaceFormat.setDefaultFormat(surface_format)
+    software_graphics = software_graphics_requested(
+        Path(__file__).resolve().parents[1], os.environ
+    )
+    if software_graphics:
+        # Must be set before QApplication exists. Used by diagnostic builds only.
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseSoftwareOpenGL)
     # Windows otherwise groups a Python-launched build under a generic host
     # process in the taskbar. Give Nexus its own stable shell identity.
     if sys.platform == "win32":
@@ -12611,6 +12673,8 @@ def main(argv: list[str] | None = None) -> int:
     install_exception_logging(logger)
     logger.info("Nexus Studio standalone session started; platform=%s python=%s Qt=%s",
                 sys.platform, platform.python_version(), qVersion())
+    logger.info("Viewport graphics mode: %s",
+                "software OpenGL (graphics driver bypassed)" if software_graphics else "graphics driver")
     application.aboutToQuit.connect(lambda: logger.info("Nexus Studio standalone session ended"))
     branding_candidates = tuple(filter(None, (
         Path(getattr(sys, "_MEIPASS")) / "nexus-art"

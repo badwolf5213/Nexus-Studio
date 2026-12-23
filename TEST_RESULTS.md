@@ -1,5 +1,16 @@
 # Test results
 
+## Clothing Fit preview measurements, falloff and colors (2026-12-22)
+
+Offset, Smooth and Clearance previews now report movement in world metres, compare the current and proposed garment against the reference body, optionally blend into nearby vertices, and color the proposed wireframe by clearance. The comparison can be turned off for dense meshes; offset and smoothing previews still work without a usable body. A falloff radius of 0 is the default and keeps selection-only geometry. Clearance checks now allow a 1e-9 m rounding tolerance, so a vertex placed exactly at the requested clearance is no longer counted as below it.
+
+Tests compare each proposed report with a fresh analysis after approval, and cover curve values, radius 0, split seams, separate pieces, stale bodies and body parents, unusable bodies, cancel and undo. Validation ran on Linux (CPython 3.13.18, `PySide6-Essentials==6.12.1`, offscreen Qt):
+
+- `python -m pytest -q -n 4 tests/standalone` - **542 passed, 0 failed, 1 skipped**, after merging the worker split below. The UI tests now start all three previews from their buttons.
+- Timing on synthetic spheres of 4,514 vertices each: Analyze took 7.4 s, a clearance preview of every vertex with comparison 15.2 s, and an offset preview of 200 vertices with comparison 7.3 s.
+
+OpenGL drawing was not available in that environment. No Windows desktop review, Viewer check or in-world check was performed.
+
 ## First `qt_app.py` split: clothing fit workers (2026-12-22)
 
 `_ClothingFitWorker`, `_GeometryFitWorker` and their signal classes moved unchanged from `qt_app.py` to `clothing_fit_workers.py`; `qt_app.py` imports the two workers. No behavior change is intended.

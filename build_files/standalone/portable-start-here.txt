@@ -1,0 +1,10 @@
+Nexus Studio - portable test build
+
+1. Keep everything in this folder together.
+2. Double-click NexusStudio.exe to open Nexus.
+
+Nothing gets installed. To remove this build, delete this folder.
+
+If Windows shows a blue "Windows protected your PC" box, click
+"More info", then "Run anyway". It appears because this test build is not
+signed with a paid certificate.

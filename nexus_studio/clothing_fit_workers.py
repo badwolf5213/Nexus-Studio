@@ -15,7 +15,7 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
 
 from .clothing_fit import (
     analyze_clothing_clearance, analyze_clothing_fit_animation, analyze_clothing_fit_matrix,
-    create_clearance_fit_preview, create_smooth_fit_preview, create_surface_offset_preview,
+    build_clothing_fit_preview,
 )
 from .scene import Scene
 
@@ -82,7 +82,7 @@ class _GeometryFitWorker(QRunnable):
     """Build a detached rest-geometry preview without blocking the viewport thread."""
 
     def __init__(self, scene_data, object_id, operation, indices, value,
-                 receiver, progress_receiver, reference_body_id=None, fingerprint=None):
+                 receiver, progress_receiver, reference_body_id=None, fingerprint=None, options=None):
         super().__init__()
         self.scene_data = scene_data
         self.object_id = object_id
@@ -90,6 +90,7 @@ class _GeometryFitWorker(QRunnable):
         self.indices = tuple(indices)
         self.value = value
         self.reference_body_id = reference_body_id
+        self.options = dict(options or {})
         self.cancel_event = threading.Event()
         self.signals = _GeometryFitSignals()
         self.signals.completed.connect(receiver)
@@ -101,21 +102,11 @@ class _GeometryFitWorker(QRunnable):
         try:
             scene = Scene.from_dict(self.scene_data)
             progress = lambda done, total, phase: self.signals.progress.emit(self, done, total, phase)
-            if self.operation == "offset":
-                preview = create_surface_offset_preview(
-                    scene, self.object_id, self.indices, self.value,
-                    cancel_event=self.cancel_event, progress=progress,
-                )
-            elif self.operation == "clearance":
-                preview = create_clearance_fit_preview(
-                    scene, self.reference_body_id, self.object_id, self.indices, self.value,
-                    cancel_event=self.cancel_event, progress=progress,
-                )
-            else:
-                preview = create_smooth_fit_preview(
-                    scene, self.object_id, self.indices, strength=0.35, iterations=2,
-                    preserve_boundary=True, cancel_event=self.cancel_event, progress=progress,
-                )
+            preview = build_clothing_fit_preview(
+                scene, self.object_id, self.operation, self.indices, self.value,
+                body_id=self.reference_body_id, cancel_event=self.cancel_event, progress=progress,
+                **self.options,
+            )
             self.signals.completed.emit(self, preview, None, False)
         except Exception as exc:
             self.signals.completed.emit(self, None, str(exc) or type(exc).__name__,

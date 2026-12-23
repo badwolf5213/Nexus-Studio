@@ -147,6 +147,87 @@ class AnimationPanelTests(unittest.TestCase):
         self.assertIsNone(self.window._clothing_geometry_preview)
         self.assertEqual(before, self.window.scene.objects[self.mesh_id].mesh.vertices)
 
+    def _wait_for_fit_preview(self):
+        import time
+        deadline = time.monotonic() + 10.0
+        while self.window._clothing_geometry_worker is not None and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.app.processEvents()
+        self.assertIsNone(self.window._clothing_geometry_worker)
+
+    def _measured_fit_scene(self):
+        scene = self.window.scene
+        body = scene.add_box("Fit body", (2.0, 2.0, 2.0))
+        garment = scene.add_box("Fit garment", (0.5, 0.5, 0.5))
+        garment.position = (1.3, 0.0, 0.0)
+        self.window._refresh_clothing_fit_controls()
+        for combo, item in ((self.window.clothing_fit_body, body), (self.window.clothing_fit_garment, garment)):
+            combo.setCurrentIndex(combo.findData(item.id))
+        scene.active_object_id = scene.component_object_id = garment.id
+        scene.selection_mode = "vertex"
+        scene.selected_vertex_indices = [index for index, point in enumerate(garment.mesh.vertices)
+                                         if point[0] < 0]
+        return body, garment
+
+    def test_fit_preview_shows_before_and_after_measurements(self):
+        body, _garment = self._measured_fit_scene()
+        self.window.clothing_fit_threshold.setValue(0.2)
+        self.window.preview_clothing_clearance()
+        self._wait_for_fit_preview()
+        text = self.window.clothing_fit_report.text()
+        self.assertIn("Fit against Fit body, before → after", text)
+        self.assertIn("clearance: 4 → 0 vertices", text)
+        active = self.window._active_detached_mesh_preview()
+        self.assertEqual({"clear"}, set(active[3].values()))
+        self.assertIn("in the clearance colors", text)
+        self.assertFalse(self.window.grab().isNull())
+        body.position = (0.1, 0.0, 0.0)
+        self.assertIsNone(self.window._active_detached_mesh_preview())
+        self.window.cancel_clothing_geometry_preview()
+        body.position = (0.0, 0.0, 0.0)
+        self.window.clothing_fit_compare_toggle.setChecked(False)
+        for start in (self.window.preview_clothing_surface_offset, self.window.preview_clothing_clearance):
+            start()
+            self._wait_for_fit_preview()
+            self.assertIn("comparison is turned off", self.window.clothing_fit_report.text())
+            self.assertIsNone(self.window._active_detached_mesh_preview()[3])
+            self.assertTrue(self.window.clothing_fit_apply_geometry_button.isEnabled())
+            self.window.cancel_clothing_geometry_preview()
+
+    def test_every_fit_preview_button_builds_a_measured_preview(self):
+        _body, garment = self._measured_fit_scene()
+        self.window.clothing_fit_threshold.setValue(0.2)
+        before = list(garment.mesh.vertices)
+        for button, operation in (
+                (self.window.clothing_fit_offset_preview_button, "surface_offset"),
+                (self.window.clothing_fit_smooth_preview_button, "smooth"),
+                (self.window.clothing_fit_clearance_preview_button, "clearance_adjustment")):
+            with self.subTest(operation=operation):
+                button.click()
+                self._wait_for_fit_preview()
+                preview = self.window._clothing_geometry_preview
+                self.assertIsNotNone(preview, self.window.clothing_fit_report.text())
+                self.assertEqual(operation, preview.operation)
+                self.assertTrue(preview.affected_vertices)
+                self.assertIsNotNone(preview.comparison)
+                self.assertTrue(self.window.clothing_fit_apply_geometry_button.isEnabled())
+                self.assertEqual(before, garment.mesh.vertices)
+                self.window.clothing_fit_cancel_geometry_button.click()
+                self.assertIsNone(self.window._clothing_geometry_preview)
+
+    def test_fit_preview_uses_falloff_controls(self):
+        self._measured_fit_scene()
+        self.assertEqual(0.0, self.window.clothing_fit_falloff_radius.value())
+        self.window.clothing_fit_falloff_radius.setValue(0.6)
+        self.window.clothing_fit_falloff_curve.setCurrentIndex(
+            self.window.clothing_fit_falloff_curve.findData("linear"))
+        self.window.preview_clothing_surface_offset()
+        self._wait_for_fit_preview()
+        self.assertEqual(4, len(self.window._clothing_geometry_preview.falloff_vertices))
+        self.assertIn("8 vertices (4 by falloff)", self.window.clothing_fit_report.text())
+        self.window.cancel_clothing_geometry_preview()
+
     def test_shape_batch_ui_runs_selected_neutral_configuration(self):
         import time
         from PySide6.QtCore import Qt

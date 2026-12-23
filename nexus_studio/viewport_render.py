@@ -371,10 +371,20 @@ def project_world_point(viewport: ViewportState, width: int, height: int, point:
     return _project(tuple(float(value) for value in point), _camera(viewport, width, height), width, height)
 
 
+FIT_STATE_COLORS = {"unknown": (122, 133, 143), "clear": (46, 184, 77),
+                    "near": (242, 204, 48), "insufficient": (242, 112, 28),
+                    "inside_candidate": (242, 112, 28), "crossing": (224, 45, 38)}
+FIT_STATE_PRIORITY = {"unknown": 0, "clear": 1, "near": 2,
+                      "insufficient": 3, "inside_candidate": 4, "crossing": 5}
+
+
 def project_mesh_preview_edges(scene: Scene, object_id: str, local_vertices,
                                viewport: ViewportState, width: int, height: int,
-                               *, color=(255, 166, 64), limit=250_000):
-    """Project a detached local-space mesh preview as an overlay wireframe."""
+                               *, color=(255, 166, 64), limit=250_000, vertex_states=None):
+    """Project a detached local-space mesh preview as an overlay wireframe.
+
+    With ``vertex_states``, each edge takes the clearance color of its worse end.
+    """
     obj = scene.objects.get(object_id)
     if obj is None or obj.mesh is None or len(local_vertices) != len(obj.mesh.vertices):
         return ()
@@ -391,7 +401,12 @@ def project_mesh_preview_edges(scene: Scene, object_id: str, local_vertices,
     for left, right in obj.mesh.edges:
         first, second = projected[left], projected[right]
         if first is not None and second is not None:
-            lines.append(ProjectedLine(first[0], second[0], color, 1.6,
+            line_color = color
+            if vertex_states is not None:
+                state = max((vertex_states.get(left, "unknown"), vertex_states.get(right, "unknown")),
+                            key=FIT_STATE_PRIORITY.__getitem__)
+                line_color = FIT_STATE_COLORS[state]
+            lines.append(ProjectedLine(first[0], second[0], line_color, 1.6,
                                        "detached_preview", object_id, (left, right)))
     return tuple(lines)
 
@@ -570,11 +585,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
             binding = obj.skin_binding
             if fit_visualization is not None and fit_visualization[0] == obj.id:
                 states = fit_visualization[1]
-                palette = {"unknown": (122, 133, 143), "clear": (46, 184, 77),
-                           "near": (242, 204, 48), "insufficient": (242, 112, 28),
-                           "inside_candidate": (242, 112, 28), "crossing": (224, 45, 38)}
-                priority = {"unknown": 0, "clear": 1, "near": 2,
-                            "insufficient": 3, "inside_candidate": 4, "crossing": 5}
+                palette, priority = FIT_STATE_COLORS, FIT_STATE_PRIORITY
                 state = max((states.get(index, "unknown") for index in face),
                             key=lambda item: priority.get(item, 0))
                 color = palette.get(state, palette["unknown"])

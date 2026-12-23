@@ -1,0 +1,67 @@
+name: Nexus portable test build
+# Makes an unzip-and-run Windows build for testing. This is not an installer or a release.
+on:
+  push:
+    branches: [Nexus-Development, 'claude/**']
+    paths: ['build_files/standalone/TEST_BUILD_REQUEST.md']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          filter: blob:none
+          sparse-checkout: |
+            nexus_studio
+            build_files/standalone
+            build_files/nexus_studio/branding
+            licenses
+            doc/license
+            release/license
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-standalone-build.txt
+      - name: Build portable folder
+        shell: pwsh
+        run: |
+          $name = "Nexus-Studio-Test-Build-$(Get-Date -Format yyyyMMdd)-$env:GITHUB_RUN_NUMBER"
+          # The newest request line decides whether this is a software graphics build.
+          $request = Get-Content build_files/standalone/TEST_BUILD_REQUEST.md | Where-Object { $_ -match '^- \d{4}-' } | Select-Object -First 1
+          $software = $request -match '\[software graphics\]'
+          if ($software) { $name += "-Safe-Graphics" }
+          $out = Join-Path $env:RUNNER_TEMP "nexus-build"
+          ./build_files/standalone/build-standalone.ps1 -Python python -OutputRoot $out -SoftwareGraphics:$software
+          $package = Join-Path $env:RUNNER_TEMP "package"
+          New-Item -ItemType Directory -Path $package | Out-Null
+          Move-Item (Join-Path $out "NexusStudio") (Join-Path $package $name)
+          Copy-Item build_files/standalone/portable-start-here.txt (Join-Path $package "$name/START HERE.txt")
+          "NAME=$name" | Add-Content $env:GITHUB_ENV
+          "PACKAGE=$package" | Add-Content $env:GITHUB_ENV
+      - name: Zip portable folder
+        shell: pwsh
+        run: Compress-Archive -Path "$env:PACKAGE/$env:NAME" -DestinationPath "$env:RUNNER_TEMP/$env:NAME.zip"
+      - name: Unzip and start the app
+        shell: pwsh
+        run: |
+          python -m pip install pywinauto==0.6.9
+          Expand-Archive "$env:RUNNER_TEMP/$env:NAME.zip" "$env:RUNNER_TEMP/unzipped"
+          python build_files/standalone/smoke_test_portable.py "$env:RUNNER_TEMP/unzipped/$env:NAME/NexusStudio.exe" "$env:RUNNER_TEMP/screenshots"
+      # A draft release is visible only to repository collaborators and creates no tag.
+      # Workflow artifacts are not used because their storage quota is shared and small.
+      - name: Save the build as a private draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $shots = Get-ChildItem "$env:RUNNER_TEMP/screenshots" -Filter *.png | ForEach-Object FullName
+          gh release create "portable-test-${{ github.run_id }}" "$env:RUNNER_TEMP/$env:NAME.zip" @shots `
+            --repo "${{ github.repository }}" --draft --prerelease --target "${{ github.sha }}" `
+            --title "$env:NAME" --notes "Portable test build. Not an installer or a release."
+          if ($LASTEXITCODE -ne 0) { throw "Could not save the build." }

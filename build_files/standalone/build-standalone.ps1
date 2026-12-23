@@ -2,7 +2,9 @@
 [CmdletBinding()]
 param(
     [string]$Python = "python",
-    [string]$OutputRoot = (Join-Path $env:TEMP ("NexusStudio-Standalone-Test-" + (Get-Date -Format "yyyyMMdd-HHmmss")))
+    [string]$OutputRoot = (Join-Path $env:TEMP ("NexusStudio-Standalone-Test-" + (Get-Date -Format "yyyyMMdd-HHmmss"))),
+    # Diagnostic builds only: draw viewports with Qt's bundled software OpenGL.
+    [switch]$SoftwareGraphics
 )
 
 $ErrorActionPreference = "Stop"
@@ -55,6 +57,7 @@ try {
     $buildMetadata = @{
         source_revision = $sourceRevision
         build_date = [DateTime]::UtcNow.ToString("o")
+        software_graphics = $SoftwareGraphics.IsPresent
     } | ConvertTo-Json
     [System.IO.File]::WriteAllText(
         $buildInfo,
@@ -72,8 +75,7 @@ try {
         "--add-data", ((Join-Path $brand "Nexus_Emblem_Clean.png") + ";nexus-art"),
         "--add-data", ($icon + ";nexus-art"),
         "--add-data", ((Join-Path $brand "Nexus_Banner.png") + ";nexus-art"),
-        "--add-data", ((Join-Path $repo "nexus_studio\data\avatar_shape_parameters.json") + ";nexus_studio\data"),
-        "--add-data", ((Join-Path $repo "nexus_studio\data\viewer_collision_baselines.json") + ";nexus_studio\data"),
+        "--add-data", ((Join-Path $repo "nexus_studio\data") + ";nexus_studio\data"),
         "--add-data", ($buildInfo + ";.")
     )
     foreach ($document in $applicationDocs) {
