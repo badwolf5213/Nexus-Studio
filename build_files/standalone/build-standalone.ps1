@@ -29,6 +29,8 @@ $applicationDocs = @(
     "NEXUS_STANDALONE_FOUNDATION.md",
     "licenses\AVATAR_SKELETON_ATTRIBUTION.md",
     "licenses\SL_AVATAR_SHAPE_ATTRIBUTION.md",
+    "licenses\RUTH2_ROTH2_ATTRIBUTION.md",
+    "licenses\AGPL-3.0-or-later.txt",
     "COPYING",
     "doc\license\GPL-license.txt",
     "release\license\license.md"

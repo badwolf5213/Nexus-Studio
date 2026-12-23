@@ -1336,6 +1336,17 @@ class OperationEngine:
                         "skeleton_id": args["skeleton_id"], "transferred_vertices": count,
                         "binding_origin": "creator_approved_transfer"}
 
+        def apply_ready_made_weights(scene: Scene, args: Mapping[str, Any]):
+            from .ready_made_weights import apply_ready_made_weights as apply_weights
+
+            details = apply_weights(
+                scene, target_id=args["target_id"], body=args["body"],
+                mode=args["mode"], feet=args["feet"],
+                expected_fingerprint=args["expected_fingerprint"],
+                vertex_weights=args["vertex_weights"], skeleton_id=args.get("skeleton_id"),
+            )
+            return (), details
+
         def approve_collada_geometry_transfer(scene: Scene, args: Mapping[str, Any]):
             from .skin_transfer import commit_collada_geometry_transfer
 
@@ -1832,6 +1843,9 @@ class OperationEngine:
               "expected_fingerprint", "vertex_weights"},
              {"selected_vertices", "blend_amount", "influence_limit", "locked_bone_ids"},
              approve_clothing_binding_transfer, ("target_id", "skeleton_id")),
+            ("apply_ready_made_weights",
+             {"target_id", "body", "mode", "feet", "expected_fingerprint", "vertex_weights"},
+             {"skeleton_id"}, apply_ready_made_weights, ("target_id",)),
             ("approve_collada_geometry_transfer",
              {"source_id", "target_id", "expected_fingerprint", "vertex_weights"},
              {"tolerance"}, approve_collada_geometry_transfer, ("target_id",)),

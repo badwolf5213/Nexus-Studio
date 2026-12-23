@@ -50,6 +50,7 @@ from .background_workers import (
     _LiveMeshBuildWorker, _MAX_UV_PREVIEW_IMAGE_PIXELS,
 )
 from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
+from .ready_made_weights_panel import ReadyMadeWeightsPanel
 from .uv_editor_canvas import UVEditorCanvas
 from .user_data_migration import copy_missing_settings, copy_missing_user_files
 from .anim_export import AnimExportError, export_sl_anim
@@ -611,7 +612,8 @@ class ViewportCanvas(QOpenGLWidget):
             fit_view = self.window._active_fit_visualization()
             preview_edges = self.window._active_detached_mesh_preview()
             frame = project_scene(
-                self.window.scene, self.state, max(1, self.width()), max(1, self.height()),
+                self.window.ready_made_weights.shown_scene(self.window.scene), self.state,
+                max(1, self.width()), max(1, self.height()),
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view,
             )
@@ -1532,7 +1534,7 @@ class NexusMainWindow(QMainWindow):
             # Avoid walking every vertex/face/UV again on the interactive
             # render path, especially when several viewport styles are active.
             geometry = build_mesh_geometry(
-                self.scene, viewport, validate_scene=False, assets=self._project_assets,
+                self.ready_made_weights.shown_scene(self.scene), viewport, validate_scene=False, assets=self._project_assets,
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view,
             )
@@ -1556,6 +1558,9 @@ class NexusMainWindow(QMainWindow):
         return obj.id, bone_id
 
     def _active_transfer_weight_visualization(self):
+        ready_made = self.ready_made_weights.weight_view() if hasattr(self, "ready_made_weights") else None
+        if ready_made is not None:
+            return ready_made
         pending = self._weight_transfer_preview
         if (pending is None or not self.weight_transfer_heatmap_toggle.isChecked()
                 or not hasattr(self, "rig_bone_combo")):
@@ -4521,6 +4526,9 @@ class NexusMainWindow(QMainWindow):
         create_form.addRow(unbind_button)
         layout.addWidget(CollapsibleSection.from_group(create_group, expanded=True))
 
+        self.ready_made_weights = ReadyMadeWeightsPanel(self)
+        layout.addWidget(CollapsibleSection.from_group(self.ready_made_weights, expanded=True))
+
         shape_group = QGroupBox("Avatar Shape Preview")
         shape_form = QFormLayout(shape_group)
         shape_notice = QLabel(
@@ -5715,6 +5723,7 @@ class NexusMainWindow(QMainWindow):
         self._refresh_unresolved_skin_controls()
         self._refresh_avatar_shape_controls()
         self._refresh_weight_transfer_controls()
+        self.ready_made_weights.refresh()
         self._refresh_clothing_fit_controls()
         self._refresh_weight_editor()
 
@@ -11707,6 +11716,7 @@ class NexusMainWindow(QMainWindow):
         self._cancel_unresolved_skin_preview()
         if self._confirm_discard():
             self.close_viewer_morph_reference_preview()
+            self.ready_made_weights.clear()
             self._cancel_weight_occlusion_preparation("scene changed")
             self.stop_animation_playback()
             timer = getattr(self, "_session_save_timer", None)
