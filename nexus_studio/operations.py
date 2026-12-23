@@ -1344,6 +1344,7 @@ class OperationEngine:
                 mode=args["mode"], feet=args["feet"],
                 expected_fingerprint=args["expected_fingerprint"],
                 vertex_weights=args["vertex_weights"], skeleton_id=args.get("skeleton_id"),
+                garment=args.get("garment", "any"),
             )
             return (), details
 
@@ -1845,7 +1846,7 @@ class OperationEngine:
              approve_clothing_binding_transfer, ("target_id", "skeleton_id")),
             ("apply_ready_made_weights",
              {"target_id", "body", "mode", "feet", "expected_fingerprint", "vertex_weights"},
-             {"skeleton_id"}, apply_ready_made_weights, ("target_id",)),
+             {"skeleton_id", "garment"}, apply_ready_made_weights, ("target_id",)),
             ("approve_collada_geometry_transfer",
              {"source_id", "target_id", "expected_fingerprint", "vertex_weights"},
              {"tolerance"}, approve_collada_geometry_transfer, ("target_id",)),

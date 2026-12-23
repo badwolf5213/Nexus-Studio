@@ -51,6 +51,7 @@ from .background_workers import (
 )
 from .appearance import style_color, style_sheet, view_color
 from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
+from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
 from .uv_editor_canvas import UVEditorCanvas
 from .user_data_migration import copy_missing_settings, copy_missing_user_files
@@ -3588,8 +3589,10 @@ class NexusMainWindow(QMainWindow):
         cloth_content = QWidget()
         cloth_layout = QVBoxLayout(cloth_content)
         cloth_layout.setContentsMargins(0, 0, 0, 0)
+        self.garment_cloth = GarmentClothPanel(self)
+        cloth_layout.addWidget(self.garment_cloth)
         cloth_layout.addWidget(self._notice_label(
-            "Cloth uses a bounded CPU mass-spring drape. Use a subdivided, open sheet for useful folds. "
+            "For a loose sheet, such as a curtain or tablecloth: cloth uses a bounded CPU mass-spring drape. Use a subdivided, open sheet for useful folds. "
             "Selected mesh vertices become pins; with no vertex selection, the upper edge is pinned. "
             "Each simulation is one undoable bake, not timeline playback."
         ))
@@ -4565,6 +4568,9 @@ class NexusMainWindow(QMainWindow):
         layout.addWidget(CollapsibleSection.from_group(create_group, expanded=True))
 
         self.ready_made_weights = ReadyMadeWeightsPanel(self)
+        # One garment choice for both cloth and weights.
+        self.garment_cloth.garment.currentIndexChanged.connect(self.ready_made_weights.garment.setCurrentIndex)
+        self.ready_made_weights.garment.currentIndexChanged.connect(self.garment_cloth.garment.setCurrentIndex)
         layout.addWidget(CollapsibleSection.from_group(self.ready_made_weights, expanded=True))
 
         shape_group = QGroupBox("Avatar Shape Preview")
@@ -11761,6 +11767,7 @@ class NexusMainWindow(QMainWindow):
         if self._confirm_discard():
             self.close_viewer_morph_reference_preview()
             self.ready_made_weights.clear()
+            self.garment_cloth.stop()
             self._cancel_weight_occlusion_preparation("scene changed")
             self.stop_animation_playback()
             timer = getattr(self, "_session_save_timer", None)

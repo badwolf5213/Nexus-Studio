@@ -27,6 +27,10 @@ Pinned avatar-shape status (2026-12-21): the catalog contains 672 IDs and 359 dr
 
 The Quick Access toolbar and the View menu have a Light Mode / Dark Mode button. Dark is the default. Light uses an off-white background, also in the 3D views and the UV editor, and Nexus remembers the choice. Colors live in `nexus_studio/appearance.py`: a new style sheet color needs a light counterpart there. The title bar and splash screen do not change.
 
+## Garment list for weights and cloth (2026-12-23)
+
+Ready-Made Weights (Avatar tab) and Cloth Simulation (Modify tab) share one garment list: Shirt, Bra, Underwear, Boxers, Socks, Shorts, Pants, Skirt (`nexus_studio/garments.py`). For weights, the garment limits which bones are used and keeps each leg on its own side; a skirt blends across both legs. For cloth, Fit Garment to Body (`nexus_studio/garment_cloth.py`) settles the mesh on the built-in Ruth2 or Roth2 body as one undoable step: bra, underwear and socks fit snugly all over, a shirt rests on the shoulders, and the rest are snug at the waist and hang. Limits: 20,000 points, neutral pose only, no fabric-to-fabric collision, and only the two built-in bodies. Checked with synthetic garments only, not with a real garment, a Viewer upload or in-world.
+
 ## Ready-made avatar weights (2026-12-23)
 
 The Avatar tab can weight clothing, or a creator's own avatar, from Ruth2 v4 (Flat, Medium or High feet) or Roth2 v2 without importing either body. It previews first, applies as one undoable step and exports with the bodies' official bind matrices. Not yet checked: a real garment, a Viewer upload or anything in-world. Garments weighted through Controlled Weight Transfer (nearest surface or nearest vertex) can now be exported as DAE too, checked with synthetic garments only.

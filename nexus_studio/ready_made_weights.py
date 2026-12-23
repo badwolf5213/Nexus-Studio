@@ -19,6 +19,7 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import Any
 
+from .garments import ANY, check_garment_choice, garment_details, garment_match, garment_weights
 from .rigging import Bone, RiggingError, Skeleton, SkinBinding, _inverse_affine_matrix, deformed_vertices
 from .scene import Scene, SceneError
 from .task_control import check_cancelled, report_progress
@@ -435,6 +436,7 @@ class ReadyMadeWeightPreview:
     replaces_weights: bool
     notes: tuple[str, ...]
     test_pose_vertices: tuple[tuple[float, float, float], ...] = ()
+    garment: str = ANY
 
     def bone_totals(self) -> dict[str, float]:
         totals: dict[str, float] = {}
@@ -442,6 +444,13 @@ class ReadyMadeWeightPreview:
             for name, value in row.items():
                 totals[name] = totals.get(name, 0.0) + value
         return dict(sorted(totals.items(), key=lambda item: (-item[1], item[0])))
+
+
+def _check_garment(garment: str, mode: str) -> None:
+    if garment != ANY:
+        garment_details(garment)
+        if mode != "clothing":
+            raise SceneError("A garment can only be chosen for clothing weights")
 
 
 def _context(scene: Scene, target_id: str, body: str, mode: str, feet: str, skeleton_id: str | None):
@@ -489,9 +498,9 @@ def _context(scene: Scene, target_id: str, body: str, mode: str, feet: str, skel
     return obj, rig, points, matrix, world
 
 
-def _fingerprint(obj, rig, world, body, mode, feet, rows) -> str:
+def _fingerprint(obj, rig, world, body, mode, feet, garment, rows) -> str:
     payload = {"target": obj.to_dict(), "skeleton": rig.to_dict() if rig is not None else None,
-               "world": world, "mode": mode, "feet": feet, "body": body,
+               "world": world, "mode": mode, "feet": feet, "body": body, "garment": garment,
                "data": _body(body).sha256, "weights": rows}
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
                                      allow_nan=False).encode("utf-8")).hexdigest()
@@ -588,10 +597,11 @@ def _bound_rows(rig: Skeleton, rows) -> list[dict[str, float]]:
 
 
 def preview_ready_made_weights(scene: Scene, target_id: str, body: str, mode: str, feet: str = "flat",
-                               skeleton_id: str | None = None, *, cancel_event=None,
+                               skeleton_id: str | None = None, *, garment: str = ANY, cancel_event=None,
                                progress=None) -> ReadyMadeWeightPreview:
     """Work out ready-made weights for one mesh without changing the scene."""
     np = _numpy()
+    _check_garment(garment, mode)
     obj, rig, local_points, matrix, world = _context(scene, target_id, body, mode, feet, skeleton_id)
     reference = _reference(body, feet)
     allowed = None
@@ -605,15 +615,26 @@ def preview_ready_made_weights(scene: Scene, target_id: str, body: str, mode: st
     welded, inverse, normals, pairs = _weld(np, points, obj.mesh.faces, cancel_event)
     if np.linalg.det(transform[:3, :3]) < 0.0:
         normals = -normals
-    triangle, blend, distance = _match(welded, reference, normals if mode == "avatar" else None,
-                                       cancel_event=cancel_event, progress=progress)
+    joints = _data(body)["joint_names"]
+    if garment == ANY:
+        triangle, blend, distance = _match(welded, reference, normals if mode == "avatar" else None,
+                                           cancel_event=cancel_event, progress=progress)
+    else:
+        def match(here, surface):
+            return _match(here, surface, cancel_event=cancel_event, progress=progress)
+
+        triangle, blend, distance = garment_match(np, welded, body, garment, reference, joints, match)
+        check_garment_choice(np, welded, garment, _body(body).name, reference, distance, match)
     _check_placement(np, welded, body, mode, reference, distance, cancel_event)
     report_progress(progress, 0, 0, "Blending weights")
     dense = np.einsum("nc,ncj->nj", blend, reference["weights"][reference["triangles"][triangle]])
     matched = np.einsum("nc,ncj->nj", blend, reference["corners"][triangle])
     dense = _smooth_loose_areas(np, dense, distance, welded, matched, pairs, cancel_event)
+    if garment != ANY:
+        rest = _rest_matrices(body)
+        dense = garment_weights(np, dense, welded, garment, joints,
+                                float(rest["mHipLeft"][2, 3]), float(rest["mKneeLeft"][2, 3]))
 
-    joints = _data(body)["joint_names"]
     names = sorted(set(mapping.values()))
     folded = np.zeros((len(dense), len(names)))
     for index, joint in enumerate(joints):
@@ -638,22 +659,23 @@ def preview_ready_made_weights(scene: Scene, target_id: str, body: str, mode: st
     return ReadyMadeWeightPreview(
         target_id, body, mode, feet, rig.id if rig is not None else None,
         rig.name if rig is not None else _body(body).skeleton_name,
-        _fingerprint(obj, rig, world, body, mode, feet, rows), rows,
+        _fingerprint(obj, rig, world, body, mode, feet, garment, rows), rows,
         float(np.median(per_vertex)), float(per_vertex.max()),
         tuple(np.flatnonzero(per_vertex > _CHECK_DISTANCE[mode]).tolist()),
         tuple(joint for joint in joints if joint in used and mapping[joint] != joint),
         obj.skin_binding is not None and any(obj.skin_binding.weights), tuple(notes),
-        _test_pose(detached_rig, binding, cancel_event),
+        _test_pose(detached_rig, binding, cancel_event), garment,
     )
 
 
 def apply_ready_made_weights(scene: Scene, *, target_id: str, body: str, mode: str, feet: str,
                              expected_fingerprint: str, vertex_weights,
-                             skeleton_id: str | None = None) -> dict[str, Any]:
+                             skeleton_id: str | None = None, garment: str = ANY) -> dict[str, Any]:
     """Apply exactly the previewed weights; an outdated preview is rejected."""
+    _check_garment(garment, mode)
     obj, rig, _points, matrix, world = _context(scene, target_id, body, mode, feet, skeleton_id)
     rows = tuple(vertex_weights)
-    if _fingerprint(obj, rig, world, body, mode, feet, rows) != expected_fingerprint:
+    if _fingerprint(obj, rig, world, body, mode, feet, garment, rows) != expected_fingerprint:
         raise SceneError("The scene changed after this preview. Click the weight button again for a fresh one")
     created = rig is None
     if created:
@@ -670,7 +692,7 @@ def apply_ready_made_weights(scene: Scene, *, target_id: str, body: str, mode: s
     binding.validate(len(obj.mesh.vertices), {bone.id for bone in rig.bones})
     metadata = copy.deepcopy(obj.source_metadata or {})
     metadata["ready_made_weights"] = {
-        "source": _body(body).label, "feet": feet, "used_for": mode,
+        "source": _body(body).label, "feet": feet, "used_for": mode, "garment": garment,
         "source_commit": _body(body).source_commit, "license": "AGPL-3.0-or-later",
     }
     if created:

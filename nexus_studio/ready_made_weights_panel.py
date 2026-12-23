@@ -16,6 +16,8 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
         "from requirements-standalone-ui.txt."
     ) from exc
 
+from .garment_cloth_panel import garment_combo
+from .garments import ANY, GARMENTS
 from .ready_made_weights import (
     BODIES, friendly_bone_name, preview_ready_made_weights, skeleton_accepts_body,
 )
@@ -88,6 +90,11 @@ class ReadyMadeWeightsPanel(QGroupBox):
                  {"ruth2": "Use Ruth2 v4 Weights on My Female Avatar",
                   "roth2": "Use Roth2 v2 Weights on My Male Avatar"})):
             form.addRow(self._label(heading))
+            if mode == "clothing":
+                self.garment = garment_combo("Any clothing")
+                self.garment.setToolTip("Say what the garment is, so it follows only the right parts of the body. "
+                                        "A skirt, for example, hangs across both legs.")
+                form.addRow("Garment", self.garment)
             for body, label in labels.items():
                 button = QPushButton(label)
                 button.clicked.connect(lambda _checked=False, body=body, mode=mode: self.start(body, mode))
@@ -143,7 +150,8 @@ class ReadyMadeWeightsPanel(QGroupBox):
         self.clear("Starting…")
         feet = self.feet.currentData() if body == "ruth2" else "flat"
         parameters = {"target_id": target.id, "body": body, "mode": mode, "feet": feet,
-                      "skeleton_id": self.skeleton.currentData()}
+                      "skeleton_id": self.skeleton.currentData(),
+                      "garment": self.garment.currentData() if mode == "clothing" else ANY}
         self._generation = (self.window.engine, self.window.engine.generation)
         self._worker = _ReadyMadeWeightWorker(
             self.window.scene.to_dict(), parameters, self._completed, self._progress)
@@ -181,7 +189,8 @@ class ReadyMadeWeightsPanel(QGroupBox):
     def _describe(self, preview) -> str:
         target, body = self.window.scene.objects[preview.target_id], BODIES[preview.body]
         feet = f" with {preview.feet.title()} feet" if len(body.feet) > 1 else ""
-        lines = [f"Preview: all {len(preview.vertex_weights):,} points of {target.name} have {body.label} "
+        kind = f" {GARMENTS[preview.garment].label.lower()}" if preview.garment != ANY else ""
+        lines = [f"Preview: all {len(preview.vertex_weights):,} points of {target.name} have {body.label}{kind} "
                  f"weights{feet}, using up to 4 bones each. Typical distance from {body.name}: "
                  f"{preview.typical_distance * 100:.1f} cm."]
         if preview.check_vertices:
@@ -212,7 +221,7 @@ class ReadyMadeWeightsPanel(QGroupBox):
         result = self.window._run("apply_ready_made_weights", {
             "target_id": preview.target_id, "body": preview.body, "mode": preview.mode, "feet": preview.feet,
             "skeleton_id": preview.skeleton_id, "expected_fingerprint": preview.fingerprint,
-            "vertex_weights": list(preview.vertex_weights),
+            "vertex_weights": list(preview.vertex_weights), "garment": preview.garment,
         })
         if result is None:
             self.clear("Nothing was changed. Click the button again for a fresh preview.")
