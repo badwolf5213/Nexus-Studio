@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -31,6 +32,24 @@ def wait_for(description, probe, timeout=90):
 
 def screenshot(directory: Path, name: str) -> None:
     ImageGrab.grab().save(directory / f"{name}.png")
+
+
+def screenshot_box(executable: Path, shots: Path) -> None:
+    """Show a solid-shaded, selected box; the unsaved scene is then discarded."""
+    process = subprocess.Popen([str(executable)], cwd=executable.parent)
+    try:
+        def box_button():
+            for window in Desktop(backend="uia").windows(process=process.pid):
+                found = window.descendants(control_type="Button", title="Box")
+                if found:
+                    return found[0]
+            return None
+
+        wait_for("the Box button", box_button).invoke()
+        time.sleep(3)
+        screenshot(shots, "4-shaded-box")
+    finally:
+        process.kill()
 
 
 def main() -> int:
@@ -103,11 +122,13 @@ def main() -> int:
     build_info = json.loads(
         (executable.parent / "_internal" / "nexus-build-info.json").read_text(encoding="utf-8"))
     if build_info.get("software_graphics"):
-        if "software OpenGL (graphics driver bypassed)" not in log_text or "renderer=llvmpipe" not in log_text:
+        if "software OpenGL (graphics driver bypassed)" not in log_text or not re.search(
+                r"renderer=[^;]*llvmpipe", log_text):
             raise RuntimeError("The software graphics build did not draw with software OpenGL")
         if "using CPU renderer" in log_text:
             raise RuntimeError("Software OpenGL failed and the viewport used its fallback")
         print("Software OpenGL confirmed; the graphics driver was bypassed.")
+    screenshot_box(executable, shots)
     print("Portable build started, opened the avatar preview and closed cleanly.")
     return 0
 

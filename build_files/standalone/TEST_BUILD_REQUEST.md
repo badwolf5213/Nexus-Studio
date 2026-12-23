@@ -8,5 +8,5 @@ The finished zip and screenshots land in a private draft release.
 Add `[software graphics]` to the new line to make a diagnostic build whose 3D
 views bypass the graphics driver. Without it, builds use the graphics card.
 
-- 2026-12-23: [software graphics] Same code as the previous build plus the viewport shading fix, for the white screen check
+- 2026-12-23: [software graphics] Same code as the previous build plus the viewport shading fix, for the white screen check (second try, corrected start check)
 - 2026-12-22: Nexus-Development f14c3b1b plus PR 2 (Clothing Fit previews)
