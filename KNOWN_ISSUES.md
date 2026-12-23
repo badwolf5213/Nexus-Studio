@@ -1,10 +1,21 @@
+# Known issues
+
+## Current issues (2026-12-23)
+
+- Test build 0.1.57 can look stuck at the splash screen because a message box is hidden behind it. Pressing **Enter** may get past it. Fixed in the source, not yet in a build.
+- The Windows laptop's screen went white while the first 2026-12-22 test build was open. The cause is not proven. Keep that build closed; later diagnostic builds skip the graphics card.
+- Fit Garment to Body: up to 20,000 points, neutral pose only, no fabric-to-fabric collision, and only the built-in Ruth2 and Roth2 bodies.
+- Ready-made weights and garment fitting have not been tried on real clothing, in a Viewer or in-world.
+- Light mode has not been reviewed in the running app. The title bar and splash screen do not change with it.
+- A live ChatGPT sign-in and a message to Nyx have not been checked in the standalone app.
+
+Entries below are dated history. They describe the app as it was then, including the assistant under its earlier name, Alice.
+
 ## UV editor interaction limits - 2026-12-17
 
 - UV selection/gizmo behavior is source-implemented and offscreen-tested, not yet visually reviewed in the packaged application. UV transforms operate on selected polygon corners around the selection bounds center; this is not full 3ds Max Unwrap UVW parity. Automatic seam-aware unwrap and per-island custom pivots remain unavailable.
 - The Move gizmo supports free, U and V motion. Rotate and uniform Scale use the selected UV bounds center. Direct corner editing remains available in Select mode.
 - Material-based face selection applies to the active object; object selection searches the whole scene.
-
-# Known issues
 
 ## Clothing bind/fit limitations (2026-12-18)
 
@@ -61,7 +72,7 @@ The current importer converts supported file data into Nexus's smaller native sc
 
 ## Standalone UV and Live Mesh target boundaries - 2026-12-17
 
-- Freshly created objects intentionally have no UV channel. Users must create a map from the UV tab's Planar, Box, Cylindrical or Spherical projection dropdown before UV-dependent texturing/export workflows. Seam-aware automatic unwrap is not yet implemented; some projections overlap faces or cross the 0â€“1 tile.
+- Freshly created objects intentionally have no UV channel. Users must create a map from the UV tab's Planar, Box, Cylindrical or Spherical projection dropdown before UV-dependent texturing/export workflows. Seam-aware automatic unwrap is not yet implemented; some projections overlap faces or cross the 0–1 tile.
 - Live Mesh's current Viewer bridge is authenticated and bound to localhost. Nexus stores a user-facing grid/session label and port, but cannot change the Viewer login or select a grid through this protocol; choose the target grid in Northern Lights Grid Viewer first. Nexus still performs local preview transfer only, never direct region upload.
 
 ## Standalone viewport selection and UV limitations - 2026-12-17
@@ -78,21 +89,21 @@ The current importer converts supported file data into Nexus's smaller native sc
 - Preferences currently cover default units, recent-project count, and automatic-recovery settings; they do not yet provide a portable settings export/import or OS-credential management UI. Credentials for future standalone provider integrations must continue to use the OS vault and must not be placed in QSettings exports.
 - Source and offscreen tests do not establish the responsiveness of full-resolution multi-million-polygon imports/exports on user hardware, the appearance of the packaged GUI, or Viewer/grid interoperability. No build or visual GUI check was performed for the current foundation increment.
 
-## Standalone text and units â€” current limits (2026-12-16)
+## Standalone text and units — current limits (2026-12-16)
 
 - Font-based 3D text and meter/centimeter/inch input are source-implemented and passed focused offscreen validation. Text is stored as mesh geometry: font and wording edits require recreation, and the chosen local font is not packed into `.nexus`. Only the selected font's ordinary outline contours have been exercised; broader font/ligature/degenerate-outline coverage is pending.
 - Scene coordinates remain meters. New `.nexus` files save the display-unit choice; older files without this optional field open in meters and update the local preference when opened.
 - The standalone GPU viewport's assigned diffuse-image rendering and Live Mesh per-face diffuse image payloads are implemented in source. Nikki confirmed one static text object previewed through the Viewer in-world, but texture appearance and broad interoperability remain unverified. The CPU fallback previews diffuse images only on UV-mapped faces and is capped at 50,000 triangles per frame. All five classic map roles are authorable and persist in `.nexus`, and UV raw-image inspection works, but non-diffuse shading is not implemented. Alice has a standalone provider boundary; Motion has only the limited translation rigging foundation described above, with animation still incomplete.
 - These focused checks do not complete interactive GUI acceptance. A fresh one-folder development executable is ready for owner review, but it is not an Alpha/release package; Alice and other legacy modules remain outside the standalone shell. See `NEXUS_STANDALONE_FOUNDATION.md` and `NEXT_STEPS.md`.
 
-## Standalone mesh modeling limits â€” current (2026-12-16)
+## Standalone mesh modeling limits — current (2026-12-16)
 
-- All-edge bevel supports 1â€“16 segments on closed, consistently wound meshes with convex polygon faces and convex edge relationships. It is destructive and uses a bounded quadratic profile approximation. Selective edge bevel supports non-touching edges on closed convex manifold meshes; coplanar adjacent faces, concave/non-manifold input, and automatic self-intersection repair remain unsupported; keep the operation undoable and test complex source meshes on a copy.
+- All-edge bevel supports 1–16 segments on closed, consistently wound meshes with convex polygon faces and convex edge relationships. It is destructive and uses a bounded quadratic profile approximation. Selective edge bevel supports non-touching edges on closed convex manifold meshes; coplanar adjacent faces, concave/non-manifold input, and automatic self-intersection repair remain unsupported; keep the operation undoable and test complex source meshes on a copy.
 - Booleans require already-valid closed oriented manifold inputs. They do not weld or repair open/non-manifold meshes, return triangle geometry, and preserve only the target's object-level material; per-face assignments and mixed target/cutter material transfer are not carried into the boolean result. The OpenGL viewport now samples per-face diffuse images using active UVs, with a 16-megapixel image cap and 128 MiB cache; this needs visual desktop verification. The CPU fallback supports bounded diffuse image preview; it does not shade other classic map roles.
 - The latest 173-test source suite passes in the isolated Python 3.11/PySide6 environment. Offscreen Qt coverage now exercises transform gizmo preview, operation commits, and undo. Gizmo transforms apply to selected objects at their individual origins; shared group-pivot rotation and scaling are not implemented. The current test executable has not been launched for visual review.
 - Undo snapshots are now losslessly compressed but still serialize the complete scene on every edit. High-poly per-operation latency and practical 80-step memory use need measurements on representative user scenes; the small local benchmark is not sufficient to qualify them.
 
-## Native Windows build infrastructure â€” current findings (2026-12-15)
+## Native Windows build infrastructure — current findings (2026-12-15)
 
 - The manual workflow was not dispatched. VSCodium's installed GitHub Actions workflow language support reports no editor Problems; no server-side validation or execution is claimed.
 - The exact `lib/windows_x64` pin remains `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Local `git lfs fsck` reports objects absent from this clone's cache; that does not establish that the official server lacks those objects. Earlier requests to the official server returned HTTP 502. The workflow retries the upstream and official staging endpoints and fails closed if any selected object is unavailable or has the wrong hash.
@@ -143,15 +154,15 @@ Alice supports Advisor, Review, Live Creator and a bounded Autonomous assembly m
 
 GitHub App registration requires account-owner UI; no bundled client ID. Workspace access is read-only. Authorized file and Git LFS downloads are implemented with a 100 MiB cap and checksum validation, but progress/cancellation and live authorization are not verified. Remote revoke remains in GitHub settings.
 
-## Development update Â· 2026-12-14
+## Development update · 2026-12-14
 
 Assemblies create independent axis-aligned solids. No join, overlap, gap or aesthetic checks. Generated primitive UVs need material review. Provider output limits may truncate larger proposals. Manual API key changes start a separate history. Legacy shared-key records remain on disk, excluded from automatic loading.
 
-## Development update Â· 2026-12-15
+## Development update · 2026-12-15
 
 Material workflow currently creates one Principled material at a time and sets viewport color plus base color, metallic and roughness. It does not generate image textures or normal maps. Smart UV Project replaces UV coordinates on selected faces; retain a saved project copy when preserving authored UV layouts matters. Interactive Blender validation is pending.
 
-## Phase 2 update Â· 2026-12-15
+## Phase 2 update · 2026-12-15
 
 Module Manager governs visibility of Studio/Alice/GitHub and roadmap panels. Existing Python modules and registered operators remain loaded because Blender's built-in UI classes are registered at startup. It is not a general plugin discovery system. Declared prerequisites are enforced when toggling modules, and the UI reports unavailable prerequisites. An unreadable settings file falls back to displayed defaults, but writes are refused so that file is preserved. Broader service/dependency diagnostics and lazy loading are not implemented.
 
@@ -283,10 +294,10 @@ Local endpoint test sends a brief request only when the user checks the test opt
 
 GitHub-fetched assets are marked Draft and stored in the local cache. Refreshing the index scans the cache root as well as configured roots.
 
-## Current release-preparation issues Â· 2026-12-15
+## Current release-preparation issues · 2026-12-15
 
 - Historical status (superseded 2026-12-15): Universal Import lacked MAX, Maya ASCII and STEP. Current source bundles MAX, 3DS and narrowed Maya ASCII importers. Runtime and fixture verification remains deferred; STEP is still blocked on a suitable redistributable dependency. OBJ now round-trips MTL diffuse colors/opacity, per-face assignments, and diffuse/bump/normal/specular/alpha texture references through content-addressed sidecars, with focused source and worker tests. General viewer shading of non-diffuse maps and compatibility across external OBJ/MTL readers still need validation.
-- Standalone `.blend` import now retains supported UV layers, material names/colors/per-face assignments, one armature with matched groups and up to four influences, and supported image maps directly connected to recognized classic shader inputs. Packed images and safe relative external images are embedded in the `.nexus` asset result. It still does not evaluate modifiers or reconstruct curves, shape keys, actions, constraints, cameras/lights, linked libraries, collection/workspace state, arbitrary shader graphs, image color-space/mapping settings, or many other Blender datablocks. `zstandard==0.26.0` is pinned and declared for bundled builds; compressed conversion in a bundled runtime remains unverified. Blender 5 versioned headers and very old pre-2.5 big-endian files remain unsupported. This is partial interchange, not â€œeverything Blender does.â€
+- Standalone `.blend` import now retains supported UV layers, material names/colors/per-face assignments, one armature with matched groups and up to four influences, and supported image maps directly connected to recognized classic shader inputs. Packed images and safe relative external images are embedded in the `.nexus` asset result. It still does not evaluate modifiers or reconstruct curves, shape keys, actions, constraints, cameras/lights, linked libraries, collection/workspace state, arbitrary shader graphs, image color-space/mapping settings, or many other Blender datablocks. `zstandard==0.26.0` is pinned and declared for bundled builds; compressed conversion in a bundled runtime remains unverified. Blender 5 versioned headers and very old pre-2.5 big-endian files remain unsupported. This is partial interchange, not “everything Blender does.”
 - The first Blender-free PySide6 shell now launches and has a limited local visual smoke check for startup, command tabs/docks, primitive creation/rendering, font selection and live 3D text mesh creation, Single/Quad and active-view framing. It is not a test build. CPU viewport performance, navigation, two-/three-view interaction, project save/reopen, importer UI and broader modeling are not verified. Embedded assets are preserved in source for editable projects up to a 512 MiB combined working set, but this project round-trip has not yet been validated; larger projects are read-only until streaming preservation is available. Standalone ChatGPT workspace authentication is now ported in source but needs runtime verification; animation/rigging, texture display and several required import/export formats remain incomplete. See `NEXUS_STANDALONE_FOUNDATION.md`.
 - The Blender-free dispatcher routes `.blend`, `.dae`, `.gltf`, `.glb`, `.ma`, `.obj`, `.stl`, and `.3ds`. The COLLADA reader imported a real 443.616 MiB static Copperwind manor (134 objects, 4,353,726 vertices, 1,451,242 faces) in 67.32 seconds; its exported 269.6 MiB DAE re-imported with the same object and mesh counts. CPU viewport-buffer preparation took 16.60 seconds. DAE imports supported diffuse material/image data and static geometry. A newer bounded path also parses skin-controller arrays and offers explicit Avatar review when the controller's source geometry, JOINT hierarchy and supported bind-space conditions are established; imported controllers remain unbound until creator approval, while ambiguous controller data remains preserved and export-blocked. Animation, cameras/lights, and full scene hierarchy are still not imported. Independent `pycollada` structural checks do not establish Viewer deformation; compiled Viewer parsing/OpenSim upload validation remain pending. Dense viewport preparation remains synchronous CPU work. The standalone glTF importer now reads supported material factors, base-color/normal image assets and UV sets, but not extensions, sparse accessors, metallic/roughness, alpha modes, skinning, animation, or full hierarchy. Maya ASCII and 3DS import supported mesh/material/map subsets and report their omitted data; see the current fidelity matrix. Standalone `.max`, `.fbx`, and `.step/.stp` readers remain unimplemented.
 - Import operations use Blender-native parsers and are not sandboxed. Recovery snapshots and failed-import cleanup reduce risk but do not prove parser isolation. Batch work has progress between files but no cancellation.

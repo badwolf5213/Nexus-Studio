@@ -1,9 +1,19 @@
 # Repository migration
 
+## Current status (2026-12-23)
+
+- All work happens on `Nexus-Development`. `ROADMAP.md` sets the order: Phase 0 is nearly finished and part of Phase 1 is built.
+- The assistant is now called **Nyx**. Some internal code names still say `alice` on purpose. The ChatGPT sign-in stays until a replacement works.
+- Added December 22-23: Clothing Fit measurements and falloff, open-and-close command sections, the gradient title bar, Rotate View, ready-made Ruth2 v4 and Roth2 v2 weights, a shared garment list, body-aware cloth fitting, Dark Mode / Light Mode, and DAE export after Controlled Weight Transfer.
+- Five pieces have moved out of `qt_app.py`: `clothing_fit_workers.py`, `weight_painting_workers.py`, `background_workers.py`, `panel_widgets.py` and `uv_editor_canvas.py`. About 11,900 lines remain, mostly the 3D viewport canvas and the main window.
+- Full suite: 616 tests passed. Real garments, a Viewer upload and in-world use of the new clothing tools have not been checked.
+
+Entries below are dated history. They describe the app as it was then, including the assistant under its earlier name, Alice.
+
 ## Current product identity
 
 The application is now **Nexus Studio**, developed by Aurora Systems with
-Alice. Current standalone and native UI branding uses the owner-provided
+Nyx, the assistant formerly called Alice. Current standalone and native UI branding uses the owner-provided
 `Nexus_Emblem_Clean.png`, `NS_Emblem_Clean.ico`, and `Nexus_Banner.png`.
 Existing `.nexus` projects remain compatible; missing preferences and user
 files are copied non-destructively to the Nexus Studio namespace. Existing
@@ -27,29 +37,29 @@ Completed the standalone application-controls and project-safety slice: versione
 
 Shared File menu actions, standard shortcuts, Open Recent, last-used folders, and Help > About with local documentation/license acknowledgments and copyable runtime details remain implemented. There is no standalone release version assigned; About labels this accurately. The packager's build metadata/document staging remains source-only and was not exercised in this increment.
 
-### Resizable command panel and application session persistence â€” 2026-12-17
+### Resizable command panel and application session persistence — 2026-12-17
 
-The command panel's seven pages now live in width-resizable scroll areas. This removes the child-form size-hint constraint that had forced the dock to roughly 1,000 pixels wide; the dock can shrink to 220 pixels and its width is adjustable alongside Scene Explorer and Alice. The main window has an explicit 720Ã—560 minimum so oversized toolbar and viewport-control hints cannot expand it beyond the user's monitor. QSettings now stores/restores window geometry, dock/toolbar arrangement and sizes, command tab, transform and component modes, snapping, display units, create/text/line and modifier values, and the full independent viewport layout (count, active view, view direction, zoom, pan, shading, grid, overlays). Changes are debounced and state is saved again on accepted close. New projects reuse the last application viewport layout, while opening a `.nexus` project continues to use its saved layout. A regression uses isolated INI settings and verifies window/dock dimensions, tab, tool, unit, a creation value, text, and viewport restoration. Full runtime visual review remains pending.
+The command panel's seven pages now live in width-resizable scroll areas. This removes the child-form size-hint constraint that had forced the dock to roughly 1,000 pixels wide; the dock can shrink to 220 pixels and its width is adjustable alongside Scene Explorer and Alice. The main window has an explicit 720×560 minimum so oversized toolbar and viewport-control hints cannot expand it beyond the user's monitor. QSettings now stores/restores window geometry, dock/toolbar arrangement and sizes, command tab, transform and component modes, snapping, display units, create/text/line and modifier values, and the full independent viewport layout (count, active view, view direction, zoom, pan, shading, grid, overlays). Changes are debounced and state is saved again on accepted close. New projects reuse the last application viewport layout, while opening a `.nexus` project continues to use its saved layout. A regression uses isolated INI settings and verifies window/dock dimensions, tab, tool, unit, a creation value, text, and viewport restoration. Full runtime visual review remains pending.
 
-### Interactive object transform gizmos â€” 2026-12-17
+### Interactive object transform gizmos — 2026-12-17
 
 The standalone viewport now exposes Select, Move, Rotate, and Scale modes through both the compact left toolbar and the Quick Access bar. Move draws three projected object-local axis handles plus a center handle for view-plane movement; optional grid snapping applies to both. Rotate draws projected rings in the selected object's local-axis planes and maps ring drags to the matching Euler component. Scale provides local-axis handles and uniform scaling from the center. Dragging previews transforms continuously, Escape restores the starting state, and mouse release commits the full selection as one undoable batch. Selected descendants of selected parents are excluded to prevent double transforms; protected selection roots block the edit. Rotation and scaling operate around each object's origin; a shared group-pivot mode is not implemented. The isolated PySide6 suite passes all 177 tests; UI regressions exercise multi-object move preview/undo, single-object Move/Rotate/Scale, rotation undo/redo after the gizmo drag, and a 270-degree rotation. A fresh one-folder executable has been built for this source increment; visual desktop review remains outstanding.
 
-### Selective edge bevel increment â€” 2026-12-17
+### Selective edge bevel increment — 2026-12-17
 
 Modify now has an undoable Bevel Selected Edges operation. It creates a segmented chamfer strip and endpoint caps only for selected, non-touching edges, preserves UV maps and per-face material assignments, and selects resulting bevel-band edges. The operation validates closed two-manifold topology and consistent winding, rejects concave/coplanar selected edges and overlapping widths, and checks that the generated result remains a consistently wound closed manifold before changing the mesh. The isolated PySide6 suite passed all 172 tests, including one- and two-edge topology, UV/material retention, undo, invalid selections, and box/sphere/cylinder/cone/capsule fixtures. The updated executable was built but not launched for visual review.
 
-### Catmull-Clark modifier increment â€” 2026-12-17
+### Catmull-Clark modifier increment — 2026-12-17
 
-The non-destructive modifier stack now includes Catmull-Clark subdivision with 1â€“3 levels. The evaluator computes shared face, edge, and vertex points, keeps boundary creases, expands each polygon into quads, carries UVs per face so seams remain seams, and copies source face-material assignments to child faces. The modifier is serialized in `.nexus` and runs through the existing evaluated viewport, picking, and export paths. It rejects non-manifold edges and bounds each pass to 500,000 vertices and faces. The full isolated PySide6 suite passed: 168 tests, including geometry counts, UV/material retention, project round-trip, undo, and invalid-input checks. The executable has not yet been rebuilt for this increment.
+The non-destructive modifier stack now includes Catmull-Clark subdivision with 1–3 levels. The evaluator computes shared face, edge, and vertex points, keeps boundary creases, expands each polygon into quads, carries UVs per face so seams remain seams, and copies source face-material assignments to child faces. The modifier is serialized in `.nexus` and runs through the existing evaluated viewport, picking, and export paths. It rejects non-manifold edges and bounds each pass to 500,000 vertices and faces. The full isolated PySide6 suite passed: 168 tests, including geometry counts, UV/material retention, project round-trip, undo, and invalid-input checks. The executable has not yet been rebuilt for this increment.
 
-### Standalone modeling and Windows branding source increment â€” 2026-12-17
+### Standalone modeling and Windows branding source increment — 2026-12-17
 
 The standalone Modify panel now exposes a validated, per-object non-destructive stack for Mirror, Bevel, and Shell. Stack parameters and enable/order state serialize in `.nexus`; old projects default to an empty stack. Evaluated geometry is shown and picked in object mode and is used by COLLADA, OBJ, STL, and Live Mesh output. Vertex/edge/face editing intentionally continues against the base mesh so component indices remain stable. This first stack is limited to these three existing geometry algorithms; there is no subdivision, weighted/angle-limited bevel, crease system, or arbitrary modifier scripting. Python syntax validation and all 161 standalone source tests passed (11 optional-dependency cases skipped); `git diff --check` passed. The fresh packaged build was not launched for GUI review.
 
 The branding defect was traced to PyInstaller 6's onedir `_internal` asset location: runtime lookup only checked beside the executable and the repository source path, so packaged logo and icon files were present but not found. Runtime lookup now checks `sys._MEIPASS/nexus-art`; the build stages the generated multi-size ICO there, Qt prefers it, and Windows receives the Nexus Studio AppUserModelID. The new local one-folder build at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-ModifiersBranding\NexusStudio\NexusStudio.exe` completed successfully and contains the ICO, emblem, logo, and license files. It has not been launched, so taskbar/window icon appearance and splash behavior remain visually unverified. No installer, GitHub Actions run, Alpha distribution, or release was created.
 
-### Standalone knife, loop-cut, and line geometry â€” 2026-12-17
+### Standalone knife, loop-cut, and line geometry — 2026-12-17
 
 Modify now has a polygon knife operation that splits one face between two selected perimeter-edge positions, inserts shared vertices on adjacent faces, interpolates per-corner UVs, retains face materials, and selects the new cut edge. Quad Loop Cut propagates through connected quads, inserts shared vertices, and splits each crossed face while interpolating UVs and retaining assignments. Non-quad faces terminate propagation. Create has an editable line tool that builds a closed, UV-mapped tube mesh between entered endpoints; the operation API also supports multi-point polylines. These are geometric mesh operations, not viewport freehand knife strokes or spline-curve objects. The isolated PySide6 environment ran all 166 standalone tests successfully; tests verify closed loop-cut topology, knife UV interpolation and undo, and editable line geometry. Runtime GUI launch and visual interaction remain unverified. The fresh one-folder development executable is `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-SelectiveBevel\NexusStudio\NexusStudio.exe`; it built successfully and has not been launched for visual review. It is not an installer or Alpha distribution.
 
@@ -57,37 +67,37 @@ The modeling Quick Access toolbar below the menu now exposes Undo/Redo, Select/M
 
 Cloth now has a persisted object setup, vertex pinning, a bounded mass-spring drape operation, and a ready-to-drape subdivided sheet generator. Simulation is a one-shot undoable CPU bake, limited to 2,500 vertices and 600 operation steps (the UI caps it at 240). It does not yet provide timeline playback, self-collision, wind, or collision objects. Traditional fabric presets generate embedded diffuse weave textures for Cotton, Denim, Canvas, Silk, Wool, and Linen and assign them to the selected object; presets are editable starting textures, not production fabric scans. All 166 standalone tests passed in the isolated PySide6 environment, including new cloth persistence/pinning/undo and fabric texture UI checks. No graphical visual review of the generated drape or fabric appearance has been performed.
 
-## Standalone product direction and Live Mesh requirement â€” 2026-12-16
+## Standalone product direction and Live Mesh requirement — 2026-12-16
 
 The target is a standalone Nexus Studio application that does not require or call Blender at runtime, with an Nexus-owned, closely 3ds Max-inspired interface, selectable one-to-four viewport layouts, native `.nexus` projects, and Universal Model Import retaining `.blend` support without Blender. All existing Nexus features must be retained through migration. Live Mesh is a must-have; its Nexus-owned static sender is now partially implemented, while Viewer-runtime interoperability, rigging, and non-diffuse map transfer remain outstanding. See [NEXUS_LIVE_MESH.md](NEXUS_LIVE_MESH.md) and [NEXUS_STANDALONE_FOUNDATION.md](NEXUS_STANDALONE_FOUNDATION.md).
 
-### Live Mesh source milestone â€” 2026-12-16
+### Live Mesh source milestone — 2026-12-16
 
 The standalone shell has a native Live Mesh static-geometry exporter and a local-only authenticated client, exposed in Utilities with Start Preview, Send Update, and Stop controls. It supports bounded packed triangle geometry, object transforms, UVs, diffuse color, per-face classic material surfaces, embedded diffuse image payloads, selected parent offsets, and opt-in automatic snapshots. Rigging/weights remain incomplete; non-triangle polygons use validated ear clipping, while faces over 1,024 corners fail explicitly. The client targets only `127.0.0.1` and the Viewer session-token file; it cannot connect to a grid. Viewer protocol acceptance and rendering remain **unverified**. No Viewer source was changed and no live-world operation was made. See `NEXUS_LIVE_MESH.md`.
 
-### Standalone diffuse viewport and Live Mesh source pass â€” 2026-12-17
+### Standalone diffuse viewport and Live Mesh source pass — 2026-12-17
 
 The OpenGL viewport now builds per-texture UV vertex batches and samples assigned diffuse image assets on faces. Image textures use a 16-megapixel per-image decode limit and a 128 MiB shared GPU cache; the CPU fallback still renders diffuse colors only. Geometry generation is cached on cache miss rather than rebuilt during each paint. The Live Mesh sender now separates polygons into up to 32 material surfaces per selected mesh, includes decoded diffuse RGBA images using the Viewer receiver's texture-index schema, and fails with an explicit error if an assigned diffuse image cannot be decoded. The worker decodes and downsizes images away from the UI thread, bounded to 1024 pixels on the longest edge, 16 images and 16 MiB decoded RGBA. New local tests cover UV GPU batches, per-face Live Mesh surfaces, diffuse image references and transfer limits, concave-face area preservation, self-intersection rejection, nested linkset flattening with ancestor transforms, and the local authenticated transport handshake. Python regression tests are source tests only: the installed environment does not include PySide6, so shader compilation, desktop GPU rendering and visual presentation remain unverified. A connection to the actual Northern Lights Viewer has not been performed. See `NEXUS_LIVE_MESH.md` for the remaining protocol and geometry limits.
 
-The Live Mesh hierarchy pass additionally enforces the Viewerâ€™s 65,536 m link-offset bound, rejects transformed geometry outside finite float32 range, and preserves triangle winding under reflections inherited from parent transforms. The standalone source suite contains 157 tests; the latest complete run is recorded in `TEST_RESULTS.md`. Generated textured and multi-material COLLADA fixtures also pass the Khronos 1.4.1 XSD. These checks use local synthetic data and a loopback protocol fixture; they do not certify compatibility with the actual Viewer runtime or an OpenSim grid.
+The Live Mesh hierarchy pass additionally enforces the Viewer’s 65,536 m link-offset bound, rejects transformed geometry outside finite float32 range, and preserves triangle winding under reflections inherited from parent transforms. The standalone source suite contains 157 tests; the latest complete run is recorded in `TEST_RESULTS.md`. Generated textured and multi-material COLLADA fixtures also pass the Khronos 1.4.1 XSD. These checks use local synthetic data and a loopback protocol fixture; they do not certify compatibility with the actual Viewer runtime or an OpenSim grid.
 
 The Copperwind tree on this machine contains 510 DAE files (4.646 GiB). A bounded import sweep of all 218 files at or below 1 MiB completed with no parser failures and processed 680,316 vertices / 607,904 faces; package-relative texture lookup loaded 754 image instances across the repeated/archived files. Three source files still reference absent image files. A real packaged flower model imported six diffuse images and round-tripped with 7,328 faces and all image payloads intact. The larger manor remains separately profiled at 443.6 MiB; the second-largest community house was not loaded during this sweep.
 
-### Modeling context menus and UV / Materials panel â€” 2026-12-17
+### Modeling context menus and UV / Materials panel — 2026-12-17
 
 The standalone command panel now separates UV and traditional material tools into a dedicated tab. Scene Explorer and viewport object context menus expose component editing levels, UV access, selection-set creation, rename, duplicate, and guarded delete. Nexus's Editable Mesh/Poly choices select vertex or polygon edit levels on the shared editable mesh representation; they do not convert to separate storage formats. Modify sections are collapsible, and active UV-map changes run through the undoable operation engine. Active-view options now include Top, Bottom, Front, Back, Left, Right, and Perspective in single and multi-view layouts. Source validation: `compileall` and the full isolated Qt suite passed (159 tests). The GUI was not launched for this revision, so the visual interaction remains pending review. `lib/macos_arm64` remains an unrelated modified submodule and is untouched by this work.
 
-### Viewport selection and visibility tools â€” 2026-12-17, source validation pending
+### Viewport selection and visibility tools — 2026-12-17, source validation pending
 
 Added Shift-toggle object selection, marquee selection using projected object bounds, a left-toolbar Move handle with optional meter-grid snapping, Frame Selected, persisted hide/isolate state, Scene Explorer visibility checkboxes, and a quad-based Select Edge Loop operation. Hidden objects are omitted from viewport rendering and picking. No tests, GUI launch, build, or packaging were run for this increment. The Move handle applies its view-plane translation on release without live drag preview; axis-specific numeric transforms remain available. A non-destructive modifier stack and additional Edit Poly tools remain future work.
 
-The separate `Nexus-Development` branch now contains a Blender-free source prototype: a versioned, single-file `.nexus` container with atomic saves and content-addressed asset integrity; an Nexus-owned scene model with box, plane, cylinder, cone, torus, capsule and UV-sphere geometry, persistent object/vertex/edge/face selection, per-corner UV maps, planar projection and UV transforms, traditional diffuse/map assignment, object transforms, independent duplication, guarded deletion, and convex-face inset/extrusion; bounded OBJ polygon/UV, ASCII/binary STL, 3DS triangle-mesh, COLLADA polygon-mesh, glTF 2.0/GLB triangle-mesh, and initial `.blend` stored-mesh and Maya ASCII polygon-mesh import paths; a central standalone importer dispatcher for `.blend`, `.dae`, `.gltf`, `.glb`, `.ma`, `.obj`, `.stl`, and `.3ds`; OBJ/STL export; a typed scene/container bridge that checks packed material-texture references and stores independent viewport layouts; a `.blend` container inspector; and an initial bounded operation/recovery service with undo/redo, rollback, checkpoints, cancellation, generation guards, and serialized component protection. `.blend` import has been exercised without Blender on Blender 2.6â€“4.5 repository fixtures, including gzip compression and both legacy vertex/loop/polygon arrays and modern custom-data layers. It imports polygon meshes, transforms, mesh-object parent links and the first UV layer. It is not general `.blend` compatibility: modifiers, materials/textures, additional UV layers, non-mesh objects, linked libraries and collection state are omitted; Zstandard decoding needs an optional package not present here, while Blender 5 versioned headers and very old pre-2.5 big-endian files remain unsupported. The standalone COLLADA importer has synthetic source tests for triangle UVs, polygon lists, unit and up-axis conversion, node translation, and DTD rejection; real OpenSim compatibility remains unverified. The standalone glTF importer passes a repository `.gltf` fixture and a synthetic `.glb` fixture; it flattens node hierarchy and does not import materials/textures, skinning, animation, morph targets or sparse accessors. FBX, MAX, STEP/STP, and remaining Nexus-specific import workflows remain outstanding. Maya ASCII is now source-implemented as a bounded polygon-mesh subset with synthetic tests; real Maya-file compatibility, materials, skinning, animation, and other scene types remain unverified or unsupported. Local standard-library tests cover the source features. The initial PySide6 shell has been launched from an isolated local environment and visually smoke-checked: startup/title, docked panels, primitive creation/rendering, Single and Quad controls, and active-view maximization were observed. Restore, two-/three-view behavior, navigation, save/reopen and detailed editing still await GUI verification; the shell is not a test build. See the standalone status matrix for the supported subset and limitations. See the status matrix in `NEXUS_STANDALONE_FOUNDATION.md`.
+The separate `Nexus-Development` branch now contains a Blender-free source prototype: a versioned, single-file `.nexus` container with atomic saves and content-addressed asset integrity; an Nexus-owned scene model with box, plane, cylinder, cone, torus, capsule and UV-sphere geometry, persistent object/vertex/edge/face selection, per-corner UV maps, planar projection and UV transforms, traditional diffuse/map assignment, object transforms, independent duplication, guarded deletion, and convex-face inset/extrusion; bounded OBJ polygon/UV, ASCII/binary STL, 3DS triangle-mesh, COLLADA polygon-mesh, glTF 2.0/GLB triangle-mesh, and initial `.blend` stored-mesh and Maya ASCII polygon-mesh import paths; a central standalone importer dispatcher for `.blend`, `.dae`, `.gltf`, `.glb`, `.ma`, `.obj`, `.stl`, and `.3ds`; OBJ/STL export; a typed scene/container bridge that checks packed material-texture references and stores independent viewport layouts; a `.blend` container inspector; and an initial bounded operation/recovery service with undo/redo, rollback, checkpoints, cancellation, generation guards, and serialized component protection. `.blend` import has been exercised without Blender on Blender 2.6–4.5 repository fixtures, including gzip compression and both legacy vertex/loop/polygon arrays and modern custom-data layers. It imports polygon meshes, transforms, mesh-object parent links and the first UV layer. It is not general `.blend` compatibility: modifiers, materials/textures, additional UV layers, non-mesh objects, linked libraries and collection state are omitted; Zstandard decoding needs an optional package not present here, while Blender 5 versioned headers and very old pre-2.5 big-endian files remain unsupported. The standalone COLLADA importer has synthetic source tests for triangle UVs, polygon lists, unit and up-axis conversion, node translation, and DTD rejection; real OpenSim compatibility remains unverified. The standalone glTF importer passes a repository `.gltf` fixture and a synthetic `.glb` fixture; it flattens node hierarchy and does not import materials/textures, skinning, animation, morph targets or sparse accessors. FBX, MAX, STEP/STP, and remaining Nexus-specific import workflows remain outstanding. Maya ASCII is now source-implemented as a bounded polygon-mesh subset with synthetic tests; real Maya-file compatibility, materials, skinning, animation, and other scene types remain unverified or unsupported. Local standard-library tests cover the source features. The initial PySide6 shell has been launched from an isolated local environment and visually smoke-checked: startup/title, docked panels, primitive creation/rendering, Single and Quad controls, and active-view maximization were observed. Restore, two-/three-view behavior, navigation, save/reopen and detailed editing still await GUI verification; the shell is not a test build. See the standalone status matrix for the supported subset and limitations. See the status matrix in `NEXUS_STANDALONE_FOUNDATION.md`.
 
-### Standalone viewport GPU-sharing milestone â€” 2026-12-16
+### Standalone viewport GPU-sharing milestone — 2026-12-16
 
 The standalone Qt OpenGL viewports share scene triangle, edge, and component VBOs across all contexts in the main window; grids and shader programs stay per view. A runtime probe displayed 50,000 triangles in four views using the same 6,000,000-byte triangle and 8,400,000-byte edge buffers. Interactive geometry preparation skips redundant full-scene validation; one timing sample measured 0.610 seconds versus 0.715 seconds with validation and produced identical streams. Click picking no longer constructs/sorts a full projected frame; optional NumPy vectorization checks face candidates directly. A single 50k synthetic pick measured 0.181 seconds, versus 2.046 seconds for full-frame projection plus picking, with the same selected object. These are single synthetic timings, not FPS or interactive-edit acceptance. The fresh local one-folder build includes direct picking; startup, box creation and a viewport click were visually checked. Eighty-five standalone source tests pass; Python compilation and diff checks pass. No Actions workflow or native engine build was started.
 
-## Native validation progress â€” 2026-12-16
+## Native validation progress — 2026-12-16
 
 The latest completed run [49717455847](https://github.com/badwolf5213/Nexus-Studio/actions/runs/49717455847) passed pinned dependency retrieval/integrity, toolchain setup, and CMake configuration, then localized the `makesrna` crash to the Nexus enum `items()` call. The fixed-size `Span` arrays mistakenly contained null-identifier sentinels, which the builder dereferenced; those entries are removed. The root-cause correction awaits compilation in the one follow-up run requested by Nikki. Native runtime validation and packaging remain pending. The macOS submodule modification remains untouched.
 
@@ -95,21 +105,21 @@ Authorized run [49711931375](https://github.com/badwolf5213/Nexus-Studio/actions
 
 Follow-up [run 49713754261](https://github.com/badwolf5213/Nexus-Studio/actions/runs/49713754261) passed DNA parsing but hit an access violation within the `rna_space.cc` registration callback. Per-property diagnostics are added to the Nexus `Space` RNA definition to identify the exact failing builder call. Native compilation remains blocked at the generator preflight.
 
-The first authorized `windows-2022` native compile found and corrected three RNA builder API errors (`add_boolean` â†’ `add_bool`; commits `02edbddc`, `3a43b9d2`). A later run retrieved and verified the pinned Release LFS dependencies and configured successfully, but `makesrna.exe` returned an access violation during RNA generation; compilation and runtime validation did not complete. The instrumented preflight then exposed a missing DLL search path (`0xc0000135`) in its standalone invocation, which is now corrected to mirror CMake's Windows `PLATFORM_ENV_BUILD`. See [BUILD_STATUS.md](BUILD_STATUS.md) and [TEST_RESULTS.md](TEST_RESULTS.md) for run links and runner measurements. Native runtime and graphical layout remain unvalidated. The macOS submodule worktree remains intentionally untouched.
+The first authorized `windows-2022` native compile found and corrected three RNA builder API errors (`add_boolean` → `add_bool`; commits `02edbddc`, `3a43b9d2`). A later run retrieved and verified the pinned Release LFS dependencies and configured successfully, but `makesrna.exe` returned an access violation during RNA generation; compilation and runtime validation did not complete. The instrumented preflight then exposed a missing DLL search path (`0xc0000135`) in its standalone invocation, which is now corrected to mirror CMake's Windows `PLATFORM_ENV_BUILD`. See [BUILD_STATUS.md](BUILD_STATUS.md) and [TEST_RESULTS.md](TEST_RESULTS.md) for run links and runner measurements. Native runtime and graphical layout remain unvalidated. The macOS submodule worktree remains intentionally untouched.
 
-## Native Windows build infrastructure repair â€” 2026-12-15
+## Native Windows build infrastructure repair — 2026-12-15
 
 Preserved the native `SPACE_NEXUS` architecture and the existing ChatGPT authentication implementation. Corrected mirror selection ordering, added Release-only LFS filtering and integrity checking at the unchanged Windows pin, constrained LFS concurrency, removed only the isolated duplicate object cache after verification, and configured CMake for Release only. The workflow conditionally removes the documented Android SDK only when it is on a build volume, reports workspace/temp disk capacity without counting a shared drive twice, and uses one compile job for the private standard runner's 8 GiB memory.
 
 VSCodium's GitHub Actions workflow support reported no Problems for the YAML; the extension lists the repository workflow. This is editor-level static validation only. No GitHub Actions dispatch, compile, package, installer, release or runtime test was performed. The minimum dependency transfer space is computed at runtime; full build/stage peak, elapsed time and memory remain unmeasured. Repository Settings showed no self-hosted runners. Private hosted usage consumes included minutes and could be charged beyond the account allowance; account usage/spending limit was not inspected.
 
-## Native interface final completion pass â€” 2026-12-15
+## Native interface final completion pass — 2026-12-15
 
 Continuing from `2bbc39474772b26af7458893e0067a64126d5558`, native `SPACE_NEXUS` is preserved. Source work replaces the ineffective Outliner-to-empty-Nexus toggle with boundary-based collapse/reopen, stores each screen's original boundary and synchronizes Explorer/Alice visibility between Modeling and Layout. Alice now has persistent Send/Stop header controls, a separate embedded account/project-context section, explicit scroll-to-latest on new messages and stream-follow only when already at the transcript bottom. The bounded dispatcher includes a narrow allowlist for Nexus's scene-dependent import/export, recovery, asset append, performance, preflight, skeleton and named Texture Studio operations, and reports cancelled operations.
 
 The native background test is expanded for operator rejection/acceptance, boundary selection and editor/workspace save/reopen state. This test was prepared but not run. The workflow is now recognized without editor diagnostics in VSCodium's GitHub Actions extension; embedded PowerShell blocks parse under Windows PowerShell 5.1. The manual workflow renders artwork on Ubuntu, retries submodule retrieval, verifies selected Release LFS objects and reports live storage. GitHub documents standard private Windows runners as 2 vCPU/8 GiB RAM/14 GB SSD; the current Server 2022 image's D: ReFS capacity is not documented. Full compile/runtime/GUI verification remains deferred. No run or package/build/release was made. The dirty `lib/macos_arm64` submodule was preserved.
 
-## Native Modeling interface and build preparation â€” 2026-12-15
+## Native Modeling interface and build preparation — 2026-12-15
 
 Continuing from `fe85756b7fa84eda94cc4003882411d80235ffdf`, the native `SPACE_NEXUS` direction is retained. Source changes add View3D context routing for existing modeling-panel operations, explicit active-viewport selection, a Scene Explorer collapse/reopen mode, native Alice transcript autoscroll, and a multiline textbox submission option used by Alice (Enter sends; Shift+Enter inserts a newline). The unnamed-project startup initializer now schedules the native workspace builder. A native editor check was added, and existing smoke assertions now distinguish native and upstream-preview UI paths.
 
@@ -123,7 +133,7 @@ Added a registered `SPACE_NEXUS` editor with persistent command/chat mode and ta
 
 Authoritative repository: https://github.com/badwolf5213/Nexus-Studio; active branch: main. All testing, full builds and installer packaging are owner-controlled and manual-only. The original Blender fork and historical run links remain recovery references.
 
-## Alpha 1.0.8 interface reconstruction â€” source implementation
+## Alpha 1.0.8 interface reconstruction — source implementation
 
 Starting from `141b9d0737f2897a2071a33f56bc4266d3976e33`. For new unnamed projects, the startup initializer now selects the single **Modeling** workspace, creates four physically separate 3D editor areas in Top / Front / Left / Perspective order, converts the right Properties area into an Nexus command host, and labels the existing Outliner as Scene Explorer. **Layout** is configured as the single-view workspace. Topbar buttons switch those workspaces and expose maximize/restore; each viewport has its own maximize control. Horizontal icon buttons in the command host switch Create, Modify, Hierarchy, Motion, Display and Utilities content. Alice is kept visible beneath the selected tools. Existing saved project screens are not rewritten at startup.
 
@@ -131,7 +141,7 @@ The precompiled Python UI still cannot register a native Blender editor type. Th
 
 The native C++ Info Log and File View title strings now use Nexus Studio names. The Windows launcher source enumerates engine windows, applies Nexus Studio titles and the packaged Nexus icon at runtime; this applies to a future launcher build, not to the existing Alpha executable. These source changes have not been compiled or observed in a running package. No packaging workflow, installer, native engine build or release was started.
 
-## Alpha 1.0.8 Test 3 corrections Â· source implementation
+## Alpha 1.0.8 Test 3 corrections · source implementation
 
 Starting point: 1.0.7 interactive findings and recovery correction commit `3608418b`. **Source changes are not runtime or visually verified.** The documented 1.0.7 preview packaging path remains authoritative and unchanged; no workflow was triggered, no 1.0.8 package/installer/release was created, and no native engine compilation was started.
 
@@ -142,7 +152,7 @@ Starting point: 1.0.7 interactive findings and recovery correction commit `36084
 - **Superseded interface status:** the second pass adds four physical viewport areas, a separate single-view workspace and a horizontal command host in the converted right-side area. The remaining native-editor and visual-verification limits are recorded above.
 - **Verification:** the first pass received Python AST/source checks only. No GitHub Actions build/test run, application install, GUI test, live OAuth request, Rain operation, or OpenSim operation was performed. Nikki's visual acceptance remains required.
 
-## Current blocker-resolution checkpoint Â· 2026-12-15
+## Current blocker-resolution checkpoint · 2026-12-15
 
 The requested starting commit was `fed71c297f6ca2c62a499b1b737ecbd9da000e6b` in `C:\src\Aurora-Nexus`. GitHub Desktop advanced local `main` to merge commit `8daf21965e2f98cf7cc6c77d640975d4f69db46a`; the subsequent local LFS checkout was interrupted by repeated HTTP 502 responses from Blender's LFS host. A new manual artifact-only Windows workflow is being prepared so Nikki can compile and test the portable build through GitHub Actions. Alice and Avatar Studio are not being redeveloped.
 
@@ -157,7 +167,7 @@ The requested starting commit was `fed71c297f6ca2c62a499b1b737ecbd9da000e6b` in 
 Current authoritative blockers and next actions are in `BUILD_STATUS.md`, `KNOWN_ISSUES.md` and `NEXT_STEPS.md`; the roadmap matrix is in `MODULE_STATUS.md` and `IMPLEMENTATION_CHECKLIST.md`.
 
 # Nexus OpenSim Studio development status
-## Modeling workspace interface update Â· 2026-12-15
+## Modeling workspace interface update · 2026-12-15
 
 Source implementation now uses the existing Blender Modeling workspace as Nexus's unified modeling workspace, consolidates an exact `Nexus Modeling` duplicate, and removes the prior workspace-duplication behavior. Native sidebar panels are organized into Create, Modify, Hierarchy, Motion, Display, Utilities and Alice categories. Modeling controls include workspace-level single/quad switching with view-state persistence, requested top/front/left/perspective defaults, display and grid controls, object hierarchy/pivot/alignment controls, animation/keyframe controls, plus the existing modeling, OpenSim, recovery, asset, texture, Alice and GitHub panels. Startup changes are restricted to the empty factory startup and do not rename/delete workspaces in an opened project. Python AST parsing passed for all changed UI modules and `git diff --check` passed. Runtime and visual verification are deferred.
 
@@ -185,15 +195,15 @@ Nexus 1.0.1 published after successful direct Alice action regression and instal
 
 1.0.4: Native GitHub Workspace read-only preview, device flow, DPAPI, renewal, app-installation repo enumeration, project links, directory browsing and opt-in Alice document context. Actual app registration and live authorization pending.
 
-## Development update Â· 2026-12-14
+## Development update · 2026-12-14
 
 Alice can propose an assembly of up to 32 independent boxes, cylinders and spheres. Apply checks the plan, saves a recovery copy, builds UV meshes and checks solids and sizes. Project standards and approved decisions are editable. GitHub Workspace supports branch listing and local name filtering.
 
-## Development update Â· 2026-12-15
+## Development update · 2026-12-15
 
 Native Studio Materials / UVs panel: create and assign Principled materials with editable base color, metallic and roughness. Smart UV Project supports selected faces in Edit Mode and complete meshes in Object Mode. Source syntax compilation passed; Blender interactive behavior remains unverified.
 
-## Phase 2 update Â· 2026-12-15
+## Phase 2 update · 2026-12-15
 
 Expansion 01 update: Module Manager declares GitHub's Modeling prerequisite and now enforces declared dependencies when enabling or disabling modules. The panel shows effective availability and identifies disabled prerequisites. Unreadable JSON falls back to displayed defaults while writes are refused, preserving the settings file. Existing classes stay registered under Blender's built-in UI startup architecture, so lazy unloading is not implemented. Source changes are unverified; runtime preference and panel checks remain deferred until the owner-authorized testing phase.
 
@@ -289,7 +299,7 @@ Alice project context can be explicitly exported and imported as a versioned JSO
 
 ## Classic materials package progress
 
-Texture Studio adds a classic-material package workflow. It bundles an existing COLLADA export, the selected objectsâ€™ tagged diffuse/normal/bump/specular image maps and a JSON manifest. Import validates package paths, formats and size limits, extracts maps locally, then applies them to selected objects with matching material names. It does not add viewer-specific face assignments to COLLADA; those remain explicit in the viewer after upload.
+Texture Studio adds a classic-material package workflow. It bundles an existing COLLADA export, the selected objects’ tagged diffuse/normal/bump/specular image maps and a JSON manifest. Import validates package paths, formats and size limits, extracts maps locally, then applies them to selected objects with matching material names. It does not add viewer-specific face assignments to COLLADA; those remain explicit in the viewer after upload.
 
 ## Height map conversion progress
 
@@ -305,7 +315,7 @@ Texture Studio now creates a separate half-tile offset image for seam inspection
 
 ## Asset import safety progress
 
-Asset Library .blend import now displays the available objects and appends or links a selected object with its dependencies, leaving the current project open. It no longer opens an asset project over the userâ€™s current scene.
+Asset Library .blend import now displays the available objects and appends or links a selected object with its dependencies, leaving the current project open. It no longer opens an asset project over the user’s current scene.
 
 ## Asset thumbnail progress
 
@@ -331,7 +341,7 @@ Alice Ask now supports one explicitly selected PNG/JPEG/WebP reference image per
 
 ## Component protection progress
 
-Component Protection panel lets the user mark selected objects Protected or Approved. Both states set custom properties consumed by Aliceâ€™s existing target validator. Removing protection requires explicit confirmation.
+Component Protection panel lets the user mark selected objects Protected or Approved. Both states set custom properties consumed by Alice’s existing target validator. Removing protection requires explicit confirmation.
 
 ## Architecture assembly progress
 
@@ -339,7 +349,7 @@ Architecture panel can group selected generated or existing parts into a named C
 
 ## Collection protection progress
 
-Protection controls can optionally apply a selected protection state to all objects in the selected objectsâ€™ collections, covering multi-object assemblies when the user chooses that scope.
+Protection controls can optionally apply a selected protection state to all objects in the selected objects’ collections, covering multi-object assemblies when the user chooses that scope.
 
 ## Local connection check progress
 
@@ -349,7 +359,7 @@ Local AI provider settings now optionally perform an explicit test prompt agains
 
 Successfully downloaded authorized GitHub assets are registered in the local Asset Library cache with their repository/ref/path provenance and a draft status.
 
-## Alice Live Creation Engine Â· 2026-12-15
+## Alice Live Creation Engine · 2026-12-15
 
 Alice provider communication now runs in a background worker. ChatGPT streamed text is queued to a main-thread timer; local and manual API responses are currently delivered when complete. The Ask panel exposes Advisor, Review, Live Creator and Autonomous Project (bounded assembly) modes. Live Creator applies eligible validated single actions after a recovery copy. Autonomous mode creates a validated assembly one part per main-thread timer tick, with pause/resume, stop/rollback and scene/context conflict checks. Current registry scope remains bounded; see ALICE_LIVE_CREATION_ENGINE.md for implemented limits and remaining roadmap. Source inspection only; no runtime tests, builds, authentication or live provider operations were performed.
 
@@ -359,7 +369,7 @@ Alice now has a local, saved-project reference catalog with view labels, optiona
 
 The standalone scene model now stores backward-compatible per-face material IDs, supports assignment to selected polygons through the validated operation engine, and shows assigned diffuse colors in both CPU and GPU viewport geometry. COLLADA import/export preserves multiple material bindings and diffuse image sidecars per face; focused source regression covers two distinct images through a DAE round trip and undo/persistence. Texture pixels are not yet sampled in the GPU viewport, and boolean results do not transfer face assignments. Source validation only; desktop runtime and actual Aurora Viewer/OpenSim upload remain unverified.
 
-## Avatar Studio Â· 2026-12-15
+## Avatar Studio · 2026-12-15
 
 Added a toggleable Avatar module and a separate duplicated Avatar Studio workspace. The panel can select a project armature, report basic skeleton structure, import BVH through Blender's bundled importer when available, and configure three project-persistent Action slots with independent names, speeds and loop settings. Preview temporarily assigns the Action and mutes NLA tracks; stop/end restores the prior Action, track mute states and scene frame. Existing COLLADA rig/fitted export and preflight are reused. This is not skeleton compatibility certification. No runtime, playback, importer or OpenSim tests were run. Details and remaining work: NEXUS_AVATAR_STUDIO.md.
 
@@ -367,7 +377,7 @@ Skeleton Manager source increment: added local versioned armature-only packages 
 
 Confirmed new-avatar setup now creates a Recovery Manager snapshot, appends the exact preferred skeleton version and stores its ID/version/checksum in Scene metadata. This is an armature starting point, not a body template. Source inspection only; Blender runtime verification remains deferred.
 
-## Final development expansion Â· 2026-12-15
+## Final development expansion · 2026-12-15
 
 The active request narrows new feature implementation to Universal Model Import/Migration and the integrated Update Manager. Earlier Alice and Avatar work is preserved; it is not being restarted.
 
@@ -439,7 +449,7 @@ Added Motion-panel import and local playback for supported Second Life `.anim` t
 # Current product identity
 
 The application is now **Nexus Studio**, developed by Aurora Systems with
-Alice. The current standalone UI and native source branding use this name and
+Nyx, the assistant formerly called Alice. The current standalone UI and native source branding use this name and
 the updated `Nexus_Emblem_Clean.png` / `Nexus_Banner.png` artwork. Existing data
 keys and dated history remain under their original identifiers for
 compatibility and accurate historical records.

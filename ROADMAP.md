@@ -1,25 +1,25 @@
 # Nexus Studio roadmap
 
-Dated 2026-12-22. This is a plan, not a record of finished work.
+Dated 2026-12-23. This is a plan, not a record of finished work.
 
 The standalone app has a solid core in modeling, UVs, import and export, and rigging. Much of the longer wish list exists only partly, in the older Blender-based build, and still has to be built in the standalone app.
 
-This roadmap reflects the `Nexus-Development` branch at commit `87543a6`. The full test suite ran on Linux (Python 3.13) with no visible window: 526 tests, 525 passed, 1 skipped. That does not show how the app looks or behaves on Windows or in-world.
+This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The full test suite ran on Windows (Python 3.11) with no visible window: 616 tests, all passed. That does not show how the app looks or feels in use, or how anything behaves in-world. The newest test build is 0.1.57, and it is older than the ready-made weights, garment list, cloth fitting and light mode.
 
 ## What is built today
 
 | Area | In the standalone app | Still missing |
 | --- | --- | --- |
-| Workspace | Scene Explorer, command tabs, assistant panel, one to four viewports, preferences | Desktop visual review of recent work |
+| Workspace | Scene Explorer, command tabs, assistant panel, one to four viewports, open-and-close sections, dark and light modes, preferences | Desktop visual review of recent work |
 | Projects and recovery | `.nexus` files, undo and redo, automatic recovery, protected parts | Version timeline, named snapshots, comparisons |
-| Modeling | Primitives, mesh editing, booleans, bevel and other modifiers, 3D text, cloth drape | Selective bevel, pivot and alignment tools, fuller 3ds Max workflow |
+| Modeling | Primitives, mesh editing, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | Selective bevel, pivot and alignment tools, fuller 3ds Max workflow |
 | UVs and materials | UV editor, projections, island packing, five classic map types | Seam-aware unwrap |
 | Import | BLEND, DAE, glTF/GLB, OBJ, STL, 3DS, Maya ASCII, each with limits | FBX, MAX, Maya binary, STEP, USD |
 | Export | DAE (static and rigged), OBJ, STL, BVH, `.anim` | FBX; `.anim` has not been tried in a viewer |
-| Rigging and animation | Weight painting and transfer, rig profiles, keyframes | Avastar bind pose and joint offsets |
-| Avatar and clothing | Shape sliders, reference avatar preview, fit diagnostics | Morphs on your own meshes, posed-pose fitting |
+| Rigging and animation | Weight painting and transfer, ready-made Ruth2 v4 and Roth2 v2 weights by garment, rig profiles, keyframes | Avastar bind pose and joint offsets |
+| Avatar and clothing | Shape sliders, reference avatar preview, fit diagnostics and previews with measurements | Trying it on real garments, morphs on your own meshes, posed-pose fitting |
 | Live Mesh | Static meshes with diffuse textures to Aurora Viewer | Rigged meshes, other map types, broader Viewer testing |
-| AI assistant (Nyx, formerly Alice) | ChatGPT sign-in ported, approved scene actions | A new AI in place of ChatGPT (not chosen yet), Rain, more actions |
+| AI assistant (Nyx, formerly Alice) | ChatGPT sign-in ported, approved scene actions | A live check of the sign-in, a new AI in place of ChatGPT (not chosen yet), Rain, more actions |
 
 The older Blender-based build also has partial versions of the Asset Library, Recovery Manager, Texture Studio, LSL Script Studio, architecture tools, OAR/IAR handling, Performance Analyzer and updater (in `build_files/nexus_studio`). They are useful references, but no standalone versions of them were found apart from basic recovery.
 
@@ -29,16 +29,19 @@ Phases run in order, and each one ends with a check you can do yourself. No date
 
 ### Phase 0: Confirm the foundation
 
-- [ ] Run the app on Windows and review the newest avatar preview
-- [ ] Plan the new AI: list what it must do, then research which models can do it
-- [ ] Start splitting `qt_app.py` (about 12,700 lines) into smaller files, testing after each step
-- [ ] Bring README and status files up to date
+- [x] Run the app on Windows and review the newest avatar preview
+- [x] Start splitting `qt_app.py` into smaller files, testing after each step (five pieces moved out, about 11,900 lines left)
+- [x] Bring README and status files up to date
+- [ ] Use a current test build on Windows and list what looks or feels wrong
 
 **Done when:** you have used the app on Windows, listed what looks or feels wrong, and all tests still pass.
 
 ### Phase 1: Finish the current avatar and clothing work
 
-- [ ] Richer Clothing Fit preview measurements and falloff
+- [x] Richer Clothing Fit preview measurements and falloff
+- [x] Ready-made Ruth2 v4 and Roth2 v2 weights, with a garment list
+- [x] Cloth that hangs or fits snugly by garment type
+- [ ] Try the ready-made weights and cloth fitting on real garments
 - [ ] Skeleton remapping between rigs
 - [ ] Faster mirrored weight painting on high-poly meshes
 
@@ -62,7 +65,8 @@ Phases run in order, and each one ends with a check you can do yourself. No date
 
 ### Phase 4: AI assistant and local AI
 
-- [ ] Replace the ChatGPT integration with the chosen AI, and name the assistant to match
+- [ ] Plan the new AI: list what it must do, then research which models can do it
+- [ ] Replace the ChatGPT integration with the chosen AI; the ChatGPT sign-in stays until the replacement works
 - [ ] More approved assistant actions, with multi-step plans you can stop or undo
 - [ ] Rain as an optional local provider, never required for building or testing
 - [ ] Separately billed API use only with your consent
@@ -117,4 +121,4 @@ These do not hold up the phases above. Each can start once the evidence arrives.
 - Whether the Asset Library and Recovery Manager should come before the rest of the avatar work
 - Whether the older Blender-based features should be ported closely or redesigned
 - Which leftover Blender source folders and test builds can be removed from the repository
-- Which AI model will replace ChatGPT, and what the assistant will be called
+- Which AI model will replace ChatGPT (the assistant is called Nyx)

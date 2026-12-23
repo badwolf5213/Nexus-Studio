@@ -1,5 +1,16 @@
 # Test results
 
+## Light mode, garment list, cloth fitting and transfer export (2026-12-23)
+
+Validation ran on Windows 11 with Python 3.11.9 and no visible window. The full `tests/standalone` suite was split over 8 processes.
+
+- **616 run, 616 passed, 0 failed, 0 skipped** at `d4bb8e8f`. The suite had 601 tests, all passing, before the garment work.
+- Light mode: dark mode matched the earlier look pixel for pixel in off-screen pictures, apart from the new button, and still did after switching to light and back.
+- Fit Garment to Body: all 8 garments were fitted to both built-in bodies using synthetic meshes. No garment points ended up inside the body, and at most 0.01% of the checked picture area showed skin through the fabric.
+- Garments weighted with Controlled Weight Transfer (nearest surface or nearest vertex) now export as DAE. Exact DAE transfers keep all their earlier checks.
+
+No real garment, Viewer upload, in-world check or review in the running Windows app was performed for this work.
+
 ## Clothing Fit preview measurements, falloff and colors (2026-12-22)
 
 Offset, Smooth and Clearance previews now report movement in world metres, compare the current and proposed garment against the reference body, optionally blend into nearby vertices, and color the proposed wireframe by clearance. The comparison can be turned off for dense meshes; offset and smoothing previews still work without a usable body. A falloff radius of 0 is the default and keeps selection-only geometry. Clearance checks now allow a 1e-9 m rounding tolerance, so a vertex placed exactly at the requested clearance is no longer counted as below it.
@@ -259,7 +270,7 @@ The four local Ruth2 sources and exact SHA-256 hashes, plus their evidence and c
 
 Real report result for the 128-bone Ruth2 armature: Classic **26/26** names, 0 missing, 76 extra non-collision joints, 0 parent differences, and **3/26** local transform matches (23 differences); Bento **102/133** names, 31 missing, 0 extra non-collision joints, 2 parent differences, and 3 matching / 97 differing transforms; Fitted Mesh has the same general skeleton comparison. Full collision-volume comparison is **0/26**; the narrower supported shape baseline is still unapproved at **0/24**. The rig has 128/128 imported rest matrices but no source bind matrices, source inverse binds, explicit joint offsets, or Viewer-reference matrices.
 
-Validation at the time of that earlier report: focused compatibility, offscreen UI, real Ruth2, and DAE cross-file tests **20 passed**; full standalone suite **434 passed**. The DAE import limitation identified there is addressed in the later â€œRuth2 COLLADA controller-instance importâ€ section above. No interactive desktop visual inspection, running Viewer test, or grid acceptance occurred; no mesh binding or export was attempted.
+Validation at the time of that earlier report: focused compatibility, offscreen UI, real Ruth2, and DAE cross-file tests **20 passed**; full standalone suite **434 passed**. The DAE import limitation identified there is addressed in the later “Ruth2 COLLADA controller-instance import” section above. No interactive desktop visual inspection, running Viewer test, or grid acceptance occurred; no mesh binding or export was attempted.
 
 ## Current real-world fixture and regression result - 2026-12-19
 
@@ -320,7 +331,7 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 - Visible-surface strokes keep immediate per-ray evaluation through 20,000 triangles. Above that threshold, an ordered brush path is checked against the already prepared geometry snapshot/BVH on the worker thread. Preview weights remain detached until a batch's pointer revision, scene generation, operation generation, object binding, viewport state, and viewport size are still current. New cursor positions cancel an obsolete ray batch and coalesce to the latest endpoint; the worker recomputes the ordered interpolated path from the last accepted sample. Release waits for the latest batch before committing one undoable operation. Escape, undo/redo, scene refresh, viewport changes, and worker errors discard the detached stroke without partial scene edits.
 - A batch is bounded to 1,000,000 brush candidates. Exceeding it cancels the full stroke with an error; there is no through-mesh fallback. The existing 250,000-triangle/500,000-vertex mesh caps and 96 MiB one-entry exact-geometry BVH cache are unchanged. Small meshes retain immediate sampling; meshes above 20,000 triangles use asynchronous samples. Wireframe remains unavailable.
 - Real fixture: `Test Files/Nexus_Rig_03.blend`, `Ruth2v4Body`, 6,227 vertices / 12,338 triangulated triangles. Checking one ray per vertex took **1.481 s untraced** (0.238 ms/ray); with `tracemalloc` active the same pass took **32.670 s**, with **0.241 MiB peak incremental Python allocation**. Prepared BVH estimated retained graph: **4,363,016 bytes**. These timings are an offline per-vertex visibility benchmark, not an interactive GUI measurement.
-- Synthetic fixture: 220Ã—220 planar grid, 48,400 vertices / 95,922 triangles. All vertex rays took **0.602 s untraced** (0.0124 ms/ray). With `tracemalloc`, BVH construction peaked at **84.924 MiB incremental Python allocation** and the ray pass peaked at **0.634 MiB incremental allocation**; retained BVH estimate **36,196,008 bytes**. Input geometry was allocated before tracing, and traced allocation is not process RSS or native-memory accounting. This controlled mesh is not a high-poly guarantee. Python 3.11.9, Windows 10 build 26300.
+- Synthetic fixture: 220×220 planar grid, 48,400 vertices / 95,922 triangles. All vertex rays took **0.602 s untraced** (0.0124 ms/ray). With `tracemalloc`, BVH construction peaked at **84.924 MiB incremental Python allocation** and the ray pass peaked at **0.634 MiB incremental allocation**; retained BVH estimate **36,196,008 bytes**. Input geometry was allocated before tracing, and traced allocation is not process RSS or native-memory accounting. This controlled mesh is not a high-poly guarantee. Python 3.11.9, Windows 10 build 26300.
 - Focused weight-paint and offscreen Avatar UI tests: **55 passed, 0 failed, 0 skipped**. Full standalone suite: **410 run, 408 passed, 0 failed, 2 skipped**; both skips require the unavailable Ruth2 fixture. Tests cover ordered latest-pointer coalescing, stale viewport/result discard, cancellation, worker error rollback, release, undo/redo, and existing paint operations. `compileall` and `git diff --check` passed. No desktop visual acceptance, independent parser validation, or viewer/grid testing was performed; no authentic clothing fixture was available.
 - Remaining limits: per-ray queries on meshes above 20,000 triangles run off the UI thread, but wait for the worker's current ordered batch before showing newer detached preview changes. The candidate budget can cancel unusually dense/long strokes. The 20,000-triangle sync threshold is a conservative routing threshold, not a measured responsiveness boundary; no user-input latency target or high-poly real mesh was validated. Wireframe is still unavailable.
 
@@ -354,7 +365,7 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 
 ## Detached transfer-weight viewport preview - 2026-12-18
 
-- Controlled Weight Transfer now has a separate â€œShow proposed weights in viewportâ€ toggle. It renders the selected boneâ€™s proposed heat values on the target without applying weights or requiring an unbound garment to become bound. Both GPU geometry and the CPU fallback use the detached values. The preview is cleared on apply, cancel, selection/project changes, and stale-result rejection; committed/source weight data is unchanged before approval.
+- Controlled Weight Transfer now has a separate “Show proposed weights in viewport” toggle. It renders the selected bone’s proposed heat values on the target without applying weights or requiring an unbound garment to become bound. Both GPU geometry and the CPU fallback use the detached values. The preview is cleared on apply, cancel, selection/project changes, and stale-result rejection; committed/source weight data is unchanged before approval.
 - Focused CPU/GPU renderer and offscreen UI tests passed. Full isolated standalone suite: **386 run, 384 passed, 0 failed, 2 skipped**; both skips require the unavailable Ruth2 source fixture. `compileall` and `git diff --check` passed. Expected injected OpenGL initialization failure diagnostic came from CPU fallback coverage.
 - This is a bone-weight heat map, not a rendered deformed garment. The provisional deformation is still reported numerically; a detached mesh deformation overlay and actual clothing/viewer acceptance remain open. No desktop visual review was performed.
 
@@ -400,7 +411,7 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 ## Native skin-weight painting and controlled transfer - 2026-12-18
 
 - The native `SkinBinding` now keeps an optional verified imported/approved `source_weights` baseline separately from editable weights. The field is additive in `.nexus`; old files without it still load, and manually bound meshes without a verified baseline cannot use Restore Original. Blender imports and explicitly approved detached-map bindings seed the baseline while preserving their original source attachment/raw records.
-- Avatar > Weight Painting exposes Add, Subtract, Replace, Smooth (one-ring mesh-edge adjacency), and Erase strokes; radius, strength, Smooth/Linear/Hard falloff, and stroke spacing; selected-vertex restriction; GPU/CPU weight colors and a 0â€“1 legend; exact selected-vertex influence editing; lock toggles; total-weight inspection; and Restore Original. A release commits one validated undoable edit, Escape/focus loss cancels. Painting maps the displayed/deformed vertices back to their original binding vertex indices and reevaluates deformation from immutable rest vertices after edits. Unresolved Ruth2 meshes remain unbound and cannot be painted or transferred. Viewport brushes are currently screen-projected rather than occlusion-aware; mirror painting, copy/paste, skeleton/wireframe overlays, and invalid-weight highlighting are not implemented.
+- Avatar > Weight Painting exposes Add, Subtract, Replace, Smooth (one-ring mesh-edge adjacency), and Erase strokes; radius, strength, Smooth/Linear/Hard falloff, and stroke spacing; selected-vertex restriction; GPU/CPU weight colors and a 0–1 legend; exact selected-vertex influence editing; lock toggles; total-weight inspection; and Restore Original. A release commits one validated undoable edit, Escape/focus loss cancels. Painting maps the displayed/deformed vertices back to their original binding vertex indices and reevaluates deformation from immutable rest vertices after edits. Unresolved Ruth2 meshes remain unbound and cannot be painted or transferred. Viewport brushes are currently screen-projected rather than occlusion-aware; mirror painting, copy/paste, skeleton/wireframe overlays, and invalid-weight highlighting are not implemented.
 - Controlled transfer has a worker-based detached preview and explicit Apply Preview confirmation. Avatar controls offer nearest-surface (triangle/BVH barycentric interpolation) and nearest-vertex transfer, Replace/Blend/Fill-unweighted policies, maximum distance, selected-target restriction, and locked target influences. Source and target must have confirmed bindings to the exact same skeleton ID. Previews report affected/unmatched counts, distance min/mean/max, four-influence warning counts, and current-pose deformation max/mean/RMS deltas. Stale source, target, skeleton, transform, settings, or project snapshots are rejected. Applying is one undoable owner-thread operation; cancellation leaves scene weights unchanged. The bounded API requires explicit target-to-source indices for exact-topology transfer, but that method is not exposed in the UI. Cross-skeleton remapping, a visual deformed-target overlay, and clothing-specific acceptance remain unavailable.
 - Source weights, transfer source data, mesh UVs/materials, and topology are not altered by preview. Editable target weights survive `.nexus` save/reopen and can be undone/redone. Weight edits/transfer reevaluate the bound mesh from rest vertices and current pose/shape state. Existing export-only reduction remains a separate approval process.
 - Real `Test Files/Nexus_Rig_03.blend`: an editable weight was changed on a confirmed mesh while its imported source baseline remained identical; undo/redo passed. A painted mesh with no more than four influences exported as `sl_fitted`; independent `pycollada==0.9.3` parsing confirmed that the selected vertex's joint names and edited weight values matched the editable layer. A separate real-asset transfer diagnostic used `Ruth2v4Body` (6,227 vertices / 6,182 faces) to `Chest_L` (541 / 516): preview affected 541 vertices, found no unmatched vertices within 1 m, maximum transfer distance `0.0020189348 m`, and measured max deformation delta `0 m` for that pair. This is a mesh-to-mesh diagnostic within the supplied rig, not a clothing compatibility result; Ruth2 remains unresolved and is not used as a transfer source.
@@ -578,16 +589,16 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 - The Windows one-folder packaging script was updated to stage README, standalone guide, and license documents. It was not executed; no build or package was created.
 - No interactive GUI visual check was performed. No standalone release version is assigned, and the prepared package build metadata has not been exercised. Persistent diagnostic logs remain unimplemented; About does not present the upstream engine version as Nexus's.
 
-## Resizable command panel and session persistence â€” 2026-12-17
+## Resizable command panel and session persistence — 2026-12-17
 
 - `py_compile` passed for the modified desktop application and tests.
-- Offscreen Qt regression verified a 760Ã—700 window, a user-adjusted command dock width, active command tab, transform tool, display units, viewport count, and saved camera distance restore in a second application instance.
+- Offscreen Qt regression verified a 760×700 window, a user-adjusted command dock width, active command tab, transform tool, display units, viewport count, and saved camera distance restore in a second application instance.
 - The test now supplies isolated INI settings so it does not overwrite the user's application preferences.
 - The full isolated PySide6 suite passed: 174 tests, 0 failures.
 - A fresh one-folder executable was built at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-PanelResizeFinal\NexusStudio\NexusStudio.exe`.
 - The executable has not been launched for GUI review; visual panel resizing and preference restoration on the packaged build remain for Nikki to inspect.
 
-## Interactive viewport transform gizmos â€” 2026-12-17
+## Interactive viewport transform gizmos — 2026-12-17
 
 - `py_compile` passed for the viewport UI, renderer helpers, and regression tests.
 - The complete isolated PySide6 source suite passed: 173 tests, 0 failures.
@@ -595,49 +606,49 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 - A fresh one-folder test executable was generated at `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217-ModelingTools\NexusStudio\NexusStudio.exe` using the repository standalone build script. It has not yet been launched.
 - Visual desktop interaction, pointer feel, and high-poly drag performance remain unverified; the executable's GUI acceptance remains for Nikki's next test.
 
-## Selective edge bevel â€” 2026-12-17
+## Selective edge bevel — 2026-12-17
 
 - Python syntax compilation passed for the mesh operation, scene wrapper, operation registry, Qt UI, and regression tests.
 - The full isolated PySide6 suite passed: 172 tests, no skips.
 - Regression checks verify one- and two-edge bevels, multi-segment output, manifold winding, UV and face-material retention, selected output edges, undo/rollback, unsafe mesh rejection, and box/sphere/cylinder/cone/capsule input.
 - A fresh standalone one-folder test executable was built. It has not been launched for interactive/visual inspection.
 
-## Catmull-Clark modifier â€” 2026-12-17
+## Catmull-Clark modifier — 2026-12-17
 
 - Changed modules passed `py_compile`; the isolated PySide6 suite passed all 168 tests with no skips.
 - New checks verify cube output counts, preserved UV maps and face material IDs, serialized modifier settings, undo, rejection of non-manifold topology, and the maximum-level guard.
 - The GUI wiring check confirms Subdivision is available in the Modify modifier selector. No interactive visual review or executable build has been performed for this increment yet.
 
-## Cloth simulation and fabric presets Ã¢â‚¬â€ 2026-12-17
+## Cloth simulation and fabric presets — 2026-12-17
 
 - `py_compile` passed for the changed scene, operation, UI, and regression-test modules.
 - The isolated PySide6 suite passed: 166 tests, no skips. New coverage exercises cloth-sheet creation and persisted settings, pin preservation, simulated vertex movement, undo restoration, unsafe resolution rejection, and embedded fabric texture assignment from the desktop UI.
 - Cloth draping is a bounded one-shot CPU mass-spring bake, not real-time timeline simulation. The UI accepts up to 240 steps; the operation engine caps at 600 steps and 2,500 vertices. Wind, self-collision, and collision objects are not implemented.
 - GUI source wiring was exercised offscreen. No interactive desktop visual inspection has been performed.
 
-## Scene object context menus and UV / Materials panel â€” 2026-12-17
+## Scene object context menus and UV / Materials panel — 2026-12-17
 
 - `python -m compileall -q nexus_studio` passed in the isolated UI environment.
 - `QT_QPA_PLATFORM=offscreen PYTHONPATH=. C:\src\.nexus-studio-ui-test-env\Scripts\python.exe tests/standalone/test_foundation.py` passed: 159 tests.
 - Qt wiring checks instantiate the shell, verify the UV / Materials tab and scene context menu actions, and enter polygon editing mode. The model operation test verifies active UV-map switching, validation, and undo.
 - No GUI, packaged executable, build workflow, installer, or release was launched or created. Visual review and Nikki's user interaction test remain pending.
 
-## Viewport selection and visibility source changes â€” 2026-12-17
+## Viewport selection and visibility source changes — 2026-12-17
 
 - Source inspection only; no test suite or GUI run was performed for this increment.
 - Added marquee selection, Shift-toggle object selection, view-plane Move handle and snapping, Frame Selected, hide/isolate/reveal, hidden-state serialization, hidden-object render/pick exclusion, and quad-based edge-loop selection.
 - The Move handle commits the transform on release; it does not update the mesh preview during the drag. This behavior and the Scene Explorer visibility controls need graphical review after a future rebuild.
 
-## Live Mesh protocol-boundary and hierarchy checks â€” 2026-12-17
+## Live Mesh protocol-boundary and hierarchy checks — 2026-12-17
 
 - `python -m py_compile nexus_studio/live_mesh.py tests/standalone/test_foundation.py` passed.
 - `python -m unittest tests.standalone.test_foundation.LiveMeshSnapshotTests -q` passed: 8 tests.
 - `python -m unittest tests.standalone.test_foundation -q` passed: 157 tests, 11 optional Qt/Manifold3D skips.
 - `C:\src\.nexus-studio-ui-test-env\Scripts\python.exe -m unittest tests.standalone.test_foundation -q` passed: all 157 tests, no skips.
-- Added coverage for ancestor transform baking, flattening nested selected parts to the selected root, parent-inherited reflections, and rejection of offsets above the Northern Lights Viewerâ€™s 65,536 m protocol bound. Transformed vertex values outside float32 range now fail with an actionable error.
+- Added coverage for ancestor transform baking, flattening nested selected parts to the selected root, parent-inherited reflections, and rejection of offsets above the Northern Lights Viewer’s 65,536 m protocol bound. Transformed vertex values outside float32 range now fail with an actionable error.
 - These are source tests and a synthetic local receiver fixture. No PySide6 GUI, actual Viewer session, grid operation, package, or build was run.
 
-## COLLADA material binding and assembly export checks â€” 2026-12-17
+## COLLADA material binding and assembly export checks — 2026-12-17
 
 - `python -m unittest tests.standalone.test_foundation.ColladaImportTests -q` passed: 12 tests.
 - `python -m py_compile nexus_studio/collada_export.py tests/standalone/test_foundation.py` passed.
@@ -647,7 +658,7 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 - Generated both mirrored textured and two-material/two-image DAE fixtures and validated them against Khronos's official COLLADA 1.4.1 XSD using the Windows .NET XML schema validator. This exposed missing required `created` and `modified` asset metadata and invalid free-form values in NCName `name` attributes; the exporter now emits timestamps and safe NCName values while retaining original human-readable object/material names in an Nexus extra that Nexus's importer restores.
 - The actual NLG Viewer parser and OpenSim upload/grid behavior have not been runtime-tested.
 
-## Copperwind package import and texture round-trip â€” 2026-12-17
+## Copperwind package import and texture round-trip — 2026-12-17
 
 - Inventoried the local Copperwind collection: 510 DAE files, 4.646 GiB total. The first bounded corpus pass imported all 218 files at or below 1 MiB with no parser failures: 343 objects, 680,316 vertices and 607,904 faces. Across those repeated/archived files the importer read 754 diffuse image instances totaling 2,930,515,372 bytes.
 - Three source files reference texture paths whose image files are actually missing. The importer reported these instead of silently fabricating or substituting images.
@@ -655,15 +666,15 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 - Imported the real `Flower_Crescent_Left_01_low_lod.dae` package asset with six images (23,235,948 bytes), then exported and re-imported it. The round-trip retained 7,328 faces and all six image payload sizes.
 - This corpus excludes the larger files because they were previously profiled separately; only import parsing was exercised here. No GUI frame-rate test, Viewer upload, grid operation, build, or package was run.
 
-## Blender-free text modeling and display units â€” 2026-12-16
+## Blender-free text modeling and display units — 2026-12-16
 
 - The standalone source suite passed: `compileall` completed and `unittest discover -s tests/standalone` ran 78 tests successfully.
-- In an isolated PySide6 offscreen session, loaded `C:\Windows\Fonts\arial.ttf`, created editable 3D mesh for â€œNexus Studioâ€ (2,310 vertices, 3,437 faces), validated the scene and closed edge topology for `O`, `A`, `Nexus`, and `Nexus Studio`, and confirmed text height converts between centimeters and inches and back. The original saved display-unit preference was restored after the check.
+- In an isolated PySide6 offscreen session, loaded `C:\Windows\Fonts\arial.ttf`, created editable 3D mesh for “Nexus Studio” (2,310 vertices, 3,437 faces), validated the scene and closed edge topology for `O`, `A`, `Nexus`, and `Nexus Studio`, and confirmed text height converts between centimeters and inches and back. The original saved display-unit preference was restored after the check.
 - Added operation tests for custom mesh creation, geometry-result reporting, undo/redo, and rollback when invalid geometry is submitted. No complete GUI test, installer/build, package, or Actions workflow was run. This does not certify broad font compatibility or a first user test build.
 
 - Native validation [run 49717455847](https://github.com/badwolf5213/Nexus-Studio/actions/runs/49717455847): exact pinned Windows LFS retrieval/integrity, toolchain setup, and CMake configuration passed. The method-level trace showed `add_enum()` and SDNA setup succeeded, then `items()` raised an access violation. Root cause: fixed-size enum arrays supplied as `Span` included a null-identifier C terminator, while the Span builder iterates all entries and dereferences every identifier. Removed the invalid sentinels from `command_tabs` and `editor_modes`. This fix has not yet been compiled; one follow-up native validation run is authorized. No runtime tests or package were produced by #11.
 
-## Authorized native compilation â€” runs 49691157112 and 49698776230
+## Authorized native compilation — runs 49691157112 and 49698776230
 
 - Run [49711931375](https://github.com/badwolf5213/Nexus-Studio/actions/runs/49711931375) passed pinned Release LFS retrieval and integrity, runner/toolchain setup and CMake configuration; `makesrna.exe` built and started. The preflight's DNA directory lacked a trailing separator, so Blender's `parse_dna_headers` concatenated the directory with `DNA_ID.h` and failed. The preflight now appends `DirectorySeparatorChar` and checks the required header. This run did not compile the application or stage/test a runtime.
 - Run [49713754261](https://github.com/badwolf5213/Nexus-Studio/actions/runs/49713754261) passed the corrected DNA input, fully defined RNA through `rna_sequencer.cc`, then raised an access violation while processing `rna_space.cc`. The native engine and runtime tests did not run. Added opt-in per-step trace markers to the custom Nexus Space RNA registration to isolate the failing property/registration operation on the next attempt.
@@ -677,7 +688,7 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 - No runtime launch, GUI verification, application package, installer or release has occurred.
 
 
-## Native Windows build infrastructure source review â€” 2026-12-15
+## Native Windows build infrastructure source review — 2026-12-15
 
 - VSCodium GitHub Actions extension 0.34.0 recognized `.github/workflows/nexus-native-validation.yml` as a workflow and showed no Problems. The GitHub Actions sidebar recognized the repository and workflow listing.
 - Static review confirmed `git submodule sync` would overwrite the selected mirror URL; workflow ordering is corrected.
@@ -685,7 +696,7 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 - Local `git lfs fsck` reports absent cache objects. No remote unavailability is asserted; official endpoints previously returned HTTP 502, and retries were not executed.
 - Repository Settings shows no self-hosted runners. No native compile, GitHub Actions run, runtime check or GUI validation was started. Full compile/stage peak disk and elapsed time remain unmeasured.
 
-## Native interface completion source checks â€” 2026-12-15
+## Native interface completion source checks — 2026-12-15
 
 - `python -m py_compile` passed for `space_nexus_modeling.py`, `space_nexus_ai.py` and `nexus_interface_native_test.py`.
 - `git diff --check` passed after removing an extra EOF blank line.
@@ -694,7 +705,7 @@ Reference behavior: pinned `avatar_skeleton.xml` supplies the volume's local tra
 - Prepared native regression assertions for the new DNA/RNA scroll flag, collapse boundary selection, bounded dispatcher rejection and valid operation, operator registration, and temporary-project save/reopen of native editor/workspace state. **These tests have not been executed.**
 - No C++ compilation, native runtime start, visual interface test, keyboard test, save/reopen runtime test, workflow dispatch, package, installer or release occurred. Runtime and visual status remain **Verification deferred**.
 
-## Native interface implementation source review â€” 2026-12-15
+## Native interface implementation source review — 2026-12-15
 
 - Read `NEXUS_MODELING_INTERFACE.md` and `ALPHA_BUILD_HOWTO.md`.
 - Confirmed `HEAD` was the requested `fe85756b7fa84eda94cc4003882411d80235ffdf` on `main`, tracking `origin/main`; existing unrelated `lib/macos_arm64` submodule modification was preserved.
@@ -731,15 +742,15 @@ Alice direct actions tests added; pending CI. Prior Nexus 1.0.0 release 49436893
 
 1.0.4 added mocked GitHub endpoint, repository scope, token type, credential filter, project-link identity and native operator tests. CI pending.
 
-## Development update Â· 2026-12-14
+## Development update · 2026-12-14
 
 Blender 4.3.2 Linux, factory startup with repository modules registered. nexus_alice_actions_test.py, nexus_github_test.py and nexus_alice_chatgpt_test.py passed. Real mesh, UV, recovery file contents, injected rollback, memory persistence and opt-in request checks passed. Stale selection rejection is expected. Simulated provider and branch responses. Windows DPAPI checks skipped on Linux. No live authorization, inference, interactive undo or Windows GUI verification. No workflow results returned for the hold commit or its three predecessors.
 
-## Development update Â· 2026-12-15
+## Development update · 2026-12-15
 
 Materials / UV milestone: Python syntax compilation passed for space_nexus_studio.py. Blender runtime registration, edit-mode UV projection and material rendering remain unverified.
 
-## Phase 2 update Â· 2026-12-15
+## Phase 2 update · 2026-12-15
 
 Phase 2 Module Manager: Python syntax compilation completed for registry and integrated UI modules. No Blender runtime or interactive preference testing performed yet.
 
@@ -870,14 +881,14 @@ Local endpoint connection test UI is untested. No Rain service was contacted.
 ## GitHub Asset Library integration progress
 
 GitHub Asset Library registration is untested.
-# Alpha 1.0.8 Test 3 correction source pass Â· 2026-12-15
+# Alpha 1.0.8 Test 3 correction source pass · 2026-12-15
 
 - **Source changes only.** No Blender runtime was available in the standard path checked; no test script, preview workflow, installer, package, or native build was executed.
 - Python AST parsing passed for 13 changed Python files. Source integration assertions passed for Alice send/settings registration, identity version, import recovery routing, preview bundler integration and statusbar branding. `git diff --check` passed; only line-ending normalization notices were emitted.
 - Added deferred runtime regression coverage for session chat/modeling operators, default/unsaved import recovery, a UV-mapped manifold capsule, and the delegated-access denial explanation. These have not been run and are not claimed as passed.
 - Nikki must visually inspect the Alice sidebar, persistent Modeling menu, startup workspace, recovery message and branding in the eventual 1.0.8 preview. No visual or interactive validation is claimed.
 
-## Alpha 1.0.8 interface reconstruction second pass Â· 2026-12-15
+## Alpha 1.0.8 interface reconstruction second pass · 2026-12-15
 
 - Source now creates four independent View3D areas in Modeling, uses Layout as the single-view workspace, converts the right Properties area to the Nexus command host, and retains the Outliner as Scene Explorer. Horizontal command controls and the Alice conversation are drawn in the converted area.
 - Topbar switching/maximize/restore controls and per-viewport maximize controls are added to the runtime overlay. The command area still uses Blender's View3D UI region and single vertical Command strip; a native editor type was not added.
@@ -885,13 +896,13 @@ GitHub Asset Library registration is untested.
 - Python AST syntax passed for the changed Python integration files. Workspace/operator/registration/branding source assertions and an in-memory preview-topbar insertion check passed. `git diff --check` passed with only line-ending normalization notices. The successful preview workflow remains unchanged.
 - No runtime, GUI or visual tests were run. No Blender runtime was available in the checked locations. Native compilation, preview packaging and installer work remain prohibited for this pass.
 
-## Standalone modeling source pass â€” 2026-12-16
+## Standalone modeling source pass — 2026-12-16
 
 - The isolated Python 3.11 environment passed all **126** standalone tests, including five Manifold3D Boolean tests, Qt UV diffuse-preview coverage, multi-segment bevel, and compressed undo history. The system interpreter also passed 126 tests and skipped seven cases that require optional Manifold3D or Qt dependencies.
 - Focused bevel checks passed for one and three segments, closed edge incidence on five built-in convex primitives, UV coverage, curved intermediate points, torus rejection, invalid segment values, and undo. Compressed undo/redo, snapshot size reduction, and rollback after a simulated compression failure also passed. A local 20,000-triangle operation sample retained 0.60 MiB of compressed before/after history versus 2.38 MiB of uncompressed JSON; one 0.29-second sample is not a performance guarantee. Two offscreen Qt tests verified diffuse image decode/cache, missing asset handling, rendered canvas pixels, and preview toggle. `compileall` and `git diff --check` passed.
 - A fresh full-window offscreen Qt bevel smoke did not complete reliably, so it is not counted as successful UI validation. No desktop visual test, application build, package, installer, workflow or release was run.
 
-## Blender-free `.blend` importer follow-up â€” 2026-12-16
+## Blender-free `.blend` importer follow-up — 2026-12-16
 
 - Added regression coverage for the repository's Blender 2.72 multi-object fixture: nine stored meshes, stable names, and representative object transforms import without Blender.
 - Added a real Blender 2.78 Zstandard-compressed hierarchy fixture check: all 13 meshes import and 12 parent links remain within the imported set.
@@ -900,7 +911,7 @@ GitHub Asset Library registration is untested.
 - `python -m compileall -q nexus_studio tests/standalone` and `git diff --check` passed. No GUI, package, installer, release, or GitHub Actions workflow was run.
 - Limitations are unchanged: this imports stored polygon meshes, object transforms, supported mesh-parent links, and the first UV map; modifiers are not evaluated and materials, textures, curves, armatures, animation, linked libraries, and collections are not reconstructed.
 
-## High-poly triangle preparation follow-up â€” 2026-12-16
+## High-poly triangle preparation follow-up — 2026-12-16
 
 - The standalone viewport uses OpenGL for model rasterization. QPainter is used for labels and the explicit fallback when OpenGL initialization or drawing fails.
 - Added a direct path for already-triangulated mesh faces that skips the generic polygon triangulator and per-face temporary polygon/triangle objects.
@@ -994,7 +1005,7 @@ GitHub Asset Library registration is untested.
 # Real Nexus_Rig_03 target-weight conversion and DAE export - 2026-12-18
 
 - Added deterministic export-only influence reduction, per-mesh palette/weight totals, three synthetic diagnostic bends, configurable displacement threshold, cancellation checkpoints, and a detached-snapshot application path. The UI now calculates preview off-thread, reports affected mesh/vertex counts and weight details, asks explicit approval, and provides cancellation/decline. A project fingerprint rejects stale previews.
-- Real fixture pipeline passed: import `Test Files/Nexus_Rig_03.blend` (19 meshes, 208 bones) â†’ save `.nexus` â†’ reopen and verify weights plus original source attachment â†’ preview/reduce an export copy â†’ `sl_fitted` preflight â†’ export DAE â†’ parse independently with pycollada. 80/12,985 vertices were affected; 83 influences removed. Original-vs-converted diagnostic pose displacement: max 0.000487664 m, mean 0.000000716493 m, RMS 0.0000117373 m; 0 vertices exceeded 0.01 m.
+- Real fixture pipeline passed: import `Test Files/Nexus_Rig_03.blend` (19 meshes, 208 bones) → save `.nexus` → reopen and verify weights plus original source attachment → preview/reduce an export copy → `sl_fitted` preflight → export DAE → parse independently with pycollada. 80/12,985 vertices were affected; 83 influences removed. Original-vs-converted diagnostic pose displacement: max 0.000487664 m, mean 0.000000716493 m, RMS 0.0000117373 m; 0 vertices exceeded 0.01 m.
 - Independent DAE parse: no parser errors; 19 controllers, 19 geometries, 23 materials, all per-mesh palettes within 110 joints, rows with at most four normalized influences, weight rows equal to the approved converted snapshot, and bind-pose reconstruction within tolerance. Across three articulated poses, parser-reconstructed output vs converted Nexus deformation had max/mean/RMS differences 0.000000136805 / 0.0000000421521 / 0.0000000530263 m; max movement was 0.0864830 m. This validates that parser-readable data reproduces the converted Nexus skinning calculation, not target-viewer acceptance.
 - Added `Bone.inverse_bind_source` provenance (`source`, `derived_rest`, `unknown`, `not_provided`). The tested Blender rig path has derived inverse binds from rest matrices; source-specific Avastar offsets or distinct bind-pose data were not extracted. No imported multi-frame animation was available in this fixture. Ruth2 remains unresolved for export. `.anim` still has no independent decoder, BVH remains unimplemented, and no GUI desktop/viewer/grid validation was performed.
 - Focused reduction/export tests passed (3); offscreen UI approval/decline tests passed (2); all 8 related reduction/parser tests passed together. Full isolated PySide6 standalone suite: **298 passed, 0 failures, 0 skips** (`QT_QPA_PLATFORM=offscreen`). The expected shader-failure diagnostic occurred in the CPU-fallback regression. `compileall` and `git diff --check` passed. No standalone build, desktop GUI review, viewer/grid test, or upload was performed.
@@ -1049,7 +1060,7 @@ Added a dedicated, detached exact-correspondence transfer for an explicitly appr
 
 The real pairs tested are `Ruth2v4.dae` -> `Ruth2v4` and `Ruth2v4Body.dae` -> `Ruth2v4Body` in `Ruth2v4Dev.blend`. Both match by identity vertex ordering and polygon partition. The best-fit proper rigid source-to-Blender basis transform is approximately `(x,y,z) -> (y,-x,z)`; maximum component residuals are `5.0103e-6 m` and `5.0231e-6 m`, respectively, below the `1e-5 m` review tolerance. Their controller bind context supplies all 103 source joints. Neutral preview displacement is `0 m`; no source geometry, DAE controller records, source attachments, or Blender weights change during preview.
 
-The user-facing transfer method appears in Avatar/Weight Transfer as â€œExact verified DAE controller -> Blender geometry.â€ Its report shows vertex/topology evidence, residual, and source joint count. Apply is a separate confirmation and one undoable operation. Provenance is stored as `creator_approved_collada_transfer`, with the exact source controller ID, geometry ID, source asset ID/fingerprint, correspondence tolerance, and mesh-to-skeleton conversion. The approved DAE and transferred Blender layer remain separate. The target uses the controller's currently approved editable rows; original controller arrays and attachments remain unchanged.
+The user-facing transfer method appears in Avatar/Weight Transfer as “Exact verified DAE controller -> Blender geometry.” Its report shows vertex/topology evidence, residual, and source joint count. Apply is a separate confirmation and one undoable operation. Provenance is stored as `creator_approved_collada_transfer`, with the exact source controller ID, geometry ID, source asset ID/fingerprint, correspondence tolerance, and mesh-to-skeleton conversion. The approved DAE and transferred Blender layer remain separate. The target uses the controller's currently approved editable rows; original controller arrays and attachments remain unchanged.
 
 For `Ruth2v4Body.dae` compared read-only against `Ruth2v4Body` in `Ruth2v4Dev_PartialLindenSkeleton (1).blend`, candidate maps 0 and 1 each differ from the DAE raw rows on **775 of 6,227** vertices, with maximum absolute per-joint difference `0.1815635235`. The comparison is exposed in Binding Review as evidence only. All 18 partial-fixture meshes remain unresolved; this transfer route rejects them. This does not establish DAE-to-Blender original map ownership.
 

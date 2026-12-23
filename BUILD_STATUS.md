@@ -1,12 +1,22 @@
 # Build status
 
+## Current status (2026-12-23)
+
+- Newest test build: portable **0.1.57**, a diagnostic build that skips the graphics card. It is a private draft release on GitHub and has a local copy in `Test Builds/Nexus-Studio-Test-Build-20261223-8-Safe-Graphics`.
+- Known problem in 0.1.57: a message box can hide behind the splash screen, so startup looks stuck. Fixed in the source (`62308d91`), not yet in a build.
+- Not in any build yet: the startup fix, ready-made weights, the garment list and cloth fitting, light mode, and DAE export after Controlled Weight Transfer.
+- The next test build will be 0.1.58. There is no installer; installers wait until features are finished.
+- A build that uses the graphics card still needs a careful check on Windows.
+
+Entries below are dated history. They describe the app as it was then, including the assistant under its earlier name, Alice.
+
 ## Standalone Windows test build - 2026-12-17
 
 Built local one-folder executable from `Nexus-Development` commit `3d893c229488fd4b5cef479cc5ccd44fa8b9de05` using the pinned isolated Python environment and `build_files/standalone/build-standalone.ps1`. Output: `C:\src\Aurora-Nexus-Standalone-Test-Build-20261217\NexusStudio\NexusStudio.exe` (5,321,019 bytes); 259 runtime files, 146,317,230 bytes total. The build includes Qt OpenGL, NumPy, Zstandard, Mapbox Earcut, the Manifold3D compiled extension, Nexus artwork and runtime license notices. PyInstaller emitted its optional-module analysis report and warned that `manifold3d` is a compiled module rather than a package; its required `.pyd` is present in the output. No Blender executable/runtime is staged by this build script. The executable has not been launched after this build, so startup, graphics-driver behavior and interactive modeling remain for Nikki's test. This is an unpackaged local development build, not an Alpha ZIP, installer or release. No GitHub Actions workflow was dispatched.
 
 Authorized native validation [run 49717455847](https://github.com/badwolf5213/Nexus-Studio/actions/runs/49717455847) passed dependency integrity, toolchain setup, and CMake configuration, then pinpointed the `makesrna` access violation to registering `SpaceNexus.active_tab` enum items. The items were declared as fixed-size arrays passed to Blender's length-delimited `Span` API but incorrectly included a null-identifier C sentinel; the builder indexes every Span entry and dereferences that null identifier. Removed the sentinels from both Nexus enum item arrays. This is the root-cause source correction; it awaits the single authorized follow-up native run. The exact library pin remains `877c39f494ea17402a1d9ce8cc078bddb754cc74`. The engine, runtime and interface tests did not run in #11. No application package, installer, or release was created.
 
-## Authorized native compilation results â€” 2026-12-15/16
+## Authorized native compilation results — 2026-12-15/16
 
 The corrected preflight in [run 49711931375](https://github.com/badwolf5213/Nexus-Studio/actions/runs/49711931375) passed checkout, retrieval and `git lfs fsck` of the exact pinned Windows Release libraries, runner/toolchain checks, CMake setup and native configuration. It built `makesrna.exe` successfully and the corrected DLL search path allowed the generator to start. Preflight then failed because its manually supplied DNA directory omitted the trailing path separator; `parse_dna_headers` concatenates that directory and `DNA_ID.h`, producing `...makesdnaDNA_ID.h`. The ordinary CMake custom command already passes the separator. The workflow preflight now adds the platform directory separator and checks `DNA_ID.h` before invocation. Full engine compilation and runtime tests were skipped in this run. This source correction requires another authorized manual run.
 
@@ -18,13 +28,13 @@ Two manual validation runs have now reached the native Release compile; both sto
 
 The follow-up [run 49709509711](https://github.com/badwolf5213/Nexus-Studio/actions/runs/49709509711) exercised the early preflight. It built `makesrna.exe`, then the standalone invocation exited with `0xc0000135` (required DLL not found) because it did not yet reproduce CMake's Windows `PLATFORM_ENV_BUILD` PATH. The workflow now reconstructs that PATH from the selected MSVC toolset, pinned `lib/windows_x64` DLL directories and runner PATH before running `makesrna`. The opt-in `NEXUS_MAKESRNA_TRACE` remains enabled to report the exact registration or generated-file boundary. This correction is source-only and awaits the next authorized-workflow attempt. No native runtime was staged, so smoke/interface tests remain unrun; no Alpha package, installer or release was created. The manual workflow still uses only the standard `windows-2022` runner and exact dependency pin.
 
-## Native Windows validation attempt â€” 2026-12-15
+## Native Windows validation attempt — 2026-12-15
 
 The authorized manual workflow run [49689192669](https://github.com/badwolf5213/Nexus-Studio/actions/runs/49689192669) reached dependency setup. The standard `windows-2022` runner accepted the 7.5-GiB memory guard, removed the unrelated Android SDK, retrieved the exact Windows library pin `877c39f494ea17402a1d9ce8cc078bddb754cc74`, and passed LFS integrity verification. It also passed the MSVC/Windows SDK checks. Configuration and compilation did not start: PyPI does not publish `cmake==3.31.7`; pip left the runner's CMake 3.31.6 executable on PATH and the version gate correctly stopped the job.
 
 The CMake step now retrieves the exact Kitware v3.31.7 Windows x64 ZIP and official SHA-256 list, verifies the archive hash before extraction, then prepends only that verified executable to PATH. This source correction has not yet been exercised by a workflow. There is no compilation or runtime test result yet. The workflow remains manual-only and has no package, installer or release step.
 
-## Native Windows build infrastructure â€” 2026-12-15
+## Native Windows build infrastructure — 2026-12-15
 
 Historical pre-dispatch assessment; superseded by the attempt recorded above. GitHub Actions extension 0.34.0 in VSCodium recognized the workflow and reported no Problems; this validates editor/schema diagnostics only, not server execution.
 
@@ -40,7 +50,7 @@ Runner sizes are plan/repository dependent: this private repository's `windows-2
 
 The exact Windows library pin and all existing Nexus source/authentication/branding remain unchanged. No compile, workflow dispatch, package, installer or release was initiated. The preview workflow is unchanged.
 
-## Native editor compilation gate â€” 2026-12-15
+## Native editor compilation gate — 2026-12-15
 
 The initial manual-only workflow revision checked the exact pin and tried the official mirrors; the current revision also includes storage guards and a separate artwork-rendering job whose only artifact is temporary artwork. It contains no application archive, installer or release step. **Not dispatched.**
 
@@ -52,11 +62,11 @@ The temporary runtime helper `build_files/nexus_studio/prepare-native-runtime.ps
 
 The native interface source adds a Blender editor type and therefore cannot be verified through the established precompiled-runtime preview alone. This checkout has no `cl`, CMake, Ninja or `vswhere`. The selected native Windows setup is Visual Studio 2022/MSBuild 17.14.47, MSVC 19.44.35216+, Windows SDK 10.0.26100, CMake 3.31.7 and the pinned embedded Python 3.13.13 in `lib/windows_x64` revision `877c39f494ea17402a1d9ce8cc078bddb754cc74`. Local `git lfs fsck` found absent library objects. The existing `nexus-windows-test-build.yml` continues through staging/package steps and is not a compile-only verification workflow. Do not dispatch it for this source change under the current build hold. A compile-only isolated Windows workflow must first be prepared or the dependency and toolchain must be made available on a separately authorized runner. The known successful upstream-runtime preview remains preserved and unchanged, but it cannot contain `SPACE_NEXUS`.
 
-## Alpha 1.0.8 interface reconstruction â€” 2026-12-15
+## Alpha 1.0.8 interface reconstruction — 2026-12-15
 
 The documented upstream-runtime preview packaging workflow remains unchanged. The second-pass source now prepares independent four-area Modeling and single-view Layout workspaces, replaces the new-project right Properties area with a horizontal-tab command host, and updates both C++ window captions and Windows launcher branding logic. Python syntax, source integration assertions, bundler insertion checks and whitespace checks passed. No package, installer, release, preview workflow, or native compile was run. The launcher changes apply only when a later authorized preview recompiles `NexusLauncher.cs`; C++ title edits require native engine compilation to take effect. Runtime and visual validation are deferred because no compatible local Blender runtime was available.
 
-## Alpha 1.0.8 Test 3 corrections Â· 2026-12-15
+## Alpha 1.0.8 Test 3 corrections · 2026-12-15
 
 The 1.0.7 interactive corrections are being implemented against source. Preserve the proven 1.0.7 Alpha preview workflow described in [ALPHA_BUILD_HOWTO.md](ALPHA_BUILD_HOWTO.md); do not use the native Windows compile workflow for the 1.0.8 test artifact. **No Actions workflow was triggered and no package, installer or release was created.** The bundler source now overlays the changed statusbar module and exposes a persistent Modeling menu in the topbar. The preview workflow itself and its trigger conditions were not modified. Run the established preview workflow only after Nikki authorizes 1.0.8 packaging.
 
@@ -93,7 +103,7 @@ Five platform-library submodules point to Blender's official upstream project an
 
 ### Run the owner-controlled artifact workflow
 
-After pushing the prepared commit to `main` through GitHub Desktop, open **Actions â†’ Nexus Studio Windows native test build â†’ Run workflow**. When it succeeds, download the `NexusStudio-Windows-x64-Testing-<commit>` artifact, verify `SHA256SUMS.txt`, extract the portable ZIP to a separate test folder, and launch `NexusStudio.exe`. That launcher selects isolated `portable-user-resources` beside the extracted application. The workflow does not install or runtime-test the app; the native engine executable is `blender.exe` in the same folder.
+After pushing the prepared commit to `main` through GitHub Desktop, open **Actions → Nexus Studio Windows native test build → Run workflow**. When it succeeds, download the `NexusStudio-Windows-x64-Testing-<commit>` artifact, verify `SHA256SUMS.txt`, extract the portable ZIP to a separate test folder, and launch `NexusStudio.exe`. That launcher selects isolated `portable-user-resources` beside the extracted application. The workflow does not install or runtime-test the app; the native engine executable is `blender.exe` in the same folder.
 
 The complete native library version table is `lib/windows_x64/deps.md`, pinned with that submodule revision. The clean-VM helper `build_files/build_environment/windows/vmprep.cmd.txt` also lists Meson 1.9.1, CUDA 12.8.0, HIP SDK 7.1.51803 and a legacy VS 2010 redistributable for dependency-building scenarios. It explicitly targets a clean VM and must not be run on this laptop. Do not install these optional dependency-build tools unless source configuration proves they are needed for the selected application build.
 
@@ -117,15 +127,15 @@ Prior Studio release remains available, unchanged. Branding source e44870c; pack
 
 Checkout inspection: all five `lib/` platform-library submodules are declared but uninitialized in this clone. `git lfs ls-files` reports no tracked LFS objects. Populate only the required library submodule when full native build work is authorized.
 
-## Development update Â· 2026-12-14
+## Development update · 2026-12-14
 
 Blender 4.3.2 headless module tests only. No builds, workflow edits or packaging. The hold remains in effect.
 
-## Development update Â· 2026-12-15
+## Development update · 2026-12-15
 
 Materials / UV source milestone added. Python syntax compilation passed. No installer or release build was started. Packaging hold remains active.
 
-## Phase 2 update Â· 2026-12-15
+## Phase 2 update · 2026-12-15
 
 Phase 2 Module Manager source committed without launching any build or packaging workflow. Python syntax compilation completed locally. Packaging hold remains active.
 

@@ -1,4 +1,7 @@
 # Implementation checklist
+
+**Updated 2026-12-23:** the numbered list below tracks the older Blender-based build and is kept for reference. For the standalone app, use the checkboxes in [ROADMAP.md](ROADMAP.md) and the details in [NEXT_STEPS.md](NEXT_STEPS.md). The assistant called Alice below is now Nyx.
+
 Status key: I = implemented in source; T = tested; P = partial; N = not started; B = blocked pending evidence.
 1. Baseline/recovery: T checkpoint and baseline release checked; full compile pending.
 2. Max workspace/layout: P native sidebar and explicit workspace duplication, persistent profile, quad-view and navigation controls; full layout/workspace, drag creation, independent view layout, toolbar display preferences pending.
@@ -22,7 +25,7 @@ Status key: I = implemented in source; T = tested; P = partial; N = not started;
 20. Avatar, Clothing and Animation Studio: P dedicated module/workspace, structural armature review, guarded BVH path, three project Action previews, local versioned skeleton packages and a confirmed checkpointed new-avatar armature setup with project skeleton record are in source. Body templates, rig migration, rigging/clothing, deformation inspection, cross-project animation defaults, Alice integration and verification remain outstanding. See NEXUS_AVATAR_STUDIO.md.
 21. Live Mesh / Aurora Viewer integration: P. Nexus-owned static mesh exporter and token-authenticated loopback sender are in source with manual update controls, UVs and diffuse color. The Viewer already provides the receiver, so a separate Viewer plugin is not currently indicated. Rigged meshes, image textures, per-face materials, auto-sync, robust concave triangulation and runtime interoperability remain outstanding. No live-region operation was performed; see `NEXUS_LIVE_MESH.md`.
 
-## Final development expansion Â· Universal Import and Updater
+## Final development expansion · Universal Import and Updater
 
 Status key for this expansion: **Implemented in source** means code is present; **Verification deferred** means no acceptance claim is made.
 
@@ -39,15 +42,15 @@ Controlled Alice action execution: P. Strict structured action validation; no un
 
 GitHub read integration: P implementation; registration and live test pending. Git/LFS, publishing and write controls not implemented.
 
-## Development update Â· 2026-12-14
+## Development update · 2026-12-14
 
 T (Linux headless) assembly creation and rollback, project memory opt-in and filtered GitHub listing isolation. P overall multi-step editing and repository management. Decisions are advisory. Object protection flags remain separate.
 
-## Development update Â· 2026-12-15
+## Development update · 2026-12-15
 
 Materials / UV workflow: P. Principled material assignment and Smart UV projection controls added. No automatic texture maps, UV density tools or image assignment.
 
-## Phase 2 update Â· 2026-12-15
+## Phase 2 update · 2026-12-15
 
 Phase 2 Expansion 01: P. Module enable/disable controls, version/dependency display and per-module defaults persist locally. Declared prerequisites are enabled with dependents; disabling a prerequisite disables its enabled dependents. Stale settings expose unavailable modules and can be repaired by enabling them. No dynamic discovery, shared provider service or lazy loading yet; Blender registers built-in UI classes at startup.
 
