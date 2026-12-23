@@ -3,8 +3,12 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -110,6 +114,45 @@ class ProductRenameCompatibilityTests(unittest.TestCase):
             self.assertEqual(b"old recovery", (new / "AutoRecovery" / "snapshot.nexus").read_bytes())
             self.assertEqual("new settings", (new / "prefs.ini").read_text(encoding="utf-8"))
             self.assertEqual("old settings", (old / "prefs.ini").read_text(encoding="utf-8"))
+
+
+@unittest.skipUnless(importlib.util.find_spec("PySide6"), "standalone Qt dependencies are not installed")
+class SplashScreenTests(unittest.TestCase):
+    SCRIPT = """
+import sys, time
+from unittest.mock import patch
+from PySide6.QtCore import QStandardPaths, QTimer
+from PySide6.QtWidgets import QApplication, QMainWindow
+QStandardPaths.setTestModeEnabled(True)
+import nexus_studio.qt_app as app
+events = {}
+
+class Splash(app.QSplashScreen):
+    def closeEvent(self, event):
+        events["closed"] = time.monotonic()
+        super().closeEvent(event)
+        QTimer.singleShot(0, QApplication.quit)
+
+class Window(QMainWindow):
+    def showEvent(self, event):
+        events["opened"] = time.monotonic()
+        super().showEvent(event)
+
+with patch.object(app, "QSplashScreen", Splash), patch.object(app, "NexusMainWindow", Window), \\
+        patch.object(app, "copy_missing_user_files"), patch.object(app, "install_exception_logging"):
+    app.main(["nexus"])
+print(events["closed"] - events["opened"])
+"""
+
+    def test_splash_stays_three_seconds_after_the_window_opens(self):
+        environment = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+        result = subprocess.run(
+            [sys.executable, "-c", self.SCRIPT], cwd=Path(__file__).resolve().parents[2],
+            env=environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stderr)
+        seconds = float(result.stdout.strip().splitlines()[-1])
+        self.assertGreaterEqual(seconds, 2.9)
+        self.assertLess(seconds, 6.0)
 
 
 if __name__ == "__main__":

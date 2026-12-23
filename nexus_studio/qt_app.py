@@ -114,6 +114,8 @@ from .skin_mirror import match_mirrored_vertices
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
 
+# How long the splash screen stays up once the main window is open.
+_SPLASH_DELAY_MS = 3000
 # Purple and dark blue from the Nexus logo, ending in turquoise.
 _TITLE_BAR_COLORS = ((0.0, "#6b1fd6"), (0.45, "#123fc4"), (1.0, "#00b0bd"))
 
@@ -12848,7 +12850,7 @@ def main(argv: list[str] | None = None) -> int:
                              Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
                              f"Version {__version__}")
             painter.end()
-            splash = QSplashScreen(splash_pixmap)
+            splash = QSplashScreen(splash_pixmap, Qt.WindowType.WindowStaysOnTopHint)
             splash.show()
             application.processEvents()
     window = NexusMainWindow()
@@ -12856,5 +12858,8 @@ def main(argv: list[str] | None = None) -> int:
         window.setWindowIcon(icon)
     window.show()
     if splash is not None:
-        splash.finish(window)
+        # Draw the main window first, so the full delay follows a finished start.
+        # Clicking the splash still closes it early.
+        application.processEvents()
+        QTimer.singleShot(_SPLASH_DELAY_MS, splash, splash.close)
     return application.exec()

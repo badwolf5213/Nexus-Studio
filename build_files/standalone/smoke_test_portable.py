@@ -48,7 +48,7 @@ def screenshot_box(executable: Path, shots: Path) -> None:
         # The app reopens on the last used tab, which was Avatar.
         wait_for("the Create tab", lambda: find("TabItem", "Create")).select()
         wait_for("the Box button", lambda: find("Button", "Box"), timeout=20).invoke()
-        time.sleep(3)
+        time.sleep(7)  # the splash screen stays up for 3 seconds
         screenshot(shots, "4-shaded-box")
     finally:
         process.kill()
@@ -78,7 +78,7 @@ def main() -> int:
                          and window.descendants(control_type="TabItem", title="Avatar")), None)
 
         window = wait_for("the main window", main_window)
-        time.sleep(3)
+        time.sleep(7)  # the splash screen stays up for 3 seconds
         screenshot(shots, "1-started")
         print("Main window:", window.window_text())
 
