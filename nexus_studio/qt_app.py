@@ -3384,9 +3384,10 @@ class NexusMainWindow(QMainWindow):
         self.setCentralWidget(central)
         self.refresh_viewports()
 
-    def _dock(self, title: str, widget: QWidget, area: Qt.DockWidgetArea):
+    def _dock(self, title: str, widget: QWidget, area: Qt.DockWidgetArea, object_name: str = ""):
         dock = QDockWidget(title, self)
-        dock.setObjectName(f"NexusDock{title.replace(' ', '')}")
+        # Saved window layouts find panels by object name, so a renamed panel keeps its first one.
+        dock.setObjectName(object_name or f"NexusDock{title.replace(' ', '')}")
         dock.setWidget(widget)
         dock.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
@@ -8590,7 +8591,7 @@ class NexusMainWindow(QMainWindow):
         )
         layout.addWidget(self.alice_conversation, 1)
         self.alice_composer = QPlainTextEdit()
-        self.alice_composer.setPlaceholderText("Message Alice after connecting ChatGPT…")
+        self.alice_composer.setPlaceholderText("Message Nyx after connecting ChatGPT…")
         self.alice_composer.setMaximumHeight(100)
         layout.addWidget(self.alice_composer)
         controls = QHBoxLayout()
@@ -8611,7 +8612,8 @@ class NexusMainWindow(QMainWindow):
         layout.addLayout(controls)
         layout.addWidget(self.alice_approval_label)
         layout.addStretch(1)
-        self.alice_dock = self._dock("Alice", self.alice_panel, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.alice_dock = self._dock("Nyx", self.alice_panel, Qt.DockWidgetArea.RightDockWidgetArea,
+                                     object_name="NexusDockAlice")
         self.tabifyDockWidget(self.command_dock, self.alice_dock)
         self.command_dock.raise_()
         self.alice_dock.setMinimumHeight(150)
@@ -8646,7 +8648,7 @@ class NexusMainWindow(QMainWindow):
 
     def show_alice_account_settings(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Alice — ChatGPT Account and Workspace")
+        dialog.setWindowTitle("Nyx — ChatGPT Account and Workspace")
         dialog.resize(560, 260)
         outer = QVBoxLayout(dialog)
         status = QLabel(self._chatgpt_provider.status().detail)
@@ -8751,7 +8753,7 @@ class NexusMainWindow(QMainWindow):
                 except Exception:
                     pass
         if not error:
-            self._append_alice_message("Alice status", str(result))
+            self._append_alice_message("Nyx status", str(result))
 
     def _alice_provider_selected(self, index: int):
         provider_id = self.alice_provider_select.itemData(index)
@@ -8782,7 +8784,7 @@ class NexusMainWindow(QMainWindow):
                 if not self.settings.value(
                         "standalone/alice_allow_separate_api_billing", False, type=bool):
                     raise AliceError(
-                        "Separately billed API use is disabled. Enable it in Preferences > Alice & AI "
+                        "Separately billed API use is disabled. Enable it in Preferences > Nyx & AI "
                         "before selecting a manual API provider. No request was sent."
                     )
                 answer = QMessageBox.question(
@@ -8796,15 +8798,15 @@ class NexusMainWindow(QMainWindow):
                 if answer != QMessageBox.StandardButton.Yes:
                     return
                 api_billing_consent = True
-            self.alice_cancel_event = threading.Event()
+            self._alice_cancel_event = threading.Event()
             worker = _AliceRequestWorker(
-                self.alice_service, prompt, self.alice_cancel_event,
+                self.alice_service, prompt, self._alice_cancel_event,
                 api_billing_consent,
                 self._alice_request_completed,
                 self.engine, self.engine.generation,
             )
         except AliceError as exc:
-            self._append_alice_message("Alice status", str(exc))
+            self._append_alice_message("Nyx status", str(exc))
             return
         self._append_alice_message("You", prompt)
         self.alice_composer.clear()
@@ -8820,7 +8822,7 @@ class NexusMainWindow(QMainWindow):
     def stop_alice_request(self):
         if self._alice_cancel_event is not None:
             self._alice_cancel_event.set()
-            self.alice_connection_status.setText("Stopping Alice request…")
+            self.alice_connection_status.setText("Stopping Nyx request…")
             self.alice_stop_button.setEnabled(False)
 
     def _alice_request_completed(self, worker, proposal, error):
@@ -8836,13 +8838,13 @@ class NexusMainWindow(QMainWindow):
         self._alice_cancel_event = None
         self.alice_stop_button.setEnabled(False)
         if cancelled:
-            self._append_alice_message("Alice status", "Request cancelled; no scene changes were applied.")
+            self._append_alice_message("Nyx status", "Request cancelled; no scene changes were applied.")
         elif stale:
-            self._append_alice_message("Alice status", "Project or scene changed while Alice was working; response discarded.")
+            self._append_alice_message("Nyx status", "Project or scene changed while Nyx was working; response discarded.")
         elif error:
-            self._append_alice_message("Alice error", redact_error(error))
+            self._append_alice_message("Nyx error", redact_error(error))
         else:
-            self._append_alice_message("Alice", proposal.text)
+            self._append_alice_message("Nyx", proposal.text)
             self._alice_pending_proposal = proposal if proposal.actions else None
             if proposal.actions:
                 self._alice_pending_generation = worker.generation
@@ -8857,7 +8859,7 @@ class NexusMainWindow(QMainWindow):
             return
         names = ", ".join(request.operation_id for request in proposal.actions)
         answer = QMessageBox.question(
-            self, "Review Alice's proposal", f"Apply these validated scene operations?\n\n{names}",
+            self, "Review Nyx's proposal", f"Apply these validated scene operations?\n\n{names}",
             QMessageBox.StandardButton.Apply | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -8875,9 +8877,9 @@ class NexusMainWindow(QMainWindow):
             self.alice_apply_button.setEnabled(False)
             self.mark_dirty()
             self.refresh_scene()
-            self._append_alice_message("Alice status", f"Applied {len(results)} operation(s). One undo restores the prior scene.")
+            self._append_alice_message("Nyx status", f"Applied {len(results)} operation(s). One undo restores the prior scene.")
         except Exception as exc:
-            self._append_alice_message("Alice error", redact_error(exc))
+            self._append_alice_message("Nyx error", redact_error(exc))
 
     def _build_quick_access_toolbar(self):
         toolbar = QToolBar("Quick Access")
@@ -9274,7 +9276,7 @@ class NexusMainWindow(QMainWindow):
             "Off by default. This applies only after you explicitly configure and select a manual API provider. "
             "It never changes the ChatGPT workspace provider or enables automatic fallback. No manual API provider is connected yet."
         ))
-        pages.addTab(alice, "Alice & AI")
+        pages.addTab(alice, "Nyx & AI")
         outer.addWidget(pages, 1)
 
         buttons = QDialogButtonBox(

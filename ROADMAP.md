@@ -19,7 +19,7 @@ This roadmap reflects the `Nexus-Development` branch at commit `87543a6`. The fu
 | Rigging and animation | Weight painting and transfer, rig profiles, keyframes | Avastar bind pose and joint offsets |
 | Avatar and clothing | Shape sliders, reference avatar preview, fit diagnostics | Morphs on your own meshes, posed-pose fitting |
 | Live Mesh | Static meshes with diffuse textures to Aurora Viewer | Rigged meshes, other map types, broader Viewer testing |
-| AI assistant (now Alice) | ChatGPT sign-in ported, approved scene actions | A new AI in place of ChatGPT (not chosen yet), Rain, more actions |
+| AI assistant (Nyx, formerly Alice) | ChatGPT sign-in ported, approved scene actions | A new AI in place of ChatGPT (not chosen yet), Rain, more actions |
 
 The older Blender-based build also has partial versions of the Asset Library, Recovery Manager, Texture Studio, LSL Script Studio, architecture tools, OAR/IAR handling, Performance Analyzer and updater (in `build_files/nexus_studio`). They are useful references, but no standalone versions of them were found apart from basic recovery.
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Provider boundary and bounded scene-action bridge for standalone Alice.
+"""Provider boundary and bounded scene-action bridge for Nyx, the assistant.
 
 This module deliberately ships no network provider. Providers are injected
 behind this interface; tests use fakes, while production providers must be
@@ -31,7 +31,7 @@ ALICE_ACTION_ALLOWLIST = frozenset({
 
 
 class AliceError(RuntimeError):
-    """Safe-to-display Alice service error."""
+    """Safe-to-display Nyx service error."""
 
 
 class ProviderUnavailable(AliceError):
@@ -71,7 +71,7 @@ class AliceProposal:
             raise AliceError("Provider returned too many scene operations.")
         for request in self.actions:
             if not isinstance(request, OperationRequest) or request.operation_id not in ALICE_ACTION_ALLOWLIST:
-                raise AliceError("Provider proposed an operation that Alice is not allowed to run.")
+                raise AliceError("Provider proposed an operation that Nyx is not allowed to run.")
 
 
 class AliceProvider(Protocol):
@@ -117,14 +117,14 @@ class AliceService:
         provider_id = getattr(provider, "provider_id", None)
         billing_mode = getattr(provider, "billing_mode", None)
         if not isinstance(provider_id, str) or not provider_id or provider_id in self._providers:
-            raise ValueError("Alice provider IDs must be unique non-empty strings")
+            raise ValueError("Nyx provider IDs must be unique non-empty strings")
         if billing_mode not in {"included", "separate_api"}:
-            raise ValueError("Alice provider must declare its billing mode")
+            raise ValueError("Nyx provider must declare its billing mode")
         self._providers[provider_id] = provider
 
     def select_provider(self, provider_id: str | None) -> None:
         if provider_id is not None and provider_id not in self._providers:
-            raise ProviderUnavailable("That Alice provider is not registered.")
+            raise ProviderUnavailable("That Nyx provider is not registered.")
         self._selected = provider_id
 
     def provider_statuses(self) -> tuple[ProviderStatus, ...]:
@@ -163,7 +163,7 @@ class AliceService:
         provider = self._selected_provider()
         action = getattr(provider, "sign_in", None)
         if not callable(action):
-            raise ProviderUnavailable("The selected Alice provider does not support sign-in.")
+            raise ProviderUnavailable("The selected Nyx provider does not support sign-in.")
         try:
             return redact_error(action())
         except Exception as exc:
@@ -173,7 +173,7 @@ class AliceService:
         provider = self._selected_provider()
         action = getattr(provider, "sign_out", None)
         if not callable(action):
-            raise ProviderUnavailable("The selected Alice provider does not support sign-out.")
+            raise ProviderUnavailable("The selected Nyx provider does not support sign-out.")
         try:
             return redact_error(action())
         except Exception as exc:
@@ -222,7 +222,7 @@ class AliceService:
         if approved is not True:
             raise ProposalNotApproved("Review and explicitly approve the proposed scene change first.")
         if not isinstance(proposal, AliceProposal):
-            raise AliceError("There is no valid Alice proposal to apply.")
+            raise AliceError("There is no valid Nyx proposal to apply.")
         proposal.validate()
         if not proposal.actions:
             raise AliceError("This response does not contain a scene change.")
@@ -241,7 +241,7 @@ class AliceService:
     def _selected_provider(self) -> AliceProvider:
         provider = self._providers.get(self._selected)
         if provider is None:
-            raise ProviderUnavailable("No Alice provider is configured. No request was sent.")
+            raise ProviderUnavailable("No Nyx provider is configured. No request was sent.")
         return provider
 
 
@@ -290,7 +290,7 @@ class ChatGPTWorkspaceProvider:
             self.credential_root,
             [{"role": "user", "content": prompt}],
             "",
-            "You are Alice, Nexus Studio's 3D creation assistant. Answer clearly. "
+            "You are Nyx, Nexus Studio's 3D creation assistant. Answer clearly. "
             "Do not claim to modify the scene; this standalone provider adapter "
             "does not yet translate responses into scene operations.",
         )

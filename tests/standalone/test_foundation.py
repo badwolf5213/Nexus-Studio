@@ -3411,7 +3411,9 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIn("Nexus Studio", window.windowTitle())
             self.assertEqual("Command Panel", window.command_dock.windowTitle())
             self.assertEqual("Scene Explorer", window.explorer_dock.windowTitle())
-            self.assertEqual("Alice", window.alice_dock.windowTitle())
+            self.assertEqual("Nyx", window.alice_dock.windowTitle())
+            # The first object name stays so saved window layouts still find the panel.
+            self.assertEqual("NexusDockAlice", window.alice_dock.objectName())
             self.assertIn(window.command_dock, window.tabifiedDockWidgets(window.alice_dock))
             self.assertIn("subdivision", [window.modifier_type.itemData(index)
                                             for index in range(window.modifier_type.count())])
@@ -3741,7 +3743,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                 confirm.assert_not_called()
                 start.assert_not_called()
                 self.assertIsNone(window._alice_request_worker)
-                self.assertIn("Preferences > Alice & AI", window.alice_conversation.toPlainText())
+                self.assertIn("Preferences > Nyx & AI", window.alice_conversation.toPlainText())
 
                 window.settings.setValue("standalone/alice_allow_separate_api_billing", True)
                 window.alice_composer.setPlainText("Explain this model")
@@ -3833,6 +3835,49 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertEqual(["Reviewed Block"], [obj.name for obj in window.scene.objects.values()])
             window.undo()
             self.assertEqual({}, window.scene.objects)
+        finally:
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_nyx_stop_button_cancels_the_running_request(self):
+        from nexus_studio.alice_service import ProviderStatus
+
+        window = self._new_window()
+        status = ProviderStatus("fake", "Offline Fake", True, "Offline test provider")
+        try:
+            with patch.object(window.alice_service, "status", return_value=status), \
+                    patch.object(window._alice_pool, "start"):
+                window.alice_composer.setPlainText("Create a block")
+                window.send_alice_message()
+                worker = window._alice_request_worker
+                self.assertIsNotNone(worker)
+                self.assertTrue(window.alice_stop_button.isEnabled())
+                self.assertFalse(worker.cancel_event.is_set())
+                window.alice_stop_button.click()
+                self.assertTrue(worker.cancel_event.is_set())
+                self.assertFalse(window.alice_stop_button.isEnabled())
+                window._alice_request_completed(worker, None, None)
+                self.assertIn("Request cancelled", window.alice_conversation.toPlainText())
+                self.assertIsNone(window._alice_request_worker)
+        finally:
+            window._alice_request_worker = None
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+
+    def test_no_window_text_still_uses_the_old_assistant_name(self):
+        from PySide6.QtGui import QAction
+        from PySide6.QtWidgets import QAbstractButton, QDockWidget, QLabel, QPlainTextEdit
+
+        window = self._new_window()
+        try:
+            texts = [w.text() for kind in (QAbstractButton, QLabel) for w in window.findChildren(kind)]
+            texts += [a.text() for a in window.findChildren(QAction)]
+            texts += [d.windowTitle() for d in window.findChildren(QDockWidget)]
+            texts += [e.placeholderText() for e in window.findChildren(QPlainTextEdit)]
+            texts.append(window.alice_conversation.toPlainText())
+            self.assertEqual([], [text for text in texts if "Alice" in text])
         finally:
             window.close()
             window.deleteLater()
@@ -4139,7 +4184,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                 api_billing = next(widget for widget in dialog.findChildren(self.checkbox_class)
                                    if "manually selected API" in widget.text())
                 api_billing.setChecked(True)
-                self.assertEqual("Alice & AI", dialog.findChild(self.tab_widget_class).tabText(2))
+                self.assertEqual("Nyx & AI", dialog.findChild(self.tab_widget_class).tabText(2))
                 apply_button = next(button for button in dialog.findChildren(self.push_button_class)
                                     if button.text() == "Apply")
                 apply_button.click()

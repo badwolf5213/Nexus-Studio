@@ -146,7 +146,7 @@ def _dpapi(data, decrypt=False):
     kernel.LocalFree.restype=ctypes.c_void_p
     try:
         if not func(ctypes.byref(inp),None,None,None,None,1,ctypes.byref(out)):
-            raise AuthError("Windows could not protect or read Alice credentials.")
+            raise AuthError("Windows could not protect or read Nyx sign-in details.")
         return ctypes.string_at(out.pbData,out.cbData)
     finally:
         ctypes.memset(source,0,len(data))

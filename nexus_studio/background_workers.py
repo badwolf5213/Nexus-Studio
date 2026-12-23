@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Background Qt workers for Alice, Live Mesh, recovery, import and export."""
+"""Background Qt workers for Nyx, Live Mesh, recovery, import and export."""
 
 from __future__ import annotations
 
@@ -120,7 +120,7 @@ class _AliceAuthWorker(QRunnable):
             elif self.action == "signout":
                 result = self.provider.sign_out()
             else:
-                raise ValueError("Unknown Alice account action.")
+                raise ValueError("Unknown Nyx account action.")
             self.signals.completed.emit(self.action, result, None)
         except Exception as exc:
             self.signals.completed.emit(self.action, None, redact_error(exc))
