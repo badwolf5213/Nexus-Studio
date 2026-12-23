@@ -165,14 +165,21 @@ class CollapsibleSection(QWidget):
             "QToolButton:hover { background: #20313c; }"
         )
         self.content = content
-        self.content.setVisible(expanded)
         self.toggle.toggled.connect(self._set_expanded)
         layout.addWidget(self.toggle)
         layout.addWidget(self.content)
+        self.content.setVisible(expanded)
 
     def _set_expanded(self, expanded: bool):
         self.content.setVisible(expanded)
         self.toggle.setArrowType(Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow)
+
+    @classmethod
+    def from_group(cls, group: QGroupBox, *, expanded: bool = False):
+        """Move a group box's title onto the section button."""
+        title = group.title()
+        group.setTitle("")
+        return cls(title, group, expanded=expanded)
 
     @property
     def expanded(self) -> bool:
@@ -4081,7 +4088,7 @@ class NexusMainWindow(QMainWindow):
             button = QPushButton(label)
             button.clicked.connect(lambda checked=False, operation=op: self.create_primitive(operation))
             grid.addWidget(button, index // 2, index % 2)
-        layout.addWidget(box)
+        layout.addWidget(CollapsibleSection.from_group(box, expanded=True))
         line_group = QGroupBox("Lines / Splines")
         line_form = QFormLayout(line_group)
         self.line_start = [self._number(0.0) for _ in range(3)]
@@ -4102,7 +4109,7 @@ class NexusMainWindow(QMainWindow):
         create_line.setToolTip("Create a UV-mapped tube mesh along the entered 3D line.")
         create_line.clicked.connect(self.create_line_object)
         line_form.addRow(create_line)
-        layout.addWidget(line_group)
+        layout.addWidget(CollapsibleSection.from_group(line_group))
         text_group = QGroupBox("3D Text")
         text_form = QFormLayout(text_group)
         self.text_content = QLineEdit("Nexus Studio")
@@ -4123,10 +4130,10 @@ class NexusMainWindow(QMainWindow):
         self.text_depth_label = QLabel(f"Depth ({self.display_unit})")
         text_form.addRow(self.text_height_label, self.text_height)
         text_form.addRow(self.text_depth_label, self.text_depth)
-        layout.addWidget(text_group)
         create_text = QPushButton("Create 3D Text Mesh")
         create_text.clicked.connect(self.create_text_object)
-        layout.addWidget(create_text)
+        text_form.addRow(create_text)
+        layout.addWidget(CollapsibleSection.from_group(text_group))
         layout.addStretch(1)
         return page
 
@@ -4881,13 +4888,16 @@ class NexusMainWindow(QMainWindow):
 
     def _hierarchy_page(self):
         page, layout = self._page_layout("Object Relationships")
-        layout.addWidget(QLabel("Select one or more child objects in Scene Explorer, then select a parent."))
+        parent_group = QGroupBox("Parenting")
+        parent_layout = QVBoxLayout(parent_group)
+        parent_layout.addWidget(QLabel("Select one or more child objects in Scene Explorer, then select a parent."))
         parent = QPushButton("Parent Selected to Active")
         parent.clicked.connect(self.parent_selected)
         unparent = QPushButton("Unparent Selected")
         unparent.clicked.connect(self.unparent_selected)
-        layout.addWidget(parent)
-        layout.addWidget(unparent)
+        parent_layout.addWidget(parent)
+        parent_layout.addWidget(unparent)
+        layout.addWidget(CollapsibleSection.from_group(parent_group, expanded=True))
         align_group = QGroupBox("Align Selected to Active")
         align_layout = QVBoxLayout(align_group)
         align_layout.addWidget(QLabel("Match the selected objects' world-space bounding-box anchor to the active object."))
@@ -4908,7 +4918,7 @@ class NexusMainWindow(QMainWindow):
         align_button = QPushButton("Align Selected")
         align_button.clicked.connect(self.align_selected_to_active)
         align_layout.addWidget(align_button)
-        layout.addWidget(align_group)
+        layout.addWidget(CollapsibleSection.from_group(align_group))
         distribute_group = QGroupBox("Distribute Selected Evenly")
         distribute_layout = QVBoxLayout(distribute_group)
         distribute_layout.addWidget(QLabel("Space object anchors evenly along one world axis; outer objects stay in place."))
@@ -4924,7 +4934,7 @@ class NexusMainWindow(QMainWindow):
         distribute_button = QPushButton("Distribute Selected")
         distribute_button.clicked.connect(self.distribute_selected)
         distribute_layout.addWidget(distribute_button)
-        layout.addWidget(distribute_group)
+        layout.addWidget(CollapsibleSection.from_group(distribute_group))
         layout.addStretch(1)
         return page
 
@@ -5043,7 +5053,7 @@ class NexusMainWindow(QMainWindow):
         self.animation_status = QLabel("No animation clips in this project.")
         self.animation_status.setWordWrap(True)
         clip_form.addRow(self.animation_status)
-        layout.addWidget(clip_group)
+        layout.addWidget(CollapsibleSection.from_group(clip_group, expanded=True))
         test_group = QGroupBox("Avatar / Clothing Test Animations (up to 3)")
         test_form = QFormLayout(test_group)
         self.animation_test_slots = []
@@ -5052,20 +5062,23 @@ class NexusMainWindow(QMainWindow):
             combo.currentIndexChanged.connect(lambda _index, field=combo: self._select_test_animation(field))
             self.animation_test_slots.append(combo)
             test_form.addRow(f"Test slot {slot + 1}", combo)
-        layout.addWidget(test_group)
+        layout.addWidget(CollapsibleSection.from_group(test_group))
         self.animation_keys = QTreeWidget()
         self.animation_keys.setHeaderLabels(["Bone", "Channel", "Axis", "Frame", "Value", "Interpolation"])
         self.animation_keys.itemSelectionChanged.connect(self._select_animation_key)
         self.animation_keys.setMinimumHeight(120)
-        layout.addWidget(QLabel("Clip keyframes (first 10,000 shown)"))
-        layout.addWidget(self.animation_keys)
+        keys_group = QGroupBox("Keyframes")
+        keys_layout = QVBoxLayout(keys_group)
+        keys_layout.addWidget(QLabel("Clip keyframes (first 10,000 shown)"))
+        keys_layout.addWidget(self.animation_keys)
         key_edit = QHBoxLayout()
         self.animation_key_value = self._number(0.0, -1_000_000.0, 1_000_000.0)
         edit_key = QPushButton("Update Selected Key")
         edit_key.clicked.connect(self.edit_selected_animation_key)
         key_edit.addWidget(self.animation_key_value)
         key_edit.addWidget(edit_key)
-        layout.addLayout(key_edit)
+        keys_layout.addLayout(key_edit)
+        layout.addWidget(CollapsibleSection.from_group(keys_group))
         layout.addWidget(QLabel("Constraints, shape-key animation, NLA, and COLLADA animation export remain unsupported."))
         layout.addStretch(1)
         return page
@@ -5484,7 +5497,7 @@ class NexusMainWindow(QMainWindow):
         unbind_button.setToolTip("Keep the current geometry and remove skin weights so the mesh can be edited normally.")
         unbind_button.clicked.connect(self.unbind_active_mesh)
         create_form.addRow(unbind_button)
-        layout.addWidget(create_group)
+        layout.addWidget(CollapsibleSection.from_group(create_group, expanded=True))
 
         shape_group = QGroupBox("Avatar Shape Preview")
         shape_form = QFormLayout(shape_group)
@@ -5724,7 +5737,7 @@ class NexusMainWindow(QMainWindow):
             self.approve_viewer_collision_baseline
         )
         shape_form.addRow(self.approve_collision_baseline_button)
-        layout.addWidget(shape_group)
+        layout.addWidget(CollapsibleSection.from_group(shape_group))
         self._avatar_shape_refreshing = False
         self._refresh_avatar_skeleton_compatibility()
 
@@ -5858,7 +5871,7 @@ class NexusMainWindow(QMainWindow):
         self._unresolved_skin_preview_fingerprint = None
         self._unresolved_batch_preview = None
         self._refresh_unresolved_skin_controls()
-        layout.addWidget(unresolved_group)
+        layout.addWidget(CollapsibleSection.from_group(unresolved_group))
 
         bone_group = QGroupBox("Bone Hierarchy")
         bone_form = QFormLayout(bone_group)
@@ -5878,7 +5891,7 @@ class NexusMainWindow(QMainWindow):
         self.rig_bone_combo = QComboBox()
         self.rig_bone_combo.currentIndexChanged.connect(self._refresh_collada_bind_override_controls)
         bone_form.addRow("Pose / weight bone", self.rig_bone_combo)
-        layout.addWidget(bone_group)
+        layout.addWidget(CollapsibleSection.from_group(bone_group))
 
         weight_group = QGroupBox("Vertex Weights")
         weight_layout = QVBoxLayout(weight_group)
@@ -5919,7 +5932,7 @@ class NexusMainWindow(QMainWindow):
         )
         auto_weight_button.clicked.connect(self.auto_weight_active_mesh)
         weight_layout.addWidget(auto_weight_button)
-        layout.addWidget(weight_group)
+        layout.addWidget(CollapsibleSection.from_group(weight_group))
 
         paint_group = QGroupBox("Weight Painting")
         paint_form = QFormLayout(paint_group)
@@ -6001,7 +6014,7 @@ class NexusMainWindow(QMainWindow):
         restore_weights_button = QPushButton("Restore Original Weights")
         restore_weights_button.clicked.connect(self.restore_original_weights)
         paint_form.addRow(restore_weights_button)
-        layout.addWidget(paint_group)
+        layout.addWidget(CollapsibleSection.from_group(paint_group))
 
         transfer_group = QGroupBox("Controlled Weight Transfer")
         transfer_form = QFormLayout(transfer_group)
@@ -6063,7 +6076,7 @@ class NexusMainWindow(QMainWindow):
             "Transfer uses rest geometry in world space. Equal vertex counts do not establish correspondence. "
             "Ruth2 unresolved candidates are never accepted as source or target bindings."
         ))
-        layout.addWidget(transfer_group)
+        layout.addWidget(CollapsibleSection.from_group(transfer_group))
 
         fit_group = QGroupBox("Clothing Fit Diagnostics")
         fit_form = QFormLayout(fit_group)
@@ -6165,7 +6178,7 @@ class NexusMainWindow(QMainWindow):
         )
         self.clothing_fit_report.setWordWrap(True)
         fit_form.addRow(self.clothing_fit_report)
-        layout.addWidget(fit_group)
+        layout.addWidget(CollapsibleSection.from_group(fit_group))
         self._clothing_fit_worker = None
         self._clothing_fit_progress_dialog = None
         self._clothing_geometry_worker = None
@@ -6186,11 +6199,12 @@ class NexusMainWindow(QMainWindow):
         pose_button.setToolTip("Apply absolute local translation and XYZ rotation; deformation is calculated from the stored rest shape.")
         pose_button.clicked.connect(self.pose_active_bone)
         pose_form.addRow(pose_button)
-        layout.addWidget(pose_group)
+        layout.addWidget(CollapsibleSection.from_group(pose_group))
         self.rig_status = QLabel("Create a skeleton, add bones, select a mesh, and bind it to begin.")
         self.rig_status.setWordWrap(True)
-        layout.addWidget(self.rig_status)
-        layout.addWidget(QLabel(
+        check_group = QGroupBox("Rigged DAE Check")
+        check_layout = QVBoxLayout(check_group)
+        check_layout.addWidget(QLabel(
             "Rigged DAE export is limited to the built-in classic 26-joint profile, at most four normalized influences "
             "per vertex, and meshes with weights on every vertex. Viewer upload and in-world deformation still need owner validation."
         ))
@@ -6200,7 +6214,9 @@ class NexusMainWindow(QMainWindow):
             "This does not predict garment fit or certify viewer deformation."
         )
         preflight_button.clicked.connect(self.preflight_active_rig)
-        layout.addWidget(preflight_button)
+        check_layout.addWidget(preflight_button)
+        layout.addWidget(CollapsibleSection.from_group(check_group))
+        layout.addWidget(self.rig_status)
         layout.addStretch(1)
         self.rig_skeleton_combo.currentIndexChanged.connect(self._refresh_rig_bones)
         self.rig_bone_combo.currentIndexChanged.connect(self._select_rig_bone_in_tree)
@@ -8856,6 +8872,8 @@ class NexusMainWindow(QMainWindow):
 
     def _utilities_page(self):
         page, layout = self._page_layout("Project and Interchange")
+        interchange_group = QGroupBox("Import, Export and Recovery")
+        interchange_layout = QVBoxLayout(interchange_group)
         for label, callback in (("Import Model…", self.import_model),
                                 ("Export OpenSim COLLADA (.dae)…", lambda: self.export_model("dae")),
                                 ("Export Selected OBJ…", lambda: self.export_model("obj")),
@@ -8863,7 +8881,8 @@ class NexusMainWindow(QMainWindow):
                                 ("Create Recovery Checkpoint…", self.write_checkpoint)):
             button = QPushButton(label)
             button.clicked.connect(callback)
-            layout.addWidget(button)
+            interchange_layout.addWidget(button)
+        layout.addWidget(CollapsibleSection.from_group(interchange_group, expanded=True))
         live_mesh_group = QGroupBox("Aurora Viewer Live Mesh Preview")
         live_mesh_layout = QVBoxLayout(live_mesh_group)
         live_mesh_layout.addWidget(self._notice_label(
@@ -8909,7 +8928,7 @@ class NexusMainWindow(QMainWindow):
         for button in (self.live_mesh_start_button, self.live_mesh_send_button, self.live_mesh_stop_button):
             live_mesh_buttons.addWidget(button)
         live_mesh_layout.addLayout(live_mesh_buttons)
-        layout.addWidget(live_mesh_group)
+        layout.addWidget(CollapsibleSection.from_group(live_mesh_group))
         layout.addWidget(self._notice_label(
             "Available standalone formats: BLEND mesh subset, DAE, glTF/GLB, MA mesh subset, OBJ, STL and 3DS. "
             "MAX, FBX and STEP are not yet available in this shell."

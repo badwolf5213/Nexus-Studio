@@ -91,6 +91,15 @@ def main() -> int:
                 raise RuntimeError(f"Control not found: {title}")
             return found[0]
 
+        # The avatar preview controls sit in a section that starts closed.
+        sections = window.descendants(title="Avatar Shape Preview")
+        if not sections:
+            raise RuntimeError("Section not found: Avatar Shape Preview")
+        if sections[0].element_info.control_type == "CheckBox":
+            sections[0].toggle()
+        else:
+            sections[0].invoke()
+        time.sleep(1)
         control("Button", "Preview Pinned Viewer Mesh").invoke()
         time.sleep(3)
         screenshot(shots, "2-single-mesh")

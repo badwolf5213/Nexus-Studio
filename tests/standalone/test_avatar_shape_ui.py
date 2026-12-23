@@ -45,7 +45,38 @@ class AvatarShapePanelTests(unittest.TestCase):
         self.window.close()
         self.settings_dir.cleanup()
 
+    def _open_every_section(self):
+        from nexus_studio.qt_app import CollapsibleSection
+        for section in self.window.command_tabs.findChildren(CollapsibleSection):
+            section.toggle.setChecked(True)
+
+    def test_every_command_tab_uses_sections_that_open_and_close(self):
+        from PySide6.QtWidgets import QGroupBox
+        from nexus_studio.qt_app import CollapsibleSection
+        self.window.show()
+        tabs = self.window.command_tabs
+        for index in range(tabs.count()):
+            tabs.setCurrentIndex(index)
+            self.app.processEvents()
+            sections = tabs.widget(index).findChildren(CollapsibleSection)
+            with self.subTest(tab=tabs.tabText(index)):
+                self.assertGreaterEqual(len(sections), 2)
+                self.assertTrue(sections[0].expanded)
+                titles = [section.toggle.text() for section in sections]
+                self.assertEqual(len(titles), len(set(titles)))
+                self.assertNotIn("", titles)
+                for group in tabs.widget(index).findChildren(QGroupBox):
+                    self.assertTrue(any(section.isAncestorOf(group) for section in sections), group.title())
+                for section in sections:
+                    before = section.expanded
+                    self.assertEqual(before, section.content.isVisible())
+                    section.toggle.click()
+                    self.assertEqual(not before, section.content.isVisible())
+                    section.toggle.click()
+                    self.assertEqual(before, section.content.isVisible())
+
     def test_escape_closes_reference_preview_from_the_panel(self):
+        self._open_every_section()
         from PySide6.QtCore import Qt
         from PySide6.QtTest import QTest
         self.window.show()
@@ -78,6 +109,7 @@ class AvatarShapePanelTests(unittest.TestCase):
         window.resize(width + 1500, 1030)
         window.show()
         window.resizeDocks([window.command_dock], [width], Qt.Orientation.Horizontal)
+        self._open_every_section()
         tabs = window.command_tabs
         for index in range(tabs.count()):
             tabs.setCurrentIndex(index)
@@ -91,6 +123,7 @@ class AvatarShapePanelTests(unittest.TestCase):
         from PySide6.QtCore import Qt
         self.window.resize(1920, 1030)
         self.window.show()
+        self._open_every_section()
         tabs = self.window.command_tabs
         for width in (320, 400, 490, 840):
             self.window.resizeDocks([self.window.command_dock], [width], Qt.Orientation.Horizontal)
