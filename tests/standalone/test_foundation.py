@@ -4242,7 +4242,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 source = Path(directory) / "slow.obj"
                 source.write_text("ignored by test importer", encoding="utf-8")
-                with patch("nexus_studio.qt_app.import_asset", side_effect=slow_import), \
+                with patch("nexus_studio.background_workers.import_asset", side_effect=slow_import), \
                      patch.object(QFileDialog, "getOpenFileName", return_value=(str(source), "")):
                     window.import_model()
                     self.assertTrue(entered.wait(3), "import worker did not start")
@@ -4325,7 +4325,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.app.processEvents()
 
     def test_export_publication_failure_restores_existing_file_set(self):
-        from nexus_studio.qt_app import _ExportWorker
+        from nexus_studio.background_workers import _ExportWorker
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -4344,7 +4344,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                     raise OSError("simulated sidecar publication error")
                 return real_replace(source, destination)
 
-            with patch("nexus_studio.qt_app.os.replace", side_effect=fail_on_texture_publish):
+            with patch("nexus_studio.background_workers.os.replace", side_effect=fail_on_texture_publish):
                 with self.assertRaisesRegex(OSError, "simulated sidecar"):
                     _ExportWorker._publish(staging, target)
             self.assertEqual("original DAE", target.read_text(encoding="utf-8"))
@@ -4352,7 +4352,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertFalse(list(root.glob(".nexus-export-backup-*")))
 
     def test_export_cancellation_during_publication_restores_existing_file_set(self):
-        from nexus_studio.qt_app import _ExportCancelled, _ExportWorker
+        from nexus_studio.background_workers import _ExportCancelled, _ExportWorker
 
         cancel = threading.Event()
         with tempfile.TemporaryDirectory() as directory:
@@ -4373,7 +4373,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                     cancel.set()
                 return result
 
-            with patch("nexus_studio.qt_app.os.replace", side_effect=cancel_after_first_install):
+            with patch("nexus_studio.background_workers.os.replace", side_effect=cancel_after_first_install):
                 with self.assertRaises(_ExportCancelled):
                     _ExportWorker._publish(staging, target, cancel)
             self.assertEqual("old DAE", target.read_text(encoding="utf-8"))
