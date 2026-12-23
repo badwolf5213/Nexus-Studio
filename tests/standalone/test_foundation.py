@@ -4622,6 +4622,33 @@ class DesktopShellWiringTests(unittest.TestCase):
             second.deleteLater()
             self.app.processEvents()
 
+    def test_unmaximized_size_survives_maximized_reopening(self):
+        settings_path = Path(self.settings_dir.name) / "maximized.ini"
+        settings = self.qsettings_class(str(settings_path), self.qsettings_class.Format.IniFormat)
+        window = self._new_window(settings)
+        window._confirm_discard = lambda: True
+        window.setGeometry(20, 30, 700, 520)
+        window.show()
+        self.app.processEvents()
+        window._save_application_session()
+        self.assertEqual("[20, 30, 700, 520]", settings.value("standalone/window_normal_rect"))
+        window.showMaximized()
+        for _ in range(3):
+            window.close()
+            window.deleteLater()
+            self.app.processEvents()
+            window = self._new_window(settings)
+            window._confirm_discard = lambda: True
+            window.show()
+            self.app.processEvents()
+            self.assertTrue(window.isMaximized())
+            self.assertEqual("[20, 30, 700, 520]", settings.value("standalone/window_normal_rect"))
+        window.close()
+        for damaged in ("no", "[1,2]", "[0,0,-5,9]", '["a",0,1,1]', "null"):
+            settings.setValue("standalone/window_normal_rect", damaged)
+            self.assertIsNone(window._saved_normal_rect())
+        window.deleteLater()
+
     def test_command_sections_and_scroll_positions_are_remembered(self):
         settings_path = Path(self.settings_dir.name) / "sections.ini"
         settings = self.qsettings_class(str(settings_path), self.qsettings_class.Format.IniFormat)

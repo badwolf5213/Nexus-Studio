@@ -21,11 +21,12 @@ from pathlib import Path
 
 try:
     from PySide6.QtCore import (
-        QByteArray, QBuffer, QEvent, QIODevice, QObject, QPointF, QRectF, QRunnable, QSettings, QUrl,
+        QByteArray, QBuffer, QEvent, QIODevice, QObject, QPointF, QRect, QRectF, QRunnable, QSettings, QUrl,
         QStandardPaths, QThreadPool, Qt, QSignalBlocker, QTimer, Signal, Slot, qVersion,
     )
     from PySide6.QtGui import (
-        QAction, QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QMatrix4x4, QPainter,
+        QAction, QBrush, QColor, QDesktopServices, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient,
+        QMatrix4x4, QPainter,
         QPainterPath, QPen, QPixmap, QPolygonF, QShortcut, QSurfaceFormat, QTransform, QVector4D,
     )
     from PySide6.QtOpenGL import QOpenGLBuffer, QOpenGLShader, QOpenGLShaderProgram, QOpenGLTexture
@@ -111,6 +112,9 @@ from .clothing_fit_workers import _ClothingFitWorker, _GeometryFitWorker
 from .skin_mirror import match_mirrored_vertices
 from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
+
+# Purple and dark blue from the Nexus logo, ending in turquoise.
+_TITLE_BAR_COLORS = ((0.0, "#6b1fd6"), (0.45, "#123fc4"), (1.0, "#00b0bd"))
 
 _STYLE = """
 QMainWindow, QWidget { background: #111820; color: #dce6ed; }
@@ -2168,6 +2172,8 @@ class _ButtonGrid(QGridLayout):
 class NexusMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        if sys.platform == "win32":
+            self._extend_into_title_bar()
         # Child size hints must not prevent restoring narrow user workspaces.
         self.setMinimumSize(580, 480)
         self.setWindowTitle("Nexus Studio — 3D Modeling")
@@ -2352,6 +2358,7 @@ class NexusMainWindow(QMainWindow):
         geometry = self.settings.value("standalone/window_geometry")
         if isinstance(geometry, QByteArray) and geometry:
             self.restoreGeometry(geometry)
+            self._restore_normal_rect()
         state = self.settings.value("standalone/window_state")
         if isinstance(state, QByteArray) and state:
             self.restoreState(state, 1)
@@ -2376,6 +2383,26 @@ class NexusMainWindow(QMainWindow):
         self._restore_last_used_controls()
         self._restore_command_panel()
         self._sync_active_view_control()
+
+    def _saved_normal_rect(self) -> QRect | None:
+        try:
+            values = json.loads(self.settings.value("standalone/window_normal_rect", "") or "null")
+        except (ValueError, TypeError):
+            return None
+        if (not isinstance(values, list) or len(values) != 4
+                or any(type(value) is not int or abs(value) > 100_000 for value in values)):
+            return None
+        rect = QRect(*values)
+        return rect if rect.isValid() else None
+
+    def _restore_normal_rect(self):
+        """Undo Qt shrinking the un-maximized size of a window with a painted title bar."""
+        rect = self._saved_normal_rect()
+        if rect is None or not self.isMaximized():
+            return
+        self.setWindowState(Qt.WindowState.WindowNoState)
+        self.setGeometry(rect)
+        self.setWindowState(Qt.WindowState.WindowMaximized)
 
     def _command_sections(self) -> dict[str, CollapsibleSection]:
         """Map "tab/section" titles to the sections of every command tab."""
@@ -2421,6 +2448,24 @@ class NexusMainWindow(QMainWindow):
             },
         }
 
+    def _extend_into_title_bar(self):
+        """Let the window paint its title bar; Windows keeps the title and buttons."""
+        self.setWindowFlag(Qt.WindowType.ExpandedClientAreaHint, True)
+        self.setWindowFlag(Qt.WindowType.NoTitleBarBackgroundHint, True)
+
+    def paintEvent(self, event):  # noqa: N802
+        super().paintEvent(event)
+        handle = self.windowHandle()
+        height = handle.safeAreaMargins().top() if handle is not None else 0
+        if height <= 0:
+            return
+        gradient = QLinearGradient(0, 0, self.width(), 0)
+        for position, color in _TITLE_BAR_COLORS:
+            gradient.setColorAt(position, QColor(color))
+        painter = QPainter(self)
+        painter.fillRect(QRect(0, 0, self.width(), height), gradient)
+        painter.end()
+
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         QTimer.singleShot(0, self, self._apply_pending_tab_scroll)
@@ -2451,6 +2496,11 @@ class NexusMainWindow(QMainWindow):
         if getattr(self, "_session_restoring", False):
             return
         self.settings.setValue("standalone/window_geometry", self.saveGeometry())
+        resized = bool(self.windowState() & (Qt.WindowState.WindowMaximized | Qt.WindowState.WindowFullScreen
+                                             | Qt.WindowState.WindowMinimized))
+        if not resized or self._saved_normal_rect() is None:
+            rect = self.normalGeometry() if resized else self.geometry()
+            self.settings.setValue("standalone/window_normal_rect", json.dumps(list(rect.getRect())))
         self.settings.setValue("standalone/window_state", self.saveState(1))
         self.settings.setValue("standalone/command_tab", self.command_tabs.currentIndex())
         self.settings.setValue(
