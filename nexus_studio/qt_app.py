@@ -1288,10 +1288,8 @@ class NexusMainWindow(QMainWindow):
             pass
         mode = str(self.settings.value("standalone/transform_tool", "select"))
         self._set_transform_tool(mode if mode in {"select", "move", "rotate", "scale"} else "select")
-        selection_mode = str(self.settings.value("standalone/selection_mode", "object"))
-        selection_index = self.selection_mode.findData(selection_mode)
-        if selection_index >= 0:
-            self.selection_mode.setCurrentIndex(selection_index)
+        # Vertex, edge and polygon modes need a selected model, and Nexus starts without one,
+        # so the last selection mode is deliberately not restored.
         self.snap_toggle.setChecked(self.settings.value("standalone/snap_enabled", False, type=bool))
         try:
             self.snap_spacing.setValue(float(self.settings.value("standalone/snap_spacing", 0.25)))
@@ -1423,7 +1421,6 @@ class NexusMainWindow(QMainWindow):
         self.settings.setValue(
             "standalone/command_panel", json.dumps(self._command_panel_state(), separators=(",", ":")))
         self.settings.setValue("standalone/transform_tool", self.transform_tool.currentData() or "select")
-        self.settings.setValue("standalone/selection_mode", self.selection_mode.currentData() or "object")
         self.settings.setValue("standalone/snap_enabled", self.snap_toggle.isChecked())
         self.settings.setValue("standalone/snap_spacing", self.snap_spacing.value())
         controls = {}
@@ -11748,6 +11745,23 @@ class NexusMainWindow(QMainWindow):
         QMessageBox.warning(self, "Nexus Studio", message)
 
 
+def _close_splash_for_questions(splash: QSplashScreen) -> QTimer:
+    """Never let the always-on-top splash hide a message that waits for an answer."""
+    watcher = QTimer(splash)
+    watcher.setInterval(100)
+
+    def check():
+        if not splash.isVisible():
+            watcher.stop()
+        elif QApplication.activeModalWidget() is not None:
+            watcher.stop()
+            splash.close()
+
+    watcher.timeout.connect(check)
+    watcher.start()
+    return watcher
+
+
 def main(argv: list[str] | None = None) -> int:
     # Request a broadly supported desktop OpenGL profile before Qt creates any
     # viewport contexts. The shader path intentionally targets GLSL 1.20.
@@ -11821,6 +11835,7 @@ def main(argv: list[str] | None = None) -> int:
             painter.end()
             splash = QSplashScreen(splash_pixmap, Qt.WindowType.WindowStaysOnTopHint)
             splash.show()
+            _close_splash_for_questions(splash)
             application.processEvents()
     window = NexusMainWindow()
     if branding_dir is not None:

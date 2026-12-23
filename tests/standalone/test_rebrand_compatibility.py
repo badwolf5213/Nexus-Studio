@@ -154,6 +154,50 @@ print(events["closed"] - events["opened"])
         self.assertGreaterEqual(seconds, 2.9)
         self.assertLess(seconds, 6.0)
 
+    QUESTION_SCRIPT = """
+import time
+from unittest.mock import patch
+from PySide6.QtCore import QStandardPaths, QTimer
+from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QSplashScreen
+QStandardPaths.setTestModeEnabled(True)
+import nexus_studio.qt_app as app
+seen = {}
+
+def answer():
+    box = QApplication.activeModalWidget()
+    seen["splash_hidden"] = not any(
+        w.isVisible() for w in QApplication.topLevelWidgets() if isinstance(w, QSplashScreen))
+    box.accept()
+
+class Window(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        QTimer.singleShot(1000, answer)
+        QMessageBox.warning(self, "Nexus Studio", "A question during startup")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(500, self.finish)
+
+    def finish(self):
+        seen["window_open"] = self.isVisible()
+        QApplication.quit()
+
+with patch.object(app, "NexusMainWindow", Window), \\
+        patch.object(app, "copy_missing_user_files"), patch.object(app, "install_exception_logging"):
+    app.main(["nexus"])
+print(seen)
+"""
+
+    def test_splash_steps_aside_for_a_question_during_startup(self):
+        environment = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+        result = subprocess.run(
+            [sys.executable, "-c", self.QUESTION_SCRIPT], cwd=Path(__file__).resolve().parents[2],
+            env=environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertEqual("{'splash_hidden': True, 'window_open': True}",
+                         result.stdout.strip().splitlines()[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

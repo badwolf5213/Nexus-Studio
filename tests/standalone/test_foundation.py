@@ -3840,6 +3840,24 @@ class DesktopShellWiringTests(unittest.TestCase):
             window.deleteLater()
             self.app.processEvents()
 
+    def test_starting_after_closing_in_a_component_mode_asks_nothing(self):
+        from PySide6.QtCore import QSettings
+
+        with tempfile.TemporaryDirectory() as directory:
+            for mode in ("vertex", "edge", "face"):
+                with self.subTest(mode):
+                    settings = QSettings(str(Path(directory) / f"{mode}.ini"), QSettings.Format.IniFormat)
+                    settings.setValue("standalone/selection_mode", mode)
+                    with patch("nexus_studio.qt_app.QMessageBox.warning") as warning:
+                        window = self._new_window(settings)
+                    try:
+                        warning.assert_not_called()
+                        self.assertEqual("object", window.selection_mode.currentData())
+                    finally:
+                        window.close()
+                        window.deleteLater()
+                        self.app.processEvents()
+
     def test_nyx_stop_button_cancels_the_running_request(self):
         from nexus_studio.alice_service import ProviderStatus
 
