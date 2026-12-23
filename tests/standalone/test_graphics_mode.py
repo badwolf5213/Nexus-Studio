@@ -53,6 +53,15 @@ class ShaderSwitchTests(unittest.TestCase):
         self.assertNotIn("u_override_color",
                          [args[0] for name, args in calls if name == "setUniformValue"])
 
+    def test_viewport_only_calls_functions_qt_provides(self):
+        # A missing function drops every viewport to the slow CPU renderer.
+        import inspect
+        import re
+        from PySide6.QtGui import QOpenGLFunctions
+        names = set(re.findall(r"_gl\.(gl[A-Z]\w*)\(", inspect.getsource(ViewportCanvas)))
+        self.assertIn("glDrawArrays", names)
+        self.assertEqual([], sorted(name for name in names if not hasattr(QOpenGLFunctions, name)))
+
 
 if __name__ == "__main__":
     unittest.main()

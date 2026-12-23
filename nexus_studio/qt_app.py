@@ -920,6 +920,7 @@ class ViewportCanvas(QOpenGLWidget):
                 varying vec4 v_color;
                 void main() {
                     gl_Position = u_mvp * vec4(a_position, 1.0);
+                    gl_PointSize = 7.0;
                     float light = u_lighting == 0 ? 1.0 :
                         (0.30 + 0.70 * max(0.0, dot(normalize(a_normal), normalize(vec3(0.35, -0.45, 0.82)))));
                     v_color = u_override_color == 0 ? vec4(a_color.rgb * light, a_color.a) : u_color;
@@ -1063,7 +1064,8 @@ class ViewportCanvas(QOpenGLWidget):
                                3, 0x0001, 0, 0, 0, (0.14, 0.82, 0.76, 1.0))
                 self._gl.glDepthFunc(0x0201)  # restore GL_LESS for the next frame's geometry
             if self._geometry.point_vertices:
-                self._gl.glPointSize(7.0)
+                # QOpenGLFunctions has no glPointSize; the shader sets the size.
+                self._gl.glEnable(0x8642)  # GL_PROGRAM_POINT_SIZE
                 self._draw(point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 3)
             self._program.release()
             self._draw_labels()
