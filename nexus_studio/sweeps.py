@@ -53,6 +53,19 @@ def resized(settings, value: float) -> dict[str, float]:
     return {key: value if key == name else settings[key] * value / settings[name] for key in SIZES}
 
 
+def drawn_problem(shape) -> str | None:
+    """Why a copy of a drawn line cannot be a section, or ``None``."""
+    def number(value):
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+    if not isinstance(shape, dict) or set(shape) != {"vertices", "spline"} or not isinstance(shape["vertices"], list):
+        return "The section is incomplete"
+    if any(not isinstance(spot, (list, tuple)) or len(spot) != 3 or not all(map(number, spot))
+           or max(map(abs, spot)) > MOST for spot in shape["vertices"]):
+        return "The section has invalid points"
+    return line_problem(shape["spline"], len(shape["vertices"]))
+
+
 def settings_problem(values) -> str | None:
     def number(value):
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
@@ -63,12 +76,7 @@ def settings_problem(values) -> str | None:
     if section == CUSTOM and shape is None:
         return "Click Pick Shape, then click the line you want to use as the section"
     if shape is not None:
-        if not isinstance(shape, dict) or set(shape) != {"vertices", "spline"} or not isinstance(shape["vertices"], list):
-            return "The Sweep section is incomplete"
-        if any(not isinstance(spot, (list, tuple)) or len(spot) != 3 or not all(map(number, spot))
-               or max(map(abs, spot)) > MOST for spot in shape["vertices"]):
-            return "The Sweep section has invalid points"
-        wrong = line_problem(shape["spline"], len(shape["vertices"]))
+        wrong = drawn_problem(shape)
         if wrong:
             return wrong
     if any(not number(values[key]) or not 1e-6 <= values[key] <= MOST
@@ -256,8 +264,11 @@ def _path(line: Outline, up, banking: bool):
 
 
 def _stand(flat, side, up, bend, stretch):
-    """Section spots around one corner or all corners of the path, cut off where two stretches meet."""
-    spots = flat[:, 0, None] * side[..., None, :] + flat[:, 1, None] * up[..., None, :]
+    """Section spots around one corner or all corners of the path, cut off where two stretches meet.
+
+    ``flat`` is one section for all of them, or one for each.
+    """
+    spots = flat[..., 0, None] * side[..., None, :] + flat[..., 1, None] * up[..., None, :]
     return spots + (spots * bend[..., None, :]).sum(axis=-1, keepdims=True) * (
         bend * np.asarray(stretch)[..., None])[..., None, :]
 
@@ -266,6 +277,26 @@ def _colors(sharp, strips: int, closed: bool, smooth: bool) -> list[list[int]]:
     """Which of three colors each strip has. Strips that share one look round together."""
     groups = _strip_groups(sharp if smooth else np.ones(len(sharp), dtype=bool), strips, closed)
     return [[bit for bit in range(3) if group >> bit & 1] for group in groups]
+
+
+def _skin(path, lines, reaches, start: int, count: int, settings, sides) -> None:
+    """Add the polygons between the sections along one path. ``start`` is the number of its first corner."""
+    levels = len(path) if path.closed else len(path) - 1
+    travel, back = _texture_lengths(path), settings["flip"]
+    across = _colors(path.sharp, levels, path.closed, settings["smooth_path"])
+    for line, reach in zip(lines, reaches):
+        strips = len(line) if line.closed else len(line) - 1
+        around = _colors(line.sharp, strips, line.closed, settings["smooth_section"])
+        for level in range(levels):
+            low, high = start + level * count, start + (level + 1) % len(path) * count
+            for strip in range(strips):
+                after = (strip + 1) % len(line)
+                face = (low + strip, low + after, high + after, high + strip)
+                uv = [(reach[strip], travel[level]), (reach[strip + 1], travel[level]),
+                      (reach[strip + 1], travel[level + 1]), (reach[strip], travel[level + 1])]
+                group = sum(1 << 3 * a + b for a in across[level] for b in around[strip])
+                sides.append((face[::-1] if back else face, uv[::-1] if back else uv, group))
+        start += len(line)
 
 
 def swept(vertices, spline, settings):
@@ -279,33 +310,17 @@ def swept(vertices, spline, settings):
         raise SceneError(f"That would make more than {MAX_FACES:,} polygons. Lower the Steps of the line or the section")
     filled = _caps(section, groups, _UP) or () if groups else ()
     own = (flat - flat.min(axis=0))[:, :2].tolist()
+    reaches = [_texture_lengths(line) for line in section]
     up = np.array(settings["direction"], dtype=float)
     up /= np.linalg.norm(up)
     points, sides, caps, base = [], [], [], 0
     for path in paths:
         side, ups, bend, stretch, _along = _path(path, up, settings["banking"])
         points.append((path.points[:, None] + _stand(flat, side, ups, bend, stretch)).reshape(-1, 3))
-        levels = len(path) if path.closed else len(path) - 1
-        travel, start = _texture_lengths(path), base
-        across = _colors(path.sharp, levels, path.closed, settings["smooth_path"])
-        for line in section:
-            strips = len(line) if line.closed else len(line) - 1
-            around = _colors(line.sharp, strips, line.closed, settings["smooth_section"])
-            reach = _texture_lengths(line)
-            back = settings["flip"]
-            for level in range(levels):
-                low, high = start + level * count, start + (level + 1) % len(path) * count
-                for strip in range(strips):
-                    after = (strip + 1) % len(line)
-                    face = (low + strip, low + after, high + after, high + strip)
-                    uv = [(reach[strip], travel[level]), (reach[strip + 1], travel[level]),
-                          (reach[strip + 1], travel[level + 1]), (reach[strip], travel[level + 1])]
-                    group = sum(1 << 3 * a + b for a in across[level] for b in around[strip])
-                    sides.append((face[::-1] if back else face, uv[::-1] if back else uv, group))
-            start += len(line)
+        _skin(path, section, reaches, base, count, settings, sides)
         if not path.closed:
             for wanted, spot, backward in ((settings["cap_start"], base, not settings["flip"]),
-                                           (settings["cap_end"], base + levels * count, settings["flip"])):
+                                           (settings["cap_end"], base + (len(path) - 1) * count, settings["flip"])):
                 for corners in filled if wanted else ():
                     corners = corners[::-1] if backward else corners
                     caps.append((tuple(spot + index for index in corners), [tuple(own[index]) for index in corners], 0))

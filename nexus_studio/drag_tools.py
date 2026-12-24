@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude, Lathe and Sweep for a whole line.
+"""Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude, Lathe, Sweep and Loft for a whole line.
 
 A drag only shows a preview. The scene changes once, as one undo step, when the mouse
 button is let go. Bevel has a second handle that reshapes the outline of the last bevel.
@@ -16,6 +16,8 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
 from .groups import selection_target
 from .line_models import LEAST, lathe_places, surface_maker, with_maker
+from .loft_tools import nearest_place
+from .lofts import MAX_ANGLE, changed, loft_places, loft_track, room
 from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
 from .poly_tool_panels import TargetWeld
 from .poly_tools import connect_edges, edge_places, slide_room
@@ -46,12 +48,17 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
               "Drag the Axis square to move the axis, or the Degrees square to turn less than all the way round."),
     "sweep": ("Sweep", "object", "Run a shape along this line, for pipes, railings, frames and trim",
               "Drag the Size square to make it thicker or thinner. Choose another shape with Section."),
+    "loft": ("Loft", "object", "Stretch a surface over several shapes along this line, for vases, sleeves and car parts",
+             "Drag a shape's square along the line. Drag the Size and Angle squares to change that shape."),
 }
-_FOR_LINES = ("raise", "lathe", "sweep")
-_MAKERS = {"amount": "extrude", "axis": "lathe", "degrees": "lathe", "size": "sweep", "angle": "sweep"}
-_KEPT = ("amount", "degrees", "size", "angle", "slide")  # these start from the value they have
+_FOR_LINES = ("raise", "lathe", "sweep", "loft")
+_MAKERS = {"amount": "extrude", "axis": "lathe", "degrees": "lathe", "size": "sweep", "angle": "sweep",
+           "place": "loft", "loft_size": "loft", "loft_angle": "loft"}
+_LOFT = {"place": "place", "loft_size": "scale", "loft_angle": "angle"}  # handle -> setting of a shape
+_KEPT = ("amount", "degrees", "size", "angle", "slide", *_LOFT)  # these start from the value they have
 _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer",
-          "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide"}
+          "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide",
+          "place": "Place", "loft_size": "Size", "loft_angle": "Angle"}
 _ARROWS = ("extrude", "height", "amount")
 
 
@@ -62,7 +69,8 @@ class DragTools:
         self.window = window
         self.tool = None
         self.separate = False
-        self.picking = False  # the next click chooses the section of Sweep
+        self.picking = False  # the next click chooses the section of Sweep or a shape for Loft
+        self.loft_shape = 0  # the shape of Loft whose squares are shown
         self.drag = None
         self._last = None  # the newest Bevel or Connect, while it can still be changed
         self.segments, self.pinch = 1, 0.0  # of Connect
@@ -98,7 +106,12 @@ class DragTools:
             if wanted in ("lathe", "sweep") and not self._made(line, wanted):
                 if self.window._run(f"{wanted}_spline", {"object_id": line.id}) is None:
                     return
+            if wanted == "loft" and surface_maker(line, "loft") and not self._made(line, "loft"):  # switched off
+                if self.window._run("loft_spline", {"object_id": line.id}) is None:
+                    return
         self.set_tool(wanted)
+        if self.tool == "loft" and not self._made(self._line(), "loft"):
+            self._pick(True)  # there is nothing to show before the first shape
 
     # -- Connect -------------------------------------------------------------
 
@@ -164,21 +177,76 @@ class DragTools:
             return
         self.picking = on
         self.window.statusBar().showMessage(
-            "Click the line whose form should run along this one." if on else "", 15000)
+            "" if not on else "Click the line whose form should run along this one." if self.tool != "loft" else
+            "Click a line to use as the next shape." if self._made(self._line(), "loft") else
+            "Click the line to use as the shape at the start.", 15000)
         self.window._refresh_tool_row()
         self.window.sweep_panel.refresh()
+        self.window.loft_panel.refresh()
+
+    # -- the shapes of Loft --------------------------------------------------
+
+    def add_shape(self):
+        """The next click on another line adds it as a shape. Asking again stops it."""
+        wanted = not self.picking
+        if self.tool != "loft":
+            self.toggle("loft")
+        self._pick(wanted and self.tool == "loft")
+
+    def shapes(self) -> list:
+        """The shapes on the selected path."""
+        line = self._line()
+        maker = surface_maker(line, "loft") if line is not None else None
+        return maker["parameters"]["shapes"] if maker else []
+
+    def choose_shape(self, index: int):
+        self.loft_shape = index
+        self.window._refresh_tool_row()
+        self.window.loft_panel.refresh()
+
+    def change_loft(self, obj, **values):
+        """Change Loft, and keep the same shape chosen when that changes their order."""
+        index = values.get("index")
+        old = surface_maker(obj, "loft")["parameters"]["shapes"]
+        if self.window._run("loft_spline", {"object_id": obj.id, **values}) is None:
+            return
+        if index is not None and "place" in values:
+            self.choose_shape(sum(item["place"] < values["place"] for number, item in enumerate(old) if number != index))
+
+    def remove_shape(self):
+        line, shapes = self._line(), self.shapes()
+        if line is None or not shapes:
+            return
+        index = min(self.loft_shape, len(shapes) - 1)
+        if self.window._run("loft_spline", {"object_id": line.id, "index": index, "remove": True}) is not None:
+            self.choose_shape(max(0, index - 1))
+
+    def _shape_picked(self, line, object_id: str):
+        before = {item["place"] for item in self.shapes()}
+        if self.window._run("loft_spline", {"object_id": line.id, "section_id": object_id}) is None:
+            return
+        shapes = self.shapes()
+        self.choose_shape(next(index for index, item in enumerate(shapes) if item["place"] not in before))
+        if len(shapes) > 1:
+            self._pick(False)
+        else:
+            self.window.statusBar().showMessage(
+                "Now click the line for the other end. The same line works too. Or click Done to keep one shape.", 15000)
 
     def _picked(self, object_id: str):
         line, other = self._line(), self.window.scene.objects.get(object_id)
         if other is None or other.spline is None or other is line:
             self.window.statusBar().showMessage("Click another line, rectangle, circle or arc.", 6000)
             return
+        if self.tool == "loft":
+            self._shape_picked(line, object_id)
+            return
         if self.window._run("sweep_spline", {"object_id": line.id, "section_id": object_id}) is not None:
             self._pick(False)
 
     @staticmethod
     def _made(obj, kind: str):
-        """The settings of a working Extrude, Lathe or Sweep, or ``None``."""
+        """The settings of a working Extrude, Lathe, Sweep or Loft, or ``None``."""
         found = surface_maker(obj, kind)
         return found["parameters"] if found and found["enabled"] else None
 
@@ -210,6 +278,7 @@ class DragTools:
             self._last = None
         if self.tool == "connect" and self._last is not None and self.window.scene.selected_edges != self._last["made"]:
             self._last = None  # other edges were selected
+        self.loft_shape = max(0, min(self.loft_shape, len(self.shapes()) - 1))
 
     # -- handles ----------------------------------------------------------
 
@@ -243,6 +312,12 @@ class DragTools:
             return [("axis", found["axis"], found["across"]), ("degrees", found["corner"], found["turn"])]
         if self.tool == "sweep":
             return sweep_places(obj)["handles"] if self._made(obj, "sweep") else []
+        if self.tool == "loft":
+            if not self._made(obj, "loft"):
+                return []
+            found = loft_places(obj, self.loft_shape)
+            return [*((f"place:{index}", spot, (0.0, 0.0, 1.0)) for index, spot in enumerate(found["middles"])),
+                    *found["handles"]]
         if self.tool == "connect":
             if self._last is None:
                 return []
@@ -321,14 +396,16 @@ class DragTools:
                 if length < 1e-6 or _travel_along(canvas, world, along, QPointF(), QPointF(1, 1)) is None:
                     dx, dy, length = 0.0, -1.0, 1.0  # it points at the viewer, so the arrow stands up
                 spot = (foot[0] + _ARROW * dx / length, foot[1] + _ARROW * dy / length)
-            elif self.tool == "sweep":  # a thin pipe has its squares far enough apart to grab
+            elif self.tool == "sweep" or what in ("loft_size", "loft_angle"):
+                # a thin pipe has its squares far enough apart to grab
                 middle = project_world_point(canvas.state, *_size(canvas), _transform_point(
-                    matrix, sweep_places(obj)["middle"]))
+                    matrix, sweep_places(obj)["middle"] if self.tool == "sweep" else
+                    places[min(self.loft_shape, len(places) - 3)][1]))
                 dx, dy = (0.0, 0.0) if middle is None else (foot[0] - middle[0][0], foot[1] - middle[0][1])
-                length, least = math.hypot(dx, dy), 28.0 if what == "size" else 58.0
+                length, least = math.hypot(dx, dy), 28.0 if what.endswith("size") else 58.0
                 if middle is not None and length < least:
                     if length < 1e-6:
-                        dx, dy, length = (1.0, 0.0, 1.0) if what == "size" else (0.0, -1.0, 1.0)
+                        dx, dy, length = (1.0, 0.0, 1.0) if what.endswith("size") else (0.0, -1.0, 1.0)
                     spot = (middle[0][0] + least * dx / length, middle[0][1] + least * dy / length)
             elif what == "chamfer" and found:
                 continue  # one of the two sides is enough
@@ -388,7 +465,10 @@ class DragTools:
     def _begin(self, canvas, what, point, on_handle) -> bool:
         window = self.window
         obj, parts = self._parts()
+        if what.startswith("place:"):
+            self.choose_shape(int(what[6:]))  # its other squares move there
         found = next((item for item in self.handles(canvas) if item[0] == what), None)
+        what = what.split(":")[0]
         if obj is None or found is None:
             return False
         reason = ("This object is protected." if obj.id in window.scene.protected_components else
@@ -408,7 +488,8 @@ class DragTools:
         begin = self._last["outline"] if what == "outline" else self._last["slide"] if what == "slide" else 0.0
         if what in _KEPT and what != "slide":
             settings = self._made(obj, _MAKERS[what]) or {}
-            begin = settings[measure(settings)] if what == "size" else settings.get(what, 0.0)
+            begin = (settings[measure(settings)] if what == "size" else
+                     settings["shapes"][self.loft_shape][_LOFT[what]] if what in _LOFT else settings.get(what, 0.0))
         self.drag = {"canvas": canvas, "what": what, "modifiers": obj.modifiers, "start": point, "world": found[3], "along": found[4],
                      "on_handle": on_handle, "object": obj, "shown": obj.mesh, "base": base, "parts": parts,
                      "height": height, "value": begin if what in _KEPT else 0.0, "begin": begin,
@@ -436,6 +517,8 @@ class DragTools:
             return "lathe_spline", {**target, "degrees": value}
         if what == "axis":
             return "lathe_spline", {**target, "axis": self._axis(value)}
+        if what in _LOFT:
+            return "loft_spline", {**target, "index": self.loft_shape, _LOFT[what]: value}
         if what in ("size", "angle"):
             return "sweep_spline", {**target, **self._section_change(value)}
         if what == "slide":
@@ -454,6 +537,30 @@ class DragTools:
         if self.drag["what"] == "angle":
             return {"angle": value}
         return resized(next(item for item in self.drag["modifiers"] if item["type"] == "sweep")["parameters"], value)
+
+    def _loft_shapes(self) -> list:
+        """The shapes as they were when the drag started."""
+        return next(item for item in self.drag["modifiers"] if item["type"] == "loft")["parameters"]["shapes"]
+
+    def _place(self, point: QPointF) -> float:
+        """The percent of the path under the mouse, between the neighbors of the shape."""
+        drag, scene = self.drag, self.window.scene
+        canvas, obj = drag["canvas"], drag["object"]
+        if "track" not in drag:
+            matrix = object_world_matrix(scene, obj.id)
+            drag["track"] = [(percent, _transform_point(matrix, spot)) for percent, spot in loft_track(obj)]
+            foot = project_world_point(canvas.state, *_size(canvas), drag["world"])[0]
+            drag["grip"] = (foot[0] - drag["start"].x(), foot[1] - drag["start"].y())
+
+        def project(spot):
+            seen = project_world_point(canvas.state, *_size(canvas), spot)
+            return None if seen is None else seen[0]
+
+        found = nearest_place(drag["track"], project, (point.x() + drag["grip"][0], point.y() + drag["grip"][1]))
+        if found is None:  # the path points at the viewer: up is further along
+            found = drag["begin"] + (drag["start"].y() - point.y()) / 2.0
+        low, high = room(self._loft_shapes(), self.loft_shape, obj.spline["closed"])
+        return min(high, max(low, float(round(found))))
 
     def _axis(self, value: float) -> list[float]:
         drag = self.drag
@@ -492,22 +599,26 @@ class DragTools:
             if math.hypot(away.x(), away.y()) < _START:
                 return
             drag["moving"] = True
-        value = drag["begin"] + self._amount(point)
-        if drag["what"] in ("degrees", "angle"):
+        value = self._place(point) if drag["what"] == "place" else drag["begin"] + self._amount(point)
+        if drag["what"] in ("degrees", "angle", "loft_angle"):
             step = window.angle_step.value() if window.angle_snap.isChecked() else 1.0
             value = round(value / step) * step
-            value = min(360.0, max(1.0, value)) if drag["what"] == "degrees" else (value + 180.0) % 360.0 - 180.0
+            if drag["what"] == "loft_angle":  # more than one turn twists the model further
+                value = min(MAX_ANGLE, max(-MAX_ANGLE, value))
+            else:
+                value = min(360.0, max(1.0, value)) if drag["what"] == "degrees" else (value + 180.0) % 360.0 - 180.0
         elif drag["what"] == "slide":
             value = min(1.0, max(-1.0, value))
-        elif window.snap_toggle.isChecked() and not self._in_percent():
+        elif window.snap_toggle.isChecked() and not self._in_percent() and drag["what"] != "place":
             value = window.snapping.step(value)
-        if drag["what"] == "size":  # never thinner than a tenth of a millimeter, or one percent
+        if drag["what"] in ("size", "loft_size"):  # never thinner than a tenth of a millimeter, or one percent
             value = max(0.01 if self._in_percent() else 0.0001, value)
         if drag["what"] in ("inset", "chamfer"):
             value = max(0.0, value)
         if drag["what"] in _MAKERS:
             drag["value"] = value
-            settings = (self._section_change(value) if drag["what"] in ("size", "angle") else
+            settings = ({"shapes": changed(self._loft_shapes(), self.loft_shape, **{_LOFT[drag["what"]]: value})}
+                        if drag["what"] in _LOFT else self._section_change(value) if drag["what"] in ("size", "angle") else
                         {drag["what"]: self._axis(value) if drag["what"] == "axis" else value})
             drag["object"].modifiers = with_maker(drag["modifiers"], _MAKERS[drag["what"]], **settings)
             window._refresh_transform_preview()
@@ -535,7 +646,7 @@ class DragTools:
     def _in_percent(self) -> bool:
         """Whether the size of a picked section is being dragged."""
         if self.drag["what"] != "size":
-            return False
+            return self.drag["what"] == "loft_size"
         return next(item for item in self.drag["modifiers"] if item["type"] == "sweep")["parameters"]["section"] == CUSTOM
 
     def _restore(self):
@@ -591,7 +702,9 @@ class DragTools:
             return ""
         if drag["what"] == "degrees":
             return f"Degrees {drag['value']:.0f}\u00b0"
-        if drag["what"] == "angle":
+        if drag["what"] == "place":
+            return f"Place {drag['value']:.0f}%"
+        if drag["what"] in ("angle", "loft_angle"):
             return f"Angle {drag['value']:.0f}\u00b0"
         if drag["what"] == "slide":
             return f"Slide {100.0 * drag['value']:.0f}"
@@ -643,7 +756,8 @@ class DragTools:
                 painter.setPen(QPen(QColor("#101820"), 1.6))
                 painter.setBrush(color)
                 painter.drawRect(QRectF(tip.x() - 6, tip.y() - 6, 12, 12))
-            pill(painter, QPointF(tip.x() + 14, tip.y() - 10), _WORDS[what])
+            pill(painter, QPointF(tip.x() + 14, tip.y() - 10),
+                 f"Shape {int(what[6:]) + 1}" if what.startswith("place:") else _WORDS[what])
 
     @staticmethod
     def cursor():

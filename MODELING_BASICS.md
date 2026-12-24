@@ -56,7 +56,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Attach splines to each other; a closed outline inside another one makes a hole
 - [x] Lathe a spline: button above the views, with squares to drag for the axis and the degrees
 - [x] Sweep: run a ready-made shape or your own drawn shape along a spline, with squares to drag for the size and angle
-- [ ] Loft along a path
+- [x] Loft along a path: a surface through several drawn shapes, with squares to drag for the place, size and angle of each
 - [ ] Modifier list to click through, with collapse
 - [x] Mirror, Bevel, Shell and Subdivision modifiers
 - [ ] Bend, Twist, Taper, Stretch, Noise, FFD boxes, Symmetry, Edit Poly

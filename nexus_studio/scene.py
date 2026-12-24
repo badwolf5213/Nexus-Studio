@@ -135,8 +135,8 @@ class MeshData:
             elif kind == "subdivision":
                 for _level in range(params["levels"]):
                     result.subdivide_catmull_clark()
-            elif kind in ("extrude", "lathe", "sweep"):
-                raise SceneError("Extrude, Lathe and Sweep work on a line, and one of them has to be its first modifier")
+            elif kind in ("extrude", "lathe", "sweep", "loft"):
+                raise SceneError("Extrude, Lathe, Sweep and Loft work on a line, and one of them has to be its first modifier")
             else:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
         return result

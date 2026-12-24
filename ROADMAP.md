@@ -12,7 +12,7 @@ This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The f
 | --- | --- | --- |
 | Workspace | Scene Explorer, command tabs, assistant panel, one to four viewports, open-and-close sections, dark and light modes, preferences | Desktop visual review of recent work |
 | Projects and recovery | `.nexus` files, undo and redo, automatic recovery, protected parts | Version timeline, named snapshots, comparisons |
-| Modeling | Primitives, lines and curves, mesh editing, smoothing groups, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | Loft for splines, more modifiers; see `MODELING_BASICS.md` |
+| Modeling | Primitives, lines and curves, mesh editing, smoothing groups, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | More modifiers and spline tools; see `MODELING_BASICS.md` |
 | UVs and materials | UV editor, projections, island packing, five classic map types | Seam-aware unwrap |
 | Import | BLEND, DAE, glTF/GLB, OBJ, STL, 3DS, Maya ASCII, each with limits | FBX, MAX, Maya binary, STEP, USD |
 | Export | DAE (static and rigged), OBJ, STL, BVH, `.anim` | FBX; `.anim` has not been tried in a viewer |
@@ -32,9 +32,10 @@ Phases run in order, and each one ends with a check you can do yourself. No date
 - [x] Run the app on Windows and review the newest avatar preview
 - [x] Start splitting `qt_app.py` into smaller files, testing after each step (five pieces moved out, about 11,900 lines left)
 - [x] Bring README and status files up to date
-- [ ] Use a current test build on Windows and list what looks or feels wrong
+- [x] Use a current test build on Windows and list what looks or feels wrong (0.1.76 on 2026-12-24: nothing found so far)
+- [ ] Finish the 3D modeling work (see "3D modeling basics" below)
 
-**Done when:** you have used the app on Windows, listed what looks or feels wrong, and all tests still pass.
+**Done when:** all the 3D modeling work is done, you have tried it on Windows, and all tests still pass. Only then does the version become 1.0.0.
 
 ### Phase 1: Finish the current avatar and clothing work
 

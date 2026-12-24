@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Models made from lines, like the Extrude, Lathe and Sweep modifiers of 3ds Max.
+"""Models made from lines, like the Extrude, Lathe and Sweep modifiers and Loft of 3ds Max.
 
 The line itself never changes: one of these is the first entry of ``SceneObject.modifiers``, and the
 surface is worked out from the line whenever it is shown. Editing the points, the size or the
 steps therefore changes the model along with the line. ``SceneObject.shown_mesh`` is the way in.
-The math of Sweep is in sweeps.py.
+The math of Sweep is in sweeps.py and that of Loft in lofts.py.
 """
 
 from __future__ import annotations
@@ -36,12 +36,15 @@ DEFAULTS = {
               "thickness": 0.0125, "corner_radius": 0.0, "steps": 6, "angle": 0.0, "offset_x": 0.0, "offset_y": 0.0,
               "align": -1, "mirror_x": False, "mirror_y": False, "smooth_section": True, "smooth_path": True,
               "banking": True, "flip": False, "cap_start": True, "cap_end": True, "direction": [0.0, 0.0, 1.0]},
+    # ``shapes`` are copies of picked lines: {"place": percent of the path, "shape", "scale", "angle"}
+    "loft": {"shapes": [], "steps": 8, "linear": False, "smooth_section": True, "smooth_path": True, "banking": True,
+             "flip": False, "cap_start": True, "cap_end": True, "mirror": False, "direction": [0.0, 0.0, 1.0]},
 }
-NAMES = {"extrude": "Extrude", "lathe": "Lathe", "sweep": "Sweep"}
+NAMES = {"extrude": "Extrude", "lathe": "Lathe", "sweep": "Sweep", "loft": "Loft"}
 
 
 def surface_maker(obj, kind: str | None = None) -> dict | None:
-    """The Extrude, Lathe or Sweep modifier of an object, also while it is switched off."""
+    """The Extrude, Lathe, Sweep or Loft modifier of an object, also while it is switched off."""
     return next((item for item in obj.modifiers if item["type"] in DEFAULTS and kind in (None, item["type"])), None)
 
 
@@ -49,6 +52,9 @@ def shape_problem(kind: str, values) -> str | None:
     """Why these settings of Extrude, Lathe or Sweep cannot be used, or ``None``."""
     if kind == "sweep":
         from .sweeps import settings_problem
+        return settings_problem(values)
+    if kind == "loft":
+        from .lofts import settings_problem
         return settings_problem(values)
 
     def number(value):
@@ -104,11 +110,11 @@ def problem(obj) -> str | None:
     if not makers:
         return f"{obj.name} is a line and has no surface. Use Extrude on it first"
     if kinds[0] not in DEFAULTS or len(makers) > 1:
-        return "Extrude, Lathe or Sweep makes the surface, so there can be only one and it has to be the first modifier"
+        return "Extrude, Lathe, Sweep or Loft makes the surface, so there can be only one and it has to be the first modifier"
     if is_flat(obj):
         return None
     name, corners = NAMES[kinds[0]], sum(len(line.points) for line in curves(obj.mesh.vertices, obj.spline))
-    if corners > MAX_CORNERS and kinds[0] != "sweep":
+    if corners > MAX_CORNERS and kinds[0] not in ("sweep", "loft"):
         return (f"This line has {corners:,} pieces, and {name} can use {MAX_CORNERS:,}. "
                 "Lower its Steps or remove some points")
     if corners * obj.modifiers[0]["parameters"].get("segments", 1) > MAX_FACES:
@@ -169,8 +175,9 @@ _build = _Remembered()
 
 def _make(vertices, spline: str, modifiers: str):
     stack = json.loads(modifiers)
+    from .lofts import lofted
     from .sweeps import swept
-    maker = {"extrude": extruded, "lathe": lathed, "sweep": swept}[stack[0]["type"]]
+    maker = {"extrude": extruded, "lathe": lathed, "sweep": swept, "loft": lofted}[stack[0]["type"]]
     mesh = maker(vertices, json.loads(spline), stack[0]["parameters"])
     return mesh.evaluated(stack[1:]) if len(stack) > 1 else mesh
 
@@ -396,6 +403,9 @@ def ends_stay_open(obj) -> bool:
         return False
     if maker["type"] == "sweep":
         from .sweeps import section_crosses
+        return section_crosses(obj)
+    if maker["type"] == "loft":
+        from .lofts import section_crosses
         return section_crosses(obj)
     settings = maker["parameters"]
     if not (settings["cap_start"] or settings["cap_end"]) or settings.get("degrees", 0.0) == 360.0:
@@ -704,6 +714,9 @@ def shifted(modifiers, shift) -> list[dict]:
             item = {**item, "parameters": {**old, "direction": way.tolist(), "axis": spot.tolist()}}
         elif item["type"] == "sweep":
             from .sweeps import moved
+            item = {**item, "parameters": moved(item["parameters"], shift)}
+        elif item["type"] == "loft":
+            from .lofts import moved
             item = {**item, "parameters": moved(item["parameters"], shift)}
         elif item["type"] == "extrude":
             old = item["parameters"]

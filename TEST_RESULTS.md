@@ -1,5 +1,17 @@
 # Test results
 
+## Loft for lines (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **912 run, 912 passed, 0 failed, 0 skipped**. 18 tests are new, in `test_lofts.py`.
+- Models between squares, rectangles, circles, open lines and shapes with holes had the right size. Shapes drawn in another order or direction did not twist the model.
+- 150 random paths with one to five random shapes gave valid models. The ones on closed paths had no gaps.
+- The model survived saving, undo, attaching, mirroring, and moving or turning the pivot.
+- Simulated clicks on Loft, Add Shape, the Shape list and Remove Shape, drags of the Place, Size and Angle squares, and changes in the Modify tab. The result was checked by eye in hidden pictures.
+- Rebuilding a model of 2,000 polygons with five shapes took about 50 milliseconds.
+- When a shape is too wide for a bend, the model folds over itself there, and the Modify tab says so.
+
+Nobody has tried Loft in the running app yet.
+
 ## Everyday polygon tools (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **894 run, 894 passed, 0 failed, 0 skipped**. 17 tests are new, in `test_poly_tools.py`.
@@ -11,7 +23,7 @@
 - One older test changed: it lists the buttons of each level, and Connect and Target Weld are new there.
 - Not possible, with a message: changing the polygons of objects attached to a skeleton, and cloth.
 
-Nobody has tried this in the running app yet.
+Nikki used test build 0.1.76 on Windows on 2026-12-24 and found nothing wrong. Which tools were tried was not listed.
 
 ## Sweep for lines (2026-12-24)
 

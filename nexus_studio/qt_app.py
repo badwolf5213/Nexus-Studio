@@ -88,6 +88,7 @@ from .operations import OperationEngine, OperationRequest
 from .poly_tool_panels import PolyPanel, PolyTools
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
+from .loft_tools import LoftPanel
 from .sweep_tools import SweepPanel
 from .rigging import (
     Skeleton, decompose_rigid_affine_matrix, compose_rigid_affine_matrix,
@@ -3555,9 +3556,10 @@ class NexusMainWindow(QMainWindow):
         ):
             widget.setEnabled(enabled and modifier["type"] in kind.split())
         self.sweep_panel.refresh()
+        self.loft_panel.refresh()
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
-        self.modifier_apply.setVisible(enabled and modifier["type"] != "sweep")  # that one works at once
+        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft"))  # these work at once
         if modifier is None:
             return
         params = modifier["parameters"]
@@ -3608,6 +3610,15 @@ class NexusMainWindow(QMainWindow):
                 self._run("sweep_spline", {"object_id": obj.id})
             else:
                 self.report_error("This line already has Sweep. Choose it in the list above to change it.")
+            return
+        if kind == "loft":
+            if surface_maker(obj, "loft") is None:
+                if self.drag_tools.tool != "loft":
+                    self.drag_tools.toggle("loft")  # it asks for the first shape
+                if self.drag_tools.tool != "loft":
+                    self.report_error("Loft works on a line. Select the line that should be the path.")
+            else:
+                self.report_error("This line already has Loft. Choose it in the list above to change it.")
             return
         parameters = {
             "mirror": {"axis": "X", "merge_distance": 0.0001 * factor},
@@ -3698,7 +3709,8 @@ class NexusMainWindow(QMainWindow):
         self.modifier_type = QComboBox()
         for label, value in (("Mirror", "mirror"), ("Bevel", "bevel"),
                              ("Shell", "shell"), ("Subdivision", "subdivision"), ("Extrude (lines)", "extrude"),
-                             ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep")):
+                             ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep"),
+                             ("Loft (lines)", "loft")):
             self.modifier_type.addItem(label, value)
         add_row.addWidget(self.modifier_type, 1)
         add_modifier = QPushButton("Add")
@@ -3787,9 +3799,11 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.modifier_lathe_flip)
         self.sweep_panel = SweepPanel(self)
         modifier_form.addRow(self.sweep_panel)
+        self.loft_panel = LoftPanel(self)
+        modifier_form.addRow(self.loft_panel)
         self.modifier_form = modifier_form
         kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
-                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",))
+                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",))
         self.modifier_rows = tuple(enumerate(kinds))
         modifier_layout.addLayout(modifier_form)
         apply_modifier = QPushButton("Apply Modifier Settings")
@@ -10676,6 +10690,7 @@ class NexusMainWindow(QMainWindow):
             menu.addAction("Extrude", lambda: self._line_tool(object_id, "raise"))
             menu.addAction("Lathe", lambda: self._line_tool(object_id, "lathe"))
             menu.addAction("Sweep", lambda: self._line_tool(object_id, "sweep"))
+            menu.addAction("Loft", lambda: self._line_tool(object_id, "loft"))
             if "parts" in obj.spline:
                 menu.addAction("Separate Lines", lambda: self._run("separate_pieces", {"object_id": object_id}))
             if not is_flat(obj):
@@ -11272,6 +11287,7 @@ class NexusMainWindow(QMainWindow):
         self.axis_tools.refresh()
         if hasattr(self, "tool_row"):  # built last
             self.tool_row.refresh()
+            self.line_panel.refresh()  # it has some of the same buttons
 
     def toggle_copy_next(self):
         """The Copy button: the next drag with a handle makes copies."""

@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, and the everyday polygon tools in 0.1.76. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, and Loft in 0.1.77. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 466 |
+| Done | 468 |
 | 🟡 Partly | 116 |
 | 🟠 Wrong | 0 |
-| Missing | 824 |
+| Missing | 822 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -616,7 +616,7 @@ A functioning extrusion system needs more than a single Extrude button.
 - [x] Fill holes
 - [x] Cap ends
 - [ ] Skin geometry from edges
-- [ ] Loft between profiles
+- [x] Loft between profiles
 - [x] Sweep profile along path
 - [x] Revolve / Lathe
 - [ ] Spin
@@ -1018,7 +1018,7 @@ This is one of the most commonly underestimated areas of modeling software.
 - [ ] Fill closed curve
 - [x] Cap curve ends
 - [x] Sweep along curve
-- [ ] Loft curves
+- [x] Loft curves
 - [x] Revolve curves
 - [x] Convert curve to mesh
 - [ ] Convert mesh edges to curve

@@ -2,4 +2,4 @@
 """Blender-free Nexus Studio application core."""
 
 # release.feature.bugfix; builds add the Git commit as a fourth part (build_version.py).
-__version__ = "0.1.76"
+__version__ = "0.1.77"

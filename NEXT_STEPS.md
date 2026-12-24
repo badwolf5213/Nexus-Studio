@@ -43,7 +43,9 @@ Attaching lines puts several lines in one object. `spline["parts"]` then lists t
 
 Sweep is the third first modifier. The math is in `sweeps.py`, the Modify tab settings and the Section menu in `sweep_tools.py`, and the handles are the "sweep" tool in `drag_tools.py`. In a section, x runs to the side of the path and y up. A picked section is stored in the modifier as a copy, so later changes to the picked line do not change the model. Differences from 3ds Max: the first section is a Cylinder instead of an Angle, its size suits the line, Smooth Path starts on, and Union Intersections and the material ID options are missing.
 
-Finished line models are remembered up to a total number of polygons (`_Remembered` in `line_models.py`), because every edit checks all of them. Next: Loft.
+Finished line models are remembered up to a total number of polygons (`_Remembered` in `line_models.py`), because every edit checks all of them.
+
+Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab settings in `loft_tools.py`, and the handles are the "loft" tool in `drag_tools.py`. The line is the path, and `shapes` holds copies of the picked lines, each with a place in percent, a size and an angle, always in the order of the path. Shapes with equally many hard corners are matched corner to corner; others by the way around, turned so they twist least. The polygons along the path come from `_skin` in `sweeps.py`, which Sweep uses too. Levels near a tight corner are left out, so the model does not fold there. Differences from 3ds Max: the path is always selected first (no Get Path), new shapes find their own place (start, end, then the largest gap), shapes line up by themselves, and the Scale, Twist, Teeter, Bevel and Fit curves, Contour off, and shapes moved off the path are missing.
 
 ## Icons in the top row (2026-12-24)
 

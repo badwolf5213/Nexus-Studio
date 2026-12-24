@@ -5,6 +5,7 @@
 | Module | What it does | State |
 | --- | --- | --- |
 | `poly_tools.py`, `poly_tool_panels.py` | Grow, Shrink, Loop, Ring, Connect, Target Weld, Collapse, Make Planar and Relax (2026-12-24) | Tested off-screen; not tried in the running app |
+| `lofts.py`, `loft_tools.py` | Loft for lines: matching the shapes, its handles and settings (2026-12-24) | Tested off-screen; not tried in the running app |
 | `sweeps.py`, `sweep_tools.py` | Sweep for lines: its sections, handles and settings (2026-12-24) | Tested off-screen; not tried in the running app |
 | `line_models.py` | Extrude and Lathe for lines, holes from attached lines, and Convert to Editable Poly (2026-12-24) | Tested off-screen; not tried in the running app |
 | `splines.py`, `line_drawing.py`, `line_tools.py` | Lines and curves: drawing them, and editing their points and handles (2026-12-24) | Tested off-screen; not tried in the running app |

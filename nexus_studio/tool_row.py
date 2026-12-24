@@ -132,6 +132,15 @@ class ToolRow(QWidget):
         layout.addWidget(self.section)
         self.pick = button("Pick Shape", "Click this, then click a line you drew to run its form along this one",
                            window.drag_tools.start_picking)
+        self.add_shape = button("Add Shape", "Click this, then click a line you drew. The first goes to the start of the "
+                                "path and the second to its end", window.drag_tools.add_shape)
+        self.loft_shape = QToolButton()
+        self.loft_shape.setToolTip("Choose which shape to change. You can also click its square in a view")
+        self.loft_shape.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.loft_shape.setMenu(QMenu(self.loft_shape))
+        layout.addWidget(self.loft_shape)
+        self.remove_shape = button("Remove Shape", "Take the chosen shape off the path",
+                                   window.drag_tools.remove_shape, checkable=False)
         self.separate = QCheckBox("Each Polygon")
         self.separate.setToolTip("On: every polygon moves by itself. Off: polygons that touch move together")
         self.separate.toggled.connect(window.drag_tools.set_separate)
@@ -228,6 +237,22 @@ class ToolRow(QWidget):
         self.smooth.setVisible(line is None and not drawing)  # that button is about surfaces
         return drawing, editing
 
+    def _refresh_loft(self, tools):
+        lofting, shapes = tools.tool == "loft", tools.shapes()
+        for made in (self.add_shape, self.loft_shape, self.remove_shape):
+            made.setVisible(lofting)
+        self.loft_shape.setEnabled(bool(shapes))
+        self.remove_shape.setEnabled(len(shapes) > 1)
+        self.add_shape.setChecked(lofting and tools.picking)
+        if lofting:
+            chosen, menu = min(tools.loft_shape, len(shapes) - 1), self.loft_shape.menu()
+            self.loft_shape.setText(f"Shape {chosen + 1} of {len(shapes)}" if shapes else "No Shapes")
+            if len(menu.actions()) != len(shapes):
+                menu.clear()
+                for index in range(len(shapes)):
+                    menu.addAction(f"Shape {index + 1}", lambda number=index: tools.choose_shape(number))
+        return lofting
+
     def refresh(self):
         window, scene = self.window, self.window.scene
         whole = scene.selection_mode == "object"
@@ -238,6 +263,7 @@ class ToolRow(QWidget):
             made.setVisible(window.drag_tools.fits(tool) and not window.shape_drawing.active)
             made.setChecked(window.drag_tools.tool == tool)
         sweeping = window.drag_tools.tool == "sweep"
+        lofting = self._refresh_loft(window.drag_tools)
         self.section.setVisible(sweeping)
         self.pick.setVisible(sweeping)
         self.pick.setChecked(window.drag_tools.picking)
@@ -252,14 +278,17 @@ class ToolRow(QWidget):
         if line_chosen:
             self.soft.setVisible(editing and not drawing)  # works on points
             self.percent.setVisible(False)
+            self.angle.setVisible(False)  # also in Snap Settings; the line tools need the room
+        for made in (window.snap_toggle, window.snap_spacing):
+            made.setVisible(not lofting)  # shapes move in percent of the path
         self.attach.setVisible(line_chosen and whole and not drawing and window.drag_tools.tool is None)
         self.attach.setChecked(window.attach_tools.on)
         if drawing or not whole:  # the buttons of this level need the room; Snap Settings has these two as well
             self.angle.setVisible(drawing)
             self.percent.setVisible(False)
-        self.copy.setVisible(whole and not drawing and not sweeping)
-        self.size.setVisible(whole and not drawing and not sweeping)
-        if sweeping:  # Section and Pick Shape need the room
+        self.copy.setVisible(whole and not drawing and not sweeping and not lofting)
+        self.size.setVisible(whole and not drawing and not sweeping and not lofting)
+        if sweeping or lofting:  # Section, Pick Shape and Add Shape need the room
             self.points.setVisible(False)
         self.copy.setEnabled(whole and chosen)
         self.copy.setChecked(window._copy_next)

@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import groups, joining, line_models, poly_tools, splines, sweeps
+from . import groups, joining, line_models, lofts, poly_tools, splines, sweeps
 from .viewport_render import rotate_object_world, translate_object_world
 
 
@@ -1000,6 +1000,11 @@ class OperationEngine:
 
         def sweep_spline(scene: Scene, args: Mapping[str, Any]):
             sweeps.sweep_line(scene, **args)
+            made = scene.objects[args["object_id"]].shown_mesh()
+            return (), {"object_id": args["object_id"], "polygons": len(made.faces)}
+
+        def loft_spline(scene: Scene, args: Mapping[str, Any]):
+            lofts.loft_line(scene, **args)
             made = scene.objects[args["object_id"]].shown_mesh()
             return (), {"object_id": args["object_id"], "polygons": len(made.faces)}
 
@@ -2042,6 +2047,9 @@ class OperationEngine:
                                              "cap_start", "cap_end"}, lathe_spline, ("object_id",)),
             ("sweep_spline", {"object_id"}, {"section_id", *line_models.DEFAULTS["sweep"]} - {"shape", "direction"},
              sweep_spline, ("object_id",)),
+            ("loft_spline", {"object_id"}, {"section_id", "index", "place", "scale", "angle", "remove",
+                                            *line_models.DEFAULTS["loft"]} - {"shapes", "direction", "mirror"},
+             loft_spline, ("object_id",)),
             ("convert_to_editable_poly", {"object_id"}, set(), convert_to_editable_poly, ("object_id",)),
             ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
             ("set_smoothing", {"object_ids", "mode"}, {"angle", "face_indices"}, set_smoothing, ()),
