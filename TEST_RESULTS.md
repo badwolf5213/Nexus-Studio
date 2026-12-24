@@ -1,5 +1,17 @@
 # Test results
 
+## Extrude, Inset, Bevel and Chamfer by dragging (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **818 run, 818 passed, 0 failed, 0 skipped**. 25 tests are new, in `test_drag_tools.py`.
+- Simulated mouse drags on the orange handles, in all four views and on a tilted, mirrored object. The preview matched the drag, was the same as the result, and counted as one undo step. Escape put everything back.
+- Beveling an edge used to leave a folded flap at both ends, so the square corner stayed in sight. That is fixed. Edges may now touch each other, and inward corners, flat neighbours and open meshes work.
+- 1,050 random edge selections on seven shapes were beveled in a separate check. Every result was closed and had a sensible size.
+- Four older tests changed, because they expected the flap or the old refusals.
+- Not possible by dragging, with a message: objects attached to a skeleton, and cloth.
+- The buttons and handles were checked by eye in hidden pictures, drawn as outlines without the 3D surfaces.
+
+Nobody has tried these tools in the running app yet.
+
 ## Attach, Detach and groups (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **793 run, 793 passed, 0 failed, 0 skipped**. 20 tests are new, in `test_joining_and_groups.py`.

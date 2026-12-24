@@ -1134,6 +1134,13 @@ class OperationEngine:
                 "center_face_index": center_face,
             }
 
+        def bevel_faces(scene: Scene, args: Mapping[str, Any]):
+            top_faces, side_faces = scene.bevel_faces(
+                args["object_id"], args["face_indices"], args["height"], args.get("outline", 0.0),
+                args.get("separate", False))
+            return (), {"object_id": args["object_id"], "top_face_indices": list(top_faces),
+                        "side_face_indices": list(side_faces)}
+
         def triangulate_faces(scene: Scene, args: Mapping[str, Any]):
             result = scene.triangulate_faces(args["object_id"], args["face_indices"])
             return (), {"object_id": args["object_id"],
@@ -1958,6 +1965,7 @@ class OperationEngine:
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("extrude_faces", {"object_id", "face_indices", "distance"}, set(), extrude_faces, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
+            ("bevel_faces", {"object_id", "face_indices", "height"}, {"outline", "separate"}, bevel_faces, ("object_id",)),
             ("triangulate_faces", {"object_id", "face_indices"}, set(), triangulate_faces, ("object_id",)),
             ("solidify_mesh", {"object_id", "thickness"}, set(), solidify_mesh, ("object_id",)),
             ("bevel_mesh", {"object_id", "width"}, {"segments"}, bevel_mesh, ("object_id",)),

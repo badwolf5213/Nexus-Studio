@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFormLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
+    QCheckBox, QFormLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider, QSpinBox, QToolButton, QVBoxLayout,
+    QWidget, QWidgetAction,
 )
 
+from .drag_tools import TOOLS
 from .smoothing_tools import MODES
 from .snap_tools import SnapPanel
 
@@ -91,6 +93,20 @@ class ToolRow(QWidget):
                            "Shift + drag does the same.", window.toggle_copy_next)
         self.size = button("Size", "Show orange squares that change the size of a box, sphere or other starter shape",
                            window.shape_sizer.toggle)
+        self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
+                      for tool, (label, _mode, tip, todo) in TOOLS.items()}
+        self.separate = QCheckBox("Each Polygon")
+        self.separate.setToolTip("On: every polygon moves by itself. Off: polygons that touch move together")
+        self.separate.toggled.connect(window.drag_tools.set_separate)
+        layout.addWidget(self.separate)
+        self.segments = QSpinBox()
+        self.segments.setRange(1, 16)
+        self.segments.setPrefix("Segments ")
+        self.segments.setToolTip("1 cuts the edge off flat. More make it rounder")
+        self.segments.setValue(window.bevel_segments.value())
+        self.segments.valueChanged.connect(window.bevel_segments.setValue)
+        window.bevel_segments.valueChanged.connect(self.segments.setValue)
+        layout.addWidget(self.segments)
         self.soft = button("Soft Selection", "Nearby points follow the ones you move, less and less with distance. "
                            "Pick points, edges or polygons first. Drag the orange ring in the view to change how far "
                            "it reaches; the Modify tab has the rest.", window.soft_enabled.toggle)
@@ -115,6 +131,15 @@ class ToolRow(QWidget):
         window, scene = self.window, self.window.scene
         whole = scene.selection_mode == "object"
         chosen = any(item in scene.objects for item in scene.selected_object_ids)
+        for tool, made in self.pulls.items():  # each level shows its own tools, so the row stays short
+            made.setVisible(window.drag_tools.fits(tool))
+            made.setChecked(window.drag_tools.tool == tool)
+        self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
+        self.segments.setVisible(window.drag_tools.tool == "chamfer")
+        for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
+            made.setVisible(window.drag_tools.tool is None)
+        self.copy.setVisible(whole)
+        self.size.setVisible(whole)
         self.copy.setEnabled(whole and chosen)
         self.copy.setChecked(window._copy_next)
         self.size.setEnabled(window.shape_sizer.drag is not None or window.shape_sizer.settings() is not None)
@@ -124,9 +149,11 @@ class ToolRow(QWidget):
         self.smooth.setEnabled(chosen)
         self.angle.setChecked(window.angle_snap.isChecked())
         self.percent.setChecked(window.percent_snap.isChecked())
-        self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on or window.attach_tools.on)
+        self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on or window.attach_tools.on
+                             or window.drag_tools.tool is not None)
         self.done.setToolTip("Stop placing the pivot" if window.pivot_tools.on else
                              "Stop joining objects" if window.attach_tools.on else
+                             "Stop this tool. A right click in the view does the same." if window.drag_tools.tool else
                              "Stop drawing shapes. A right click in the view does the same.")
         for canvas in window._canvases.values():
             canvas.update()

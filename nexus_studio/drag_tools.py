@@ -1,0 +1,376 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Extrude, Inset, Bevel and Chamfer by dragging in a view.
+
+A drag only shows a preview. The scene changes once, as one undo step, when the mouse
+button is let go. Bevel has a second handle that reshapes the outline of the last bevel.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+import math
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+
+from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
+from .shape_drawing import _START, _size, _travel_along
+from .viewport_render import _transform_point, object_world_matrix, pick_scene, project_world_point
+
+GRAB = 11.0
+_ARROW = 62.0  # pixels
+_COLOR = QColor("#ffb347")
+_LIT = QColor("#ffe14d")
+TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
+    "extrude": ("Extrude", "face", "Pull polygons out or push them in",
+                "Drag the orange arrow, or drag any polygon."),
+    "inset": ("Inset", "face", "Make a smaller polygon inside the selected ones",
+              "Drag the orange square inward, or drag any polygon up."),
+    "bevel": ("Bevel", "face", "Pull polygons out, then make their end smaller or larger",
+              "Drag the orange arrow for the height. Then drag the orange square to make the end smaller or larger."),
+    "chamfer": ("Chamfer", "edge", "Cut off or round the selected edges",
+                "Drag the orange square away from the edge, or drag any edge up."),
+}
+_WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer"}
+
+
+class DragTools:
+    """One per window. ``tool`` stays on until Done, a right click, Escape or another tool."""
+
+    def __init__(self, window):
+        self.window = window
+        self.tool = None
+        self.separate = False
+        self.drag = None
+        self._last = None  # the newest Bevel, while its outline can still be changed
+
+    # -- choosing ---------------------------------------------------------
+
+    def fits(self, tool: str) -> bool:
+        return self.window.scene.selection_mode == TOOLS[tool][1]
+
+    def toggle(self, tool: str):
+        wanted = None if self.tool == tool else tool
+        self.window._leave_view_tools()
+        self.set_tool(wanted)
+
+    def set_tool(self, tool: str | None):
+        if tool is not None and not self.fits(tool):
+            tool = None
+        if tool == self.tool:
+            return
+        self.cancel()
+        self.tool, self._last = tool, None
+        for canvas in self.window._canvases.values():
+            canvas._edit_gizmos.hover = None
+            canvas._edit_gizmos._plain_cursor()
+        self.window._refresh_tool_row()
+        if tool:
+            self.window.statusBar().showMessage(TOOLS[tool][3], 10000)
+
+    def set_separate(self, on: bool):
+        self.separate, self._last = bool(on), None
+        self.window._refresh_transform_preview()
+
+    def refresh(self):
+        """The scene or the selection changed."""
+        if self.tool is not None and not self.fits(self.tool):
+            self.set_tool(None)
+        if self._last is not None and self._last["generation"] != self.window.engine.generation:
+            self._last = None
+
+    # -- handles ----------------------------------------------------------
+
+    def _parts(self):
+        """Return (object, selected polygons or edges)."""
+        scene = self.window.scene
+        obj = scene.objects.get(scene.component_object_id)
+        if obj is None or self.tool is None or not self.fits(self.tool):
+            return None, []
+        return obj, list(scene.selected_edges if self.tool == "chamfer" else scene.selected_face_indices)
+
+    def _places(self):
+        """Return [(what it changes, place, direction)] in the object's own space. Moving along
+        ``direction`` by its length changes the value by one."""
+        obj, parts = self._parts()
+        if not parts:
+            return []
+        points, faces = obj.mesh.vertices, obj.mesh.faces
+        if self.tool == "chamfer":
+            edge = parts[-1]
+            middle = tuple((points[edge[0]][i] + points[edge[1]][i]) / 2.0 for i in range(3))
+            found = []
+            for face in faces:
+                for start, end in zip(face, face[1:] + face[:1]):
+                    if _edge(start, end) == edge:
+                        normal = _unit(_area_normal([points[index] for index in face]))
+                        found.append(_unit(_cross(normal, _sub(points[end], points[start]))))
+            return [("chamfer", middle, direction) for direction in found] if len(found) == 2 else []
+        chosen = [faces[index] for index in parts]
+        areas = [_area_normal([points[index] for index in face]) for face in chosen]
+        weight = sum(math.sqrt(_dot3(area, area)) for area in areas) or 1.0
+        middle, total = (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
+        for face, area in zip(chosen, areas):
+            part = math.sqrt(_dot3(area, area)) / weight / len(face)
+            total = _add(total, area)
+            for index in face:
+                middle = _add(middle, points[index], part)
+        try:
+            normal = _unit(total)
+        except ValueError:  # selected all around: use one of them
+            normal = _unit(areas[-1])
+        if self.tool in ("extrude", "bevel"):
+            found = [("extrude" if self.tool == "extrude" else "height", middle, normal)]
+            if self.tool == "extrude" or self._last is None:
+                return found
+        else:
+            found = []
+        # The square sits on an outer side of the last polygon.
+        uses: dict = {}
+        for face in chosen if not self.separate else chosen[-1:]:
+            for start, end in zip(face, face[1:] + face[:1]):
+                uses[_edge(start, end)] = uses.get(_edge(start, end), 0) + 1
+        for face, area in reversed(list(zip(chosen, areas))):
+            sides = [(start, end) for start, end in zip(face, face[1:] + face[:1]) if uses.get(_edge(start, end)) == 1]
+            if sides:
+                start, end = max(sides, key=lambda side: math.dist(points[side[0]], points[side[1]]))
+                place = tuple((points[start][i] + points[end][i]) / 2.0 for i in range(3))
+                inward = _unit(_cross(_unit(area), _sub(points[end], points[start])))
+                found.append(("inset", place, inward) if self.tool == "inset"
+                             else ("outline", place, tuple(-part for part in inward)))
+                break
+        return found
+
+    def handles(self, canvas):
+        """Return [(what, screen spot, foot on the screen, world place, world direction)]."""
+        obj, _parts = self._parts()
+        if obj is None or self.window.rotate_view_action.isChecked():
+            return []
+        try:
+            places = self._places()
+        except (ValueError, IndexError):
+            return []
+        matrix = object_world_matrix(self.window.scene, obj.id)
+        found = []
+        for what, place, direction in places:
+            world = _transform_point(matrix, place)
+            along = tuple(sum(matrix[row][column] * direction[column] for column in range(3)) for row in range(3))
+            foot = project_world_point(canvas.state, *_size(canvas), world)
+            if foot is None:
+                continue
+            foot = spot = foot[0]
+            if what in ("extrude", "height"):
+                step = canvas.state.distance / 1000.0 / max(1e-9, math.sqrt(_dot3(along, along)))
+                tip = project_world_point(canvas.state, *_size(canvas), _add(world, along, step))
+                dx, dy = (0.0, 0.0) if tip is None else (tip[0][0] - foot[0], tip[0][1] - foot[1])
+                length = math.hypot(dx, dy)
+                if length < 1e-6 or _travel_along(canvas, world, along, QPointF(), QPointF(1, 1)) is None:
+                    dx, dy, length = 0.0, -1.0, 1.0  # it points at the viewer, so the arrow stands up
+                spot = (foot[0] + _ARROW * dx / length, foot[1] + _ARROW * dy / length)
+            elif what == "chamfer" and found:
+                continue  # one of the two sides is enough
+            elif what == "chamfer" and _travel_along(canvas, world, along, QPointF(), QPointF(1, 1)) is None:
+                if (what, place, direction) != places[-1]:
+                    continue  # the other side is easier to see
+            found.append((what, spot, foot, world, along))
+        return found
+
+    def handle_at(self, canvas, point: QPointF):
+        for what, spot, foot, _world, _along in reversed(self.handles(canvas)):
+            if math.hypot(point.x() - spot[0], point.y() - spot[1]) <= GRAB:
+                return what
+        return None
+
+    # -- dragging ---------------------------------------------------------
+
+    def press(self, canvas, point: QPointF) -> bool:
+        """Start on a handle, or on a polygon or edge, which is selected first when needed."""
+        what = self.handle_at(canvas, point)
+        if what is not None:
+            self._begin(canvas, what, point, True)
+            return True
+        scene, mode = self.window.scene, TOOLS[self.tool][1]
+        try:
+            hit = pick_scene(scene, canvas.state, *_size(canvas), point.x(), point.y(), mode, validate_scene=False)
+        except (ValueError, KeyError):
+            return False
+        if hit is None:
+            return False
+        obj, parts = self._parts()
+        if obj is None or hit[0] != obj.id or hit[1] not in parts:
+            canvas._select_at(point)
+        first = {"bevel": "height"}.get(self.tool, self.tool)
+        # The press already selected something, so it is used up even when nothing can be dragged.
+        self._begin(canvas, first, point, False)
+        return True
+
+    def _begin(self, canvas, what, point, on_handle) -> bool:
+        window = self.window
+        obj, parts = self._parts()
+        found = next((item for item in self.handles(canvas) if item[0] == what), None)
+        if obj is None or found is None:
+            return False
+        reason = ("This object is protected." if obj.id in window.scene.protected_components else
+                  "This object is attached to a skeleton, so its polygons can't change." if (
+                      obj.skin_binding is not None or obj.unresolved_skin is not None
+                      or obj.collada_skin_controller is not None) else
+                  "This object is cloth. Change its polygons before turning it into cloth."
+                  if obj.cloth_settings is not None else "")
+        if reason:
+            window.statusBar().showMessage(reason, 5000)
+            return False
+        base, height = obj.mesh, 0.0
+        if what == "outline":
+            base, parts, height = self._last["mesh"], self._last["parts"], self._last["height"]
+        self.drag = {"canvas": canvas, "what": what, "start": point, "world": found[3], "along": found[4],
+                     "on_handle": on_handle, "object": obj, "shown": obj.mesh, "base": base, "parts": parts,
+                     "height": height, "value": 0.0, "begin": self._last["outline"] if what == "outline" else 0.0,
+                     "edges": list(window.scene.selected_edges), "moving": False}
+        return True
+
+    def _amount(self, point: QPointF) -> float:
+        drag = self.drag
+        canvas, start = drag["canvas"], drag["start"]
+        if drag["on_handle"] or drag["what"] in ("extrude", "height"):
+            travel = _travel_along(canvas, drag["world"], drag["along"], start, point)
+            if travel is not None:
+                return travel
+        place = self.window._gizmo_place(canvas, drag["world"])
+        length = math.sqrt(_dot3(drag["along"], drag["along"]))
+        return (start.y() - point.y()) * place[1] / length if place and length else 0.0
+
+    def _request(self, value: float):
+        """Return (operation, settings) for a value, or ``None`` when it changes nothing."""
+        drag, what = self.drag, self.drag["what"]
+        target = {"object_id": drag["object"].id}
+        if what == "chamfer":
+            return ("bevel_selected_edges", {**target, "edges": [list(edge) for edge in drag["parts"]], "width": value,
+                                             "segments": self.window.bevel_segments.value()}) if value > 0.0 else None
+        height, outline = {"inset": (0.0, -value), "outline": (drag["height"], value)}.get(what, (value, 0.0))
+        if height == 0.0 and outline >= 0.0:
+            return None
+        return "bevel_faces", {**target, "face_indices": list(drag["parts"]), "height": height, "outline": outline,
+                               "separate": self.separate}
+
+    def _build(self, value: float):
+        """Return the mesh a value leads to, or ``None`` when it goes too far."""
+        request = self._request(value)
+        mesh = replace(self.drag["base"])
+        if request is None:
+            return mesh
+        settings = request[1]
+        try:
+            if request[0] == "bevel_selected_edges":
+                mesh.bevel_selected_edges(list(self.drag["parts"]), settings["width"], settings["segments"])
+            else:
+                mesh.bevel_faces(settings["face_indices"], settings["height"], settings["outline"],
+                                 settings["separate"])
+        except ValueError as exc:
+            self.drag["problem"] = str(exc)
+            return None
+        return mesh
+
+    def move(self, point: QPointF):
+        drag, window = self.drag, self.window
+        if not drag["moving"]:
+            away = point - drag["start"]
+            if math.hypot(away.x(), away.y()) < _START:
+                return
+            drag["moving"] = True
+        value = drag["begin"] + self._amount(point)
+        if window.snap_toggle.isChecked():
+            value = window.snapping.step(value)
+        if drag["what"] in ("inset", "chamfer"):
+            value = max(0.0, value)
+        mesh = self._build(value)
+        if mesh is None and len(drag["base"].faces) <= 20_000:  # go as far as the shape allows
+            near, far = drag["value"] if drag["value"] * value > 0.0 else 0.0, value
+            for _step in range(10):
+                middle = (near + far) / 2.0
+                tried = self._build(middle)
+                if tried is None:
+                    far = middle
+                else:
+                    near, mesh = middle, tried
+            value = near
+        if mesh is None:
+            window.statusBar().showMessage(drag.get("problem", ""), 4000)
+            return
+        drag["value"] = value
+        drag["object"].mesh = mesh
+        if drag["what"] == "chamfer":
+            window.scene.selected_edges = []  # their numbers do not fit the preview
+        window._refresh_transform_preview()
+
+    def _restore(self):
+        self.drag["object"].mesh = self.drag["shown"]
+        self.window.scene.selected_edges = self.drag["edges"]
+
+    def finish(self):
+        """Apply what the preview shows, as one undo step."""
+        drag, window = self.drag, self.window
+        self._restore()
+        request = self._request(drag["value"]) if drag["moving"] and drag["value"] != drag["begin"] else None
+        self.drag = None
+        if request is None:
+            window._refresh_transform_preview()
+            return
+        base = replace(drag["base"])  # the operation changes the mesh object itself
+        if drag["what"] == "outline":  # the same bevel again, so take back the first one
+            window.engine.undo()
+        result = window._run(*request)
+        self._last = None
+        if result is not None and self.tool == "bevel":
+            self._last = {"mesh": base, "parts": drag["parts"], "height": request[1]["height"],
+                          "outline": request[1]["outline"], "generation": window.engine.generation}
+            if drag["what"] == "height":
+                window.statusBar().showMessage("Drag the orange square to make the end smaller or larger.", 8000)
+        window._refresh_transform_preview()
+
+    def cancel(self) -> bool:
+        if self.drag is None:
+            return False
+        self._restore()
+        self.drag = None
+        self.window._refresh_transform_preview()
+        return True
+
+    # -- drawing ----------------------------------------------------------
+
+    def readout(self) -> str:
+        window, drag = self.window, self.drag
+        if drag is None or not drag["moving"]:
+            return ""
+        value = drag["value"] / window._unit_to_meters(window.display_unit)
+        return f"{_WORDS[drag['what']]} {value:.3f} {window.display_unit}"
+
+    def draw(self, painter: QPainter, canvas, hover, pill):
+        drag = self.drag
+        if drag is not None:
+            if drag["moving"] and drag["canvas"] is canvas:
+                spot = project_world_point(canvas.state, *_size(canvas), drag["world"])
+                if spot is not None:
+                    pill(painter, QPointF(spot[0][0] + 16, spot[0][1] + 18), self.readout())
+            return
+        for what, spot, foot, _world, _along in self.handles(canvas):
+            color = _LIT if hover == what else _COLOR
+            tip = QPointF(*spot)
+            if what in ("extrude", "height"):
+                dx, dy = (spot[0] - foot[0]) / _ARROW, (spot[1] - foot[1]) / _ARROW
+                painter.setPen(QPen(color, 4 if hover == what else 3))
+                painter.drawLine(QPointF(*foot), tip)
+                painter.setPen(QPen(QColor("#101820"), 1))
+                painter.setBrush(color)
+                painter.drawPolygon(QPolygonF([
+                    QPointF(tip.x() + 13 * dx, tip.y() + 13 * dy),
+                    QPointF(tip.x() - 6 * dx - 9 * dy, tip.y() - 6 * dy + 9 * dx),
+                    QPointF(tip.x() - 6 * dx + 9 * dy, tip.y() - 6 * dy - 9 * dx)]))
+            else:
+                painter.setPen(QPen(QColor("#101820"), 1.6))
+                painter.setBrush(color)
+                painter.drawRect(QRectF(tip.x() - 6, tip.y() - 6, 12, 12))
+            pill(painter, QPointF(tip.x() + 14, tip.y() - 10), _WORDS[what])
+
+    @staticmethod
+    def cursor():
+        return Qt.CursorShape.CrossCursor

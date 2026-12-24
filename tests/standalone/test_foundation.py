@@ -1863,8 +1863,8 @@ class OperationAndRecoveryTests(unittest.TestCase):
             "object_id": obj.id, "edges": [list(edge)], "width": 0.1, "segments": 2,
         })
         mesh = scene.objects[obj.id].mesh
-        self.assertEqual(14, len(mesh.vertices))
-        self.assertEqual(10, len(mesh.faces))
+        self.assertEqual(12, len(mesh.vertices))  # the old corners are gone, with no flap at the ends
+        self.assertEqual(8, len(mesh.faces))
         self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
         self.assertEqual(len(mesh.faces), len(mesh.face_material_ids))
         self.assertTrue(all(material_id == material.id for material_id in mesh.face_material_ids))
@@ -1880,33 +1880,31 @@ class OperationAndRecoveryTests(unittest.TestCase):
         self.assertTrue(engine.undo())
         self.assertEqual(before, scene.to_dict())
 
-    def test_selected_edge_bevel_supports_separate_edges_and_rejects_touching_selection(self):
+    def test_selected_edge_bevel_supports_separate_and_touching_edges(self):
         scene = Scene()
         obj = scene.add_box("Two bevels", (2.0, 2.0, 2.0))
         edges = sorted(obj.mesh.edges)
         result = OperationEngine(scene).execute("bevel_selected_edges", {
             "object_id": obj.id, "edges": [list(edges[0]), list(edges[-1])], "width": 0.1,
         })
-        self.assertEqual(16, result.details["vertices"])
-        self.assertEqual(12, result.details["faces"])
+        self.assertEqual(12, result.details["vertices"])
+        self.assertEqual(8, result.details["faces"])
         scene = Scene()
         obj = scene.add_box("Touching bevels", (2.0, 2.0, 2.0))
         edges = sorted(obj.mesh.edges)
-        before = scene.to_dict()
-        with self.assertRaisesRegex(OperationError, "share endpoints"):
-            OperationEngine(scene).execute("bevel_selected_edges", {
-                "object_id": obj.id, "edges": [list(edges[0]), list(next(
-                    edge for edge in edges[1:] if set(edge).intersection(edges[0])
-                ))], "width": 0.1,
-            })
-        self.assertEqual(before, scene.to_dict())
+        result = OperationEngine(scene).execute("bevel_selected_edges", {
+            "object_id": obj.id, "edges": [list(edges[0]), list(next(
+                edge for edge in edges[1:] if set(edge).intersection(edges[0])
+            ))], "width": 0.1,
+        })
+        self.assertEqual(8, result.details["faces"])
 
     def test_selected_edge_bevel_rejects_open_or_inconsistently_wound_meshes(self):
         scene = Scene()
         panel = scene.add_plane("Open panel", 1.0, 1.0)
         edge = sorted(panel.mesh.edges)[0]
         before = scene.to_dict()
-        with self.assertRaisesRegex(OperationError, "closed two-manifold"):
+        with self.assertRaisesRegex(OperationError, "polygon on both sides"):
             OperationEngine(scene).execute("bevel_selected_edges", {
                 "object_id": panel.id, "edges": [list(edge)], "width": 0.1,
             })
@@ -1993,7 +1991,7 @@ class OperationAndRecoveryTests(unittest.TestCase):
                 })
             self.assertEqual(before, scene.to_dict())
 
-    def test_multi_segment_bevel_supports_closed_primitives_and_rejects_concave_torus(self):
+    def test_multi_segment_bevel_supports_closed_primitives(self):
         primitives = (
             ("create_box", {"name": "Box", "dimensions": (2, 2, 2)}),
             ("create_sphere", {"name": "Sphere", "radius": 1, "segments": 12, "rings": 8}),
@@ -2001,6 +1999,8 @@ class OperationAndRecoveryTests(unittest.TestCase):
             ("create_cone", {"name": "Cone", "radius": 1, "depth": 2, "segments": 12}),
             ("create_capsule", {"name": "Capsule", "radius": 0.5, "height": 2,
                                 "segments": 12, "hemisphere_rings": 4}),
+            ("create_torus", {"name": "Torus", "major_radius": 1, "minor_radius": 0.25,
+                              "major_segments": 12, "minor_segments": 8}),
         )
         for operation, parameters in primitives:
             with self.subTest(primitive=parameters["name"]):
@@ -2022,20 +2022,6 @@ class OperationAndRecoveryTests(unittest.TestCase):
                         edge_uses.setdefault(key, []).append((start, end))
                 self.assertTrue(all(len(uses) == 2 and uses[0] == uses[1][::-1]
                                     for uses in edge_uses.values()))
-
-        scene = Scene()
-        engine = OperationEngine(scene)
-        created = engine.execute("create_torus", {
-            "name": "Torus", "major_radius": 1, "minor_radius": 0.25,
-            "major_segments": 12, "minor_segments": 8,
-        })
-        object_id = created.created_object_ids[0]
-        before = scene.to_dict()
-        with self.assertRaisesRegex(OperationError, "convex"):
-            engine.execute("bevel_mesh", {
-                "object_id": object_id, "width": 0.01, "segments": 3,
-            })
-        self.assertEqual(before, scene.to_dict())
 
     def test_bevel_rejects_open_surface_and_excessive_width_safely(self):
         scene = Scene()

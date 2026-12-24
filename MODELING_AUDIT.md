@@ -407,8 +407,8 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Edge slide
 - [ ] Edge rotation / Spin
 - [ ] Flip diagonal
-- [ ] 🟡 Edge bevel (partly: edges that touch each other are refused)
-- [ ] 🟡 Edge chamfer (partly: edges that touch each other are refused)
+- [x] Edge bevel
+- [x] Edge chamfer
 - [x] Bridge edges
 - [x] Bridge edge loops
 - [x] Fill edge loop
@@ -438,17 +438,17 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Duplicate face
 - [x] Extrude face
 - [x] Extrude region
-- [ ] 🟡 Extrude individual faces (partly: only polygons that do not touch)
+- [x] Extrude individual faces
 - [x] Extrude along normals
 - [ ] Extrude along axis
 - [ ] Extrude to cursor
 - [ ] Extrude along path
-- [ ] 🟡 Inset face (partly: flat, simple polygons only)
-- [ ] Inset region
-- [ ] 🟡 Inset individual faces (partly: only polygons that do not touch)
+- [x] Inset face
+- [x] Inset region
+- [x] Inset individual faces
 - [ ] Outset faces
 - [ ] 🟡 Push / Pull faces (partly: by typing a distance, not by dragging)
-- [ ] Bevel faces
+- [x] Bevel faces
 - [ ] 🟡 Bridge faces (partly: delete the polygons first, then bridge the openings)
 - [ ] Subdivide faces
 - [ ] Poke face
@@ -519,7 +519,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 A functioning extrusion system needs more than a single Extrude button.
 
 - [x] Region extrusion
-- [ ] 🟡 Individual extrusion (partly: only polygons that do not touch)
+- [x] Individual extrusion
 - [ ] Vertex extrusion
 - [x] Edge extrusion
 - [x] Face extrusion
@@ -529,8 +529,8 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] Global-axis extrusion
 - [ ] Directional extrusion
 - [ ] Path extrusion
-- [ ] 🟡 Repeated extrusion (partly: works, but each step leaves a hidden polygon inside)
-- [ ] Tapered extrusion
+- [x] Repeated extrusion
+- [x] Tapered extrusion
 - [ ] Extrude with scale
 - [ ] Extrude with rotation
 - [x] Exact extrusion distance
@@ -548,9 +548,9 @@ A functioning extrusion system needs more than a single Extrude button.
 # 13. Bevel and Chamfer Controls 🔴
 
 - [ ] Vertex bevel
-- [ ] 🟡 Edge bevel (partly: all edges, or edges that do not touch each other)
+- [x] Edge bevel
 - [ ] Face boundary bevel
-- [ ] 🟡 Single-segment chamfer (partly: same limits as edge bevel)
+- [x] Single-segment chamfer
 - [x] Multi-segment bevel
 - [x] Exact bevel width
 - [ ] Percentage-based width
@@ -569,7 +569,7 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] Harden normals
 - [x] Material assignment
 - [ ] 🟡 Preserve UV seams (partly: UVs are kept; Nexus has no seams yet)
-- [ ] Live bevel preview
+- [x] Live bevel preview
 - [x] Non-destructive bevel modifier
 - [ ] 🟡 Editable bevel after creation (partly: only when added as a modifier)
 
@@ -1771,11 +1771,11 @@ These are underlying requirements that determine whether the modeling tools actu
 | 5 | Multiple loop cuts | 🔴 | ❌ Missing |
 | 6 | Edge slide | 🔴 | ❌ Missing |
 | 7 | Vertex slide | 🔴 | ❌ Missing |
-| 8 | Individual face extrusion | 🔴 | 🟡 Partly: only polygons that do not touch |
+| 8 | Individual face extrusion | 🔴 | ✅ Done |
 | 9 | Extrusion along face normals | 🔴 | ✅ Done |
 | 10 | Region extrusion without internal faces | 🔴 | ✅ Done |
-| 11 | Individual face inset | 🔴 | 🟡 Partly: flat polygons that do not touch |
-| 12 | Adjustable bevel segments and profile | 🔴 | 🟡 Partly: segments yes, profile no; touching edges refused |
+| 11 | Individual face inset | 🔴 | ✅ Done |
+| 12 | Adjustable bevel segments and profile | 🔴 | 🟡 Partly: segments yes, profile no |
 | 13 | Bridge edge loops | 🔴 | ✅ Done |
 | 14 | Grid fill | 🟠 | ❌ Missing |
 | 15 | Dissolve without deleting surrounding faces | 🔴 | ❌ Missing |
@@ -1811,7 +1811,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 45 | Per-face material assignment | 🔴 | ✅ Done |
 | 46 | Editable last operation | 🟠 | ❌ Missing |
 | 47 | Repeat last operation | 🔴 | ❌ Missing |
-| 48 | Cancel without residual geometry | 🔴 | 🟡 Partly: drags cancel cleanly; Extrude, Inset and Bevel have no preview yet |
+| 48 | Cancel without residual geometry | 🔴 | ✅ Done |
 | 49 | Complete topology-aware undo and redo | 🔴 | ✅ Done |
 | 50 | Save and reload editable geometry correctly | 🔴 | ✅ Done |
 

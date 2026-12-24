@@ -43,7 +43,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Smoothing groups: Smooth button above the views, Auto Smooth with an Angle slider, Make Smooth, Make Sharp, all 32 groups, Select By Group
 - [x] Smoothing kept through edits, `.nexus` files, import (BLEND, DAE, glTF, OBJ, 3DS, Maya ASCII), export (DAE, OBJ) and Live Mesh
 - [x] Extrude, inset, bevel edges, bridge, cap, weld, loop cut, edge loop
-- [ ] Extrude, inset, bevel and chamfer by dragging, with a live preview
+- [x] Extrude, inset, bevel and chamfer by dragging, with a live preview: buttons above the views at the Polygon and Edge levels, orange handles in the view
 - [ ] Cut freely across several polygons (today one polygon at a time)
 - [ ] Connect, Ring, Grow, Shrink, Target Weld, Collapse, Relax, Make Planar
 - [ ] Paint to push, pull and smooth a surface

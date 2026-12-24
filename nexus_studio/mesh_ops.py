@@ -1,5 +1,9 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Topology-safe standalone mesh construction operations."""
+"""Extrude, inset, bevel and chamfer for polygon meshes.
+
+Every function builds a new mesh and checks it before the given one changes, and never
+edits a list in place. A drag preview can therefore share lists with the original mesh.
+"""
 
 from __future__ import annotations
 
@@ -10,275 +14,253 @@ from .scene import MeshData, SceneError, _number
 from .smoothing import auto_groups
 
 _BEVEL_BLEND = 60.0  # a two-step bevel turns 53 degrees at a time
+_FLAT = math.cos(math.radians(0.5))  # polygons this close to one plane have no edge between them
+_LIMIT = 2_000_000
+_TOO_FAR = "That is too far: edges would cross each other. Use a smaller amount"
 
 
-def _cross2(a: tuple[float, float], b: tuple[float, float]) -> float:
-    return a[0] * b[1] - a[1] * b[0]
-
+# -- small vector helpers -------------------------------------------------
 
 def _dot3(left, right) -> float:
-    return sum(left[index] * right[index] for index in range(3))
+    return left[0] * right[0] + left[1] * right[1] + left[2] * right[2]
 
 
-def _normal(points):
-    nx = ny = nz = 0.0
-    for current, following in zip(points, points[1:] + points[:1]):
-        nx += (current[1] - following[1]) * (current[2] + following[2])
-        ny += (current[2] - following[2]) * (current[0] + following[0])
-        nz += (current[0] - following[0]) * (current[1] + following[1])
-    length = math.sqrt(nx * nx + ny * ny + nz * nz)
+def _sub(left, right):
+    return left[0] - right[0], left[1] - right[1], left[2] - right[2]
+
+
+def _add(point, direction, amount=1.0):
+    return (point[0] + direction[0] * amount, point[1] + direction[1] * amount, point[2] + direction[2] * amount)
+
+
+def _cross(a, b):
+    return a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]
+
+
+def _unit(vector):
+    length = math.sqrt(_dot3(vector, vector))
     if not math.isfinite(length) or length <= 1e-12:
-        raise SceneError("Cannot bevel a degenerate face")
-    return (nx, ny, nz), (nx / length, ny / length, nz / length)
+        raise SceneError("This works only on edges and polygons that have a size")
+    return vector[0] / length, vector[1] / length, vector[2] / length
 
 
-def _bevel_closed_manifold(mesh: MeshData, width: float, segments: int = 1) -> MeshData:
-    """Create segmented quadratic edge profiles and vertex caps on a closed manifold mesh."""
-    width = _number(width, "Bevel width")
-    if width <= 0.0:
-        raise SceneError("Bevel width must be greater than zero")
-    if type(segments) is not int or not 1 <= segments <= 16:
-        raise SceneError("Bevel segments must be an integer from 1 to 16")
-    if not mesh.faces:
-        raise SceneError("Cannot bevel a mesh without polygons")
+def _area_normal(points):
+    """Return the normal of a polygon, twice as long as its area."""
+    origin = points[0]
+    total = (0.0, 0.0, 0.0)
+    for index in range(1, len(points) - 1):
+        total = _add(total, _cross(_sub(points[index], origin), _sub(points[index + 1], origin)))
+    return total
 
-    face_normals = []
-    face_corner_ids: dict[tuple[int, int], int] = {}
-    edge_profile_ids: dict[tuple[int, int], list[int]] = {}
-    edge_occurrences: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
-    incident_edges: dict[int, set[tuple[int, int]]] = defaultdict(set)
-    incident_faces: dict[int, list[int]] = defaultdict(list)
-    vertices = []
-    minimum_edge_length = math.inf
 
-    for face_index, face in enumerate(mesh.faces):
-        points = [mesh.vertices[index] for index in face]
-        area_normal, normal = _normal(points)
-        origin = points[0]
-        reference = (1.0, 0.0, 0.0) if abs(normal[0]) < 0.9 else (0.0, 1.0, 0.0)
-        axis_u = (reference[1] * normal[2] - reference[2] * normal[1],
-                  reference[2] * normal[0] - reference[0] * normal[2],
-                  reference[0] * normal[1] - reference[1] * normal[0])
-        u_length = math.sqrt(_dot3(axis_u, axis_u))
-        axis_u = tuple(value / u_length for value in axis_u)
-        axis_v = (normal[1] * axis_u[2] - normal[2] * axis_u[1],
-                  normal[2] * axis_u[0] - normal[0] * axis_u[2],
-                  normal[0] * axis_u[1] - normal[1] * axis_u[0])
-        projected = [(_dot3(tuple(point[i] - origin[i] for i in range(3)), axis_u),
-                      _dot3(tuple(point[i] - origin[i] for i in range(3)), axis_v)) for point in points]
-        signed_area = sum(_cross2(projected[index], projected[(index + 1) % len(projected)])
-                          for index in range(len(projected)))
-        if abs(signed_area) <= 1e-12:
-            raise SceneError(f"Cannot bevel degenerate face {face_index}")
-        winding = 1.0 if signed_area > 0.0 else -1.0
-        edge_lines = []
-        for start, end in zip(projected, projected[1:] + projected[:1]):
-            dx, dy = end[0] - start[0], end[1] - start[1]
-            edge_length = math.hypot(dx, dy)
-            if edge_length <= 1e-12:
-                raise SceneError("Cannot bevel a zero-length edge")
-            edge_lines.append(((start[0] - winding * dy / edge_length * width,
-                                start[1] + winding * dx / edge_length * width), (dx, dy)))
-        cross_signs = [winding * _cross2(
-            (projected[(index + 1) % len(projected)][0] - projected[index][0],
-             projected[(index + 1) % len(projected)][1] - projected[index][1]),
-            (projected[(index + 2) % len(projected)][0] - projected[(index + 1) % len(projected)][0],
-             projected[(index + 2) % len(projected)][1] - projected[(index + 1) % len(projected)][1]),
-        ) for index in range(len(projected))]
-        if any(value <= 1e-12 for value in cross_signs):
-            raise SceneError("This bevel operation requires convex polygons")
+def _edge(a: int, b: int) -> tuple[int, int]:
+    return (a, b) if a < b else (b, a)
 
-        inset_points = []
-        for index in range(len(projected)):
-            previous = edge_lines[index - 1]
-            current = edge_lines[index]
-            denominator = _cross2(previous[1], current[1])
-            if abs(denominator) <= 1e-12:
-                raise SceneError("Bevel width collapses a face corner")
-            delta = (current[0][0] - previous[0][0], current[0][1] - previous[0][1])
-            amount = _cross2(delta, current[1]) / denominator
-            inset = (previous[0][0] + previous[1][0] * amount,
-                     previous[0][1] + previous[1][1] * amount)
-            if any(winding * _cross2(
-                edge_lines[edge_index][1],
-                (inset[0] - edge_lines[edge_index][0][0], inset[1] - edge_lines[edge_index][0][1]),
-            ) < -1e-9 for edge_index in range(len(edge_lines))):
-                raise SceneError("Bevel width collapses or self-intersects a face")
-            inset_points.append(tuple(origin[axis] + axis_u[axis] * inset[0] + axis_v[axis] * inset[1]
-                                     for axis in range(3)))
 
-        face_normals.append(area_normal)
-        for corner, (vertex_index, point) in enumerate(zip(face, inset_points)):
-            face_corner_ids[(face_index, vertex_index)] = len(vertices)
-            vertices.append(point)
-            start, end = vertex_index, face[(corner + 1) % len(face)]
-            key = (min(start, end), max(start, end))
-            edge_length = math.dist(mesh.vertices[start], mesh.vertices[end])
-            minimum_edge_length = min(minimum_edge_length, edge_length)
-            edge_occurrences[key].append((face_index, start, end))
-            incident_edges[start].add(key)
-            incident_edges[end].add(key)
-            incident_faces[start].append(face_index)
+def _inward(first, second, amount: float):
+    """Return the shortest move that ends ``amount`` away from both edges."""
+    together = 1.0 + _dot3(first, second)
+    if together < 1e-4:
+        raise SceneError("Two of these edges meet in a corner that is too sharp")
+    return tuple(amount * (first[i] + second[i]) / together for i in range(3))
 
-    if width >= minimum_edge_length * 0.5:
-        raise SceneError("Bevel width must be less than half the shortest mesh edge")
-    if any(len(occurrences) != 2 for occurrences in edge_occurrences.values()):
-        raise SceneError("This bevel operation requires a closed two-manifold mesh")
-    if any(occurrences[0][1:] != occurrences[1][1:][::-1]
-           for occurrences in edge_occurrences.values()):
-        raise SceneError("Cannot bevel a mesh with inconsistent polygon winding")
-    if any(len(edges) < 3 for edges in incident_edges.values()):
-        raise SceneError("Bevel needs at least three edges around every mesh vertex")
-    output_vertices = len(vertices) + 2 * len(edge_occurrences) * (segments - 1)
-    output_faces = len(mesh.faces) + len(edge_occurrences) * segments + len(incident_edges)
-    if output_vertices > 2_000_000 or output_faces > 2_000_000:
-        raise SceneError("Bevel would exceed the two-million-vertex or face safety limit")
 
-    signed_volume = 0.0
-    volume_origin = mesh.vertices[0]
-    for face in mesh.faces:
-        origin = tuple(mesh.vertices[face[0]][axis] - volume_origin[axis] for axis in range(3))
-        for index in range(1, len(face) - 1):
-            left = tuple(mesh.vertices[face[index]][axis] - volume_origin[axis] for axis in range(3))
-            right = tuple(mesh.vertices[face[index + 1]][axis] - volume_origin[axis] for axis in range(3))
-            cross = (left[1] * right[2] - left[2] * right[1],
-                     left[2] * right[0] - left[0] * right[2],
-                     left[0] * right[1] - left[1] * right[0])
-            signed_volume += _dot3(origin, cross) / 6.0
-    if not math.isfinite(signed_volume) or abs(signed_volume) <= 1e-12:
-        raise SceneError("Cannot determine the inside of this mesh for beveling")
-    extent = max(max(point[axis] for point in mesh.vertices)
-                 - min(point[axis] for point in mesh.vertices) for axis in range(3))
-    convexity_tolerance = max(extent * 1e-8, 1e-10)
-    for edge, occurrences in edge_occurrences.items():
-        face_a, start, end = occurrences[0]
-        face_b = occurrences[1][0]
-        probe = next((index for index in mesh.faces[face_b] if index not in edge), None)
-        if probe is None:
-            raise SceneError("Cannot verify the bevel angle across a mesh edge")
-        normal = face_normals[face_a]
-        normal_length = math.sqrt(_dot3(normal, normal))
-        side = _dot3(tuple(mesh.vertices[probe][axis] - mesh.vertices[start][axis]
-                           for axis in range(3)), tuple(value / normal_length for value in normal))
-        if abs(side) <= convexity_tolerance:
-            raise SceneError("Bevel does not support coplanar faces sharing an edge")
-        if (signed_volume > 0.0 and side > convexity_tolerance) or (
-                signed_volume < 0.0 and side < -convexity_tolerance):
-            raise SceneError("This bevel operation requires convex mesh edges")
+def _moved_uv(points, uvs, corner: int, move):
+    """Return the texture spot ``move`` away from a corner, in the plane of its polygon."""
+    before, after = corner - 1, (corner + 1) % len(points)
+    a, b = _sub(points[before], points[corner]), _sub(points[after], points[corner])
+    aa, bb, ab = _dot3(a, a), _dot3(b, b), _dot3(a, b)
+    determinant = aa * bb - ab * ab
+    if determinant <= 1e-12 * aa * bb:  # a point on a straight side
+        along = _dot3(move, b) / bb if bb > 0.0 else 0.0
+        first, second = 0.0, along
+    else:
+        ma, mb = _dot3(move, a), _dot3(move, b)
+        first, second = (ma * bb - mb * ab) / determinant, (mb * aa - ma * ab) / determinant
+    here = uvs[corner]
+    return tuple(here[i] + first * (uvs[before][i] - here[i]) + second * (uvs[after][i] - here[i]) for i in range(2))
 
-    faces = [tuple(face_corner_ids[(face_index, vertex)] for vertex in face)
-             for face_index, face in enumerate(mesh.faces)]
-    uv_maps = {name: [list(coords) for coords in face_uvs]
-               for name, face_uvs in mesh.uv_maps.items()}
-    sources = list(range(len(mesh.faces)))  # the original polygon each new one takes its material from
-    for edge, occurrences in edge_occurrences.items():
-        face_a, start, end = occurrences[0]
-        face_b = occurrences[1][0]
-        sources.extend([face_a] * segments)
-        row_ids = []
-        for side_a, side_b in ((start, start), (end, end)):
-            row = [face_corner_ids[(face_a, side_a)]]
-            for step in range(1, segments):
-                t = step / segments
-                point_a = vertices[face_corner_ids[(face_a, side_a)]]
-                point_b = vertices[face_corner_ids[(face_b, side_b)]]
-                control = mesh.vertices[side_a]
-                row.append(len(vertices))
-                vertices.append(tuple(
-                    (1.0 - t) ** 2 * point_a[axis]
-                    + 2.0 * (1.0 - t) * t * control[axis]
-                    + t ** 2 * point_b[axis]
-                    for axis in range(3)
-                ))
-            row.append(face_corner_ids[(face_b, side_b)])
-            row_ids.append(row)
-            edge_profile_ids[(edge, side_a)] = row
 
-        edge_length = max(math.dist(mesh.vertices[start], mesh.vertices[end]) - 2.0 * width, 1e-6)
-        for step in range(segments):
-            faces.append((row_ids[1][step], row_ids[0][step],
-                          row_ids[0][step + 1], row_ids[1][step + 1]))
-            for uv_faces in uv_maps.values():
-                low = step / segments
-                high = (step + 1) / segments
-                uv_faces.append([(edge_length, low * width), (0.0, low * width),
-                                 (0.0, high * width), (edge_length, high * width)])
+def _flat_uvs(points):
+    """Lay one polygon flat into the 0-1 square."""
+    normal = _unit(_area_normal(points))
+    axis_u = _unit(_cross((1.0, 0.0, 0.0) if abs(normal[0]) < 0.9 else (0.0, 1.0, 0.0), normal))
+    axis_v = _cross(normal, axis_u)
+    flat = [(_dot3(point, axis_u), _dot3(point, axis_v)) for point in points]
+    lows = [min(point[i] for point in flat) for i in range(2)]
+    spans = [max(point[i] for point in flat) - lows[i] for i in range(2)]
+    return [tuple((point[i] - lows[i]) / spans[i] if spans[i] > 1e-12 else 0.5 for i in range(2)) for point in flat]
 
-    for vertex_index, edges_at_vertex in incident_edges.items():
-        edge_faces = {edge: [entry[0] for entry in edge_occurrences[edge]] for edge in edges_at_vertex}
-        neighbors: dict[int, list[int]] = defaultdict(list)
-        for adjacent in edge_faces.values():
-            left, right = adjacent
-            neighbors[left].append(right)
-            neighbors[right].append(left)
-        start_face = min(neighbors)
-        ordered_faces = []
-        previous = None
-        current = start_face
-        while current not in ordered_faces:
-            ordered_faces.append(current)
-            choices = [item for item in neighbors[current] if item != previous]
-            if not choices:
-                raise SceneError("Cannot order adjacent faces around a bevel vertex")
-            following = min(choices)
-            previous, current = current, following
-            if current == start_face:
-                break
-        if current != start_face or len(ordered_faces) != len(neighbors):
-            raise SceneError("Bevel requires a single manifold face fan at each vertex")
-        cap = []
-        for index, face_index in enumerate(ordered_faces):
-            next_face = ordered_faces[(index + 1) % len(ordered_faces)]
-            cap.append(face_corner_ids[(face_index, vertex_index)])
-            shared = next((edge for edge in edges_at_vertex
-                           if {entry[0] for entry in edge_occurrences[edge]} == {face_index, next_face}), None)
-            if shared is None:
-                raise SceneError("Cannot find the bevel profile between adjacent faces")
-            profile = edge_profile_ids[(shared, vertex_index)]
-            if edge_occurrences[shared][0][0] != face_index:
-                profile = list(reversed(profile))
-            cap.extend(profile[1:-1])
-        cap_points = [vertices[index] for index in cap]
-        cap_normal, cap_unit = _normal(cap_points)
-        expected = tuple(sum(face_normals[index][axis] for index in set(incident_faces[vertex_index]))
-                         for axis in range(3))
-        if _dot3(cap_normal, expected) < 0.0:
-            cap.reverse()
-            cap_points.reverse()
-            cap_normal = tuple(-value for value in cap_normal)
-            cap_unit = tuple(-value for value in cap_unit)
-        faces.append(tuple(cap))
-        sources.append(start_face)
-        reference = (1.0, 0.0, 0.0) if abs(cap_unit[0]) < 0.9 else (0.0, 1.0, 0.0)
-        axis_u = (reference[1] * cap_unit[2] - reference[2] * cap_unit[1],
-                  reference[2] * cap_unit[0] - reference[0] * cap_unit[2],
-                  reference[0] * cap_unit[1] - reference[1] * cap_unit[0])
-        length = math.sqrt(_dot3(axis_u, axis_u))
-        axis_u = tuple(value / length for value in axis_u)
-        axis_v = (cap_unit[1] * axis_u[2] - cap_unit[2] * axis_u[1],
-                  cap_unit[2] * axis_u[0] - cap_unit[0] * axis_u[2],
-                  cap_unit[0] * axis_u[1] - cap_unit[1] * axis_u[0])
-        projected = [(_dot3(point, axis_u), _dot3(point, axis_v)) for point in cap_points]
-        lows = tuple(min(point[axis] for point in projected) for axis in range(2))
-        spans = tuple(max(point[axis] for point in projected) - lows[axis] for axis in range(2))
-        cap_uvs = [tuple((point[axis] - lows[axis]) / spans[axis] if spans[axis] > 1e-12 else 0.5
-                         for axis in range(2)) for point in projected]
-        for uv_faces in uv_maps.values():
-            uv_faces.append(list(cap_uvs))
 
-    for face in faces:
-        points = [vertices[index] for index in face]
-        normal, _ = _normal(points)
-        if math.sqrt(_dot3(normal, normal)) <= 1e-12:
-            raise SceneError("Bevel would create a zero-area polygon")
-    materials = [mesh.face_material_ids[index] for index in sources] if mesh.face_material_ids else []
-    candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map, materials)
+def _check_outline(points, normal):
+    """Refuse a polygon that turned over or whose sides cross. ``normal`` is the one it had."""
+    count = len(points)
+    if _dot3(_area_normal(points), normal) <= 1e-14:
+        raise SceneError(_TOO_FAR)
+    if not 4 <= count <= 256:
+        return
+    drop = max(range(3), key=lambda axis: abs(normal[axis]))
+    u, v = [axis for axis in range(3) if axis != drop]
+    flat = [(point[u], point[v]) for point in points]
+
+    def side(a, b, c):
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+    for i in range(count):
+        a, b = flat[i], flat[(i + 1) % count]
+        for j in range(i + 2, count):
+            if (j + 1) % count == i:
+                continue
+            c, d = flat[j], flat[(j + 1) % count]
+            if (max(a[0], b[0]) < min(c[0], d[0]) or max(c[0], d[0]) < min(a[0], b[0])
+                    or max(a[1], b[1]) < min(c[1], d[1]) or max(c[1], d[1]) < min(a[1], b[1])):
+                continue
+            if side(a, b, c) * side(a, b, d) < -1e-24 and side(c, d, a) * side(c, d, b) < -1e-24:
+                raise SceneError(_TOO_FAR)
+
+
+def _replace(mesh: MeshData, candidate: MeshData) -> None:
+    mesh.vertices = candidate.vertices
+    mesh.faces = candidate.faces
+    mesh.uv_maps = candidate.uv_maps
+    mesh.active_uv_map = candidate.active_uv_map
+    mesh.face_material_ids = candidate.face_material_ids
+    mesh.face_smoothing = candidate.face_smoothing
+
+
+# -- polygons -------------------------------------------------------------
+
+def bevel_faces(mesh: MeshData, face_indices: list[int], height: float, outline: float = 0.0,
+                separate: bool = False) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Raise polygons by ``height`` and make their outline larger or smaller, as 3ds Max Bevel does.
+
+    Without a height a negative outline is an inset. Polygons that touch move as one area,
+    unless ``separate`` is on. Returns the raised polygons, which keep their numbers, and the
+    new polygons around them.
+    """
+    height, outline = _number(height, "Bevel height"), _number(outline, "Bevel outline")
+    if type(separate) is not bool:
+        raise SceneError("Each polygon by itself must be on or off")
+    if not isinstance(face_indices, list) or not face_indices:
+        raise SceneError("Select one or more polygons first")
+    if any(type(index) is not int or not 0 <= index < len(mesh.faces) for index in face_indices):
+        raise SceneError("Selected polygon index is outside the mesh")
+    if len(set(face_indices)) != len(face_indices):
+        raise SceneError("Polygon selection contains duplicates")
+    if height == 0.0 and outline == 0.0:
+        raise SceneError("Bevel needs a height or an outline")
+    if height == 0.0 and outline > 0.0:
+        raise SceneError("A larger outline needs a height as well")
+    if outline == 0.0 and not separate:
+        return mesh.extrude_faces(face_indices, height)
+
+    selected = set(face_indices)
+    area, normals = {}, {}
+    uses: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
+    for index in face_indices:
+        face = mesh.faces[index]
+        area[index] = _area_normal([mesh.vertices[item] for item in face])
+        normals[index] = _unit(area[index])
+        for start, end in zip(face, face[1:] + face[:1]):
+            uses[_edge(start, end)].append((start, end, index))
+
+    # Corners that stay together while they move: all corners of one point in one area.
+    leader = {(index, vertex): (index, vertex) for index in face_indices for vertex in mesh.faces[index]}
+
+    def find(corner):
+        while leader[corner] != corner:
+            leader[corner] = leader[leader[corner]]
+            corner = leader[corner]
+        return corner
+
+    boundary = []
+    for (first, second), pair in uses.items():
+        if separate or len(pair) == 1:
+            boundary.extend(pair)
+            continue
+        if len(pair) > 2:
+            raise SceneError("Three or more polygons share one of these edges")
+        if pair[0][:2] != pair[1][1::-1]:
+            raise SceneError("Selected adjacent polygons have inconsistent winding")
+        for vertex in (first, second):
+            leader[find((pair[0][2], vertex))] = find((pair[1][2], vertex))
+    if not boundary and height == 0.0:
+        raise SceneError("There is nothing around these polygons to inset from. Select fewer polygons")
+
+    going, coming = {}, {}  # the outline edge that leaves, and the one that reaches, each group of corners
+    for start, end, index in boundary:
+        inward = _unit(_cross(normals[index], _sub(mesh.vertices[end], mesh.vertices[start])))
+        for table, vertex in ((going, start), (coming, end)):
+            if table.setdefault(find((index, vertex)), inward) is not inward:
+                raise SceneError("These polygons touch themselves at a single point")
+    sums: dict = defaultdict(lambda: (0.0, 0.0, 0.0))
+    for index in face_indices:
+        for vertex in mesh.faces[index]:
+            corner = find((index, vertex))
+            sums[corner] = _add(sums[corner], area[index])
+    shifts, moved = {}, {}
+    vertices = list(mesh.vertices)
+    staying = {vertex for start, end, _index in boundary for vertex in (start, end)}
+    staying.update(vertex for index, face in enumerate(mesh.faces) if index not in selected for vertex in face)
+    for corner, normal in sums.items():
+        vertex = corner[1]
+        shift = (_inward(going[corner], coming[corner], -outline)
+                 if outline and corner in going and corner in coming else (0.0, 0.0, 0.0))
+        shifts[corner] = shift
+        target = _add(mesh.vertices[vertex], shift)
+        if height:
+            target = _add(target, _unit(normal), height)
+        if vertex in staying:
+            moved[corner] = len(vertices)
+            vertices.append(target)
+        else:
+            moved[corner] = vertex
+            vertices[vertex] = target
+
+    faces = list(mesh.faces)
+    for index in face_indices:
+        face = mesh.faces[index]
+        faces[index] = tuple(moved[find((index, vertex))] for vertex in face)
+        if outline:
+            flat = [_add(mesh.vertices[vertex], shifts[find((index, vertex))]) for vertex in face]
+            _check_outline(flat, area[index])
+            for corner in range(len(face)):
+                after = (corner + 1) % len(face)
+                old = _sub(mesh.vertices[face[after]], mesh.vertices[face[corner]])
+                if _dot3(_sub(flat[after], flat[corner]), old) <= 1e-9 * _dot3(old, old):
+                    raise SceneError(_TOO_FAR)
+    for start, end, index in boundary:
+        faces.append((start, end, moved[find((index, end))], moved[find((index, start))]))
+
+    uv_maps = {}
+    for name, old in mesh.uv_maps.items():
+        fresh = [list(corners) for corners in old]
+        if outline:
+            for index in face_indices:
+                face = mesh.faces[index]
+                points = [mesh.vertices[vertex] for vertex in face]
+                fresh[index] = [_moved_uv(points, old[index], corner, shifts[find((index, vertex))])
+                                for corner, vertex in enumerate(face)]
+        for start, end, index in boundary:
+            if height == 0.0:  # the ring keeps the picture where it was
+                first, second = mesh.faces[index].index(start), mesh.faces[index].index(end)
+                fresh.append([old[index][first], old[index][second], fresh[index][second], fresh[index][first]])
+            else:
+                wide = math.dist(mesh.vertices[start], mesh.vertices[end])
+                tall = math.copysign(math.hypot(height, outline), height)
+                fresh.append([(0.0, 0.0), (wide, 0.0), (wide, tall), (0.0, tall)])
+        uv_maps[name] = fresh
+    materials = mesh.face_material_ids and mesh.face_material_ids + [
+        mesh.face_material_ids[index] for _start, _end, index in boundary]
+    smoothing = mesh.face_smoothing and mesh.face_smoothing + [
+        0 if height else mesh.face_smoothing[index] for _start, _end, index in boundary]
+    candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map, list(materials), list(smoothing))
     candidate.validate()
-    if mesh.face_smoothing:
-        # The original polygons come first and stay as they were; the new strips round off together.
-        _round_new_faces(candidate, mesh.face_smoothing)
-    return candidate
+    _replace(mesh, candidate)
+    return tuple(face_indices), tuple(range(len(faces) - len(boundary), len(faces)))
 
+
+# -- edges ----------------------------------------------------------------
 
 def _round_new_faces(candidate: MeshData, kept: list[int]) -> None:
     candidate.face_smoothing = auto_groups(
@@ -286,257 +268,363 @@ def _round_new_faces(candidate: MeshData, kept: list[int]) -> None:
         range(len(kept), len(candidate.faces)), kept + [0] * (len(candidate.faces) - len(kept)))
 
 
-def bevel_all_edges(mesh: MeshData, width: float, segments: int = 1) -> None:
-    candidate = _bevel_closed_manifold(mesh, width, segments)
-    mesh.vertices = candidate.vertices
-    mesh.faces = candidate.faces
-    mesh.uv_maps = candidate.uv_maps
-    mesh.active_uv_map = candidate.active_uv_map
-    mesh.face_material_ids = candidate.face_material_ids
-    mesh.face_smoothing = candidate.face_smoothing
-
-
-def bevel_selected_edges(
-    mesh: MeshData, selected_edges: list[tuple[int, int]], width: float, segments: int = 1,
-) -> tuple[tuple[int, int], ...]:
-    """Chamfer isolated selected edges on a closed convex manifold mesh."""
+def _bevel_numbers(width, segments):
     width = _number(width, "Bevel width")
     if width <= 0.0:
         raise SceneError("Bevel width must be greater than zero")
     if type(segments) is not int or not 1 <= segments <= 16:
         raise SceneError("Bevel segments must be an integer from 1 to 16")
+    return width
+
+
+def _edge_uses(mesh: MeshData) -> dict[tuple[int, int], list[tuple[int, int, int]]]:
+    uses: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
+    for index, face in enumerate(mesh.faces):
+        for start, end in zip(face, face[1:] + face[:1]):
+            uses[_edge(start, end)].append((start, end, index))
+    return uses
+
+
+def _fan(mesh, vertex, incident):
+    """Return the polygons around a point in order, as (polygon, corner), and whether they close."""
+    leaving, arriving = {}, set()
+    for index, corner in incident:
+        face = mesh.faces[index]
+        after, before = face[(corner + 1) % len(face)], face[corner - 1]
+        if after in leaving or before in arriving:
+            raise SceneError("Polygons around this edge need a consistent polygon winding, "
+                             "with at most two polygons on every edge")
+        leaving[after] = (index, corner, before)
+        arriving.add(before)
+    starts = [after for after in leaving if after not in arriving]
+    if len(starts) > 1:
+        raise SceneError("Parts of this mesh touch at a single point. Weld or separate them first")
+    spoke = start = starts[0] if starts else next(iter(leaving))
+    order = []
+    while spoke in leaving:
+        index, corner, spoke_after = leaving[spoke]
+        order.append((index, corner))
+        spoke = spoke_after
+        if spoke == start:
+            break
+    if len(order) != len(leaving):
+        raise SceneError("Parts of this mesh touch at a single point. Weld or separate them first")
+    return order, not starts
+
+
+class _Chamfer:
+    """One bevel of any set of edges. Every point on them is opened up, one at a time."""
+
+    def __init__(self, mesh: MeshData, edges, width: float, segments: int, uses):
+        self.mesh, self.width, self.segments = mesh, width, segments
+        self.edges = list(edges)
+        self.chosen = set(self.edges)
+        self.uses = uses
+        self.vertices = list(mesh.vertices)
+        self.areas: dict[int, tuple] = {}
+        self.corners: dict[tuple[int, int], list[int]] = {}  # (polygon, corner) -> points that replace it
+        self.rows: dict[tuple[tuple[int, int], int], list[int]] = {}  # (edge, end) -> points across the bevel
+        self.caps: list[tuple[list[int], int]] = []
+        self.gone: set[int] = set()
+        self.incident = defaultdict(list)
+        touched = {vertex for edge in self.edges for vertex in edge}
+        for index, face in enumerate(mesh.faces):
+            for corner, vertex in enumerate(face):
+                if vertex in touched:
+                    self.incident[vertex].append((index, corner))
+
+    def _area(self, index: int):
+        if index not in self.areas:
+            self.areas[index] = _area_normal([self.mesh.vertices[item] for item in self.mesh.faces[index]])
+        return self.areas[index]
+
+    def _side(self, index: int, corner: int, leaving: bool):
+        """Return the direction into a polygon, away from one of the two edges at a corner."""
+        face = self.mesh.faces[index]
+        a, b = (face[corner], face[(corner + 1) % len(face)]) if leaving else (face[corner - 1], face[corner])
+        return _unit(_cross(_unit(self._area(index)), _unit(_sub(self.mesh.vertices[b], self.mesh.vertices[a]))))
+
+    def _new(self, point) -> int:
+        self.vertices.append(point)
+        return len(self.vertices) - 1
+
+    def _slide(self, vertex: int, other: int, inward) -> int:
+        """Place a point on an edge that stays, so that the bevel gets its full width there."""
+        along = _unit(_sub(self.mesh.vertices[other], self.mesh.vertices[vertex]))
+        slope = _dot3(inward, along)
+        return self._new(_add(self.mesh.vertices[vertex], along, self.width / slope if slope > 0.05 else self.width))
+
+    def _profile(self, first: int, last: int, vertex: int) -> list[int]:
+        a, b, control = self.vertices[first], self.vertices[last], self.mesh.vertices[vertex]
+        row = [first]
+        for step in range(1, self.segments):
+            t = step / self.segments
+            row.append(self._new(tuple((1.0 - t) ** 2 * a[i] + 2.0 * (1.0 - t) * t * control[i] + t * t * b[i]
+                                       for i in range(3))) if first != last else first)
+        return [*row, last]
+
+    def _open(self, vertex: int):
+        mesh = self.mesh
+        order, closed = _fan(mesh, vertex, self.incident[vertex])
+        count = len(order)
+
+        def spoke_in(position):  # the point at the other end of the edge a polygon starts from
+            index, corner = order[position % count]
+            face = mesh.faces[index]
+            return face[(corner + 1) % len(face)]
+
+        def spoke_out(position):
+            index, corner = order[position % count]
+            return mesh.faces[index][corner - 1]
+
+        # cuts[i]: the beveled edge lies between polygon cuts[i] - 1 and polygon cuts[i].
+        cuts = [position for position in range(0 if closed else 1, count)
+                if _edge(vertex, spoke_in(position)) in self.chosen]
+        edges = [_edge(vertex, spoke_in(position)) for position in cuts]
+        self.gone.add(vertex)
+        between = []  # the single point after each beveled edge, up to the next one
+        for number, first in enumerate(cuts):
+            last = (cuts[(number + 1) % len(cuts)] - 1) if number + 1 < len(cuts) else (
+                cuts[0] - 1 + count if closed and len(cuts) > 1 else None)
+            if last is None:
+                break
+            between.append(self._between(vertex, order, first, last, spoke_out))
+        if closed and len(cuts) > 1:
+            points = between
+            rows = [self._profile(points[number - 1], points[number], vertex) for number in range(len(cuts))] \
+                if len(cuts) > 2 else None
+            if rows is None:
+                row = self._profile(points[1], points[0], vertex)
+                rows = [row, row[::-1]]
+            else:
+                self.caps.append(([item for row in rows for item in row[:-1]], order[0][0]))
+        elif closed:
+            rows = [self._close_end(vertex, order, cuts[0], spoke_in, spoke_out)]
+        else:
+            rows = self._open_end(vertex, order, cuts, between, spoke_in, spoke_out)
+        for edge, row in zip(edges, rows):
+            self.rows[edge, vertex] = row
+
+    def _between(self, vertex, order, first, last, spoke_out) -> int:
+        """One new point for all polygons between two beveled edges."""
+        count = len(order)
+        items = [order[position % count] for position in range(first, last + 1)]
+        start = self._side(*items[0], True)
+        end = self._side(*items[-1], False)
+        move = None
+        if len(items) == 2:
+            flat = _dot3(_unit(self._area(items[0][0])), _unit(self._area(items[1][0]))) > _FLAT
+            other = spoke_out(first)
+            along = _unit(_sub(self.mesh.vertices[other], self.mesh.vertices[vertex]))
+            slopes = _dot3(start, along), _dot3(end, along)
+            if not flat and min(slopes) > 0.05:  # stay on the edge in the middle, so both sides stay flat
+                move = tuple(part * self.width * (1.0 / slopes[0] + 1.0 / slopes[1]) / 2.0 for part in along)
+        if move is None and len(items) > 1 and _dot3(start, end) < -0.7:  # a very wide opening, as on a cone tip
+            other = spoke_out(first + (len(items) - 1) // 2)
+            move = tuple(part * self.width for part in
+                         _unit(_sub(self.mesh.vertices[other], self.mesh.vertices[vertex])))
+        point = self._new(_add(self.mesh.vertices[vertex], move or _inward(start, end, self.width)))
+        for item in items:
+            self.corners[item] = [point]
+        return point
+
+    def _close_end(self, vertex, order, cut, spoke_in, spoke_out):
+        """The bevel stops here, with polygons all the way around."""
+        count = len(order)
+        items = [order[(cut + step) % count] for step in range(count)]
+        # Edges inside a flat side, such as the diagonal of two triangles, are not where the side ends.
+        normals = [_unit(self._area(index)) for index, _corner in items]
+        ahead, behind = 1, 1  # how many polygons belong to the side after and before the bevel
+        while ahead < count and _dot3(normals[0], normals[ahead]) > _FLAT:
+            ahead += 1
+        while behind < count and _dot3(normals[-1], normals[-1 - behind]) > _FLAT:
+            behind += 1
+        if ahead + behind >= count:  # flat all around: end at the nearest edges
+            ahead = behind = 1
+        after = self._slide(vertex, spoke_out(cut + ahead - 1), self._side(*items[0], True))
+        self.corners.update({item: [after] for item in items[:ahead]})
+        if ahead + behind == count:  # only one other edge: the bevel ends in a tip on it
+            self.corners.update({item: [after] for item in items[ahead:]})
+            return [after] * (self.segments + 1)
+        before = self._slide(vertex, spoke_in(cut - behind), self._side(*items[-1], False))
+        self.corners.update({item: [before] for item in items[count - behind:]})
+        row = self._profile(before, after, vertex)
+        middle = items[ahead:count - behind]
+        if len(middle) == 1:
+            self.corners[middle[0]] = row
+            return row
+        # Close the opening with a small polygon, unless it would fold back onto flat neighbours.
+        points = [self.vertices[item] for item in row] + [self.mesh.vertices[vertex]]
+        cap = _area_normal(points)
+        size = math.sqrt(_dot3(cap, cap))
+        around = (0.0, 0.0, 0.0)
+        for index, _corner in middle:
+            around = _add(around, _unit(self._area(index)))
+        reach = math.dist(points[0], points[-2]) ** 2
+        if size > 1e-6 * reach and _dot3(cap, around) > -0.5 * size * math.sqrt(_dot3(around, around)):
+            self.gone.discard(vertex)
+            self.caps.append(([*row, vertex], items[0][0]))
+            self.corners[middle[0]] = [vertex, after]
+            self.corners[middle[-1]] = [before, vertex]
+            return row
+        if self.segments == 1:
+            a, b = self.vertices[before], self.vertices[after]
+            row = [before, self._new(tuple((a[i] + b[i]) / 2.0 for i in range(3))), after]
+        half = len(row) // 2
+        for item in middle:
+            self.corners[item] = [row[half]]
+        self.corners[middle[0]] = row[half:]
+        self.corners[middle[-1]] = row[:half + 1]
+        return row
+
+    def _open_end(self, vertex, order, cuts, between, spoke_in, spoke_out):
+        """The point lies on an open border."""
+        count = len(order)
+        first, last = cuts[0], cuts[-1]
+        kept = first > 1 or last < count - 1  # some polygon still needs the old point
+        lead = self._slide(vertex, spoke_in(first - 1), self._side(*order[first - 1], False))
+        trail = self._slide(vertex, spoke_out(last), self._side(*order[last], True))
+        self.corners[order[first - 1]], self.corners[order[last]] = [lead], [trail]
+        if first > 1:
+            self.corners[order[first - 2]] = [lead, vertex]
+        if last < count - 1:
+            self.corners[order[last + 1]] = [vertex, trail]
+        points = [lead, *between, trail]
+        rows = [self._profile(points[number], points[number + 1], vertex) for number in range(len(cuts))]
+        ring = [item for row in rows for item in row[:-1]] + [trail]
+        if kept:
+            self.gone.discard(vertex)
+            ring.append(vertex)
+        if kept or len(cuts) > 1:
+            self.caps.append((ring, order[first][0]))
+        return rows
+
+    def build(self) -> tuple[MeshData, list[tuple[int, int]]]:
+        mesh = self.mesh
+        if len(self.edges) * self.segments * 3 + len(mesh.faces) > _LIMIT:
+            raise SceneError("Bevel would exceed the two-million-vertex or face safety limit")
+        for vertex in list(self.incident):
+            self._open(vertex)
+        faces, sources = list(mesh.faces), list(range(len(mesh.faces)))
+        uv_maps = {name: [list(corners) for corners in old] for name, old in mesh.uv_maps.items()}
+        changed = defaultdict(dict)
+        for (index, corner), points in self.corners.items():
+            changed[index][corner] = points
+        for index, corners in changed.items():
+            face = mesh.faces[index]
+            old = [mesh.vertices[vertex] for vertex in face]
+            new = [corners.get(corner, [vertex]) for corner, vertex in enumerate(face)]
+            for corner, points in enumerate(new):
+                after = (corner + 1) % len(face)
+                side = _sub(old[after], old[corner])
+                gap = _sub(self.vertices[new[after][0]], self.vertices[points[-1]])
+                if _dot3(gap, side) <= 1e-9 * _dot3(side, side):
+                    raise SceneError(_TOO_FAR)
+            faces[index] = tuple(item for points in new for item in points)
+            _check_outline([self.vertices[item] for item in faces[index]], self._area(index))
+            for name, maps in mesh.uv_maps.items():
+                uv_maps[name][index] = [
+                    _moved_uv(old, maps[index], corner, _sub(self.vertices[item], old[corner]))
+                    for corner, points in enumerate(new) for item in points]
+        long_edges = []
+        for edge in self.edges:
+            start, end, source = self.uses[edge][0]
+            # Rows run from the polygon where the edge arrives to the one where it leaves.
+            near, far = self.rows[edge, start][::-1], self.rows[edge, end]
+            wide = math.dist(mesh.vertices[start], mesh.vertices[end])
+            steps = max(len(near), len(far)) - 1
+            if self.segments > 1 or steps == 1:
+                pieces = [(near[step:step + 2], far[step:step + 2]) for step in range(self.segments)]
+            else:  # one end holds an extra point, so the strip stays in one piece
+                pieces = [(near, far)]
+            for step, (left, right) in enumerate(pieces):
+                low, high = step * self.width / self.segments, (step + 1) * self.width / self.segments
+                ring = [(item, (wide, low + (high - low) * place / max(1, len(right) - 1)))
+                        for place, item in enumerate(right)][::-1]
+                ring = [(item, (0.0, low + (high - low) * place / max(1, len(left) - 1)))
+                        for place, item in enumerate(left)] + ring
+                ring = [part for place, part in enumerate(ring) if part[0] != ring[place - 1][0]]
+                faces.append(tuple(item for item, _uv in ring))
+                sources.append(source)
+                for maps in uv_maps.values():
+                    maps.append([uv for _item, uv in ring])
+            long_edges.extend((near[step], far[step]) for step in
+                              (range(self.segments + 1) if self.segments > 1 else (0, -1)))
+        for ring, source in self.caps:
+            faces.append(tuple(ring))
+            sources.append(source)
+            for maps in uv_maps.values():
+                maps.append(_flat_uvs([self.vertices[item] for item in ring]))
+        if len(self.vertices) > _LIMIT or len(faces) > _LIMIT:
+            raise SceneError("Bevel would exceed the two-million-vertex or face safety limit")
+
+        numbers, vertices = {}, []
+        for index, point in enumerate(self.vertices):
+            if index not in self.gone:
+                numbers[index] = len(vertices)
+                vertices.append(point)
+        faces = [tuple(numbers[item] for item in face) for face in faces]
+        materials = [mesh.face_material_ids[index] for index in sources] if mesh.face_material_ids else []
+        candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map, materials)
+        for face in faces[len(mesh.faces):]:
+            _unit(_area_normal([vertices[item] for item in face]))
+        candidate.validate()
+        if mesh.face_smoothing:
+            # The original polygons come first and stay as they were; the new strips round off together.
+            _round_new_faces(candidate, mesh.face_smoothing)
+        return candidate, list(dict.fromkeys(_edge(numbers[a], numbers[b]) for a, b in long_edges if a != b))
+
+
+def _check_uses(edge, pair):
+    if len(pair) > 2:
+        raise SceneError("Three or more polygons share one of these edges")
+    if pair[0][:2] != pair[1][1::-1]:
+        raise SceneError("Bevel requires a consistent polygon winding. Try Flip Normals on the odd polygon first")
+
+
+def bevel_all_edges(mesh: MeshData, width: float, segments: int = 1) -> None:
+    """Bevel every edge between two polygons that do not lie in one plane."""
+    width = _bevel_numbers(width, segments)
+    if not mesh.faces:
+        raise SceneError("Cannot bevel a mesh without polygons")
+    uses = _edge_uses(mesh)
+    normals = [_unit(_area_normal([mesh.vertices[item] for item in face])) for face in mesh.faces]
+    edges = []
+    for edge, pair in uses.items():
+        if len(pair) == 1:
+            continue
+        _check_uses(edge, pair)
+        if _dot3(normals[pair[0][2]], normals[pair[1][2]]) < _FLAT:
+            edges.append(edge)
+    if not edges:
+        raise SceneError("This mesh has no edges to bevel: all its polygons lie in one plane")
+    _replace(mesh, _Chamfer(mesh, edges, width, segments, uses).build()[0])
+
+
+def bevel_selected_edges(
+    mesh: MeshData, selected_edges: list[tuple[int, int]], width: float, segments: int = 1,
+) -> tuple[tuple[int, int], ...]:
+    """Bevel the given edges, which may touch each other. Returns the long edges of the bevel."""
+    width = _bevel_numbers(width, segments)
     if not isinstance(selected_edges, list) or not selected_edges:
         raise SceneError("Select one or more edges to bevel")
-
-    available = mesh.edges
-    selected: set[tuple[int, int]] = set()
-    selected_vertices: set[int] = set()
+    uses = _edge_uses(mesh)
+    edges: dict[tuple[int, int], None] = {}
     for edge in selected_edges:
         if not isinstance(edge, (list, tuple)) or len(edge) != 2:
             raise SceneError("Each bevel edge must contain two vertex indices")
         if any(type(index) is not int or not 0 <= index < len(mesh.vertices) for index in edge):
             raise SceneError("Bevel edge references a missing vertex")
-        key = (min(edge), max(edge))
-        if key not in available or key in selected:
+        key = _edge(*edge)
+        if key not in uses or key in edges:
             raise SceneError("Bevel selection contains a missing or duplicate edge")
-        if selected_vertices.intersection(key):
-            raise SceneError("This selective bevel supports edges that do not share endpoints")
-        selected.add(key)
-        selected_vertices.update(key)
-    if len(mesh.vertices) > 500_000 or len(mesh.faces) > 500_000:
-        raise SceneError("Selective bevel input exceeds the 500,000 element safety limit")
-
-    occurrences: dict[tuple[int, int], list[tuple[int, int, int, int]]] = defaultdict(list)
-    edge_counts: dict[tuple[int, int], int] = defaultdict(int)
-    edge_directions: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
-    face_normals: list[tuple[float, float, float]] = []
-    for face_index, face in enumerate(mesh.faces):
-        points = [mesh.vertices[index] for index in face]
-        _area_normal, normal = _normal(points)
-        face_normals.append(normal)
-        for corner, (start, end) in enumerate(zip(face, face[1:] + face[:1])):
-            edge = (min(start, end), max(start, end))
-            edge_counts[edge] += 1
-            edge_directions[edge].append((start, end))
-            if edge in selected:
-                occurrences[edge].append((face_index, start, end, corner))
-    if any(count != 2 for count in edge_counts.values()):
-        raise SceneError("Selective bevel requires a closed two-manifold mesh")
-    if any(directions[0] != directions[1][::-1] for directions in edge_directions.values()):
-        raise SceneError("Selective bevel requires consistent polygon winding")
-    volume = 0.0
-    origin = mesh.vertices[0]
-    for face in mesh.faces:
-        p0 = tuple(mesh.vertices[face[0]][axis] - origin[axis] for axis in range(3))
-        for index in range(1, len(face) - 1):
-            p1 = tuple(mesh.vertices[face[index]][axis] - origin[axis] for axis in range(3))
-            p2 = tuple(mesh.vertices[face[index + 1]][axis] - origin[axis] for axis in range(3))
-            cross = (p1[1] * p2[2] - p1[2] * p2[1],
-                     p1[2] * p2[0] - p1[0] * p2[2],
-                     p1[0] * p2[1] - p1[1] * p2[0])
-            volume += _dot3(p0, cross) / 6.0
-    if not math.isfinite(volume) or abs(volume) <= 1e-12:
-        raise SceneError("Selective bevel requires a closed mesh with measurable volume")
-
-    for edge, adjacent in occurrences.items():
-        if len(adjacent) != 2 or adjacent[0][1:3] != adjacent[1][1:3][::-1]:
-            raise SceneError("Cannot bevel an edge with inconsistent polygon winding")
-        first_face, start, end, _corner = adjacent[0]
-        second_face = adjacent[1][0]
-        probe = next((index for index in mesh.faces[second_face] if index not in edge), None)
-        if probe is None:
-            raise SceneError("Cannot verify the selected edge angle")
-        side = _dot3(tuple(mesh.vertices[probe][axis] - mesh.vertices[start][axis]
-                           for axis in range(3)), face_normals[first_face])
-        if abs(side) <= 1e-10:
-            raise SceneError("Selective bevel does not support coplanar adjacent faces")
-        # With outward normals, a convex neighboring face lies behind the first
-        # face plane for either signed-volume winding convention.
-        if (volume > 0.0 and side > 1e-10) or (volume < 0.0 and side < -1e-10):
-            raise SceneError("Selective bevel supports convex edges only")
-
-    original_edge_points: dict[tuple[int, int], list[tuple[float, int]]] = defaultdict(list)
-    face_replacements: dict[tuple[int, int], int] = {}
-    bevel_side_points: dict[tuple[tuple[int, int], int, int], int] = {}
-    vertices = list(mesh.vertices)
-
-    def point_on_edge(start: int, end: int, distance: float) -> tuple[int, float]:
-        length = math.dist(mesh.vertices[start], mesh.vertices[end])
-        if length <= 1e-12 or distance >= length * 0.5:
-            raise SceneError("Bevel width must be less than half each adjacent edge")
-        directed_factor = distance / length
-        factor = directed_factor if start < end else 1.0 - directed_factor
-        key = (min(start, end), max(start, end))
-        vertex_index = len(vertices)
-        vertices.append(tuple(mesh.vertices[start][axis] * (1.0 - directed_factor)
-                              + mesh.vertices[end][axis] * directed_factor for axis in range(3)))
-        original_edge_points[key].append((factor, vertex_index))
-        return vertex_index, directed_factor
-
-    for edge, adjacent in occurrences.items():
-        for face_index, start, end, corner in adjacent:
-            face = mesh.faces[face_index]
-            previous = face[corner - 1]
-            following = face[(corner + 2) % len(face)]
-            point_start, _start_factor = point_on_edge(previous, start, width)
-            point_end, _end_factor = point_on_edge(end, following, width)
-            face_replacements[(face_index, start)] = point_start
-            face_replacements[(face_index, end)] = point_end
-            bevel_side_points[(edge, face_index, start)] = point_start
-            bevel_side_points[(edge, face_index, end)] = point_end
-
-    for edge, points in original_edge_points.items():
-        ordered = sorted(points)
-        if any(right[0] - left[0] <= 1e-9 for left, right in zip(ordered, ordered[1:])):
-            raise SceneError(f"Selected bevels overlap on edge {edge}")
-
-    faces: list[tuple[int, ...]] = []
-    uv_maps: dict[str, list[list[tuple[float, float]]]] = {name: [] for name in mesh.uv_maps}
-    material_ids: list[str | None] = []
-    face_selected_vertices: dict[int, set[int]] = defaultdict(set)
-    for (face_index, vertex_index), _new_vertex in face_replacements.items():
-        face_selected_vertices[face_index].add(vertex_index)
-    for face_index, face in enumerate(mesh.faces):
-        output_face: list[int] = []
-        output_uvs: dict[str, list[tuple[float, float]]] = {name: [] for name in mesh.uv_maps}
-        for corner, current in enumerate(face):
-            following = face[(corner + 1) % len(face)]
-            if current not in face_selected_vertices[face_index]:
-                output_face.append(current)
-                for map_name, uv_faces in mesh.uv_maps.items():
-                    output_uvs[map_name].append(uv_faces[face_index][corner])
-            edge = (min(current, following), max(current, following))
-            for factor, vertex_index in sorted(original_edge_points.get(edge, []),
-                                               key=lambda item: item[0] if current < following else -item[0]):
-                output_face.append(vertex_index)
-                directed_factor = factor if current < following else 1.0 - factor
-                for map_name, uv_faces in mesh.uv_maps.items():
-                    first_uv = uv_faces[face_index][corner]
-                    second_uv = uv_faces[face_index][(corner + 1) % len(face)]
-                    output_uvs[map_name].append(tuple(
-                        first_uv[axis] * (1.0 - directed_factor) + second_uv[axis] * directed_factor
-                        for axis in range(2)
-                    ))
-        faces.append(tuple(output_face))
-        for map_name in mesh.uv_maps:
-            uv_maps[map_name].append(output_uvs[map_name])
-        if mesh.face_material_ids:
-            material_ids.append(mesh.face_material_ids[face_index])
-
-    edge_results: list[tuple[int, int]] = []
-    existing_directed_edges: set[tuple[int, int]] = set()
-    for face in faces:
-        existing_directed_edges.update(zip(face, face[1:] + face[:1]))
-    for edge, adjacent in occurrences.items():
-        face_a = next(item for item in adjacent if item[1] == edge[0] and item[2] == edge[1])
-        face_b = next(item for item in adjacent if item is not face_a)
-        profiles: dict[int, list[int]] = {}
-        for endpoint in edge:
-            point_a = bevel_side_points[(edge, face_a[0], endpoint)]
-            point_b = bevel_side_points[(edge, face_b[0], endpoint)]
-            control = mesh.vertices[endpoint]
-            profile = [point_a]
-            for step in range(1, segments):
-                t = step / segments
-                profile.append(len(vertices))
-                vertices.append(tuple(
-                    (1.0 - t) ** 2 * vertices[point_a][axis]
-                    + 2.0 * (1.0 - t) * t * control[axis]
-                    + t ** 2 * vertices[point_b][axis]
-                    for axis in range(3)
-                ))
-            profile.append(point_b)
-            profiles[endpoint] = profile
-        start_profile, end_profile = profiles[edge[0]], profiles[edge[1]]
-        for step in range(segments):
-            bevel_face = (end_profile[step], start_profile[step],
-                          start_profile[step + 1], end_profile[step + 1])
-            faces.append(bevel_face)
-            existing_directed_edges.update(zip(bevel_face, bevel_face[1:] + bevel_face[:1]))
-            for map_name in uv_maps:
-                low, high = step / segments, (step + 1) / segments
-                uv_maps[map_name].append([(1.0, low), (0.0, low), (0.0, high), (1.0, high)])
-            if material_ids:
-                material_ids.append(mesh.face_material_ids[face_a[0]])
-        for endpoint in edge:
-            profile = profiles[endpoint]
-            cap = [endpoint, *reversed(profile)]
-            cap_same = sum((start, end) in existing_directed_edges
-                           for start, end in zip(cap, cap[1:] + cap[:1]))
-            cap_opposite = sum((end, start) in existing_directed_edges
-                               for start, end in zip(cap, cap[1:] + cap[:1]))
-            if cap_same > cap_opposite:
-                cap.reverse()
-            points = [vertices[index] for index in cap]
-            faces.append(tuple(cap))
-            existing_directed_edges.update(zip(cap, cap[1:] + cap[:1]))
-            for map_name in uv_maps:
-                _raw, normal = _normal(points)
-                ref = (1.0, 0.0, 0.0) if abs(normal[0]) < 0.9 else (0.0, 1.0, 0.0)
-                axis_u = (ref[1] * normal[2] - ref[2] * normal[1],
-                          ref[2] * normal[0] - ref[0] * normal[2],
-                          ref[0] * normal[1] - ref[1] * normal[0])
-                length_u = math.sqrt(_dot3(axis_u, axis_u))
-                axis_u = tuple(value / length_u for value in axis_u)
-                axis_v = (normal[1] * axis_u[2] - normal[2] * axis_u[1],
-                          normal[2] * axis_u[0] - normal[0] * axis_u[2],
-                          normal[0] * axis_u[1] - normal[1] * axis_u[0])
-                projected = [(_dot3(point, axis_u), _dot3(point, axis_v)) for point in points]
-                lows = [min(point[axis] for point in projected) for axis in range(2)]
-                spans = [max(point[axis] for point in projected) - lows[axis] for axis in range(2)]
-                uv_maps[map_name].append([
-                    tuple((point[axis] - lows[axis]) / spans[axis] if spans[axis] > 1e-12 else 0.5
-                          for axis in range(2)) for point in projected
-                ])
-            if material_ids:
-                material_ids.append(mesh.face_material_ids[face_a[0]])
-        edge_results.extend((tuple(sorted((start_profile[index], start_profile[index + 1])))
-                             for index in range(segments)))
-
-    if len(vertices) > 2_000_000 or len(faces) > 2_000_000:
-        raise SceneError("Selective bevel would exceed the two-million-element safety limit")
-    candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map, material_ids)
-    candidate.validate()
-    if any(len(face) < 3 for face in candidate.faces):
-        raise SceneError("Selective bevel produced an invalid polygon")
-    candidate_directions = _edge_use_directions(candidate)
-    if any(len(directions) != 2 or directions[0] != directions[1][::-1]
-           for directions in candidate_directions.values()):
-        raise SceneError("Selective bevel would leave open, non-manifold, or inconsistently wound topology")
-    if mesh.face_smoothing:
-        _round_new_faces(candidate, mesh.face_smoothing)
-    mesh.vertices = candidate.vertices
-    mesh.faces = candidate.faces
-    mesh.uv_maps = candidate.uv_maps
-    mesh.active_uv_map = candidate.active_uv_map
-    mesh.face_material_ids = candidate.face_material_ids
-    mesh.face_smoothing = candidate.face_smoothing
-    return tuple(edge_results)
-
-
-def _edge_use_directions(mesh: MeshData) -> dict[tuple[int, int], list[tuple[int, int]]]:
-    directions: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
-    for face in mesh.faces:
-        for start, end in zip(face, face[1:] + face[:1]):
-            directions[(min(start, end), max(start, end))].append((start, end))
-    return dict(directions)
+        edges[key] = None
+    # Like 3ds Max, leave open border edges alone: there is no corner to cut there.
+    inner = [edge for edge in edges if len(uses[edge]) > 1]
+    if not inner:
+        raise SceneError("Bevel needs an edge with a polygon on both sides. These are open border edges")
+    for edge in inner:
+        _check_uses(edge, uses[edge])
+    candidate, result = _Chamfer(mesh, inner, width, segments, uses).build()
+    _replace(mesh, candidate)
+    return tuple(result)

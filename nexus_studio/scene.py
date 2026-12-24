@@ -481,6 +481,11 @@ class MeshData:
         from .mesh_ops import bevel_selected_edges
         return bevel_selected_edges(self, selected_edges, width, segments)
 
+    def bevel_faces(self, face_indices: list[int], height: float, outline: float = 0.0,
+                    separate: bool = False) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        from .mesh_ops import bevel_faces
+        return bevel_faces(self, face_indices, height, outline, separate)
+
     def extrude_face(self, face_index: int, distance: float) -> tuple[int, ...]:
         """Extrude one polygon along its normal; return its own index and the new side walls."""
         if type(face_index) is not int or not 0 <= face_index < len(self.faces):
@@ -4817,6 +4822,11 @@ class Scene:
 
     def inset_face(self, object_id: str, face_index: int, amount: float) -> tuple[tuple[int, ...], int]:
         return self._object(object_id).mesh.inset_face(face_index, amount)
+
+    def bevel_faces(self, object_id: str, face_indices: list[int], height: float, outline: float = 0.0,
+                    separate: bool = False) -> tuple[tuple[int, ...], tuple[int, ...]]:
+        """Extrude, inset or bevel polygons; see ``mesh_ops.bevel_faces``."""
+        return self._object(object_id).mesh.bevel_faces(face_indices, height, outline, separate)
 
     def triangulate_faces(self, object_id: str, face_indices: list[int]) -> dict[int, tuple[int, ...]]:
         result = self._object(object_id).mesh.triangulate_faces(face_indices)

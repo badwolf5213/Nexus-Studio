@@ -12,6 +12,7 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF
 
+from .drag_tools import TOOLS as DRAG_TOOLS
 from .pivot_tools import TIPS as PIVOT_TIPS
 from .snap_tools import GRAB_TIP
 
@@ -104,7 +105,7 @@ class EditGizmos:
 
     def __init__(self, canvas):
         self.canvas = canvas
-        self.hover = None  # ("knob",), ("size", setting), ("grab", spot) or ("handle", part)
+        self.hover = None  # ("knob",), ("size", setting), ("pull", what), ("grab", spot) or ("handle", part)
         self.held = None
         self._start = QPointF()
         self._start_value = 0.0
@@ -123,7 +124,8 @@ class EditGizmos:
     def soft_ring(self):
         """Return (center, radius, knob, pixels per meter) of the Falloff ring, or ``None``."""
         canvas, window = self.canvas, self.canvas.window
-        if not self._editing() or not self._part_level() or window._move_drag is not None:
+        if (not self._editing() or not self._part_level() or window._move_drag is not None
+                or window.drag_tools.tool):
             return None
         try:
             shape = window._soft_ring_shape(canvas)
@@ -149,6 +151,9 @@ class EditGizmos:
             return None
         if not self._editing() or self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on:
             return None
+        if self.canvas.window.drag_tools.tool:
+            what = self.canvas.window.drag_tools.handle_at(self.canvas, point)
+            return ("pull", what) if what else None
         for handle, spot, _world, _direction in self.canvas.window.shape_sizer.handles(self.canvas):
             if math.hypot(point.x() - spot[0], point.y() - spot[1]) <= _KNOB_GRAB:
                 return ("size", handle.key)
@@ -175,6 +180,8 @@ class EditGizmos:
             return GRAB_TIP
         if self.hover[0] == "size":
             return _SIZE_TIP
+        if self.hover[0] == "pull":
+            return DRAG_TOOLS[self.canvas.window.drag_tools.tool][3] if self.canvas.window.drag_tools.tool else ""
         tips = PIVOT_TIPS if self.canvas.window.pivot_tools.on else _TIPS
         return tips.get(self.canvas.window._gizmo_tool(), "")
 
@@ -183,6 +190,9 @@ class EditGizmos:
     def press(self, event) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
             return self.held is not None
+        tools = self.canvas.window.drag_tools
+        if tools.tool:
+            return self._press_tool(event)
         found = self.at(event.position())
         if found is None or found[0] in ("handle", "grab"):
             return False
@@ -197,6 +207,21 @@ class EditGizmos:
             center, _radius, _knob, scale = self.soft_ring()
             self._start_value = window.soft_falloff.value()
             self._center, self._scale = center, scale
+        event.accept()
+        self.canvas.update()
+        return True
+
+    def _press_tool(self, event) -> bool:
+        """Extrude, Inset, Bevel or Chamfer; Ctrl, Shift and Alt still change the selection."""
+        window = self.canvas.window
+        if (event.modifiers() != Qt.KeyboardModifier.NoModifier or window.rotate_view_action.isChecked()
+                or window._viewer_morph_reference_preview is not None or window._weight_paint_enabled
+                or self.canvas._view_controls.button_at(event.position()) is not None):
+            return False
+        window.activate_viewport(self.canvas.state.viewport_id)
+        if not window.drag_tools.press(self.canvas, event.position()):
+            return False
+        self.held = ("pull", None)
         event.accept()
         self.canvas.update()
         return True
@@ -218,7 +243,8 @@ class EditGizmos:
         return False
 
     def _plain_cursor(self):
-        if self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on:
+        if (self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on
+                or self.canvas.window.drag_tools.tool):
             self.canvas.setCursor(Qt.CursorShape.CrossCursor)
         elif self.canvas.window.rotate_view_action.isChecked():
             self.canvas.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -229,6 +255,9 @@ class EditGizmos:
         window = self.canvas.window
         if self.held[0] == "size":
             window.shape_sizer.move(position)
+        elif self.held[0] == "pull":
+            if window.drag_tools.drag is not None:
+                window.drag_tools.move(position)
         elif self.held[0] == "knob":
             start = self._start - QPointF(*self._center)
             now = position - QPointF(*self._center)
@@ -243,6 +272,10 @@ class EditGizmos:
             if self.held[0] == "size":
                 self.held = None
                 self.canvas.window.shape_sizer.finish()
+            elif self.held[0] == "pull":
+                self.held = None
+                if self.canvas.window.drag_tools.drag is not None:
+                    self.canvas.window.drag_tools.finish()
             self.stop()
         event.accept()
         return True
@@ -266,6 +299,8 @@ class EditGizmos:
         if self.held is not None:
             if self.held[0] == "size":
                 self.canvas.window.shape_sizer.cancel()
+            elif self.held[0] == "pull":
+                self.canvas.window.drag_tools.cancel()
             self.held = None
             self.canvas.update()
 
@@ -293,6 +328,11 @@ class EditGizmos:
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if self.canvas.window.drag_tools.tool:
+            hover = self.hover[1] if self.hover and self.hover[0] == "pull" else None
+            self.canvas.window.drag_tools.draw(painter, self.canvas, hover, self._pill)
+            painter.restore()
+            return
         self._draw_size_handles(painter)
         self._draw_soft_ring(painter)
         try:

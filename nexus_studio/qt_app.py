@@ -62,6 +62,7 @@ from .groups import meshes_of, selection_target, selection_targets, with_members
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
+from .drag_tools import DragTools
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
 from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box
@@ -957,6 +958,9 @@ class ViewportCanvas(QOpenGLWidget):
                 if show_context_menu and self.window.shape_drawing.active:
                     show_context_menu = False
                     self.window.shape_drawing.step_back()
+                elif show_context_menu and self.window.drag_tools.tool:
+                    show_context_menu = False
+                    self.window.drag_tools.set_tool(None)
         finally:
             self._press_point = None
             self._selection_rect = None
@@ -1014,6 +1018,10 @@ class ViewportCanvas(QOpenGLWidget):
             return
         if event.key() == Qt.Key.Key_Escape and self.window._move_drag is not None:
             self.window._cancel_transform_drag(self)
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape and self.window.drag_tools.tool:
+            self.window.drag_tools.set_tool(None)
             event.accept()
             return
         if event.key() == Qt.Key.Key_Escape and self.window.attach_tools.on:
@@ -1240,6 +1248,7 @@ class NexusMainWindow(QMainWindow):
         self.axis_tools = AxisTools(self)
         self.group_tools = GroupTools(self)
         self.attach_tools = AttachTools(self)
+        self.drag_tools = DragTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -3822,15 +3831,14 @@ class NexusMainWindow(QMainWindow):
         weld_layout.addRow("Bevel segments", self.bevel_segments)
         bevel_button = QPushButton("Bevel All Edges")
         bevel_button.setToolTip(
-            "Destructively bevel every edge on a closed, consistently wound manifold mesh. "
-            "Multi-segment profiles use a bounded quadratic curve approximation."
+            "Cut off or round every corner of the object. Flat places stay as they are."
         )
         bevel_button.clicked.connect(self.bevel_active_mesh)
         weld_layout.addRow(bevel_button)
         selected_bevel = QPushButton("Bevel Selected Edges")
         selected_bevel.setToolTip(
-            "Chamfer selected, non-touching edges on a closed convex manifold. "
-            "The selected edge band is split into the chosen number of profile segments."
+            "Cut off or round the selected edges. They may touch each other. "
+            "The Chamfer button above the views does the same by dragging."
         )
         selected_bevel.clicked.connect(self.bevel_selected_edges)
         weld_layout.addRow(selected_bevel)
@@ -9004,7 +9012,8 @@ class NexusMainWindow(QMainWindow):
 
     def _create_auto_recovery_snapshot(self):
         if (not self.dirty or self._auto_recovery_busy or self._read_only_assets
-                or self._live_mesh_build_busy):
+                or self._live_mesh_build_busy
+                or self.drag_tools.drag is not None or self.shape_sizer.drag is not None):  # only a preview so far
             return
         try:
             # Capture a detached owner-thread snapshot; archive compression, integrity
@@ -9354,7 +9363,7 @@ class NexusMainWindow(QMainWindow):
                 or self.selection_mode.currentData() != self.scene.selection_mode
                 or self.scene.active_object_id not in self.scene.selected_object_ids):
             return None
-        if self.attach_tools.on or self.shape_sizer.on and self.shape_sizer.settings() is not None:
+        if self.attach_tools.on or self.drag_tools.tool or self.shape_sizer.on and self.shape_sizer.settings() is not None:
             return None
         tool = self.transform_tool.currentData()
         if tool in {"move", "rotate", "scale"}:
@@ -10027,6 +10036,7 @@ class NexusMainWindow(QMainWindow):
         self.pivot_tools.refresh()
         self.group_tools.refresh()
         self.attach_tools.refresh()
+        self.drag_tools.refresh()
         self._refresh_tool_row()
         self._refresh_modifier_controls(active)
         self._sync_display_controls()
@@ -11029,6 +11039,7 @@ class NexusMainWindow(QMainWindow):
         if not keep_pivot:
             self.pivot_tools.set_on(False)
         self.attach_tools.set_on(False)
+        self.drag_tools.set_tool(None)
         self.shape_drawing.stop()
         self.shape_sizer.cancel()
         self.shape_sizer.on = False
@@ -11207,25 +11218,6 @@ class NexusMainWindow(QMainWindow):
                 used_vertices.update(vertices)
         return obj, indices
 
-    def _apply_selected_face_operation(self, operation_id: str, value_name: str, value: float):
-        selection = self._selected_faces()
-        if selection is None:
-            return
-        obj, indices = selection
-        requests = [OperationRequest(operation_id, {
-            "object_id": obj.id, "face_index": index, value_name: value,
-        }) for index in indices]
-        try:
-            self.engine.execute_batch(requests)
-            self.mark_dirty()
-            self.refresh_scene()
-            count = len(indices)
-            self.statusBar().showMessage(
-                f"{operation_id.replace('_', ' ').title()} complete on {count} polygon{'s' if count != 1 else ''}", 4000
-            )
-        except ValueError as exc:
-            self.report_error(str(exc))
-
     def extrude_selected_face(self):
         selection = self._selected_faces(require_disconnected=False)
         if selection is None:
@@ -11248,10 +11240,12 @@ class NexusMainWindow(QMainWindow):
             self.refresh_scene()
 
     def inset_selected_face(self):
-        self._apply_selected_face_operation(
-            "inset_face", "amount",
-            self.inset_amount.value() * self._unit_to_meters(self.display_unit),
-        )
+        selection = self._selected_faces(require_disconnected=False)
+        if selection is not None:
+            obj, indices = selection
+            self._run("bevel_faces", {
+                "object_id": obj.id, "face_indices": indices, "height": 0.0,
+                "outline": -self.inset_amount.value() * self._unit_to_meters(self.display_unit)})
 
     def triangulate_selected_faces(self):
         selection = self._selected_faces(require_disconnected=False)
