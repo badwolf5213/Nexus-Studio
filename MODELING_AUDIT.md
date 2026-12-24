@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, and Bend, Twist, Taper and Stretch in 0.1.78. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, and Mirror and Symmetry in 0.1.79. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 473 |
-| 🟡 Partly | 116 |
+| Done | 483 |
+| 🟡 Partly | 114 |
 | 🟠 Wrong | 0 |
-| Missing | 817 |
+| Missing | 809 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -182,7 +182,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Uniform scale
 - [x] Nonuniform scale
 - [x] Negative scale
-- [ ] 🟡 Mirror / Flip (partly: only as a modifier)
+- [x] Mirror / Flip
 - [ ] Shear
 - [x] Transform individual components
 - [x] Transform multiple objects simultaneously
@@ -697,7 +697,7 @@ A functioning extrusion system needs more than a single Extrude button.
 
 # 18. Symmetry and Mirroring 🔴
 
-- [ ] 🟡 Mirror object (partly: only as a modifier)
+- [x] Mirror object
 - [ ] Mirror selected geometry
 - [x] Mirror across X
 - [x] Mirror across Y
@@ -705,22 +705,22 @@ A functioning extrusion system needs more than a single Extrude button.
 - [x] Multi-axis mirroring
 - [ ] Mirror using custom object
 - [ ] Mirror using custom plane
-- [ ] Symmetrize mesh
-- [ ] Positive-to-negative symmetry
-- [ ] Negative-to-positive symmetry
-- [ ] Live symmetrical editing
+- [x] Symmetrize mesh
+- [x] Positive-to-negative symmetry
+- [x] Negative-to-positive symmetry (Flip)
+- [x] Live symmetrical editing (edit one half; the other follows)
 - [ ] Topology-based symmetry
 - [x] Mirror modifier
 - [x] Merge center vertices
 - [x] Adjustable merge threshold
 - [ ] Centerline clipping
-- [ ] Bisect before mirroring
-- [ ] Flip mirror direction
+- [x] Bisect before mirroring (Slice Along Mirror)
+- [x] Flip mirror direction
 - [x] Preserve UVs
 - [ ] Mirror UVs
 - [ ] Mirror vertex groups
-- [ ] Apply symmetry
-- [ ] Symmetry plane visualization
+- [x] Apply symmetry (Convert to Editable Poly)
+- [x] Symmetry plane visualization
 
 ---
 

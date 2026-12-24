@@ -32,7 +32,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] World, Local, View and Parent axes: the Axes list beside Scale; each tool remembers its own choice
 - [x] Attach and Detach in the Modify tab: Attach, Attach Selected, Detach (new object, copy or loose piece), Separate Pieces
 - [x] Group, Ungroup, open and close groups, add to and remove from a group: Hierarchy tab, Group menu and right-click
-- [ ] Mirror as a tool, not only as a modifier
+- [x] Mirror as a tool: the Mirror button above the views flips objects or makes a flipped copy, with a square to drag for the distance
 - [ ] Array and spacing along a path
 - [x] Align and distribute whole objects
 - [ ] Freeze, and layers
@@ -60,7 +60,8 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [ ] Modifier list to click through, with collapse
 - [x] Mirror, Bevel, Shell and Subdivision modifiers
 - [x] Bend, Twist, Taper and Stretch: the Deform button above the views, with squares to drag for every main setting
-- [ ] Noise, FFD boxes, Symmetry, Edit Poly
+- [x] Symmetry: edit one half of a model and the other half follows; drag a square to move the mirror
+- [ ] Noise, FFD boxes, Edit Poly
 - [ ] Tube, Pyramid, Prism, Wedge and Rounded Box primitives
 
 ## Stage 5: Finishing for virtual worlds

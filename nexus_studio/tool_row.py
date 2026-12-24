@@ -5,14 +5,15 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QFormLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider, QSpinBox, QToolButton, QVBoxLayout,
+    QCheckBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider, QSpinBox, QToolButton, QVBoxLayout,
     QWidget, QWidgetAction,
 )
 
 from .deforms import NAMES as DEFORMS
-from .drag_tools import TOOLS
+from .drag_tools import MIRRORS, TOOLS
 from .line_models import surface_maker
 from .line_tools import POINT_TYPES
+from .mirrors import AXES
 from .poly_tool_panels import SelectPanel, TidyPanel
 from .smoothing_tools import MODES
 from .snap_tools import SnapPanel
@@ -82,7 +83,7 @@ class SmoothMenuPanel(QWidget):
 class ToolRow(QWidget):
     def __init__(self, window):
         super().__init__()
-        self.window = window
+        self.window, self._loading = window, False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
@@ -124,7 +125,7 @@ class ToolRow(QWidget):
                                    SelectPanel(window))
         layout.addWidget(self.select)
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
-                      for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS}
+                      for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS and tool not in MIRRORS}
         self.deform = QToolButton()
         self.deform.setToolTip("Bend, Twist, Taper or Stretch the whole model. You can change or remove it later")
         self.deform.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -146,6 +147,36 @@ class ToolRow(QWidget):
         layout.addWidget(self.deform_axis)
         self.deform_limit = button("Limit Effect", "Change only the part between two orange squares. The rest follows "
                                    "without changing its form", self._toggle_limit)
+        self.mirror = QToolButton()
+        self.mirror.setToolTip("Flip what is selected, or keep both halves of a model the same")
+        self.mirror.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.mirror)
+        menu.setToolTipsVisible(True)
+        for tool in MIRRORS:
+            made = menu.addAction(TOOLS[tool][0], lambda chosen=tool: self._deform(chosen))
+            made.setToolTip(TOOLS[tool][2])
+            made.setCheckable(True)
+        self.mirror.setMenu(menu)
+        layout.addWidget(self.mirror)
+        self.mirror_axis = QToolButton()
+        self.mirror_axis.setToolTip("Which way to flip. With two letters it is flipped both ways")
+        self.mirror_axis.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.mirror_axis)
+        for axis in AXES:
+            menu.addAction(axis, lambda chosen=axis: self._mirror_axis(chosen))
+        self.mirror_axis.setMenu(menu)
+        layout.addWidget(self.mirror_axis)
+        self.mirror_copy = button("Keep Original", "On: the original stays and a flipped copy is made. "
+                                  "Off: the original itself is flipped",
+                                  lambda: window.drag_tools.mirror.change(clone=not window.drag_tools.mirror.clone))
+        self.mirror_offset = QDoubleSpinBox()
+        self.mirror_offset.setPrefix("Offset ")
+        self.mirror_offset.setDecimals(3)
+        self.mirror_offset.setKeyboardTracking(False)
+        self.mirror_offset.setToolTip("How far the result is moved. The orange square in the view does the same")
+        self.mirror_offset.valueChanged.connect(self._mirror_offset)
+        layout.addWidget(self.mirror_offset)
+        self.mirror_flip = button("Flip", "Keep the other half of the model instead", self._flip_symmetry)
         self.section = QToolButton()
         self.section.setToolTip("Choose the shape that runs along the line")
         self.section.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -211,6 +242,8 @@ class ToolRow(QWidget):
         layout.addWidget(self.snap_settings)
         layout.addSpacing(10)
         self.done = button("Done", "", window._leave_view_tools, checkable=False)
+        self.mirror_cancel = button("Cancel", "Take the flip back", lambda: window.drag_tools.mirror.abandon(),
+                                    checkable=False)
         layout.addStretch(1)
         for box in (window.soft_enabled, window.angle_snap, window.percent_snap):
             box.toggled.connect(lambda _on: self.refresh())
@@ -266,6 +299,54 @@ class ToolRow(QWidget):
             self.deform_axis.setText(f"Axis: {item['parameters']['axis']}")
             self.deform_limit.setChecked(item["parameters"]["limit"])
         return item is not None
+
+    def _mirror_axis(self, axis: str):
+        tools = self.window.drag_tools
+        if tools.tool == "mirror":
+            tools.mirror.change(axis=axis)
+        else:
+            tools.symmetry.change(axis=axis)
+        self.refresh()
+
+    def _mirror_offset(self, value: float):
+        if not self._loading:
+            window = self.window
+            window.drag_tools.mirror.change(offset=value * window._unit_to_meters(window.display_unit))
+
+    def _flip_symmetry(self):
+        item = self.window.drag_tools.symmetry.item()
+        if item is not None:
+            self.window.drag_tools.symmetry.change(flip=not item["parameters"]["flip"])
+
+    def _refresh_mirror(self, window, whole: bool, chosen: bool) -> bool:
+        tools = window.drag_tools
+        mirroring = tools.tool == "mirror"
+        item = tools.symmetry.item() if tools.tool == "symmetry" else None
+        self.mirror.setVisible(whole and not window.shape_drawing.active and (tools.tool is None or tools.tool in MIRRORS))
+        self.mirror.setEnabled(chosen)
+        self.mirror.setText("Symmetry" if item is not None else "Mirror")
+        for made, tool in zip(self.mirror.menu().actions(), MIRRORS):
+            made.setChecked(tools.tool == tool)
+            made.setEnabled(whole and tools.fits(tool))
+        for made in (self.mirror_copy, self.mirror_offset, self.mirror_cancel):
+            made.setVisible(mirroring)
+        self.mirror_axis.setVisible(mirroring or item is not None)
+        self.mirror_flip.setVisible(item is not None)
+        for made in self.mirror_axis.menu().actions():
+            made.setVisible(mirroring or len(made.text()) == 1)
+        if mirroring:
+            factor, self._loading = window._unit_to_meters(window.display_unit), True
+            self.mirror_axis.setText(f"Axis: {tools.mirror.axis}")
+            self.mirror_copy.setChecked(tools.mirror.clone)
+            self.mirror_offset.setRange(-100_000.0 / factor, 100_000.0 / factor)
+            self.mirror_offset.setSingleStep(0.1 / factor)
+            self.mirror_offset.setSuffix(f" {window.display_unit}")
+            self.mirror_offset.setValue(tools.mirror.offset / factor)
+            self._loading = False
+        if item is not None:
+            self.mirror_axis.setText(f"Axis: {item['parameters']['axis']}")
+            self.mirror_flip.setChecked(item["parameters"]["flip"])
+        return mirroring or item is not None
 
     def _close_line(self):
         pen = self.window.shape_drawing.pen
@@ -328,6 +409,7 @@ class ToolRow(QWidget):
         self.section.setText(f"Section: {SECTIONS[name][0] if name in SECTIONS else 'Your Own'}")
         self._refresh_parts(window, whole, line_chosen)
         deforming = self._refresh_deform(window, whole, line_chosen)
+        deforming = self._refresh_mirror(window, whole, chosen) or deforming
         self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
         self.segments.setVisible(window.drag_tools.tool == "chamfer")
         for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
@@ -340,6 +422,8 @@ class ToolRow(QWidget):
             self.angle.setVisible(False)  # also in Snap Settings; the line tools need the room
         for made in (window.snap_toggle, window.snap_spacing):
             made.setVisible(not lofting)  # shapes move in percent of the path
+        if line_chosen and whole and window.drag_tools.tool is None:
+            window.snap_spacing.setVisible(False)  # also in Snap Settings
         self.attach.setVisible(line_chosen and whole and not drawing and window.drag_tools.tool is None)
         self.attach.setChecked(window.attach_tools.on)
         if drawing or not whole:  # the buttons of this level need the room; Snap Settings has these two as well

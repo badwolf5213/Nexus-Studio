@@ -23,8 +23,9 @@ from .line_models import is_flat
 from .rigging import weight_color
 from .scene import Scene, Vec3
 from .smoothing import corner_normals
+from .symmetry import other_half
 from .viewport_render import (
-    ViewportRenderError, _face_normal, _world_matrices, hidden_object_ids, mesh_edge_array,
+    ViewportRenderError, _face_normal, _world_matrices, hidden_object_ids, mesh_edge_array, turned_inside_out,
 )
 from .viewport import ViewportState
 
@@ -203,11 +204,11 @@ class MeshDisplayCache:
         self._shading: dict[str, tuple] = {}
 
     def keep_only(self, object_ids) -> None:
-        for key in [key for key in self._topology if key[0] not in object_ids]:
+        for key in [key for key in self._topology if key[0].partition(":")[0] not in object_ids]:
             del self._topology[key]
         for key in [key for key in self._evaluated if key not in object_ids]:
             del self._evaluated[key]
-        for key in [key for key in self._shading if key not in object_ids]:
+        for key in [key for key in self._shading if key.partition(":")[0] not in object_ids]:
             del self._shading[key]
 
     def topology(self, object_id: str, faces: list, evaluated: bool) -> _Topology:
@@ -409,6 +410,15 @@ def build_mesh_geometry(
         if viewport.shading == "wireframe" or selected or edged_faces:
             stream = selected_edges if selected else regular_edges
             stream.append(world[topology.edges].reshape(-1, 3).astype(np.float32))
+        other = other_half(obj) if obj.modifiers and not evaluated else None
+        if other is not None:  # Symmetry keeps showing the other half while this one is edited
+            beside = np.array(other.mesh.vertices, dtype=np.float64) @ np.array(matrices[obj.id])[:3, :3].T
+            beside += np.array(matrices[obj.id])[:3, 3]
+            topology = cache.topology(other.id, other.mesh.faces, False)
+            if viewport.shading != "wireframe":
+                _add_surface(scene, viewport, other, other.mesh, topology, beside, assets, selection,
+                             None, None, None, triangles, textured, cache)
+            regular_edges.append(beside[topology.edges].reshape(-1, 3).astype(np.float32))
         if scene.selection_mode == "vertex" and scene.component_object_id == obj.id and not from_line:
             points = np.empty((len(world), 7), dtype=np.float32)
             points[:, :3] = world
@@ -440,6 +450,7 @@ def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
                  weight_visualization, weight_values, fit_visualization, triangles, textured, cache):
     """Append one object's colored and textured triangles to the drawing streams."""
     face_count = len(mesh.faces)
+    flipped = turned_inside_out(_world_matrices(scene)[obj.id.partition(":")[0]])
     corners, owner, normals = _surface_triangles(topology, world)
     shading = None
     if any(mesh.face_smoothing):
@@ -489,6 +500,8 @@ def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
         data[:, :, :3] = world[vertices[chosen]]
         data[:, :, 3:6] = (normals[owner[chosen]][:, None, :] if shading is None
                            else shading[corners[chosen]])
+        if flipped:
+            data[:, :, 3:6] *= -1.0  # a flipped object is lit from outside too
         return data
 
     asset_of_triangle = asset_of_face[owner]

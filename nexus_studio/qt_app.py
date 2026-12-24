@@ -67,6 +67,7 @@ from .toolbar_icons import toolbar_icon
 from .deform_tools import DeformPanel
 from .deforms import DEFAULTS as DEFORMS, NAMES as DEFORM_NAMES
 from .drag_tools import DragTools
+from .mirror_tools import SymmetryPanel
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
 from .line_tools import LinePanel, LineTools, line_weights
@@ -1051,6 +1052,8 @@ class ViewportCanvas(QOpenGLWidget):
             event.accept()
             return
         if event.key() == Qt.Key.Key_Escape and self.window.drag_tools.tool:
+            if self.window.drag_tools.tool == "mirror":
+                self.window.drag_tools.mirror.abandon()
             self.window.drag_tools.set_tool(None)
             event.accept()
             return
@@ -3560,10 +3563,11 @@ class NexusMainWindow(QMainWindow):
         self.sweep_panel.refresh()
         self.loft_panel.refresh()
         self.deform_panel.refresh()
+        self.symmetry_panel.refresh()
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
-        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", *DEFORMS))  # these work at once
-        if self.drag_tools.tool in DEFORMS:  # another one of the same kind may be chosen now
+        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "symmetry", *DEFORMS))  # these work at once
+        if self.drag_tools.tool in (*DEFORMS, "symmetry"):  # another one of the same kind may be chosen now
             self._refresh_tool_row()
         if modifier is None:
             return
@@ -3627,6 +3631,9 @@ class NexusMainWindow(QMainWindow):
             return
         if kind in DEFORMS:
             self.drag_tools.start_deform(kind, new=True)
+            return
+        if kind == "symmetry":
+            self.drag_tools.start_symmetry(new=True)
             return
         parameters = {
             "mirror": {"axis": "X", "merge_distance": 0.0001 * factor},
@@ -3715,7 +3722,7 @@ class NexusMainWindow(QMainWindow):
         modifier_layout.addWidget(self.modifier_stack)
         add_row = QHBoxLayout()
         self.modifier_type = QComboBox()
-        for label, value in (("Mirror", "mirror"), ("Bevel", "bevel"),
+        for label, value in (("Mirror", "mirror"), ("Symmetry", "symmetry"), ("Bevel", "bevel"),
                              ("Shell", "shell"), ("Subdivision", "subdivision"),
                              *((label, kind) for kind, label in DEFORM_NAMES.items()), ("Extrude (lines)", "extrude"),
                              ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep"),
@@ -3812,9 +3819,12 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.loft_panel)
         self.deform_panel = DeformPanel(self)
         modifier_form.addRow(self.deform_panel)
+        self.symmetry_panel = SymmetryPanel(self)
+        modifier_form.addRow(self.symmetry_panel)
         self.modifier_form = modifier_form
         kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
-                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), tuple(DEFORMS))
+                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), tuple(DEFORMS),
+                 ("symmetry",))
         self.modifier_rows = tuple(enumerate(kinds))
         modifier_layout.addLayout(modifier_form)
         apply_modifier = QPushButton("Apply Modifier Settings")
@@ -10721,6 +10731,10 @@ class NexusMainWindow(QMainWindow):
         menu.addAction("Edit Polygons / Faces", lambda: self.set_component_edit_mode("face", object_id))
         menu.addAction("UV Mapping…", lambda: self._open_uv_editor_for_object(object_id))
         self._deform_menu(menu, object_id)
+        if obj.modifiers:
+            made = menu.addAction("Convert to Editable Poly", lambda: self._run(
+                "convert_to_editable_poly", {"object_id": object_id}))
+            made.setToolTip("Make the result of all modifiers permanent, so every polygon can be edited")
         menu.addSeparator()
         return self._general_object_actions(menu, object_id)
 
@@ -10729,6 +10743,7 @@ class NexusMainWindow(QMainWindow):
         deform = menu.addMenu("Deform")
         for kind, label in DEFORM_NAMES.items():
             deform.addAction(label, lambda chosen=kind: self._line_tool(object_id, chosen))
+        menu.addAction("Symmetry", lambda: self._line_tool(object_id, "symmetry"))
 
     def _line_tool(self, object_id: str, tool: str):
         if self.scene.selection_mode != "object" or self.scene.active_object_id != object_id:
@@ -10739,6 +10754,7 @@ class NexusMainWindow(QMainWindow):
 
     def _general_object_actions(self, menu: QMenu, object_id: str) -> QMenu:
         """What every object offers, a group included."""
+        menu.addAction("Mirror", lambda: self._line_tool(object_id, "mirror"))
         menu.addAction("Save as Selection Set…", lambda: self.create_selection_set_for_object(object_id))
         menu.addAction("Hide Object", lambda: self._run("set_objects_hidden", {
             "object_ids": [object_id], "hidden": True,

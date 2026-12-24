@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import deforms, groups, joining, line_models, lofts, poly_tools, splines, sweeps
+from . import deforms, groups, joining, line_models, lofts, mirrors, poly_tools, splines, sweeps, symmetry
 from .viewport_render import rotate_object_world, translate_object_world
 
 
@@ -1010,6 +1010,14 @@ class OperationEngine:
 
         def deform_object(scene: Scene, args: Mapping[str, Any]):
             return (), {"object_id": args["object_id"], "modifier_id": deforms.deform_object(scene, **args)}
+
+        def symmetry_object(scene: Scene, args: Mapping[str, Any]):
+            return (), {"object_id": args["object_id"], "modifier_id": symmetry.symmetry_object(scene, **args)}
+
+        def mirror_objects(scene: Scene, args: Mapping[str, Any]):
+            before = set(scene.objects)
+            found = mirrors.mirror_objects(scene, **args)
+            return tuple(item for item in scene.objects if item not in before), {"object_ids": found}
 
         def convert_to_editable_poly(scene: Scene, args: Mapping[str, Any]):
             line_models.to_editable_poly(scene, args["object_id"])
@@ -2056,6 +2064,9 @@ class OperationEngine:
             ("deform_object", {"object_id", "kind"},
              {"modifier_id", "new", "align", *(name for values in deforms.DEFAULTS.values() for name in values)} - {"turn"},
              deform_object, ("object_id",)),
+            ("symmetry_object", {"object_id"}, {"modifier_id", "new", "align", "enabled", "axis", "flip", "slice", "weld",
+                                                "threshold", "center"}, symmetry_object, ("object_id",)),
+            ("mirror_objects", {"object_ids"}, {"axis", "offset", "clone", "directions", "center"}, mirror_objects, ()),
             ("convert_to_editable_poly", {"object_id"}, set(), convert_to_editable_poly, ("object_id",)),
             ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
             ("set_smoothing", {"object_ids", "mode"}, {"angle", "face_indices"}, set_smoothing, ()),

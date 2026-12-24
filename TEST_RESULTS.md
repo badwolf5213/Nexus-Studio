@@ -1,5 +1,15 @@
 # Test results
 
+## Mirror and Symmetry (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **974 run, 974 passed, 0 failed, 0 skipped**. 37 tests are new, in `test_symmetry.py`.
+- Symmetry: 60 uneven balls cut at random places and angles all gave closed models. Also checked: known volumes, every axis, polygons that cross the mirror several times or have corners on it, textures, materials, smoothing, line models, pivot changes, saving and undo.
+- Mirror: every axis choice for plain, turned, scaled and already flipped objects, copies, several objects, groups and links. An exported OBJ file keeps its outside outside, and data for the Viewer was built; no Viewer received it.
+- Simulated clicks and drags in the front view, Cancel, Escape, undo and changes in the Modify tab. The result was checked by eye in hidden pictures.
+- Found and fixed: an object with a scale below zero was drawn too dark, because it was lit from the inside.
+
+Nobody has tried these in the running app yet.
+
 ## Bend, Twist, Taper and Stretch (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **937 run, 937 passed, 0 failed, 0 skipped**. 25 tests are new, in `test_deforms.py`.

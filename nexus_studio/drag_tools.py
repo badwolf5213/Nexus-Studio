@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude, Lathe, Sweep and Loft for a whole line.
 Bend, Twist, Taper and Stretch for a whole model are switched on here too; their handles are in deform_tools.py.
+So are Mirror and Symmetry, whose handles are in mirror_tools.py.
 
 A drag only shows a preview. The scene changes once, as one undo step, when the mouse
 button is let go. Bevel has a second handle that reshapes the outline of the last bevel.
@@ -21,6 +22,7 @@ from .groups import selection_target
 from .line_models import LEAST, lathe_places, surface_maker, with_maker
 from .loft_tools import nearest_place
 from .lofts import MAX_ANGLE, changed, loft_places, loft_track, room
+from .mirror_tools import MIRROR_TIP, SYMMETRY_TIP, MirrorTool, SymmetryHandles
 from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
 from .poly_tool_panels import TargetWeld
 from .poly_tools import connect_edges, edge_places, slide_room
@@ -59,7 +61,12 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
     "taper": ("Taper", "object", DEFORM_TIPS["taper"],
               "Drag the Amount square in or out. Drag the Curve square to round the sides."),
     "stretch": ("Stretch", "object", DEFORM_TIPS["stretch"], "Drag the Stretch square away from the model or toward it."),
+    "mirror": ("Mirror", "object", MIRROR_TIP,
+               "Drag the Offset square to move the result. Done keeps it, Cancel takes it back."),
+    "symmetry": ("Symmetry", "object", SYMMETRY_TIP,
+                 "Drag the Mirror square to move the mirror. Then edit the points of one half; the other half follows."),
 }
+MIRRORS = ("mirror", "symmetry")
 _FOR_LINES = ("raise", "lathe", "sweep", "loft")
 _MAKERS = {"amount": "extrude", "axis": "lathe", "degrees": "lathe", "size": "sweep", "angle": "sweep",
            "place": "loft", "loft_size": "loft", "loft_angle": "loft"}
@@ -67,6 +74,7 @@ _LOFT = {"place": "place", "loft_size": "scale", "loft_angle": "angle"}  # handl
 _KEPT = ("amount", "degrees", "size", "angle", "slide", *_LOFT)  # these start from the value they have
 _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer",
           "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide",
+          "offset": "Offset", "plane": "Mirror",
           "place": "Place", "loft_size": "Size", "loft_angle": "Angle"}
 _ARROWS = ("extrude", "height", "amount")
 
@@ -85,6 +93,8 @@ class DragTools:
         self.segments, self.pinch = 1, 0.0  # of Connect
         self.weld = TargetWeld(window)
         self.deforms = DeformHandles(window)
+        self.mirror = MirrorTool(window)
+        self.symmetry = SymmetryHandles(window)
 
     # -- choosing ---------------------------------------------------------
 
@@ -95,7 +105,9 @@ class DragTools:
         if tool == "target":  # lines have points of their own kind
             obj = scene.objects.get(scene.component_object_id)
             return obj is not None and obj.spline is None
-        if tool in DEFORMS:
+        if tool == "mirror":
+            return bool(self.mirror.selected())
+        if tool in DEFORMS or tool == "symmetry":
             return self.deforms.model() is not None
         return tool not in _FOR_LINES or self._line() is not None
 
@@ -113,6 +125,15 @@ class DragTools:
         self.window._leave_view_tools()
         if wanted in DEFORMS:
             self.start_deform(wanted)
+            return
+        if wanted == "symmetry":
+            self.start_symmetry()
+            return
+        if wanted == "mirror":
+            if self.window.scene.selection_mode != "object":
+                self.window.set_edit_level("object")
+            if self.mirror.start():
+                self.set_tool("mirror")
             return
         line = self._line()
         if wanted in _FOR_LINES and line is not None:
@@ -149,6 +170,25 @@ class DragTools:
         self.set_tool(kind)
         if said.startswith("This model has few"):  # that matters more than what to drag
             window.statusBar().showMessage(said, 12000)
+
+    def start_symmetry(self, new: bool = False):
+        """Show the mirror, and put Symmetry on the selected model when it has none yet."""
+        window = self.window
+        if window.scene.selection_mode != "object":
+            window.set_edit_level("object")
+        self.set_tool(None)
+        obj = self.deforms.model()
+        item = None if new else self.symmetry.item()
+        if item is None or not item["enabled"]:
+            wanted = {"object_id": window.scene.active_object_id, **({"new": True} if item is None else
+                                                                     {"modifier_id": item["id"]})}
+            result = window._run("symmetry_object", wanted) if obj is not None else None
+            if result is None:
+                return
+            self.deforms.choose(result.details["modifier_id"])
+        else:
+            self.deforms.choose(item["id"])
+        self.set_tool("symmetry")
 
     # -- Connect -------------------------------------------------------------
 
@@ -293,6 +333,8 @@ class DragTools:
         if tool == self.tool:
             return
         self.cancel()
+        if self.tool == "mirror":
+            self.mirror.stop()
         self._pick(False)
         self.weld.clear()
         self.tool, self._last = tool, None
@@ -303,6 +345,7 @@ class DragTools:
         if tool:
             self.window.statusBar().showMessage(TOOLS[tool][3], 10000)
         self.window.deform_panel.refresh()
+        self.window.symmetry_panel.refresh()
 
     def set_separate(self, on: bool):
         self.separate, self._last = bool(on), None
@@ -313,6 +356,9 @@ class DragTools:
         if self.tool is not None and not self.fits(self.tool):
             self.set_tool(None)
         if self.tool in DEFORMS and self.deforms.item(self.tool) is None:  # undone, removed, or another model
+            self.set_tool(None)
+        if (self.tool == "symmetry" and self.symmetry.item() is None
+                or self.tool == "mirror" and self.mirror.finished()):
             self.set_tool(None)
         if self._last is not None and self._last["generation"] != self.window.engine.generation:
             self._last = None
@@ -326,7 +372,10 @@ class DragTools:
         """Return (object, selected polygons or edges)."""
         if self.tool in _FOR_LINES:
             return self._line(), [0]
-        if self.tool in DEFORMS:
+        if self.tool == "mirror":
+            made = self.mirror.state["made"] if self.mirror.state else []
+            return self.window.scene.objects.get(made[0]) if made else None, [0]
+        if self.tool in DEFORMS or self.tool == "symmetry":
             return self.deforms.model(), [0]
         scene = self.window.scene
         obj = scene.objects.get(scene.component_object_id)
@@ -342,6 +391,8 @@ class DragTools:
             return []
         if self.tool in DEFORMS:
             return self.deforms.places(self.tool)
+        if self.tool in MIRRORS:
+            return self.mirror.places() if self.tool == "mirror" else self.symmetry.places()
         points, faces = obj.mesh.vertices, obj.mesh.faces
         if self.tool == "raise":  # in the middle of the end that moves
             line = np.concatenate([part.points for part in curves(points, obj.spline)])
@@ -423,7 +474,8 @@ class DragTools:
             places = self._places()
         except (ValueError, IndexError):
             return []
-        matrix = object_world_matrix(self.window.scene, obj.id)
+        matrix = (np.eye(4) if self.tool == "mirror" else  # its places are in the world
+                  object_world_matrix(self.window.scene, obj.id))
         found = []
         for what, place, direction in places:
             world = _transform_point(matrix, place)
@@ -492,7 +544,7 @@ class DragTools:
         if self.tool == "connect":  # choose other edges, then click Connect again
             canvas._select_at(point)
             return True
-        if self.tool in _FOR_LINES or self.tool in DEFORMS:
+        if self.tool in _FOR_LINES or self.tool in DEFORMS or self.tool in MIRRORS:
             if selection_target(scene, hit) != selection_target(scene, scene.active_object_id):
                 canvas._select_at(point)
             elif self.tool == "raise":
@@ -540,6 +592,11 @@ class DragTools:
                      "edges": list(window.scene.selected_edges), "moving": False}
         if what == "deform":
             self.deforms.begin(self.drag, part)
+        elif what == "plane":
+            self.symmetry.begin(self.drag)
+        elif what == "offset":
+            self.drag.update(value=self.mirror.offset, begin=self.mirror.offset)
+            self.mirror.restore(self.drag)
         return True
 
     def _amount(self, point: QPointF) -> float:
@@ -559,6 +616,8 @@ class DragTools:
         target = {"object_id": drag["object"].id}
         if what == "deform":
             return self.deforms.request(drag, value)
+        if what == "plane":
+            return self.symmetry.request(drag, value)
         if what == "amount":
             return ("extrude_spline", {**target, "amount": value}) if abs(value) >= LEAST else None
         if what == "degrees":
@@ -664,6 +723,12 @@ class DragTools:
             value = min(1.0, max(-1.0, value))
         elif window.snap_toggle.isChecked() and not self._in_percent() and drag["what"] != "place":
             value = window.snapping.step(value)
+        if drag["what"] in ("offset", "plane"):
+            owner = self.mirror if drag["what"] == "offset" else self.symmetry
+            drag["value"] = value if drag["what"] == "offset" else self.symmetry.value(drag, value)
+            owner.preview(drag, drag["value"])
+            window._refresh_transform_preview()
+            return
         if drag["what"] in ("size", "loft_size"):  # never thinner than a tenth of a millimeter, or one percent
             value = max(0.01 if self._in_percent() else 0.0001, value)
         if drag["what"] in ("inset", "chamfer"):
@@ -705,6 +770,8 @@ class DragTools:
     def _restore(self):
         self.drag["object"].mesh, self.drag["object"].modifiers = self.drag["shown"], self.drag["modifiers"]
         self.window.scene.selected_edges = self.drag["edges"]
+        if self.drag["what"] == "offset":
+            self.mirror.restore(self.drag)
 
     def finish(self):
         """Apply what the preview shows, as one undo step."""
@@ -714,6 +781,12 @@ class DragTools:
             self.weld.finish()
             return
         self._restore()
+        if drag["what"] == "offset":
+            self.drag = None
+            if drag["moving"]:
+                self.mirror.change(offset=drag["value"])
+            window._refresh_transform_preview()
+            return
         request = self._request(drag["value"]) if drag["moving"] and drag["value"] != drag["begin"] else None
         self.drag = None
         if request is None:
@@ -787,6 +860,10 @@ class DragTools:
         self._draw_axis(painter, canvas)
         if self.tool in DEFORMS:
             self.deforms.draw(painter, canvas, self.tool, _COLOR)
+        if self.tool == "symmetry":
+            self.symmetry.draw(painter, canvas)
+        if self.tool == "mirror":
+            self.mirror.draw(painter, canvas, drag["value"] if drag else None)
         if self.tool == "target":
             self.weld.draw(painter, canvas, pill)
             return

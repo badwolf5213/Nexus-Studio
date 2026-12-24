@@ -14,6 +14,7 @@ from typing import Iterable
 from .rigging import weight_color
 from .scene import Scene, SceneObject, Vec3
 from .line_models import is_flat
+from .symmetry import other_half
 from .splines import curves, drawn_vertices
 from .viewport import ViewportState
 
@@ -341,6 +342,12 @@ def closest_transform(local, scale, name: str):
     turn = left @ right  # the nearest pure rotation
     exact = bool(np.abs(turn * scale - linear).max() <= 1e-6 * lengths.max())
     return tuple(map(_tidy, local[:3, 3])), _rotation_degrees(turn), tuple(map(_tidy, scale)), exact
+
+
+def turned_inside_out(matrix) -> bool:
+    """Whether an object is flipped, so its polygons run the other way round and would be lit from inside."""
+    a, b, c = (row[:3] for row in matrix[:3])
+    return _dot(tuple(a), _cross(tuple(b), tuple(c))) < 0.0
 
 
 def object_world_axes(scene: Scene, object_id: str) -> tuple[Vec3, Vec3, Vec3]:
@@ -803,6 +810,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                                                   and scene.selection_mode in {"vertex", "edge", "face"})
                 else obj.mesh)
         world_vertices = [_transform_point(matrices[obj.id], point) for point in mesh.vertices]
+        flipped = turned_inside_out(matrices[obj.id])
         if scene.selection_mode == "vertex" and scene.component_object_id == obj.id and obj.spline is None:
             for vertex_index, world_point in enumerate(world_vertices):
                 projected = _project(world_point, camera, width, height)
@@ -818,6 +826,8 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
             if any(point is None for point in projected):
                 continue
             normal = _face_normal(source_points)
+            if flipped:
+                normal = _scale(normal, -1.0)
             selected_face = (viewport.overlays_visible and scene.component_object_id == obj.id
                              and face_index in scene.selected_face_indices)
             face_material_id = (
@@ -871,6 +881,23 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                                                and scene.component_object_id == obj.id else None,
                                                (start_index, end_index) if scene.selection_mode == "edge"
                                                and scene.component_object_id == obj.id else None))
+        other = other_half(obj) if obj.modifiers and mesh is obj.mesh else None
+        if other is None:
+            continue
+        for face_index, face in enumerate(other.mesh.faces):  # what Symmetry adds; it cannot be picked
+            source_points = [_transform_point(matrices[obj.id], other.mesh.vertices[index]) for index in face]
+            projected = [_project(point, camera, width, height) for point in source_points]
+            if any(point is None for point in projected):
+                continue
+            face_material_id = (mesh.face_material_ids[face_index] if mesh.face_material_ids else None) or obj.material_id
+            face_material = scene.materials.get(face_material_id) if face_material_id else None
+            faces.append(ProjectedFace(
+                tuple(item[0] for item in projected), sum(item[1] for item in projected) / len(projected),
+                _color(face_material.diffuse_color if face_material else base_color, viewport.shading,
+                       _scale(_face_normal(source_points), -1.0 if flipped else 1.0)), obj.id, len(mesh.faces) + face_index, False))
+            if viewport.shading == "wireframe":
+                for start, end in zip(projected, projected[1:] + projected[:1]):
+                    edges.append(ProjectedLine(start[0], end[0], _EDGE, 1.0, "mesh", None, None))
     faces.sort(key=lambda face: face.depth, reverse=True)
     return ViewportFrame(width, height, viewport.view_type.title(), _BACKGROUND,
                          _grid(camera, viewport, width, height), tuple(faces), tuple(edges), tuple(vertices))
