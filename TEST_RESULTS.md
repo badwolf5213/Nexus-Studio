@@ -1,5 +1,15 @@
 # Test results
 
+## World, Local, View and Parent axes (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **773 run, 773 passed, 0 failed, 0 skipped**. 10 tests are new, in `test_axes.py`.
+- Simulated mouse drags turned every ring with all four settings, on normal and mirrored objects under a mirrored parent. The object always followed the pointer.
+- Arrows, parts of a mesh, pivots and copies follow the chosen axes too. Move, Rotate and Scale each remember their own choice, also after a restart.
+- Whole objects always scale along their own axes, because any other way would skew them. The list is locked then and says why.
+- The top bar was checked by eye in a hidden picture.
+
+Nobody has tried the Axes list in the running app yet.
+
 ## Pivot tools (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **763 run, 763 passed, 0 failed, 0 skipped**. 16 tests are new, in `test_pivots.py`. Afterwards only the place of the "Pivot" label changed; the pivot, handle and appearance tests were run again.

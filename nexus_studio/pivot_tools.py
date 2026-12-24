@@ -96,18 +96,21 @@ class PivotTools:
         origin, axes = drag["origin"], [axis[1] for axis in drag["axes"]]
         if parameters is not None and operation_id == "move_object_world":
             origin = tuple(origin[i] + parameters["delta"][i] for i in range(3))
-        elif parameters is not None:
+        elif parameters is not None and operation_id == "rotate_object":
             axis = drag["axis_index"]
             angle = math.radians(parameters["delta_degrees"][axis])
             first, second = (axis + 1) % 3, (axis + 2) % 3
             a, b = axes[first], axes[second]
             axes[first] = tuple(math.cos(angle) * a[i] + math.sin(angle) * b[i] for i in range(3))
             axes[second] = tuple(math.cos(angle) * b[i] - math.sin(angle) * a[i] for i in range(3))
-        drag["pivot"] = (origin, tuple(axes))
+        # Only Local handles turn along with the pivot.
+        drag["pivot"] = (origin, tuple(axes) if self.window.axis_tools.space() == "local" else None)
 
     def finish(self, drag, operation_id: str, parameters):
         if operation_id == "move_object_world":
             self.apply("move", parameters["delta"], drag["object_ids"])
+        elif operation_id == "rotate_object_world":
+            self.apply("rotate_world", parameters["turn"], drag["object_ids"])
         else:
             self.apply("rotate", parameters["delta_degrees"], drag["object_ids"])
 

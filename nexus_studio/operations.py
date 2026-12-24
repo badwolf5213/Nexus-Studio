@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from .viewport_render import translate_object_world
+from .viewport_render import rotate_object_world, translate_object_world
 
 
 MAX_BATCH_OPERATIONS = 256
@@ -993,6 +993,14 @@ class OperationEngine:
             scene.rotate_object(args["object_id"], args["delta_degrees"], local=bool(args.get("local", False)))
             return (), {"object_id": args["object_id"]}
 
+        def rotate_world(scene: Scene, args: Mapping[str, Any]):
+            turn = args["turn"]
+            if (not isinstance(turn, (list, tuple)) or len(turn) != 3
+                    or any(isinstance(part, bool) or not isinstance(part, (int, float)) for part in turn)):
+                raise OperationError("The turn needs three numbers")
+            rotate_object_world(scene, args["object_id"], turn)
+            return (), {"object_id": args["object_id"], "space": "world"}
+
         def change_pivot(scene: Scene, args: Mapping[str, Any]):
             from .pivots import set_pivot
             return (), {"object_id": args["object_id"],
@@ -1878,6 +1886,7 @@ class OperationEngine:
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
             ("move_object_world", {"object_id", "delta"}, set(), move_world, ("object_id",)),
             ("rotate_object", {"object_id", "delta_degrees"}, {"local"}, rotate, ("object_id",)),
+            ("rotate_object_world", {"object_id", "turn"}, set(), rotate_world, ("object_id",)),
             ("set_pivot", {"object_id", "action"}, {"value"}, change_pivot, ("object_id",)),
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
             ("set_object_modifiers", {"object_id", "modifiers"}, set(), set_modifiers, ("object_id",)),

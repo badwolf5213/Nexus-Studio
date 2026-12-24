@@ -209,7 +209,7 @@ class PivotWindowTests(unittest.TestCase):
         points = _world(self.scene, self.box.id)
         ring = self.window._rotation_gizmo_rings(self.canvas)[1]
         self._drag(ring[8], (25, 25), release=False)
-        shown = self.window._gizmo_axes(self.box.id)
+        shown = self.window._gizmo_axes(self.canvas, self.box.id)
         self.window._cancel_transform_drag(self.canvas)
         self._drag(ring[8], (25, 25))
         axes = object_world_axes(self.window.scene, self.box.id)

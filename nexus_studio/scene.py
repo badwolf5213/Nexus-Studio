@@ -4342,15 +4342,17 @@ class Scene:
                      value: Vec3 = (0.0, 0.0, 0.0), name: str | None = None) -> list[str]:
         """Copy objects in even steps: each copy is moved, turned or scaled once more than the last.
 
+        "rotate" turns around the object's own axes, "rotate_world" around a world direction
+        that is as long as the angle in degrees.
         A copied child stays with the copy of its parent.
         """
-        from .viewport_render import translate_object_world
+        from .viewport_render import rotate_object_world, translate_object_world
         sources = [self._object(object_id) for object_id in dict.fromkeys(object_ids)]
         if not sources:
             raise SceneError("Select something to copy")
         if type(count) is not int or not 1 <= count <= 200:
             raise SceneError("The number of copies must be from 1 to 200")
-        if change not in ("move", "rotate", "scale"):
+        if change not in ("move", "rotate", "rotate_world", "scale"):
             raise SceneError("Copies can be moved, rotated or scaled")
         value = _vector(value, 3, "Copy step")
         if count * sum(len(obj.mesh.vertices) for obj in sources) > 2_000_000:
@@ -4378,6 +4380,8 @@ class Scene:
                     translate_object_world(self, twin_id, tuple(part * step for part in value))
                 elif change == "rotate":
                     self.rotate_object(twin_id, tuple(part * step for part in value), local=True)
+                elif change == "rotate_world":
+                    rotate_object_world(self, twin_id, tuple(part * step for part in value))
                 else:
                     self.scale_object(twin_id, tuple(part ** step for part in value))
             made.extend(twins.values())

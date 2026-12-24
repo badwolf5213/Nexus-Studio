@@ -15,9 +15,10 @@ from .shapes import fingerprint
 from .soft_selection import world_points
 from .viewport_render import (
     _local_matrix, _world_matrices, closest_rotation, closest_transform, rotation_matrix, turned_degrees,
+    turned_in_world,
 )
 
-ACTIONS = ("move", "rotate", "center", "object", "world", "reset")
+ACTIONS = ("move", "rotate", "rotate_world", "center", "object", "world", "reset")
 
 
 def pivot_matrix(obj: SceneObject) -> np.ndarray:
@@ -41,11 +42,12 @@ def set_pivot(scene: Scene, object_id: str, action: str, value=None) -> bool:
     """Change one pivot and return whether it moved.
 
     ``move`` takes world meters and ``rotate`` degrees around the pivot's own axes.
+    ``rotate_world`` takes a world direction that is as long as the angle in degrees.
     """
     obj = scene._object(object_id)
     if action not in ACTIONS:
         raise SceneError("Unknown pivot action")
-    if action in ("move", "rotate"):
+    if action in ("move", "rotate", "rotate_world"):
         if (not isinstance(value, (list, tuple)) or len(value) != 3
                 or any(isinstance(part, bool) or not isinstance(part, (int, float)) for part in value)
                 or not np.isfinite(value).all()):
@@ -66,6 +68,8 @@ def set_pivot(scene: Scene, object_id: str, action: str, value=None) -> bool:
         return _place(scene, obj, local[:3, :3] @ middle + local[:3, 3])
     if action == "rotate":
         return _place(scene, obj, local[:3, 3], turned_degrees(obj, value))
+    if action == "rotate_world":
+        return _place(scene, obj, local[:3, 3], turned_in_world(scene, object_id, value))
     if action == "world":
         return _place(scene, obj, local[:3, 3], closest_rotation(np.linalg.inv(parent[:3, :3])))
     if obj.pivot is None:

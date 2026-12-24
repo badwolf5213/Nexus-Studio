@@ -383,6 +383,41 @@ def translate_object_world(scene: Scene, object_id: str, delta: Vec3) -> None:
     obj.position = tuple(obj.position[i] + local_delta[i] for i in range(3))
 
 
+def turned_in_world(scene: Scene, object_id: str, turn) -> Vec3:
+    """The object's rotation after a turn around a world direction through its pivot.
+
+    ``turn`` points along the axis and is as long as the angle in degrees.
+    """
+    import numpy as np
+
+    obj = scene.objects.get(object_id)
+    if obj is None:
+        raise ViewportRenderError(f"Unknown object: {object_id}")
+    turn = np.array(turn, dtype=float)
+    degrees = float(np.linalg.norm(turn))
+    if degrees <= 1e-12:
+        return obj.rotation_degrees
+    x, y, z = turn / degrees
+    cross = np.array(((0.0, -z, y), (z, 0.0, -x), (-y, x, 0.0)))
+    angle = math.radians(degrees)
+    rotation = np.eye(3) + math.sin(angle) * cross + (1.0 - math.cos(angle)) * cross @ cross
+    if obj.parent_id:
+        parent = np.array(_world_matrices(scene)[obj.parent_id])[:3, :3]
+        rotation = np.linalg.solve(parent, rotation @ parent)
+    result = rotation @ rotation_matrix(obj.rotation_degrees)
+    for axis in range(3):  # adding to one number is often the same turn, and easier to read
+        for change in (degrees, -degrees):
+            simple = tuple(value + (change if i == axis else 0.0) for i, value in enumerate(obj.rotation_degrees))
+            if abs(rotation_matrix(simple) - result).max() <= 1e-12:
+                return simple  # type: ignore[return-value]
+    return closest_rotation(result)
+
+
+def rotate_object_world(scene: Scene, object_id: str, turn) -> None:
+    """Turn an object around a world direction through its pivot."""
+    scene.objects[object_id].rotation_degrees = turned_in_world(scene, object_id, turn)
+
+
 def _transform_point(matrix, point: Vec3) -> Vec3:
     x, y, z = point
     result = (

@@ -55,6 +55,7 @@ from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_C
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
 from .shapes import SHAPES
+from .axis_tools import AxisTools
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
@@ -105,12 +106,12 @@ from .text_geometry import create_text_mesh
 from .build_version import full_version
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
-    ViewportRenderError, _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_matrix,
+    ViewportRenderError, _transform_point, _world_matrices, object_bounds, object_world_matrix,
     object_world_origin,
     pick_scene, project_reference_surface, project_reference_surfaces, project_scene, project_world_point,
     hidden_object_ids, orbit_viewport, projected_components_in_rect, projected_object_rects, project_mesh_preview_edges,
     scene_bounds, view_axes, viewport_drag_delta,
-    translate_object_world,
+    rotate_object_world, translate_object_world,
 )
 from .weight_painting_workers import (
     _WeightOcclusionWorker, _WeightPreviewWorker, _WeightStrokeOcclusionWorker, _WeightTransferWorker,
@@ -1224,6 +1225,7 @@ class NexusMainWindow(QMainWindow):
         self.smoothing_tools = SmoothingTools(self)
         self.snapping = SnapTools(self)
         self.pivot_tools = PivotTools(self)
+        self.axis_tools = AxisTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -1400,6 +1402,7 @@ class NexusMainWindow(QMainWindow):
                 self.command_tabs.setCurrentIndex(index)
         except (TypeError, ValueError):
             pass
+        self.axis_tools.load(self.settings)
         mode = str(self.settings.value("standalone/transform_tool", "select"))
         self._set_transform_tool(mode if mode in {"select", "move", "rotate", "scale"} else "select")
         # Vertex, edge and polygon modes need a selected model, and Nexus starts without one,
@@ -1534,6 +1537,7 @@ class NexusMainWindow(QMainWindow):
         self.settings.setValue("standalone/command_tab", self.command_tabs.currentIndex())
         self.settings.setValue(
             "standalone/command_panel", json.dumps(self._command_panel_state(), separators=(",", ":")))
+        self.axis_tools.save(self.settings)
         self.settings.setValue("standalone/transform_tool", self.transform_tool.currentData() or "select")
         self.settings.setValue("standalone/snap_enabled", self.snap_toggle.isChecked())
         self.settings.setValue("standalone/snap_spacing", self.snap_spacing.value())
@@ -8684,6 +8688,8 @@ class NexusMainWindow(QMainWindow):
             action.triggered.connect(lambda checked=False, selected=mode: self._set_transform_tool(selected))
             toolbar.addAction(action)
             self._quick_tool_actions[mode] = action
+        toolbar.addWidget(QLabel("Axes"))
+        toolbar.addWidget(self.axis_tools.build())
         toolbar.addSeparator()
         toolbar.addAction(self.rotate_view_action)
         frame_selected = QAction("Frame Selected", self)
@@ -9318,10 +9324,10 @@ class NexusMainWindow(QMainWindow):
         middle = tuple(sum(vertices[index][axis] for index in selected) / len(selected) for axis in range(3))
         return tuple(float(value) for value in world_points(object_world_matrix(self.scene, object_id), [middle])[0])
 
-    def _gizmo_axes(self, object_id: str):
-        if self._move_drag and self._move_drag.get("pivot"):
+    def _gizmo_axes(self, canvas: ViewportCanvas, object_id: str):
+        if self._move_drag and self._move_drag.get("pivot") and self._move_drag["pivot"][1]:
             return self._move_drag["pivot"][1]
-        return object_world_axes(self.scene, object_id)
+        return self.axis_tools.axes(canvas.state, object_id)
 
     def _gizmo_tool(self) -> str | None:
         """The handles to show: the chosen tool, or Move while Select is on and part of a mesh is picked."""
@@ -9369,7 +9375,7 @@ class NexusMainWindow(QMainWindow):
         size = self._gizmo_pixels(canvas, SIZE)
         length = size * meters
         axes = []
-        for axis in self._gizmo_axes(object_id):
+        for axis in self._gizmo_axes(canvas, object_id):
             end = project_world_point(
                 canvas.state, max(1, canvas.width()), max(1, canvas.height()),
                 tuple(origin[index] + axis[index] * length for index in range(3)),
@@ -9392,7 +9398,7 @@ class NexusMainWindow(QMainWindow):
             return ()
         radius = self._gizmo_pixels(canvas, RING) * place[1]
         rings = []
-        for directions in self._ring_directions(object_id):
+        for directions in self._ring_directions(canvas, object_id):
             points = []
             for direction in directions:
                 projection = project_world_point(
@@ -9406,9 +9412,9 @@ class NexusMainWindow(QMainWindow):
             rings.append(tuple(points))
         return tuple(rings)
 
-    def _ring_directions(self, object_id: str):
+    def _ring_directions(self, canvas: ViewportCanvas, object_id: str):
         """65 directions around each axis; the cyclic order turns right-handed."""
-        basis = self._gizmo_axes(object_id)
+        basis = self._gizmo_axes(canvas, object_id)
         turns = [(math.cos(step * math.tau / 64), math.sin(step * math.tau / 64)) for step in range(65)]
         return [[tuple(cosine * basis[(axis + 1) % 3][i] + sine * basis[(axis + 2) % 3][i] for i in range(3))
                  for cosine, sine in turns] for axis in range(3)]
@@ -9417,7 +9423,7 @@ class NexusMainWindow(QMainWindow):
         """How far each ring point lies behind (+) or in front of (-) the middle."""
         forward = view_axes(canvas.state)[2]
         return [[sum(direction[i] * forward[i] for i in range(3)) for direction in directions]
-                for directions in self._ring_directions(self.scene.active_object_id)]
+                for directions in self._ring_directions(canvas, self.scene.active_object_id)]
 
     def _gizmo_handle_at(self, canvas: ViewportCanvas, point: QPointF):
         """Return the Move, Rotate or Scale handle under the pointer, or ``None``."""
@@ -9548,9 +9554,19 @@ class NexusMainWindow(QMainWindow):
         tool, value = {"move_object_world": ("move", parameters.get("delta")),
                        "rotate_object": ("rotate", parameters.get("delta_degrees")),
                        "scale_object": ("scale", parameters.get("factors"))}[operation_id]
-        moved = transformed_points(points[indices], weights, drag["origin"],
-                                   [axis[1] for axis in drag["axes"]], tool, value)
+        axes = [axis[1] for axis in drag["axes"]]
+        if tool == "rotate":  # turn the way the rings are drawn, also when the axes are mirrored
+            axes = [self._ring_axis(axes, index) for index in range(3)]
+        moved = transformed_points(points[indices], weights, drag["origin"], axes, tool, value)
         return indices.tolist(), local_points(matrix, moved)
+
+    @staticmethod
+    def _ring_axis(axes, index: int):
+        """The world direction a ring turns around, right-handed."""
+        a, b = axes[(index + 1) % 3], axes[(index + 2) % 3]
+        normal = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+        length = math.hypot(*normal)
+        return tuple(value / length for value in normal)
 
     def _selected_transform_roots(self):
         """Return selected objects without descendants of selected parents."""
@@ -9602,6 +9618,7 @@ class NexusMainWindow(QMainWindow):
                 self._copy_next = False
                 self._refresh_tool_row()
                 change, value = {"move_object_world": ("move", "delta"), "rotate_object": ("rotate", "delta_degrees"),
+                                 "rotate_object_world": ("rotate_world", "turn"),
                                  "scale_object": ("scale", "factors")}[operation_id]
                 # Ask after the mouse button is fully released, or the view would keep the mouse.
                 QTimer.singleShot(0, self, lambda: self._copy_selected(change, parameters[value]))
@@ -9666,6 +9683,10 @@ class NexusMainWindow(QMainWindow):
             drag["readout"] = f"{names} {delta_angle:+.1f}\u00b0"
             if abs(delta_angle) < 1e-6:
                 return "rotate_object", None
+            if "component" not in drag and self.axis_tools.space() != "local":
+                axis = self._ring_axis([item[1] for item in drag["axes"]], handle)
+                return "rotate_object_world", {"object_ids": drag["object_ids"],
+                                               "turn": tuple(delta_angle * value for value in axis)}
             delta = tuple(delta_angle if i == handle else 0.0 for i in range(3))
             return "rotate_object", {"object_ids": drag["object_ids"], "delta_degrees": delta, "local": True}
         if handle == CENTER:
@@ -9758,6 +9779,8 @@ class NexusMainWindow(QMainWindow):
                 for object_id in drag["object_ids"]:
                     if operation_id == "move_object_world":
                         translate_object_world(self.scene, object_id, parameters["delta"])
+                    elif operation_id == "rotate_object_world":
+                        rotate_object_world(self.scene, object_id, parameters["turn"])
                     elif operation_id == "rotate_object":
                         self.scene.rotate_object(object_id, parameters["delta_degrees"], local=True)
                     else:
@@ -10966,6 +10989,7 @@ class NexusMainWindow(QMainWindow):
         self._refresh_tool_row()
 
     def _refresh_tool_row(self):
+        self.axis_tools.refresh()
         if hasattr(self, "tool_row"):  # built last
             self.tool_row.refresh()
 

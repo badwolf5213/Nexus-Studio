@@ -244,11 +244,11 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] 🟡 Gizmo visibility toggle (partly: hidden while Select is on for objects)
 - [x] Hover highlighting
 - [x] Active-axis highlighting
-- [ ] Global / World coordinates
+- [x] Global / World coordinates
 - [x] Local / Object coordinates
 - [ ] Normal coordinates
-- [ ] View coordinates
-- [ ] Parent coordinates
+- [x] View coordinates
+- [x] Parent coordinates
 - [ ] Gimbal coordinates
 - [ ] Custom transform orientations
 - [ ] Create orientation from selection
