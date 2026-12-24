@@ -147,7 +147,7 @@ class EditGizmos:
 
     def at(self, point: QPointF):
         """Return what the pointer is on; the handles come first, then the ring's knob."""
-        if self.canvas._view_controls.button_at(point) is not None:
+        if self.canvas._view_controls.button_at(point) is not None or self.canvas.window.measuring.on:
             return None
         if not self._editing() or self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on:
             return None
@@ -199,6 +199,8 @@ class EditGizmos:
     def press(self, event) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
             return self.held is not None
+        if self.canvas.window.measuring.on:
+            return self._press_measure(event)
         tools = self.canvas.window.drag_tools
         if tools.tool:
             return self._press_tool(event)
@@ -220,6 +222,17 @@ class EditGizmos:
             self._center, self._scale = center, scale
         event.accept()
         self.canvas.update()
+        return True
+
+    def _press_measure(self, event) -> bool:
+        window = self.canvas.window
+        if (window.rotate_view_action.isChecked() or window._viewer_morph_reference_preview is not None
+                or self.canvas._view_controls.button_at(event.position()) is not None):
+            return False
+        window.activate_viewport(self.canvas.state.viewport_id)
+        window.measuring.press(self.canvas, event.position())
+        self.held = ("measure",)
+        event.accept()
         return True
 
     def _press_line(self, event, found) -> bool:
@@ -256,6 +269,8 @@ class EditGizmos:
             self._drag(event.position())
             event.accept()
             return True
+        if self.canvas._drag_button == Qt.MouseButton.NoButton and self.canvas.window.measuring.on:
+            self.canvas.window.measuring.hover(self.canvas, event.position())
         if self.canvas._drag_button == Qt.MouseButton.NoButton:
             hover = self.at(event.position())
             if hover != self.hover:
@@ -269,7 +284,8 @@ class EditGizmos:
 
     def _plain_cursor(self):
         if (self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on
-                or self.canvas.window.drag_tools.tool or self.canvas.window.line_tools.adding):
+                or self.canvas.window.drag_tools.tool or self.canvas.window.line_tools.adding
+                or self.canvas.window.measuring.on):
             self.canvas.setCursor(Qt.CursorShape.CrossCursor)
         elif self.canvas.window.rotate_view_action.isChecked():
             self.canvas.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -280,6 +296,8 @@ class EditGizmos:
         window = self.canvas.window
         if self.held[0] == "size":
             window.shape_sizer.move(position)
+        elif self.held[0] == "measure":
+            window.measuring.move(position)
         elif self.held[0] == "line":
             window.line_tools.move(position)
         elif self.held[0] == "pull":
@@ -302,6 +320,9 @@ class EditGizmos:
             elif self.held[0] == "line":
                 self.held = self.hover = None
                 self.canvas.window.line_tools.finish()
+            elif self.held[0] == "measure":
+                self.held = None
+                self.canvas.window.measuring.release()
             elif self.held[0] == "pull":
                 self.held = None
                 if self.canvas.window.drag_tools.drag is not None:
@@ -331,6 +352,8 @@ class EditGizmos:
                 self.canvas.window.shape_sizer.cancel()
             elif self.held[0] == "line":
                 self.canvas.window.line_tools.cancel()
+            elif self.held[0] == "measure":
+                self.canvas.window.measuring.cancel()
             elif self.held[0] == "pull":
                 self.canvas.window.drag_tools.cancel()
             self.held = None
@@ -363,6 +386,13 @@ class EditGizmos:
         self.canvas.window.group_tools.draw(painter, self.canvas)
         self.canvas.window.drag_tools.symmetry.draw_half(painter, self.canvas)
         painter.restore()
+        if self.canvas.window.measuring.on:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setFont(_font(12))
+            self.canvas.window.measuring.draw(painter, self.canvas, self._pill)
+            painter.restore()
+            return
         if not self._editing():
             return
         painter.save()

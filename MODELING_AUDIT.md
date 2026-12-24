@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, and Mirror and Symmetry in 0.1.79. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, and Array and Measure Distance in 0.1.80. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 483 |
-| 🟡 Partly | 114 |
+| Done | 491 |
+| 🟡 Partly | 115 |
 | 🟠 Wrong | 0 |
-| Missing | 809 |
+| Missing | 800 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -736,17 +736,17 @@ A functioning extrusion system needs more than a single Extrude button.
 - [x] Duplicate with offset
 - [ ] Repeat last duplication
 - [x] Linear array
-- [ ] Radial array
-- [ ] 🟡 Grid array (partly: copy a row, then copy the row)
-- [ ] Circular pattern
-- [ ] Pattern along curve
+- [x] Radial array
+- [x] Grid array
+- [x] Circular pattern
+- [x] Pattern along curve
 - [ ] Pattern on surface 🟡
 - [ ] Relative offset
 - [x] Constant offset
 - [ ] Object-defined offset
 - [x] Adjustable copy count
 - [ ] Fit array to length
-- [ ] Fit array to curve
+- [x] Fit array to curve
 - [ ] Merge array boundaries
 - [ ] ⚪ Apply array (not needed: copies are real objects right away)
 - [ ] 🟡 Convert instances to objects (partly: copies are always real objects)
@@ -1339,19 +1339,19 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 
 # 33. Measurement and Precision Modeling 🔴
 
-- [ ] Ruler tool
-- [ ] Distance measurement
+- [x] Ruler tool
+- [x] Distance measurement
 - [ ] Angle measurement
 - [ ] Radius measurement
 - [ ] Diameter measurement
-- [ ] Edge length measurement
+- [ ] 🟡 Edge length measurement (partly: click both ends with Measure Distance)
 - [ ] Face area measurement
 - [ ] Surface area calculation
 - [ ] Volume calculation
 - [ ] Bounding box dimensions
 - [ ] Thickness measurement
-- [ ] Persistent measurement annotations
-- [ ] Snap measurement endpoints
+- [ ] 🟡 Persistent measurement annotations (partly: they stay until Measure Distance is switched off)
+- [x] Snap measurement endpoints
 - [ ] Editable measurement values
 - [ ] 🟡 Exact dimension resizing (partly: starter shapes only)
 - [ ] Set distance between vertices

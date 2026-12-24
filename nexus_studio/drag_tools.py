@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude, Lathe, Sweep and Loft for a whole line.
 Bend, Twist, Taper and Stretch for a whole model are switched on here too; their handles are in deform_tools.py.
-So are Mirror and Symmetry, whose handles are in mirror_tools.py.
+So are Mirror and Symmetry, whose handles are in mirror_tools.py, and Array in array_tools.py.
 
 A drag only shows a preview. The scene changes once, as one undo step, when the mouse
 button is let go. Bevel has a second handle that reshapes the outline of the last bevel.
@@ -16,6 +16,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
+from .array_tools import TIP as ARRAY_TIP, ArrayTool
 from .deform_tools import TIPS as DEFORM_TIPS, WORDS as DEFORM_WORDS, DeformHandles
 from .deforms import NAMES as DEFORMS
 from .groups import selection_target
@@ -65,6 +66,7 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
                "Drag the Offset square to move the result. Done keeps it, Cancel takes it back."),
     "symmetry": ("Symmetry", "object", SYMMETRY_TIP,
                  "Drag the Mirror square to move the mirror. Then edit the points of one half; the other half follows."),
+    "array": ("Array", "object", ARRAY_TIP, "Drag the orange squares. Done keeps the copies, Cancel takes them back."),
 }
 MIRRORS = ("mirror", "symmetry")
 _FOR_LINES = ("raise", "lathe", "sweep", "loft")
@@ -95,6 +97,7 @@ class DragTools:
         self.deforms = DeformHandles(window)
         self.mirror = MirrorTool(window)
         self.symmetry = SymmetryHandles(window)
+        self.array = ArrayTool(window)
 
     # -- choosing ---------------------------------------------------------
 
@@ -105,7 +108,7 @@ class DragTools:
         if tool == "target":  # lines have points of their own kind
             obj = scene.objects.get(scene.component_object_id)
             return obj is not None and obj.spline is None
-        if tool == "mirror":
+        if tool in ("mirror", "array"):
             return bool(self.mirror.selected())
         if tool in DEFORMS or tool == "symmetry":
             return self.deforms.model() is not None
@@ -190,6 +193,27 @@ class DragTools:
             self.deforms.choose(item["id"])
         self.set_tool("symmetry")
 
+    # -- Array ----------------------------------------------------------------
+
+    def start_array(self, kind: str):
+        """Show a row, grid or circle of copies at once, or ask for the line to put them along."""
+        window = self.window
+        if self.tool == "array":  # another kind instead
+            self.array.abandon()
+        window._leave_view_tools()
+        if window.scene.selection_mode != "object":
+            window.set_edit_level("object")
+        if not self.array.start(kind):
+            return
+        self.set_tool("array")
+        if self.tool == "array":
+            window.statusBar().showMessage(self.array.hint(), 12000)
+            self._pick(kind == "path")
+
+    def pick_for_array(self):
+        """The next click chooses the line, or the object in the middle of the circle. Asking again stops it."""
+        self._pick(not self.picking and self.tool == "array")
+
     # -- Connect -------------------------------------------------------------
 
     def _connect_now(self, was_on: bool):
@@ -254,7 +278,8 @@ class DragTools:
             return
         self.picking = on
         self.window.statusBar().showMessage(
-            "" if not on else "Click the line whose form should run along this one." if self.tool != "loft" else
+            "" if not on else "Click the object that should be in the middle." if self.array.kind == "circle" else
+            "Click the line to put the copies along." if self.tool == "array" else "Click the line whose form should run along this one." if self.tool != "loft" else
             "Click a line to use as the next shape." if self._made(self._line(), "loft") else
             "Click the line to use as the shape at the start.", 15000)
         self.window._refresh_tool_row()
@@ -311,6 +336,11 @@ class DragTools:
                 "Now click the line for the other end. The same line works too. Or click Done to keep one shape.", 15000)
 
     def _picked(self, object_id: str):
+        if self.tool == "array":
+            if self.array.picked(object_id):
+                self._pick(False)
+                self.window.statusBar().showMessage(self.array.hint(), 12000)
+            return
         line, other = self._line(), self.window.scene.objects.get(object_id)
         if other is None or other.spline is None or other is line:
             self.window.statusBar().showMessage("Click another line, rectangle, circle or arc.", 6000)
@@ -336,6 +366,8 @@ class DragTools:
         if self.tool == "mirror":
             self.mirror.stop()
         self._pick(False)
+        if self.tool == "array":
+            self.array.stop()
         self.weld.clear()
         self.tool, self._last = tool, None
         for canvas in self.window._canvases.values():
@@ -358,7 +390,8 @@ class DragTools:
         if self.tool in DEFORMS and self.deforms.item(self.tool) is None:  # undone, removed, or another model
             self.set_tool(None)
         if (self.tool == "symmetry" and self.symmetry.item() is None
-                or self.tool == "mirror" and self.mirror.finished()):
+                or self.tool == "mirror" and self.mirror.finished()
+                or self.tool == "array" and self.array.finished()):
             self.set_tool(None)
         if self._last is not None and self._last["generation"] != self.window.engine.generation:
             self._last = None
@@ -372,6 +405,8 @@ class DragTools:
         """Return (object, selected polygons or edges)."""
         if self.tool in _FOR_LINES:
             return self._line(), [0]
+        if self.tool == "array":
+            return self.array.object(), [0]
         if self.tool == "mirror":
             made = self.mirror.state["made"] if self.mirror.state else []
             return self.window.scene.objects.get(made[0]) if made else None, [0]
@@ -391,6 +426,8 @@ class DragTools:
             return []
         if self.tool in DEFORMS:
             return self.deforms.places(self.tool)
+        if self.tool == "array":
+            return self.array.places()
         if self.tool in MIRRORS:
             return self.mirror.places() if self.tool == "mirror" else self.symmetry.places()
         points, faces = obj.mesh.vertices, obj.mesh.faces
@@ -474,7 +511,7 @@ class DragTools:
             places = self._places()
         except (ValueError, IndexError):
             return []
-        matrix = (np.eye(4) if self.tool == "mirror" else  # its places are in the world
+        matrix = (np.eye(4) if self.tool in ("mirror", "array") else  # its places are in the world
                   object_world_matrix(self.window.scene, obj.id))
         found = []
         for what, place, direction in places:
@@ -509,7 +546,7 @@ class DragTools:
                 if (what, place, direction) != places[-1]:
                     continue  # the other side is easier to see
             found.append((what, spot, foot, world, along))
-        return self.deforms.spread(found) if self.tool in DEFORMS else found
+        return self.deforms.spread(found) if self.tool in DEFORMS or self.tool == "array" else found
 
     def handle_at(self, canvas, point: QPointF):
         for what, spot, foot, _world, _along in reversed(self.handles(canvas)):
@@ -544,7 +581,9 @@ class DragTools:
         if self.tool == "connect":  # choose other edges, then click Connect again
             canvas._select_at(point)
             return True
-        if self.tool in _FOR_LINES or self.tool in DEFORMS or self.tool in MIRRORS:
+        if self.tool == "array" and selection_target(scene, hit) in scene.selected_object_ids:
+            return True
+        if self.tool in _FOR_LINES or self.tool in DEFORMS or self.tool in MIRRORS or self.tool == "array":
             if selection_target(scene, hit) != selection_target(scene, scene.active_object_id):
                 canvas._select_at(point)
             elif self.tool == "raise":
@@ -592,6 +631,8 @@ class DragTools:
                      "edges": list(window.scene.selected_edges), "moving": False}
         if what == "deform":
             self.deforms.begin(self.drag, part)
+        elif what == "array":
+            self.array.begin(self.drag, part)
         elif what == "plane":
             self.symmetry.begin(self.drag)
         elif what == "offset":
@@ -711,6 +752,10 @@ class DragTools:
             self.deforms.preview(drag, drag["value"])
             window._refresh_transform_preview()
             return
+        if drag["what"] == "array":
+            self.array.move(drag, point)
+            window._refresh_transform_preview()
+            return
         value = self._place(point) if drag["what"] == "place" else drag["begin"] + self._amount(point)
         if drag["what"] in ("degrees", "angle", "loft_angle"):
             step = window.angle_step.value() if window.angle_snap.isChecked() else 1.0
@@ -772,6 +817,8 @@ class DragTools:
         self.window.scene.selected_edges = self.drag["edges"]
         if self.drag["what"] == "offset":
             self.mirror.restore(self.drag)
+        if self.drag["what"] == "array":
+            self.array.restore(self.drag)
 
     def finish(self):
         """Apply what the preview shows, as one undo step."""
@@ -785,6 +832,12 @@ class DragTools:
             self.drag = None
             if drag["moving"]:
                 self.mirror.change(offset=drag["value"])
+            window._refresh_transform_preview()
+            return
+        if drag["what"] == "array":
+            self.drag = None
+            window.snapping.clear()
+            self.array.finish(drag)
             window._refresh_transform_preview()
             return
         request = self._request(drag["value"]) if drag["moving"] and drag["value"] != drag["begin"] else None
@@ -828,6 +881,8 @@ class DragTools:
             return ""
         if drag["what"] == "deform":
             return self.deforms.readout(drag)
+        if drag["what"] == "array":
+            return self.array.readout(drag)
         if drag["what"] == "degrees":
             return f"Degrees {drag['value']:.0f}\u00b0"
         if drag["what"] == "place":
@@ -864,6 +919,8 @@ class DragTools:
             self.symmetry.draw(painter, canvas)
         if self.tool == "mirror":
             self.mirror.draw(painter, canvas, drag["value"] if drag else None)
+        if self.tool == "array":
+            self.array.draw(painter, canvas, drag)
         if self.tool == "target":
             self.weld.draw(painter, canvas, pill)
             return
@@ -892,6 +949,7 @@ class DragTools:
                 painter.drawRect(QRectF(tip.x() - 6, tip.y() - 6, 12, 12))
             pill(painter, QPointF(tip.x() + 14, tip.y() - 10),
                  f"Shape {int(what[6:]) + 1}" if what.startswith("place:") else
+                 self.array.label(what) if what.startswith("array:") else
                  DEFORM_WORDS[what[7:]] if what.startswith("deform:") else _WORDS[what])
 
     @staticmethod

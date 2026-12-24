@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import deforms, groups, joining, line_models, lofts, mirrors, poly_tools, splines, sweeps, symmetry
+from . import arrays, deforms, groups, joining, line_models, lofts, mirrors, poly_tools, splines, sweeps, symmetry
 from .viewport_render import rotate_object_world, translate_object_world
 
 
@@ -1018,6 +1018,11 @@ class OperationEngine:
             before = set(scene.objects)
             found = mirrors.mirror_objects(scene, **args)
             return tuple(item for item in scene.objects if item not in before), {"object_ids": found}
+
+        def array_objects(scene: Scene, args: Mapping[str, Any]):
+            before = set(scene.objects)
+            copies = arrays.array_objects(scene, **args)
+            return tuple(item for item in scene.objects if item not in before), {"copies": copies}
 
         def convert_to_editable_poly(scene: Scene, args: Mapping[str, Any]):
             line_models.to_editable_poly(scene, args["object_id"])
@@ -2067,6 +2072,8 @@ class OperationEngine:
             ("symmetry_object", {"object_id"}, {"modifier_id", "new", "align", "enabled", "axis", "flip", "slice", "weld",
                                                 "threshold", "center"}, symmetry_object, ("object_id",)),
             ("mirror_objects", {"object_ids"}, {"axis", "offset", "clone", "directions", "center"}, mirror_objects, ()),
+            ("array_objects", {"object_ids", "kind"},
+             {"directions", *(name for values in arrays.DEFAULTS.values() for name in values)}, array_objects, ()),
             ("convert_to_editable_poly", {"object_id"}, set(), convert_to_editable_poly, ("object_id",)),
             ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
             ("set_smoothing", {"object_ids", "mode"}, {"angle", "face_indices"}, set_smoothing, ()),

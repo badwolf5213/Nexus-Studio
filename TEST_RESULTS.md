@@ -1,5 +1,15 @@
 # Test results
 
+## Array, Measure Distance and the splash screen (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,005 run, 1,005 passed, 0 failed, 0 skipped**. 31 tests are new: `test_arrays.py`, `test_measuring.py`, and one for the splash screen.
+- Array: known places and directions for rows, stairs, grids, full and part circles, straight, cornered, closed, sloped and upright lines, several objects, groups and links.
+- Simulated clicks and drags of the handles, Cancel, Escape, undo, changing the kind, and Pick Center and Pick Line.
+- Measure Distance: sticking to corners in three views, dragging ends, and that it leaves the scene unchanged.
+- Rows, a grid, a circle, copies along a line, measurements and the splash screen were checked by eye in hidden pictures.
+
+Nobody has tried these in the running app yet.
+
 ## Mirror and Symmetry (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **974 run, 974 passed, 0 failed, 0 skipped**. 37 tests are new, in `test_symmetry.py`.

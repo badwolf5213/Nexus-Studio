@@ -47,6 +47,16 @@ Finished line models are remembered up to a total number of polygons (`_Remember
 
 Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab settings in `loft_tools.py`, and the handles are the "loft" tool in `drag_tools.py`. The line is the path, and `shapes` holds copies of the picked lines, each with a place in percent, a size and an angle, always in the order of the path. Shapes with equally many hard corners are matched corner to corner; others by the way around, turned so they twist least. The polygons along the path come from `_skin` in `sweeps.py`, which Sweep uses too. Levels near a tight corner are left out, so the model does not fold there. Differences from 3ds Max: the path is always selected first (no Get Path), new shapes find their own place (start, end, then the largest gap), shapes line up by themselves, and the Scale, Twist, Teeter, Bevel and Fit curves, Contour off, and shapes moved off the path are missing.
 
+## Array, Measure Distance and the splash screen (2026-12-24)
+
+`arrays.py` works out where the copies go (`placements`, world movements of the originals) and makes them; the views use the same function for the preview. `ArrayTool` in `array_tools.py` works like Mirror: the copies exist at once, and every change undoes the operation and runs it again, so the array stays one undo step. While a square is dragged, the existing copies move, extra ones are hidden, and missing ones are drawn as boxes. Every kind except Along a Line counts the original as the first object, as in 3ds Max. Along a Line is the Spacing Tool: the original stays where it is and the count is the number of copies. Its Spacing value sets the count and the End. Posts stay upright on a slope; on steeper lines they tip over with the line.
+
+Differences from 3ds Max: copies are real objects, never instances; there is no turning or scaling step for rows, no Radial rings, no Surface or Phyllotaxis, and the line is not followed after the tool ends. An array holds at most 500 objects. Not possible with cloth or objects attached to a skeleton.
+
+`measuring.py` belongs to the window only, so tapes are not saved in a project. It always sticks to points, middles, edges and surfaces, also with Snap off. There is no angle, area or volume yet.
+
+`splash.py` draws the splash. `NexusMainWindow(report=...)` calls it with a text and a part from 0 to 1 at every step. The parts match measured times: the Avatar tab takes more than half of the start. It repaints without handling clicks or timers, because the window is only half made then.
+
 ## Mirror and Symmetry (2026-12-24)
 
 Mirror (`mirrors.py`) flips whole objects with a scale below zero, as 3ds Max does. `MirrorTool` in `mirror_tools.py` runs the operation at once; every change of Axis, Keep Original or Offset undoes it and runs it again, so it stays one undo step. Cancel and Escape take it back. It flips around the pivot of one object or the middle of several, along the axes chosen in the Axes list. A drawn object with a flipped matrix has its shading direction turned around (`turned_inside_out`); before, it was lit from the inside.

@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QWidget, QWidgetAction,
 )
 
+from .array_tools import TIP as ARRAY_TIP, TIPS as ARRAY_TIPS, ArrayPanel
+from .arrays import KINDS as ARRAYS, MAX_COPIES
 from .deforms import NAMES as DEFORMS
 from .drag_tools import MIRRORS, TOOLS
 from .line_models import surface_maker
@@ -125,7 +127,7 @@ class ToolRow(QWidget):
                                    SelectPanel(window))
         layout.addWidget(self.select)
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
-                      for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS and tool not in MIRRORS}
+                      for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS and tool not in MIRRORS and tool != "array"}
         self.deform = QToolButton()
         self.deform.setToolTip("Bend, Twist, Taper or Stretch the whole model. You can change or remove it later")
         self.deform.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -177,6 +179,7 @@ class ToolRow(QWidget):
         self.mirror_offset.valueChanged.connect(self._mirror_offset)
         layout.addWidget(self.mirror_offset)
         self.mirror_flip = button("Flip", "Keep the other half of the model instead", self._flip_symmetry)
+        self._build_array(window, layout, button)
         self.section = QToolButton()
         self.section.setToolTip("Choose the shape that runs along the line")
         self.section.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -242,12 +245,101 @@ class ToolRow(QWidget):
         layout.addWidget(self.snap_settings)
         layout.addSpacing(10)
         self.done = button("Done", "", window._leave_view_tools, checkable=False)
-        self.mirror_cancel = button("Cancel", "Take the flip back", lambda: window.drag_tools.mirror.abandon(),
+        self.mirror_cancel = button("Cancel", "Take it back and stop", self._cancel_tool, checkable=False)
+        self.measure_clear = button("Clear", "Remove all measurements from the views", window.measuring.clear,
                                     checkable=False)
         layout.addStretch(1)
         for box in (window.soft_enabled, window.angle_snap, window.percent_snap):
             box.toggled.connect(lambda _on: self.refresh())
         self.refresh()
+
+    def _build_array(self, window, layout, button):
+        tool = window.drag_tools.array
+        self.array = QToolButton()
+        self.array.setToolTip(ARRAY_TIP)
+        self.array.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.array)
+        menu.setToolTipsVisible(True)
+        for kind, label in ARRAYS.items():
+            made = menu.addAction(label, lambda chosen=kind: (window.drag_tools.start_array(chosen), self.refresh()))
+            made.setToolTip(ARRAY_TIPS[kind])
+            made.setCheckable(True)
+        self.array.setMenu(menu)
+        layout.addWidget(self.array)
+        self.array_axis = QToolButton()
+        self.array_axis.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.array_axis)
+        for axis in "XYZ":
+            menu.addAction(axis, lambda chosen=axis: (tool.set_axis(chosen), self.refresh()))
+        self.array_axis.setMenu(menu)
+        layout.addWidget(self.array_axis)
+        self.array_counts = []
+        for index in range(3):
+            count = QSpinBox()
+            count.setKeyboardTracking(False)
+            count.valueChanged.connect(lambda value, number=index: self._loading or tool.set_count(number, value))
+            layout.addWidget(count)
+            self.array_counts.append(count)
+        self.array_pick = button("Pick", "", window.drag_tools.pick_for_array)
+        self.array_turn = button("Turn Copies", "On: every copy turns along. Off: all of them face the same way",
+                                 lambda: tool.change(turn=not tool.values.get("turn", True)))
+        self.array_panel = ArrayPanel(window)
+        self.array_exact = panel_button("Exact Values", "Type the distances and angles", self.array_panel)
+        layout.addWidget(self.array_exact)
+
+    def _refresh_array(self, window, whole: bool, chosen: bool) -> bool:
+        tools, tool = window.drag_tools, window.drag_tools.array
+        kind = tool.kind if tools.tool == "array" else None
+        ready = kind is not None and bool(tool.state["made"])
+        self.array.setVisible(whole and not window.shape_drawing.active and (tools.tool is None or kind is not None))
+        self.array.setEnabled(chosen)
+        self.array.setText(ARRAYS[kind] if kind else "Array")
+        for made, name in zip(self.array.menu().actions(), ARRAYS):
+            made.setChecked(kind == name)
+        self.array_axis.setVisible(ready and kind != "grid")
+        self.array_pick.setVisible(kind in ("circle", "path"))
+        self.array_pick.setChecked(kind is not None and tools.picking)
+        self.array_turn.setVisible(ready and kind in ("circle", "path"))
+        self.array_exact.setVisible(ready)
+        for index, count in enumerate(self.array_counts):
+            count.setVisible(ready and (index == 0 or kind == "grid"))
+        if kind is None:
+            return False
+        values, self._loading = tool.values, True
+        self.array_pick.setText("Pick Line" if kind == "path" else "Pick Center")
+        self.array_pick.setToolTip("Click this, then click the line to put the copies along" if kind == "path" else
+                                   "Click this, then click the object that should be in the middle, such as a table")
+        if ready:
+            self.array_axis.setText(f"Axis: {values.get('axis', 'X')}")
+            self.array_axis.setToolTip({"row": "Which way the row runs", "circle": "What the copies turn around. Z is up",
+                                        "path": "Which side of the object points along the line"}.get(kind, ""))
+            self.array_turn.setChecked(values.get("turn", False))
+            for index, count in enumerate(self.array_counts):
+                count.setRange(1 if kind in ("grid", "path") else 2, MAX_COPIES)
+                count.setPrefix(f"{'XYZ'[index]} " if kind == "grid" else "Count ")
+                count.setToolTip("How many copies there are" if kind == "path" else
+                                 "How many there are, the first one included")
+                count.setValue(values["counts"][index] if kind == "grid" else values["count"])
+            self.array_panel.refresh()
+        self._loading = False
+        return True
+
+    def _cancel_tool(self):
+        tools = self.window.drag_tools
+        (tools.array if tools.tool == "array" else tools.mirror).abandon()
+
+    def _refresh_measuring(self, window):
+        """While measuring nothing else fits, so only its own buttons and the snaps stay."""
+        measuring = window.measuring
+        self.measure_clear.setVisible(measuring.on)
+        self.measure_clear.setEnabled(bool(measuring.tapes))
+        if not measuring.on:
+            return
+        kept = (self.measure_clear, self.done, self.snap_settings)
+        for index in range(self.layout().count()):
+            made = self.layout().itemAt(index).widget()
+            if made is not None and made not in kept:
+                made.setVisible(False)
 
     def _changed_connect(self, **values):
         self.window.drag_tools.set_connect(**values)
@@ -328,8 +420,9 @@ class ToolRow(QWidget):
         for made, tool in zip(self.mirror.menu().actions(), MIRRORS):
             made.setChecked(tools.tool == tool)
             made.setEnabled(whole and tools.fits(tool))
-        for made in (self.mirror_copy, self.mirror_offset, self.mirror_cancel):
+        for made in (self.mirror_copy, self.mirror_offset):
             made.setVisible(mirroring)
+        self.mirror_cancel.setVisible(mirroring or tools.tool == "array")
         self.mirror_axis.setVisible(mirroring or item is not None)
         self.mirror_flip.setVisible(item is not None)
         for made in self.mirror_axis.menu().actions():
@@ -410,6 +503,7 @@ class ToolRow(QWidget):
         self._refresh_parts(window, whole, line_chosen)
         deforming = self._refresh_deform(window, whole, line_chosen)
         deforming = self._refresh_mirror(window, whole, chosen) or deforming
+        deforming = self._refresh_array(window, whole, chosen) or deforming
         self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
         self.segments.setVisible(window.drag_tools.tool == "chamfer")
         for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
@@ -424,6 +518,8 @@ class ToolRow(QWidget):
             made.setVisible(not lofting)  # shapes move in percent of the path
         if line_chosen and whole and window.drag_tools.tool is None:
             window.snap_spacing.setVisible(False)  # also in Snap Settings
+        if window.drag_tools.tool == "array":
+            window.snap_spacing.setVisible(False)  # its own settings need the room
         self.attach.setVisible(line_chosen and whole and not drawing and window.drag_tools.tool is None)
         self.attach.setChecked(window.attach_tools.on)
         if drawing or not whole:  # the buttons of this level need the room; Snap Settings has these two as well
@@ -447,12 +543,14 @@ class ToolRow(QWidget):
         self.angle.setChecked(window.angle_snap.isChecked())
         self.percent.setChecked(window.percent_snap.isChecked())
         self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on or window.attach_tools.on
-                             or window.drag_tools.tool is not None or window.line_tools.adding)
+                             or window.drag_tools.tool is not None or window.line_tools.adding or window.measuring.on)
         self.done.setToolTip("Stop placing the pivot" if window.pivot_tools.on else
+                             "Stop measuring. A right click in the view does the same." if window.measuring.on else
                              "Stop joining objects" if window.attach_tools.on else
                              "Stop this tool. A right click in the view does the same."
                              if window.drag_tools.tool or window.line_tools.adding else
                              "Finish the line and stop drawing" if window.shape_drawing.kind == "line" else
                              "Stop drawing shapes. A right click in the view does the same.")
+        self._refresh_measuring(window)
         for canvas in window._canvases.values():
             canvas.update()

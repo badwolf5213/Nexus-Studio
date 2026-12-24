@@ -5,6 +5,9 @@
 | Module | What it does | State |
 | --- | --- | --- |
 | `poly_tools.py`, `poly_tool_panels.py` | Grow, Shrink, Loop, Ring, Connect, Target Weld, Collapse, Make Planar and Relax (2026-12-24) | Tested off-screen; not tried in the running app |
+| `arrays.py`, `array_tools.py` | Array: rows, grids, circles and copies along a line, with handles (2026-12-24) | Tested off-screen; not tried in the running app |
+| `measuring.py` | Measure Distance: tapes between two spots in the views (2026-12-24) | Tested off-screen; not tried in the running app |
+| `splash.py` | Splash screen with the logo, version, loading text and progress bar (2026-12-24) | Tested off-screen; not seen at a real start |
 | `mirrors.py`, `symmetry.py`, `mirror_tools.py` | The Mirror tool and the Symmetry modifier: their math, handles and settings (2026-12-24) | Tested off-screen; not tried in the running app |
 | `deforms.py`, `deform_tools.py` | Bend, Twist, Taper and Stretch: their math, handles and settings (2026-12-24) | Tested off-screen; not tried in the running app |
 | `lofts.py`, `loft_tools.py` | Loft for lines: matching the shapes, its handles and settings (2026-12-24) | Tested off-screen; not tried in the running app |

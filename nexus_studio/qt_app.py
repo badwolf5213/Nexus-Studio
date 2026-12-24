@@ -63,10 +63,14 @@ from .line_models import is_flat, surface_maker
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
+from .splash import StartupSplash
 from .toolbar_icons import toolbar_icon
 from .deform_tools import DeformPanel
 from .deforms import DEFAULTS as DEFORMS, NAMES as DEFORM_NAMES
 from .drag_tools import DragTools
+from .array_tools import TIPS as ARRAY_TIPS
+from .arrays import KINDS as ARRAYS
+from .measuring import TIP as MEASURE_TIP, MeasureTool
 from .mirror_tools import SymmetryPanel
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
@@ -971,6 +975,9 @@ class ViewportCanvas(QOpenGLWidget):
                 elif show_context_menu and self.window.line_tools.adding:
                     show_context_menu = False
                     self.window.line_tools.set_adding(False)
+                elif show_context_menu and self.window.measuring.on:
+                    show_context_menu = False
+                    self.window.measuring.set_on(False)
                 elif show_context_menu and self.window.drag_tools.tool:
                     show_context_menu = False
                     self.window.drag_tools.set_tool(None)
@@ -1051,9 +1058,15 @@ class ViewportCanvas(QOpenGLWidget):
             self.window._cancel_transform_drag(self)
             event.accept()
             return
+        if event.key() == Qt.Key.Key_Escape and self.window.measuring.on:
+            self.window.measuring.step_back()
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape and self.window.drag_tools.tool:
             if self.window.drag_tools.tool == "mirror":
                 self.window.drag_tools.mirror.abandon()
+            if self.window.drag_tools.tool == "array":
+                self.window.drag_tools.array.abandon()
             self.window.drag_tools.set_tool(None)
             event.accept()
             return
@@ -1228,8 +1241,11 @@ _MADE_FROM_LINE = ("This model is made from a line, so its polygons and edges ar
 
 
 class NexusMainWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, report=None):
+        """``report(what, part done from 0 to 1)`` is called while the window is being made."""
         super().__init__()
+        self._report_start = report or (lambda _what, _done: None)
+        self._report_start("Reading your settings", 0.03)
         if sys.platform == "win32":
             self._extend_into_title_bar()
         # Child size hints must not prevent restoring narrow user workspaces.
@@ -1289,6 +1305,7 @@ class NexusMainWindow(QMainWindow):
         self.attach_tools = AttachTools(self)
         self.drag_tools = DragTools(self)
         self.poly_tools = PolyTools(self)
+        self.measuring = MeasureTool(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -1352,12 +1369,15 @@ class NexusMainWindow(QMainWindow):
         self._cpu_texture_cache_sizes = {}
         self._cpu_texture_cache_bytes = 0
         self._cpu_texture_errors = {}
+        self._report_start("Preparing the 3D views", 0.05)
         self._canvases = {state.viewport_id: ViewportCanvas(self, state) for state in self.layout.viewports}
         self._build_viewport_center()
         self._build_scene_explorer()
         self._build_command_panel()
+        self._report_start("Setting up the UV editor and Nyx", 0.75)
         self._build_uv_editor()
         self._build_alice_panel()
+        self._report_start("Adding menus and tool buttons", 0.76)
         self._build_menus()
         self._build_quick_access_toolbar()
         self._build_tool_row()
@@ -1397,6 +1417,7 @@ class NexusMainWindow(QMainWindow):
         self._auto_recovery_timer.timeout.connect(self._create_auto_recovery_snapshot)
         self._configure_recovery_timer()
         self._apply_display_unit_ranges()
+        self._report_start("Applying colors", 0.8)
         self._apply_appearance()
         self.dirty = False
         self.statusBar().showMessage("Nexus standalone core • no Blender runtime", 5000)
@@ -1422,6 +1443,7 @@ class NexusMainWindow(QMainWindow):
             lambda index: self.command_tabs.tabText(index) == "Hierarchy" or self.pivot_tools.set_on(False))
         for section in self._command_sections().values():
             section.toggle.toggled.connect(lambda _expanded: self._schedule_session_save())
+        self._report_start("Restoring your last layout", 0.94)
         self._restore_application_session()
         self._session_restoring = False
 
@@ -3206,18 +3228,25 @@ class NexusMainWindow(QMainWindow):
     def _build_command_panel(self):
         tabs = QTabWidget()
         tabs.setTabPosition(QTabWidget.TabPosition.North)
+        self._report_start("Building the Create tab", 0.07)
         tabs.addTab(self._command_scroll(self._create_page()), "Create")
         # A wrapped form label can be squeezed narrower than its longest word.
         self.dimensions_label.setWordWrap(False)
+        self._report_start("Building the Modify tab", 0.08)
         modify_scroll = self._command_scroll(self._modify_page())
         self.modify_scroll = modify_scroll
         tabs.addTab(modify_scroll, "Modify")
+        self._report_start("Building the UV and Materials tab", 0.12)
         uv_material_scroll = self._command_scroll(self._uv_material_page())
         self.uv_material_scroll = uv_material_scroll
         tabs.addTab(uv_material_scroll, "UV / Materials")
+        self._report_start("Building the Hierarchy tab", 0.13)
         tabs.addTab(self._command_scroll(self._hierarchy_page()), "Hierarchy")
+        self._report_start("Building the Motion tab", 0.14)
         tabs.addTab(self._command_scroll(self._motion_page()), "Motion")
+        self._report_start("Building the Utilities tab", 0.17)
         tabs.addTab(self._command_scroll(self._utilities_page()), "Utilities")
+        self._report_start("Building the Avatar tab", 0.18)
         tabs.addTab(self._command_scroll(self._avatar_page()), "Avatar")
         self.command_tabs = tabs
         self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
@@ -8935,6 +8964,12 @@ class NexusMainWindow(QMainWindow):
         loop.setToolTip("Insert a quad loop from the currently selected edge")
         loop.triggered.connect(self.insert_loop_cut)
         self._toolbar_action(toolbar, "loop", loop)
+        measure = QAction("Measure Distance", self)
+        measure.setCheckable(True)
+        measure.setToolTip(MEASURE_TIP)
+        measure.triggered.connect(lambda checked=False: self.measuring.set_on(checked))
+        self.measuring.action = measure
+        self._toolbar_action(toolbar, "measure", measure)
         toolbar.addSeparator()
         self.shading = QComboBox()
         for label, value in (("Solid", "solid"), ("Wireframe", "wireframe"),
@@ -9585,7 +9620,7 @@ class NexusMainWindow(QMainWindow):
                 or self.selection_mode.currentData() != self.scene.selection_mode
                 or self.scene.active_object_id not in self.scene.selected_object_ids):
             return None
-        if self.attach_tools.on or self.drag_tools.tool or self.shape_sizer.on and self.shape_sizer.settings() is not None:
+        if self.attach_tools.on or self.measuring.on or self.drag_tools.tool or self.shape_sizer.on and self.shape_sizer.settings() is not None:
             return None
         tool = self.transform_tool.currentData()
         if tool in {"move", "rotate", "scale"}:
@@ -10259,6 +10294,7 @@ class NexusMainWindow(QMainWindow):
         self.group_tools.refresh()
         self.attach_tools.refresh()
         self.drag_tools.refresh()
+        self.measuring.refresh()
         self.poly_panel.refresh()
         self.line_tools.refresh()
         self.line_panel.refresh()
@@ -10752,9 +10788,19 @@ class NexusMainWindow(QMainWindow):
         if self.drag_tools.tool != tool:
             self.drag_tools.toggle(tool)
 
+    def _array(self, object_id: str, kind: str):
+        if object_id not in self.scene.selected_object_ids:
+            self.scene.set_object_selection([object_id], object_id)
+            self.refresh_scene()
+        self.drag_tools.start_array(kind)
+
     def _general_object_actions(self, menu: QMenu, object_id: str) -> QMenu:
         """What every object offers, a group included."""
         menu.addAction("Mirror", lambda: self._line_tool(object_id, "mirror"))
+        array = menu.addMenu("Array")
+        array.setToolTipsVisible(True)
+        for kind, label in ARRAYS.items():
+            array.addAction(label, lambda chosen=kind: self._array(object_id, chosen)).setToolTip(ARRAY_TIPS[kind])
         menu.addAction("Save as Selection Set…", lambda: self.create_selection_set_for_object(object_id))
         menu.addAction("Hide Object", lambda: self._run("set_objects_hidden", {
             "object_ids": [object_id], "hidden": True,
@@ -11309,6 +11355,7 @@ class NexusMainWindow(QMainWindow):
             self.pivot_tools.set_on(False)
         self.attach_tools.set_on(False)
         self.drag_tools.set_tool(None)
+        self.measuring.set_on(False)
         self.line_tools.set_adding(False)
         self.shape_drawing.stop()
         self.shape_sizer.cancel()
@@ -12856,32 +12903,20 @@ def main(argv: list[str] | None = None) -> int:
         application.setWindowIcon(icon)
         logo = QPixmap(str(branding_dir / "Nexus_Banner.png"))
         if not logo.isNull():
-            splash_pixmap = QPixmap(1050, 420)
-            splash_pixmap.fill(QColor("#090c16"))
-            fitted_logo = logo.scaled(720, 281, Qt.AspectRatioMode.KeepAspectRatio,
-                                      Qt.TransformationMode.SmoothTransformation)
-            painter = QPainter(splash_pixmap)
-            painter.drawPixmap((splash_pixmap.width() - fitted_logo.width()) // 2,
-                               (splash_pixmap.height() - fitted_logo.height()) // 2, fitted_logo)
-            version_font = QFont("Segoe UI")
-            version_font.setPixelSize(17)
-            painter.setFont(version_font)
-            painter.setPen(QColor("#a9bdc8"))
-            painter.drawText(splash_pixmap.rect().adjusted(0, 0, -24, -18),
-                             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
-                             f"Version {version}")
-            painter.end()
-            splash = QSplashScreen(splash_pixmap, Qt.WindowType.WindowStaysOnTopHint)
+            splash = StartupSplash(logo, version)
             splash.show()
             _close_splash_for_questions(splash)
             application.processEvents()
-    window = NexusMainWindow()
+    window = NexusMainWindow(report=splash.step if splash is not None else None)
     if branding_dir is not None:
         window.setWindowIcon(icon)
+    if splash is not None:
+        splash.step("Opening the window", 0.97)
     window.show()
     if splash is not None:
         # Draw the main window first, so the full delay follows a finished start.
         # Clicking the splash still closes it early.
         application.processEvents()
+        splash.step("Everything is loaded", 1.0, "Ready")
         QTimer.singleShot(_SPLASH_DELAY_MS, splash, splash.close)
     return application.exec()

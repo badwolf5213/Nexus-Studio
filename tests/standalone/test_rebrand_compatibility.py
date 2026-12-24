@@ -127,18 +127,22 @@ QStandardPaths.setTestModeEnabled(True)
 import nexus_studio.qt_app as app
 events = {}
 
-class Splash(app.QSplashScreen):
+class Splash(app.StartupSplash):
     def closeEvent(self, event):
         events["closed"] = time.monotonic()
         super().closeEvent(event)
         QTimer.singleShot(0, QApplication.quit)
 
 class Window(QMainWindow):
+    def __init__(self, report):
+        super().__init__()
+        report("Halfway", 0.5)
+
     def showEvent(self, event):
         events["opened"] = time.monotonic()
         super().showEvent(event)
 
-with patch.object(app, "QSplashScreen", Splash), patch.object(app, "NexusMainWindow", Window), \\
+with patch.object(app, "StartupSplash", Splash), patch.object(app, "NexusMainWindow", Window), \\
         patch.object(app, "copy_missing_user_files"), patch.object(app, "install_exception_logging"):
     app.main(["nexus"])
 print(events["closed"] - events["opened"])
@@ -170,7 +174,7 @@ def answer():
     box.accept()
 
 class Window(QMainWindow):
-    def __init__(self):
+    def __init__(self, report):
         super().__init__()
         QTimer.singleShot(1000, answer)
         QMessageBox.warning(self, "Nexus Studio", "A question during startup")
@@ -197,6 +201,46 @@ print(seen)
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertEqual("{'splash_hidden': True, 'window_open': True}",
                          result.stdout.strip().splitlines()[-1])
+
+    def test_splash_says_what_is_loading_and_the_bar_only_goes_forward(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import tempfile
+        from unittest.mock import patch
+        from PySide6.QtCore import QSettings
+        from PySide6.QtGui import QPixmap
+        from PySide6.QtWidgets import QApplication
+        from nexus_studio.qt_app import NexusMainWindow
+        from nexus_studio.splash import SIZE, StartupSplash
+
+        application = QApplication.instance() or QApplication([])
+        logo = QPixmap(400, 150)
+        logo.fill("#38c5b3")
+        splash = StartupSplash(logo, "0.1.0.abcdef12")
+        self.addCleanup(splash.close)
+        splash.show()
+        application.processEvents()
+        empty, seen = splash.grab().toImage(), []
+
+        def report(what, done):
+            splash.step(what, done)
+            seen.append((what, done))
+        with tempfile.TemporaryDirectory() as folder:
+            settings = QSettings(os.path.join(folder, "s.ini"), QSettings.Format.IniFormat)
+            with patch("nexus_studio.qt_app.QSettings", return_value=settings):
+                window = NexusMainWindow(report=report)
+            window._confirm_discard = lambda: True
+            window.close()
+        parts = [done for _what, done in seen]
+        self.assertEqual(sorted(set(parts)), parts)
+        self.assertTrue(0.0 < parts[0] and parts[-1] < 1.0)
+        self.assertIn("Building the Avatar tab", [what for what, _done in seen])
+        self.assertEqual((SIZE, "Restoring your last layout"),
+                         ((splash.pixmap().width(), splash.pixmap().height()), splash.activity))
+        self.assertNotEqual(empty, splash.grab().toImage())
+        splash.step("Back", 0.1)
+        self.assertEqual(parts[-1], splash.done)
+        splash.step("Everything is loaded", 2.0, "Ready")
+        self.assertEqual((1.0, "Ready"), (splash.done, splash.headline))
 
 
 if __name__ == "__main__":
