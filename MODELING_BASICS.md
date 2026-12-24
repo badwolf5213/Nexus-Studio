@@ -55,7 +55,8 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Extrude a spline: button above the views and an arrow to drag; the line stays editable, and Convert to Editable Poly makes it an ordinary model
 - [x] Attach splines to each other; a closed outline inside another one makes a hole
 - [x] Lathe a spline: button above the views, with squares to drag for the axis and the degrees
-- [ ] Sweep and Loft along a path
+- [x] Sweep: run a ready-made shape or your own drawn shape along a spline, with squares to drag for the size and angle
+- [ ] Loft along a path
 - [ ] Modifier list to click through, with collapse
 - [x] Mirror, Bevel, Shell and Subdivision modifiers
 - [ ] Bend, Twist, Taper, Stretch, Noise, FFD boxes, Symmetry, Edit Poly

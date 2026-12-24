@@ -87,6 +87,7 @@ from .collada_export import (
 from .operations import OperationEngine, OperationRequest
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
+from .sweep_tools import SweepPanel
 from .rigging import (
     Skeleton, decompose_rigid_affine_matrix, compose_rigid_affine_matrix,
     deformed_vertices, transform_provenance_summary,
@@ -3551,9 +3552,10 @@ class NexusMainWindow(QMainWindow):
             (self.modifier_lathe_flip, "lathe"),
         ):
             widget.setEnabled(enabled and modifier["type"] in kind.split())
+        self.sweep_panel.refresh()
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
-        self.modifier_apply.setVisible(enabled)
+        self.modifier_apply.setVisible(enabled and modifier["type"] != "sweep")  # that one works at once
         if modifier is None:
             return
         params = modifier["parameters"]
@@ -3598,6 +3600,12 @@ class NexusMainWindow(QMainWindow):
                 self._run("lathe_spline", {"object_id": obj.id})
             else:
                 self.report_error("This line already has Lathe. Choose it in the list above to change it.")
+            return
+        if kind == "sweep":
+            if surface_maker(obj, "sweep") is None:
+                self._run("sweep_spline", {"object_id": obj.id})
+            else:
+                self.report_error("This line already has Sweep. Choose it in the list above to change it.")
             return
         parameters = {
             "mirror": {"axis": "X", "merge_distance": 0.0001 * factor},
@@ -3688,7 +3696,7 @@ class NexusMainWindow(QMainWindow):
         self.modifier_type = QComboBox()
         for label, value in (("Mirror", "mirror"), ("Bevel", "bevel"),
                              ("Shell", "shell"), ("Subdivision", "subdivision"), ("Extrude (lines)", "extrude"),
-                             ("Lathe (lines)", "lathe")):
+                             ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep")):
             self.modifier_type.addItem(label, value)
         add_row.addWidget(self.modifier_type, 1)
         add_modifier = QPushButton("Add")
@@ -3775,9 +3783,11 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow("Align", lathe_choices(
             "align", ("Min", "Center", "Max"), "Put the axis at one side of the line, in its middle, or at the other side"))
         modifier_form.addRow(self.modifier_lathe_flip)
+        self.sweep_panel = SweepPanel(self)
+        modifier_form.addRow(self.sweep_panel)
         self.modifier_form = modifier_form
         kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
-                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5))
+                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",))
         self.modifier_rows = tuple(enumerate(kinds))
         modifier_layout.addLayout(modifier_form)
         apply_modifier = QPushButton("Apply Modifier Settings")
@@ -10664,6 +10674,7 @@ class NexusMainWindow(QMainWindow):
                 "set_spline_closed", {"object_id": object_id, "closed": not obj.spline["closed"]}))
             menu.addAction("Extrude", lambda: self._line_tool(object_id, "raise"))
             menu.addAction("Lathe", lambda: self._line_tool(object_id, "lathe"))
+            menu.addAction("Sweep", lambda: self._line_tool(object_id, "sweep"))
             if "parts" in obj.spline:
                 menu.addAction("Separate Lines", lambda: self._run("separate_pieces", {"object_id": object_id}))
             if not is_flat(obj):

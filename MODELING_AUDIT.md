@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, and Lathe and holes for lines in 0.1.74. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, and Sweep in 0.1.75. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 445 |
-| 🟡 Partly | 117 |
+| Done | 447 |
+| 🟡 Partly | 118 |
 | 🟠 Wrong | 0 |
-| Missing | 844 |
+| Missing | 841 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -617,7 +617,7 @@ A functioning extrusion system needs more than a single Extrude button.
 - [x] Cap ends
 - [ ] Skin geometry from edges
 - [ ] Loft between profiles
-- [ ] Sweep profile along path
+- [x] Sweep profile along path
 - [x] Revolve / Lathe
 - [ ] Spin
 - [ ] Screw / Helical extrusion
@@ -1013,11 +1013,11 @@ This is one of the most commonly underestimated areas of modeling software.
 
 - [x] Curve extrusion
 - [ ] Curve bevel
-- [ ] Custom bevel profile
+- [ ] 🟡 Custom bevel profile (partly: Sweep runs a drawn line along a curve)
 - [ ] Taper object
 - [ ] Fill closed curve
 - [x] Cap curve ends
-- [ ] Sweep along curve
+- [x] Sweep along curve
 - [ ] Loft curves
 - [x] Revolve curves
 - [x] Convert curve to mesh

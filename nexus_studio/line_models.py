@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Models made from lines, like the Extrude and Lathe modifiers of 3ds Max.
+"""Models made from lines, like the Extrude, Lathe and Sweep modifiers of 3ds Max.
 
-The line itself never changes: Extrude or Lathe is the first entry of ``SceneObject.modifiers``, and the
+The line itself never changes: one of these is the first entry of ``SceneObject.modifiers``, and the
 surface is worked out from the line whenever it is shown. Editing the points, the size or the
 steps therefore changes the model along with the line. ``SceneObject.shown_mesh`` is the way in.
+The math of Sweep is in sweeps.py.
 """
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass, replace
-from functools import lru_cache
 import json
 import math
+from threading import Lock
 import uuid
 
 import numpy as np
@@ -29,17 +31,26 @@ DEFAULTS = {
     # ``axis`` is a spot the axis goes through, in the space of the line
     "lathe": {"degrees": 360.0, "segments": 16, "cap_start": True, "cap_end": True, "flip": False,
               "axis": [0.0, 0.0, 0.0], "direction": [0.0, 1.0, 0.0]},
+    # ``direction`` is up for the section, ``shape`` a copy of the line picked as the section
+    "sweep": {"section": "cylinder", "shape": None, "scale": 1.0, "radius": 0.05, "length": 0.1, "width": 0.1,
+              "thickness": 0.0125, "corner_radius": 0.0, "steps": 6, "angle": 0.0, "offset_x": 0.0, "offset_y": 0.0,
+              "align": -1, "mirror_x": False, "mirror_y": False, "smooth_section": True, "smooth_path": True,
+              "banking": True, "flip": False, "cap_start": True, "cap_end": True, "direction": [0.0, 0.0, 1.0]},
 }
-NAMES = {"extrude": "Extrude", "lathe": "Lathe"}
+NAMES = {"extrude": "Extrude", "lathe": "Lathe", "sweep": "Sweep"}
 
 
 def surface_maker(obj, kind: str | None = None) -> dict | None:
-    """The Extrude or Lathe modifier of an object, also while it is switched off."""
+    """The Extrude, Lathe or Sweep modifier of an object, also while it is switched off."""
     return next((item for item in obj.modifiers if item["type"] in DEFAULTS and kind in (None, item["type"])), None)
 
 
 def shape_problem(kind: str, values) -> str | None:
-    """Why these settings of Extrude or Lathe cannot be used, or ``None``."""
+    """Why these settings of Extrude, Lathe or Sweep cannot be used, or ``None``."""
+    if kind == "sweep":
+        from .sweeps import settings_problem
+        return settings_problem(values)
+
     def number(value):
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
@@ -69,7 +80,7 @@ def is_flat(obj) -> bool:
 
 
 def with_maker(modifiers, kind: str, **settings) -> list[dict]:
-    """The same modifiers with this Extrude or Lathe switched on and first. It replaces the other one."""
+    """The same modifiers with this surface maker switched on and first. It replaces another one."""
     rest = [item for item in modifiers if item["type"] not in DEFAULTS]
     old = next((item for item in modifiers if item["type"] == kind), None)
     if kind == "extrude" and abs(settings.get("amount", 1.0)) < LEAST:
@@ -86,21 +97,21 @@ def problem(obj) -> str | None:
     if obj.spline is None:
         if makers:
             return (f"{obj.name} is not a line. Extrude polygons at the Polygon level instead" if "extrude" in makers
-                    else f"{obj.name} is not a line, and Lathe only works on lines")
+                    else f"{obj.name} is not a line, and {NAMES[makers[0]]} only works on lines")
         return None
     if not kinds:
         return None
     if not makers:
         return f"{obj.name} is a line and has no surface. Use Extrude on it first"
     if kinds[0] not in DEFAULTS or len(makers) > 1:
-        return "Extrude or Lathe makes the surface, so there can be only one and it has to be the first modifier"
+        return "Extrude, Lathe or Sweep makes the surface, so there can be only one and it has to be the first modifier"
     if is_flat(obj):
         return None
     name, corners = NAMES[kinds[0]], sum(len(line.points) for line in curves(obj.mesh.vertices, obj.spline))
-    if corners > MAX_CORNERS:
+    if corners > MAX_CORNERS and kinds[0] != "sweep":
         return (f"This line has {corners:,} pieces, and {name} can use {MAX_CORNERS:,}. "
                 "Lower its Steps or remove some points")
-    if corners * obj.modifiers[0]["parameters"]["segments"] > MAX_FACES:
+    if corners * obj.modifiers[0]["parameters"].get("segments", 1) > MAX_FACES:
         return f"That would make more than {MAX_FACES:,} polygons. Use fewer segments"
     try:
         _build(*_key(obj))
@@ -130,10 +141,36 @@ def _key(obj):
     return tuple(obj.mesh.vertices), json.dumps(obj.spline), json.dumps(obj.modifiers)
 
 
-@lru_cache(maxsize=16)
-def _build(vertices, spline: str, modifiers: str):
+class _Remembered:
+    """The newest models. Every edit checks all of them, so a whole scene has to fit; huge ones go sooner."""
+
+    def __init__(self, polygons: int = 400_000, least: int = 16):
+        self.polygons, self.least = polygons, least
+        self.found, self.total, self.lock = OrderedDict(), 0, Lock()
+
+    def __call__(self, *key):
+        with self.lock:
+            mesh = self.found.get(key)
+            if mesh is not None:
+                self.found.move_to_end(key)
+                return mesh
+        mesh = _make(*key)
+        with self.lock:
+            if key not in self.found:
+                self.found[key] = mesh
+                self.total += len(mesh.faces) + 1
+                while self.total > self.polygons and len(self.found) > self.least:
+                    self.total -= len(self.found.popitem(last=False)[1].faces) + 1
+        return mesh
+
+
+_build = _Remembered()
+
+
+def _make(vertices, spline: str, modifiers: str):
     stack = json.loads(modifiers)
-    maker = {"extrude": extruded, "lathe": lathed}[stack[0]["type"]]
+    from .sweeps import swept
+    maker = {"extrude": extruded, "lathe": lathed, "sweep": swept}[stack[0]["type"]]
     mesh = maker(vertices, json.loads(spline), stack[0]["parameters"])
     return mesh.evaluated(stack[1:]) if len(stack) > 1 else mesh
 
@@ -357,6 +394,9 @@ def ends_stay_open(obj) -> bool:
     maker = surface_maker(obj)
     if is_flat(obj) or maker is None:
         return False
+    if maker["type"] == "sweep":
+        from .sweeps import section_crosses
+        return section_crosses(obj)
     settings = maker["parameters"]
     if not (settings["cap_start"] or settings["cap_end"]) or settings.get("degrees", 0.0) == 360.0:
         return False
@@ -575,7 +615,7 @@ def _line(scene, object_id: str, kind: str):
     obj = scene._object(object_id)
     if obj.spline is None:
         raise SceneError(f"{obj.name} is not a line. " + (
-            "Extrude polygons at the Polygon level instead" if kind == "extrude" else "Lathe only works on lines"))
+            "Extrude polygons at the Polygon level instead" if kind == "extrude" else f"{NAMES[kind]} only works on lines"))
     return obj
 
 
@@ -662,6 +702,9 @@ def shifted(modifiers, shift) -> list[dict]:
             way = np.where(np.abs(way) < 1e-15 * np.linalg.norm(way), 0.0, way / np.linalg.norm(way))
             spot = matrix[:3, :3] @ np.array(old["axis"], dtype=float) + matrix[:3, 3]
             item = {**item, "parameters": {**old, "direction": way.tolist(), "axis": spot.tolist()}}
+        elif item["type"] == "sweep":
+            from .sweeps import moved
+            item = {**item, "parameters": moved(item["parameters"], shift)}
         elif item["type"] == "extrude":
             old = item["parameters"]
             way = np.asarray(shift, dtype=float)[:3, :3] @ np.array(old["direction"], dtype=float)

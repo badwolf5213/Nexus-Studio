@@ -17,6 +17,7 @@ from .line_models import crosses_axis, ends_stay_open, is_flat
 from .shape_drawing import _START, _size
 from .soft_selection import local_points, selection_weights, transformed_points, world_points
 from .splines import MAX_STEPS, controls, curves, in_line, part_with, parts_of, place_on
+from .sweeps import too_wide
 from .viewport_render import (
     _camera, _project_vertices, _world_matrices, drawing_point, hidden_object_ids, near_line, object_world_matrix,
     view_axes, viewport_drag_delta,
@@ -430,9 +431,13 @@ class LinePanel(QWidget):
         self.lathe = button("Lathe", "Spin the line around an axis, for vases, glasses and table legs",
                             lambda: window.drag_tools.toggle("lathe"))
         self.lathe.setCheckable(True)
+        self.sweep = button("Sweep", "Run a shape along the line, for pipes, railings, frames and trim",
+                            lambda: window.drag_tools.toggle("sweep"))
+        self.sweep.setCheckable(True)
         makers = QHBoxLayout()
         makers.addWidget(self.extrude)
         makers.addWidget(self.lathe)
+        makers.addWidget(self.sweep)
         layout.addLayout(makers)
         layout.addWidget(self.to_poly)
         self.refresh()
@@ -450,10 +455,15 @@ class LinePanel(QWidget):
         if obj is not None and crosses_axis(obj):
             self.note.setText(self.note.text() + " The line runs across the Lathe axis, so the model goes through "
                               "itself. Drag the Axis square, or use Align.")
+        if obj is not None and too_wide(obj):
+            self.note.setText(self.note.text() + " The Sweep section is too wide for a bend, so the model folds over "
+                              "itself there. Drag the Size square to make it thinner, or make the bend wider.")
         self.extrude.setEnabled(obj is not None)
         self.extrude.setChecked(self.window.drag_tools.tool == "raise")
         self.lathe.setEnabled(obj is not None)
         self.lathe.setChecked(self.window.drag_tools.tool == "lathe")
+        self.sweep.setEnabled(obj is not None)
+        self.sweep.setChecked(self.window.drag_tools.tool == "sweep")
         self.to_poly.setEnabled(obj is not None and not is_flat(obj))
         self.points.setEnabled(obj is not None)
         self.points.setChecked(editing is not None)

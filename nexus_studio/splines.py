@@ -411,7 +411,7 @@ def set_closed(scene, object_id: str, closed: bool, point_numbers=None) -> None:
 
 def join_lines(scene, target_id: str, source_ids) -> int:
     """Make other lines part of one object. They stay in place; inside a closed line they become holes."""
-    from .line_models import shifted
+    from .line_models import DEFAULTS, shifted
     from .scene import SceneError
     from .soft_selection import world_points
     from .viewport_render import _world_matrices
@@ -425,7 +425,7 @@ def join_lines(scene, target_id: str, source_ids) -> int:
         points.append(controls(world_points(relative, source.mesh.vertices)))
         types += source.spline["types"]
         parts += [[stop - start, closed] for start, stop, closed in parts_of(source.spline)]
-        if not target.modifiers and source.modifiers[:1] and source.modifiers[0]["type"] in ("extrude", "lathe"):
+        if not target.modifiers and source.modifiers[:1] and source.modifiers[0]["type"] in DEFAULTS:
             target.modifiers = shifted(source.modifiers[:1], relative)  # the height of the outline is not lost
     if len(parts) > MAX_PARTS or len(types) > MAX_POINTS:
         raise SceneError(f"One object can hold at most {MAX_PARTS} lines and {MAX_POINTS:,} points")

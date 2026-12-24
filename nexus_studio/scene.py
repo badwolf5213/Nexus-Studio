@@ -22,6 +22,7 @@ from .rigging import (
 )
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
+from .line_models import DEFAULTS as LINE_MODIFIERS, shape_problem
 from .shapes import (
     LINE_SHAPES,
     box_geometry, fingerprint, fitted_settings, plane_geometry, readable_record, shape_record,
@@ -134,8 +135,8 @@ class MeshData:
             elif kind == "subdivision":
                 for _level in range(params["levels"]):
                     result.subdivide_catmull_clark()
-            elif kind in ("extrude", "lathe"):
-                raise SceneError("Extrude and Lathe work on a line, and one of them has to be its first modifier")
+            elif kind in ("extrude", "lathe", "sweep"):
+                raise SceneError("Extrude, Lathe and Sweep work on a line, and one of them has to be its first modifier")
             else:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
         return result
@@ -1713,10 +1714,7 @@ _MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
     "bevel": {"width": 0.05, "segments": 1},
     "shell": {"thickness": 0.05},
     "subdivision": {"levels": 1},
-    "extrude": {"amount": 1.0, "segments": 1, "cap_start": True, "cap_end": True,  # lines only, see line_models.py
-                "direction": [0.0, 0.0, 1.0]},
-    "lathe": {"degrees": 360.0, "segments": 16, "cap_start": True, "cap_end": True, "flip": False,
-              "axis": [0.0, 0.0, 0.0], "direction": [0.0, 1.0, 0.0]},
+    **LINE_MODIFIERS,
 }
 
 
@@ -1759,8 +1757,7 @@ def validate_modifiers(modifiers: Any) -> None:
             levels = parameters["levels"]
             if type(levels) is not int or not 1 <= levels <= 3:
                 raise SceneError("Subdivision levels must be an integer from 1 to 3")
-        elif kind in ("extrude", "lathe"):
-            from .line_models import shape_problem
+        elif kind in LINE_MODIFIERS:
             wrong = shape_problem(kind, parameters)
             if wrong:
                 raise SceneError(wrong)

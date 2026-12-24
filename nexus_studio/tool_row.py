@@ -10,9 +10,12 @@ from PySide6.QtWidgets import (
 )
 
 from .drag_tools import TOOLS
+from .line_models import surface_maker
 from .line_tools import POINT_TYPES
 from .smoothing_tools import MODES
 from .snap_tools import SnapPanel
+from .sweep_tools import section_menu
+from .sweeps import SECTIONS
 
 
 def panel_button(text: str, tip: str, panel: QWidget) -> QToolButton:
@@ -117,6 +120,14 @@ class ToolRow(QWidget):
                              lambda: window.attach_tools.set_on(not window.attach_tools.on))
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
                       for tool, (label, _mode, tip, todo) in TOOLS.items()}
+        self.section = QToolButton()
+        self.section.setToolTip("Choose the shape that runs along the line")
+        self.section.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.section.setMenu(QMenu(self.section))
+        section_menu(self.section.menu(), window.drag_tools)
+        layout.addWidget(self.section)
+        self.pick = button("Pick Shape", "Click this, then click a line you drew to run its form along this one",
+                           window.drag_tools.start_picking)
         self.separate = QCheckBox("Each Polygon")
         self.separate.setToolTip("On: every polygon moves by itself. Off: polygons that touch move together")
         self.separate.toggled.connect(window.drag_tools.set_separate)
@@ -184,6 +195,13 @@ class ToolRow(QWidget):
         for tool, made in self.pulls.items():  # each level shows its own tools, so the row stays short
             made.setVisible(window.drag_tools.fits(tool) and not window.shape_drawing.active)
             made.setChecked(window.drag_tools.tool == tool)
+        sweeping = window.drag_tools.tool == "sweep"
+        self.section.setVisible(sweeping)
+        self.pick.setVisible(sweeping)
+        self.pick.setChecked(window.drag_tools.picking)
+        maker = surface_maker(window.line_tools.chosen(), "sweep") if sweeping and line_chosen else None
+        name = maker["parameters"]["section"] if maker else ""
+        self.section.setText(f"Section: {SECTIONS[name][0] if name in SECTIONS else 'Your Own'}")
         self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
         self.segments.setVisible(window.drag_tools.tool == "chamfer")
         for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
@@ -196,8 +214,10 @@ class ToolRow(QWidget):
         if drawing or editing:  # the line's own buttons need the room; Snap Settings has these two as well
             self.angle.setVisible(drawing)
             self.percent.setVisible(False)
-        self.copy.setVisible(whole and not drawing)
-        self.size.setVisible(whole and not drawing)
+        self.copy.setVisible(whole and not drawing and not sweeping)
+        self.size.setVisible(whole and not drawing and not sweeping)
+        if sweeping:  # Section and Pick Shape need the room
+            self.points.setVisible(False)
         self.copy.setEnabled(whole and chosen)
         self.copy.setChecked(window._copy_next)
         self.size.setEnabled(window.shape_sizer.drag is not None or window.shape_sizer.settings() is not None)

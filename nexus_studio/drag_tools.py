@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude and Lathe for a whole line.
+"""Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude, Lathe and Sweep for a whole line.
 
 A drag only shows a preview. The scene changes once, as one undo step, when the mouse
 button is let go. Bevel has a second handle that reshapes the outline of the last bevel.
@@ -19,6 +19,7 @@ from .line_models import LEAST, lathe_places, surface_maker, with_maker
 from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
 from .shape_drawing import _START, _size, _travel_along
 from .splines import curves
+from .sweeps import CUSTOM, measure, resized, sweep_places
 from .viewport_render import _transform_point, object_world_matrix, pick_scene, project_world_point
 
 GRAB = 11.0
@@ -38,10 +39,14 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
               "Drag the orange arrow. The line stays, so you can still change its points and size."),
     "lathe": ("Lathe", "object", "Spin this line around an axis, for vases, glasses and table legs",
               "Drag the Axis square to move the axis, or the Degrees square to turn less than all the way round."),
+    "sweep": ("Sweep", "object", "Run a shape along this line, for pipes, railings, frames and trim",
+              "Drag the Size square to make it thicker or thinner. Choose another shape with Section."),
 }
-_FOR_LINES = ("raise", "lathe")
+_FOR_LINES = ("raise", "lathe", "sweep")
+_MAKERS = {"amount": "extrude", "axis": "lathe", "degrees": "lathe", "size": "sweep", "angle": "sweep"}
+_KEPT = ("amount", "degrees", "size", "angle")  # these start from the value they have
 _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer",
-          "amount": "Extrude", "axis": "Axis", "degrees": "Degrees"}
+          "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle"}
 _ARROWS = ("extrude", "height", "amount")
 
 
@@ -52,6 +57,7 @@ class DragTools:
         self.window = window
         self.tool = None
         self.separate = False
+        self.picking = False  # the next click chooses the section of Sweep
         self.drag = None
         self._last = None  # the newest Bevel, while its outline can still be changed
 
@@ -73,14 +79,52 @@ class DragTools:
         if wanted in _FOR_LINES and line is not None:
             if self.window.scene.selection_mode != "object":
                 self.window.set_edit_level("object")
-            if wanted == "lathe" and not self._made(line, "lathe"):
-                if self.window._run("lathe_spline", {"object_id": line.id}) is None:
+            if wanted in ("lathe", "sweep") and not self._made(line, wanted):
+                if self.window._run(f"{wanted}_spline", {"object_id": line.id}) is None:
                     return
         self.set_tool(wanted)
 
+    # -- the section of Sweep ----------------------------------------------
+
+    def set_section(self, name: str):
+        """Choose a ready-made section, or the picked one again."""
+        line = self._line()
+        if line is None:
+            return
+        old = surface_maker(line, "sweep")
+        if name == CUSTOM and (old is None or old["parameters"]["shape"] is None):
+            self.start_picking()
+            return
+        self._pick(False)
+        self.window._run("sweep_spline", {"object_id": line.id, "section": name})
+
+    def start_picking(self):
+        """The next click on another line makes it the section. Asking again stops it."""
+        wanted = not self.picking
+        if self.tool != "sweep":
+            self.toggle("sweep")
+        self._pick(wanted and self.tool == "sweep")
+
+    def _pick(self, on: bool):
+        if on == self.picking:
+            return
+        self.picking = on
+        self.window.statusBar().showMessage(
+            "Click the line whose form should run along this one." if on else "", 15000)
+        self.window._refresh_tool_row()
+        self.window.sweep_panel.refresh()
+
+    def _picked(self, object_id: str):
+        line, other = self._line(), self.window.scene.objects.get(object_id)
+        if other is None or other.spline is None or other is line:
+            self.window.statusBar().showMessage("Click another line, rectangle, circle or arc.", 6000)
+            return
+        if self.window._run("sweep_spline", {"object_id": line.id, "section_id": object_id}) is not None:
+            self._pick(False)
+
     @staticmethod
     def _made(obj, kind: str):
-        """The settings of a working Extrude or Lathe, or ``None``."""
+        """The settings of a working Extrude, Lathe or Sweep, or ``None``."""
         found = surface_maker(obj, kind)
         return found["parameters"] if found and found["enabled"] else None
 
@@ -90,6 +134,7 @@ class DragTools:
         if tool == self.tool:
             return
         self.cancel()
+        self._pick(False)
         self.tool, self._last = tool, None
         for canvas in self.window._canvases.values():
             canvas._edit_gizmos.hover = None
@@ -139,6 +184,8 @@ class DragTools:
                 return []
             found = lathe_places(obj)
             return [("axis", found["axis"], found["across"]), ("degrees", found["corner"], found["turn"])]
+        if self.tool == "sweep":
+            return sweep_places(obj)["handles"] if self._made(obj, "sweep") else []
         if self.tool == "chamfer":
             edge = parts[-1]
             middle = tuple((points[edge[0]][i] + points[edge[1]][i]) / 2.0 for i in range(3))
@@ -210,6 +257,15 @@ class DragTools:
                 if length < 1e-6 or _travel_along(canvas, world, along, QPointF(), QPointF(1, 1)) is None:
                     dx, dy, length = 0.0, -1.0, 1.0  # it points at the viewer, so the arrow stands up
                 spot = (foot[0] + _ARROW * dx / length, foot[1] + _ARROW * dy / length)
+            elif self.tool == "sweep":  # a thin pipe has its squares far enough apart to grab
+                middle = project_world_point(canvas.state, *_size(canvas), _transform_point(
+                    matrix, sweep_places(obj)["middle"]))
+                dx, dy = (0.0, 0.0) if middle is None else (foot[0] - middle[0][0], foot[1] - middle[0][1])
+                length, least = math.hypot(dx, dy), 28.0 if what == "size" else 58.0
+                if middle is not None and length < least:
+                    if length < 1e-6:
+                        dx, dy, length = (1.0, 0.0, 1.0) if what == "size" else (0.0, -1.0, 1.0)
+                    spot = (middle[0][0] + least * dx / length, middle[0][1] + least * dy / length)
             elif what == "chamfer" and found:
                 continue  # one of the two sides is enough
             elif what == "chamfer" and _travel_along(canvas, world, along, QPointF(), QPointF(1, 1)) is None:
@@ -228,7 +284,7 @@ class DragTools:
 
     def press(self, canvas, point: QPointF) -> bool:
         """Start on a handle, or on a polygon or edge, which is selected first when needed."""
-        what = self.handle_at(canvas, point)
+        what = None if self.picking else self.handle_at(canvas, point)
         if what is not None:
             self._begin(canvas, what, point, True)
             return True
@@ -239,6 +295,9 @@ class DragTools:
             return False
         if hit is None:
             return False
+        if self.picking:
+            self._picked(hit if isinstance(hit, str) else hit[0])
+            return True
         if self.tool in _FOR_LINES:
             if selection_target(scene, hit) != selection_target(scene, scene.active_object_id):
                 canvas._select_at(point)
@@ -272,11 +331,12 @@ class DragTools:
         if what == "outline":
             base, parts, height = self._last["mesh"], self._last["parts"], self._last["height"]
         begin = self._last["outline"] if what == "outline" else 0.0
-        if what in ("amount", "degrees"):
-            begin = (self._made(obj, "extrude" if what == "amount" else "lathe") or {}).get(what, 0.0)
+        if what in _KEPT:
+            settings = self._made(obj, _MAKERS[what]) or {}
+            begin = settings[measure(settings)] if what == "size" else settings.get(what, 0.0)
         self.drag = {"canvas": canvas, "what": what, "modifiers": obj.modifiers, "start": point, "world": found[3], "along": found[4],
                      "on_handle": on_handle, "object": obj, "shown": obj.mesh, "base": base, "parts": parts,
-                     "height": height, "value": begin if what in ("amount", "degrees") else 0.0, "begin": begin,
+                     "height": height, "value": begin if what in _KEPT else 0.0, "begin": begin,
                      "edges": list(window.scene.selected_edges), "moving": False}
         return True
 
@@ -301,6 +361,8 @@ class DragTools:
             return "lathe_spline", {**target, "degrees": value}
         if what == "axis":
             return "lathe_spline", {**target, "axis": self._axis(value)}
+        if what in ("size", "angle"):
+            return "sweep_spline", {**target, **self._section_change(value)}
         if what == "chamfer":
             return ("bevel_selected_edges", {**target, "edges": [list(edge) for edge in drag["parts"]], "width": value,
                                              "segments": self.window.bevel_segments.value()}) if value > 0.0 else None
@@ -309,6 +371,11 @@ class DragTools:
             return None
         return "bevel_faces", {**target, "face_indices": list(drag["parts"]), "height": height, "outline": outline,
                                "separate": self.separate}
+
+    def _section_change(self, value: float) -> dict:
+        if self.drag["what"] == "angle":
+            return {"angle": value}
+        return resized(next(item for item in self.drag["modifiers"] if item["type"] == "sweep")["parameters"], value)
 
     def _axis(self, value: float) -> list[float]:
         drag = self.drag
@@ -343,18 +410,21 @@ class DragTools:
                 return
             drag["moving"] = True
         value = drag["begin"] + self._amount(point)
-        if drag["what"] == "degrees":
+        if drag["what"] in ("degrees", "angle"):
             step = window.angle_step.value() if window.angle_snap.isChecked() else 1.0
-            value = min(360.0, max(1.0, round(value / step) * step))
-        elif window.snap_toggle.isChecked():
+            value = round(value / step) * step
+            value = min(360.0, max(1.0, value)) if drag["what"] == "degrees" else (value + 180.0) % 360.0 - 180.0
+        elif window.snap_toggle.isChecked() and not self._in_percent():
             value = window.snapping.step(value)
+        if drag["what"] == "size":  # never thinner than a tenth of a millimeter, or one percent
+            value = max(0.01 if self._in_percent() else 0.0001, value)
         if drag["what"] in ("inset", "chamfer"):
             value = max(0.0, value)
-        if drag["what"] in ("amount", "axis", "degrees"):
+        if drag["what"] in _MAKERS:
             drag["value"] = value
-            kind = "extrude" if drag["what"] == "amount" else "lathe"
-            settings = {drag["what"]: self._axis(value) if drag["what"] == "axis" else value}
-            drag["object"].modifiers = with_maker(drag["modifiers"], kind, **settings)
+            settings = (self._section_change(value) if drag["what"] in ("size", "angle") else
+                        {drag["what"]: self._axis(value) if drag["what"] == "axis" else value})
+            drag["object"].modifiers = with_maker(drag["modifiers"], _MAKERS[drag["what"]], **settings)
             window._refresh_transform_preview()
             return
         mesh = self._build(value)
@@ -376,6 +446,12 @@ class DragTools:
         if drag["what"] == "chamfer":
             window.scene.selected_edges = []  # their numbers do not fit the preview
         window._refresh_transform_preview()
+
+    def _in_percent(self) -> bool:
+        """Whether the size of a picked section is being dragged."""
+        if self.drag["what"] != "size":
+            return False
+        return next(item for item in self.drag["modifiers"] if item["type"] == "sweep")["parameters"]["section"] == CUSTOM
 
     def _restore(self):
         self.drag["object"].mesh, self.drag["object"].modifiers = self.drag["shown"], self.drag["modifiers"]
@@ -418,8 +494,15 @@ class DragTools:
             return ""
         if drag["what"] == "degrees":
             return f"Degrees {drag['value']:.0f}\u00b0"
+        if drag["what"] == "angle":
+            return f"Angle {drag['value']:.0f}\u00b0"
+        if self._in_percent():
+            return f"Size {100.0 * drag['value']:.0f}%"
         value = drag["value"] / window._unit_to_meters(window.display_unit)
-        return f"{_WORDS[drag['what']]} {value:.3f} {window.display_unit}"
+        word = _WORDS[drag["what"]]
+        if drag["what"] == "size":
+            word = measure(self._made(drag["object"], "sweep")).capitalize()
+        return f"{word} {value:.3f} {window.display_unit}"
 
     def _draw_axis(self, painter: QPainter, canvas):
         obj = self._line() if self.tool == "lathe" else None

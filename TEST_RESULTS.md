@@ -1,5 +1,18 @@
 # Test results
 
+## Sweep for lines (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **877 run, 877 passed, 0 failed, 0 skipped**. 15 tests are new, in `test_sweeps.py`.
+- All ten ready-made sections became closed models of the right size along straight, bent and closed lines. Corners are cut off cleanly.
+- Separately, 1,479 random paths through space all gave models without gaps.
+- Picked shapes, also with holes, are copied at the size they have in the scene. The model survived saving, undo, attaching, and moving or turning the pivot.
+- Simulated clicks on Sweep, Section and Pick Shape, drags of the Size and Angle squares, and changes in the Modify tab. The result was checked by eye in hidden pictures.
+- When a section is too wide for a bend, the model folds over itself there, and the Modify tab says so.
+- Known limit: with Banking off, a thin section can be pinched on a path that zigzags steeply through space (2 of the 1,479 random paths).
+- Fixed along the way: scenes with more than 16 Extrude, Lathe or Sweep lines became slower with every edit.
+
+Nobody has tried this in the running app yet.
+
 ## Holes and Lathe for lines (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **862 run, 862 passed, 0 failed, 0 skipped**. 9 tests are new, in `test_line_models.py`.

@@ -35,7 +35,11 @@ Extrude (`line_models.py`) is the first modifier of a line. The model is worked 
 
 Lathe is the other first modifier; choosing one replaces the other. It spins the line around its own axis, which the "lathe" tool in `drag_tools.py` shows with two squares. Corners on the axis are always welded, so there is no Weld Core option. Without an Align choice, the axis goes on the side where an open line starts or ends.
 
-Attaching lines puts several lines in one object. `spline["parts"]` then lists the number of points and the closed state of each line; it is left out when there is only one. Go through `splines.curves`, `parts_of` and `next_point` rather than assuming one line. A closed line inside another is a hole, and one inside a hole is solid again. Lines that cross leave the ends open. Next: Sweep, then Loft.
+Attaching lines puts several lines in one object. `spline["parts"]` then lists the number of points and the closed state of each line; it is left out when there is only one. Go through `splines.curves`, `parts_of` and `next_point` rather than assuming one line. A closed line inside another is a hole, and one inside a hole is solid again. Lines that cross leave the ends open.
+
+Sweep is the third first modifier. The math is in `sweeps.py`, the Modify tab settings and the Section menu in `sweep_tools.py`, and the handles are the "sweep" tool in `drag_tools.py`. In a section, x runs to the side of the path and y up. A picked section is stored in the modifier as a copy, so later changes to the picked line do not change the model. Differences from 3ds Max: the first section is a Cylinder instead of an Angle, its size suits the line, Smooth Path starts on, and Union Intersections and the material ID options are missing.
+
+Finished line models are remembered up to a total number of polygons (`_Remembered` in `line_models.py`), because every edit checks all of them. Next: Loft.
 
 ## Icons in the top row (2026-12-24)
 
