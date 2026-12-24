@@ -50,6 +50,10 @@ def world_points(matrix, vertices) -> np.ndarray:
     return local @ matrix[:3, :3].T + matrix[:3, 3]
 
 
+def farthest_distance(points: np.ndarray, origin) -> float:
+    return float(np.sqrt(((points - np.asarray(origin, dtype=np.float64)) ** 2).sum(axis=1).max()))
+
+
 def falloff_curve(ratio, pinch: float, bubble: float) -> np.ndarray:
     """Weight for a distance of 0 (at the selection) to 1 (at the falloff edge).
 

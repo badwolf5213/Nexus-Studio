@@ -25,7 +25,7 @@ Pinned avatar-shape status (2026-12-21): the catalog contains 672 IDs and 359 dr
 
 ## 3ds Max style editing (2026-12-23)
 
-Work through `MODELING_BASICS.md` in order. Part dragging and Soft Selection share one path: `nexus_studio/soft_selection.py` works out strengths and new positions, the drag previews them, and `set_component_positions` saves exactly the same positions as one undo step. A rigged mesh must be at its rest pose. The Left and Right views were mirrored and are now correct.
+Work through `MODELING_BASICS.md` in order. Every new tool needs a gizmo or a button in the view; handles and in-view controls live in `nexus_studio/edit_gizmos.py`. Part dragging and Soft Selection share one path: `nexus_studio/soft_selection.py` works out strengths and new positions, the drag previews them, and `set_component_positions` saves exactly the same positions as one undo step. A rigged mesh must be at its rest pose. The Left and Right views were mirrored and are now correct.
 
 ## View rotation and editing speed (2026-12-23)
 

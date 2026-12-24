@@ -538,6 +538,18 @@ def build_mesh_buffers(scene: Scene, viewport: ViewportState) -> GpuMeshBuffers:
     return GpuMeshBuffers(grid, grid_vertices, build_mesh_geometry(scene, viewport))
 
 
+def point_pull(viewport: ViewportState, width: int, height: int, point_size: float) -> float:
+    """How far to lift point markers toward the viewer so their own surface does not cut them in half.
+
+    The lift is about one marker wide at any distance; matches ``view_projection``.
+    """
+    near, far = 0.01, max(100_000.0, viewport.distance * 1000.0)
+    if viewport.view_type == "perspective":
+        focal_pixels = 0.5 * height / math.tan(math.radians(45.0) * 0.5)
+        return 2.0 * near * point_size / focal_pixels
+    return 2.0 / (far - near) * point_size * viewport.distance / min(width, height)
+
+
 def view_projection(viewport: ViewportState, width: int, height: int):
     """Return a row-major 4x4 clip matrix matching the standalone CPU view."""
     from .viewport_render import _camera, _dot

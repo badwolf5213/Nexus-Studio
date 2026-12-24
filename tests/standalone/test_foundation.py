@@ -4483,7 +4483,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             center, _axes = window._transform_gizmo(canvas)
             ring = window._rotation_gizmo_rings(canvas)[2]
             self.assertEqual(65, len(ring))
-            start = QPointF(*ring[0])
+            start = QPointF(*ring[4])  # ring[0] lies exactly where two rings cross
             self.assertTrue(window._begin_transform_drag(canvas, start))
             for index in range(8, 49, 8):
                 window._preview_transform_drag(canvas, QPointF(*ring[index]))

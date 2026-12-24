@@ -2,11 +2,16 @@
 
 Nexus Studio should cover the basics a 3ds Max user expects when building homes, cars, furniture, clothing and avatars for virtual worlds. This list came from reading the standalone app's code on 2026-12-23, not from older status notes. New tools follow the 3ds Max way of working unless there is a clear reason not to.
 
+**Gizmos first.** Every editing tool needs a handle to drag or a button in the view. A keyboard shortcut is an extra, never the only way.
+
 A checked box means the tool exists in the code and has automatic tests. It does not mean someone has tried it in the running app.
 
 ## Stage 1: Hands-on editing
 
 - [x] Move, Rotate and Scale handles on vertices, edges, borders, polygons and elements
+- [x] 3ds Max style gizmos: arrows, two-axis squares, scale boxes, rings, yellow highlight, live values
+- [x] Tool bar in the active view: Select, Move, Rotate, Scale, Soft Selection
+- [x] Soft Selection gizmo: drag the Falloff ring, or the Falloff, Pinch and Bubble controls
 - [x] Soft Selection: Falloff, Pinch, Bubble, Edge Distance, Affect Backfacing, color display
 - [x] Keys Q W E R, 1 to 6, T B F L P, Z, G, S, F3, F4, Alt+W
 - [x] Alt + middle-drag to rotate the view, Ctrl to add, Alt to remove

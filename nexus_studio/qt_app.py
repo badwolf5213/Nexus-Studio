@@ -35,7 +35,7 @@ try:
         QDialog, QDialogButtonBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog,
         QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressDialog, QPushButton, QScrollArea, QSpinBox,
         QPlainTextEdit, QSplashScreen, QTabWidget, QTextBrowser, QToolBar, QSizePolicy,
-        QToolButton,
+        QToolButton, QToolTip,
         QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget, QSlider,
     )
 except ImportError as exc:  # pragma: no cover - requires optional desktop dependency
@@ -53,8 +53,9 @@ from .appearance import style_color, style_sheet, view_color
 from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
+from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .soft_selection import (
-    SoftSelection, component_vertices, local_points, selection_weights, transformed_points, world_points,
+    SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
 )
 from .view_rotation_controls import ViewRotationControls
 from .uv_editor_canvas import UVEditorCanvas
@@ -101,7 +102,7 @@ from .viewport_render import (
     object_world_origin,
     pick_scene, project_reference_surface, project_reference_surfaces, project_scene, project_world_point,
     hidden_object_ids, orbit_viewport, projected_components_in_rect, projected_object_rects, project_mesh_preview_edges,
-    scene_bounds, viewport_drag_delta,
+    scene_bounds, view_axes, viewport_drag_delta,
     translate_object_world,
 )
 from .weight_painting_workers import (
@@ -122,20 +123,13 @@ from .weight_occlusion import (
 from .clothing_fit import ClothingFitBatchReport, fit_vertex_states, _fit_fingerprint
 from .clothing_fit_workers import _ClothingFitWorker, _GeometryFitWorker
 from .skin_mirror import match_mirrored_vertices
-from .gpu_viewport import MeshDisplayCache, _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
+from .gpu_viewport import (
+    MeshDisplayCache, _triangulate, build_grid_buffer, build_mesh_geometry, point_pull, view_projection,
+)
 
 
 # How long the splash screen stays up once the main window is open.
 _SPLASH_DELAY_MS = 3000
-
-
-def _distance_to_segment(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
-    dx, dy = bx - ax, by - ay
-    length_sq = dx * dx + dy * dy
-    if length_sq <= 1e-12:
-        return math.hypot(px - ax, py - ay)
-    amount = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / length_sq))
-    return math.hypot(px - (ax + amount * dx), py - (ay + amount * dy))
 
 
 # Embedded project media is kept in memory so a scene edit can be saved without
@@ -216,6 +210,7 @@ class ViewportCanvas(QOpenGLWidget):
         self._right_press_point = None
         self._orbit = None
         self._view_controls = ViewRotationControls(self)
+        self._edit_gizmos = EditGizmos(self)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._frame = None
         self._cpu_texture_note = None
@@ -245,10 +240,12 @@ class ViewportCanvas(QOpenGLWidget):
                 uniform int u_override_color;
                 uniform vec4 u_color;
                 uniform float u_point_size;
+                uniform float u_point_pull;
                 varying vec2 v_uv;
                 varying vec4 v_color;
                 void main() {
                     gl_Position = u_mvp * vec4(a_position, 1.0);
+                    gl_Position.z -= u_point_pull;
                     gl_PointSize = u_point_size;
                     float light = u_lighting == 0 ? 1.0 :
                         (0.30 + 0.70 * max(0.0, dot(normalize(a_normal), normalize(vec3(0.35, -0.45, 0.82)))));
@@ -401,6 +398,8 @@ class ViewportCanvas(QOpenGLWidget):
                 self._gl.glEnable(0x8642)  # GL_PROGRAM_POINT_SIZE
                 count = self._geometry.point_vertices
                 point_size = 7.0 if count <= 1000 else 4.0 if count <= 4000 else 2.0  # keep dense meshes visible
+                self._program.setUniformValue1f("u_point_pull", point_pull(
+                    self.state, max(1, self.width()), max(1, self.height()), point_size))
                 if self.window.light_mode:
                     # Pale points need a dark rim on a pale background.
                     self._gl.glDepthFunc(0x0203)
@@ -409,6 +408,7 @@ class ViewportCanvas(QOpenGLWidget):
                                (0.05, 0.08, 0.11, 1.0))
                 self._program.setUniformValue1f("u_point_size", point_size)
                 self._draw(point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 3)
+                self._program.setUniformValue1f("u_point_pull", 0.0)
                 self._gl.glDepthFunc(0x0201)
             self._program.release()
             self._draw_labels()
@@ -521,49 +521,7 @@ class ViewportCanvas(QOpenGLWidget):
             painter.setPen(QPen(self._view_color(67, 210, 194), 1, Qt.PenStyle.DashLine))
             painter.setBrush(QColor(54, 191, 178, 42))
             painter.drawRect(rectangle)
-        if (getattr(self.window, "transform_tool", None) is None
-                or self.window.transform_tool.currentData() not in {"move", "rotate", "scale"}
-                or self.window.selection_mode.currentData() != self.window.scene.selection_mode):
-            return
-        object_id = self.window.scene.active_object_id
-        if object_id not in self.window.scene.selected_object_ids:
-            return
-        try:
-            center, axes = self.window._transform_gizmo(self)
-        except (ValueError, KeyError, ArithmeticError):
-            return
-        if center is None:
-            return
-        tool = self.window.transform_tool.currentData()
-        colors = (QColor("#ff6159"), QColor("#62d178"), QColor("#589bff"))
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        if tool == "rotate":
-            rings = self.window._rotation_gizmo_rings(self)
-            for axis_index, (color, points) in enumerate(zip(colors, rings)):
-                if len(points) < 3:
-                    continue
-                painter.setPen(QPen(color, 2))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawPolyline(QPolygonF([QPointF(*point) for point in points]))
-                label_point = points[len(points) // 8]
-                painter.setPen(QPen(color, 1))
-                painter.drawText(QPointF(*label_point), "XYZ"[axis_index])
-        else:
-            for axis_index, (endpoint, _world_axis, _screen_axis, _pixels_per_unit) in enumerate(axes):
-                if endpoint is None:
-                    continue
-                color = colors[axis_index]
-                painter.setPen(QPen(color, 3))
-                painter.drawLine(QPointF(*center), QPointF(*endpoint))
-                painter.setBrush(color)
-                painter.drawEllipse(QPointF(*endpoint), 5 if tool == "move" else 6,
-                                    5 if tool == "move" else 6)
-        painter.setPen(QPen(QColor("#101820"), 2))
-        painter.setBrush(QColor("#e6f7f7"))
-        painter.drawEllipse(QPointF(*center), 5 if tool == "move" else 7,
-                            5 if tool == "move" else 7)
-        painter.restore()
+        self._edit_gizmos.draw(painter)
 
     def _paint_viewer_reference_preview(self):
         preview = self.window._viewer_morph_reference_preview
@@ -756,7 +714,7 @@ class ViewportCanvas(QOpenGLWidget):
 
     def mousePressEvent(self, event):  # noqa: N802
         self.setFocus(Qt.FocusReason.MouseFocusReason)
-        if self._view_controls.press(event):
+        if self._view_controls.press(event) or self._edit_gizmos.press(event):
             return
         if self.window._viewer_morph_reference_preview is not None:
             self._press_point = None
@@ -791,7 +749,9 @@ class ViewportCanvas(QOpenGLWidget):
             else:
                 self._press_point = event.position()
                 self._press_additive = self._selection_change(event)
-                if self.window._begin_transform_drag(self, event.position()):
+                # Ctrl and Alt always mean "change the selection", even on top of a handle.
+                changing = event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
+                if not changing and self.window._begin_transform_drag(self, event.position()):
                     self._press_point = None
         if self.isVisible():
             self.grabMouse()
@@ -851,7 +811,7 @@ class ViewportCanvas(QOpenGLWidget):
         return True
 
     def mouseMoveEvent(self, event):  # noqa: N802
-        if self._view_controls.move(event):
+        if self._view_controls.move(event) or self._edit_gizmos.move(event):
             return
         if self.window._viewer_morph_reference_preview is not None:
             state = self.window._viewer_reference_viewport(self.state.viewport_id)
@@ -921,7 +881,7 @@ class ViewportCanvas(QOpenGLWidget):
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         button = event.button()
-        if self._view_controls.release(event):
+        if self._view_controls.release(event) or self._edit_gizmos.release(event):
             return
         if self.window._viewer_morph_reference_preview is not None:
             self._press_point = None
@@ -962,7 +922,8 @@ class ViewportCanvas(QOpenGLWidget):
                     else:
                         self._select_at(event.position(), additive=self._press_additive)
                 elif self.window._move_drag is not None:
-                    self.window._finish_transform_drag(self, event.position())
+                    if not self.window._finish_transform_drag(self, event.position()):
+                        self._select_under_gizmo(event.position())
             elif button == Qt.MouseButton.RightButton and self._right_press_point is not None:
                 start = self._right_press_point
                 show_context_menu = not (orbit is not None and orbit["moved"]) and math.hypot(
@@ -984,6 +945,9 @@ class ViewportCanvas(QOpenGLWidget):
         if self.window._viewer_morph_reference_preview is not None:
             if event.key() == Qt.Key.Key_Escape:
                 self.window.close_viewer_morph_reference_preview()
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape and self._edit_gizmos.cancel():
             event.accept()
             return
         if event.key() == Qt.Key.Key_Escape and self.window._weight_occlusion_pending is not None:
@@ -1030,12 +994,20 @@ class ViewportCanvas(QOpenGLWidget):
         """Context menus are handled on right-button release to avoid platform ambiguity."""
         event.ignore()
 
+    def event(self, event):
+        if event.type() == QEvent.Type.ToolTip and self._edit_gizmos.tip():
+            QToolTip.showText(event.globalPos(), self._edit_gizmos.tip(), self)
+            return True
+        return super().event(event)
+
     def leaveEvent(self, event):  # noqa: N802
         self._view_controls.leave()
+        self._edit_gizmos.leave()
         super().leaveEvent(event)
 
     def focusOutEvent(self, event):  # noqa: N802
         self._view_controls.stop()
+        self._edit_gizmos.stop()
         self._orbit = None
         if (self.window._weight_stroke is not None
                 and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
@@ -1072,6 +1044,19 @@ class ViewportCanvas(QOpenGLWidget):
         self.window.mark_dirty()
         self.update()
         event.accept()
+
+    def _select_under_gizmo(self, point):
+        """A plain click on a handle picks the part behind it, but never clears the selection."""
+        mode = self.window.selection_mode.currentData()
+        if mode not in {"vertex", "edge", "face"}:
+            return
+        try:
+            hit = pick_scene(self.window.scene, self.state, max(1, self.width()), max(1, self.height()),
+                             point.x(), point.y(), mode, validate_scene=False)
+        except (ValueError, KeyError):
+            return
+        if hit is not None:
+            self._select_at(point)
 
     def _select_at(self, point, additive=False):
         """Select what is under the pointer. ``additive`` is False, True or "remove"."""
@@ -9278,35 +9263,61 @@ class NexusMainWindow(QMainWindow):
         middle = tuple(sum(vertices[index][axis] for index in selected) / len(selected) for axis in range(3))
         return tuple(float(value) for value in world_points(object_world_matrix(self.scene, object_id), [middle])[0])
 
+    def _gizmo_tool(self) -> str | None:
+        """The handles to show: the chosen tool, or Move while Select is on and part of a mesh is picked."""
+        if (getattr(self, "transform_tool", None) is None
+                or self.selection_mode.currentData() != self.scene.selection_mode
+                or self.scene.active_object_id not in self.scene.selected_object_ids):
+            return None
+        tool = self.transform_tool.currentData()
+        if tool in {"move", "rotate", "scale"}:
+            return tool
+        return "move" if self.scene.selection_mode != "object" else None
+
+    @staticmethod
+    def _gizmo_place(canvas: ViewportCanvas, origin):
+        """Return (screen point, meters per pixel) at ``origin``, or ``None`` when it is behind the camera."""
+        size = max(1, canvas.width()), max(1, canvas.height())
+        projected = project_world_point(canvas.state, *size, origin)
+        if projected is None:
+            return None
+        right = view_axes(canvas.state)[0]
+        # Measure over a tiny step, so a close-up never reaches behind the camera.
+        step = canvas.state.distance / 1000.0
+        beside = project_world_point(canvas.state, *size, tuple(origin[i] + step * right[i] for i in range(3)))
+        if beside is None:
+            return None
+        length = math.hypot(beside[0][0] - projected[0][0], beside[0][1] - projected[0][1])
+        return (projected[0], step / length) if length > 1e-9 else None
+
+    @staticmethod
+    def _gizmo_pixels(canvas: ViewportCanvas, full: float) -> float:
+        return min(full, 0.3 * min(canvas.width(), canvas.height()))
+
     def _transform_gizmo(self, canvas: ViewportCanvas):
+        """Return the middle and, per axis, (screen end, world axis, screen direction, pixels per meter)."""
         object_id = self.scene.active_object_id
         if object_id not in self.scene.objects:
             return None, ()
         origin = self._gizmo_origin(object_id)
-        projected = project_world_point(
-            canvas.state, max(1, canvas.width()), max(1, canvas.height()), origin,
-        )
-        if projected is None:
+        place = self._gizmo_place(canvas, origin)
+        if place is None:
             return None, ()
-        center = projected[0]
+        center, meters = place
+        size = self._gizmo_pixels(canvas, SIZE)
+        length = size * meters
         axes = []
         for axis in object_world_axes(self.scene, object_id):
-            point = tuple(origin[index] + axis[index] for index in range(3))
-            axis_projection = project_world_point(
-                canvas.state, max(1, canvas.width()), max(1, canvas.height()), point,
+            end = project_world_point(
+                canvas.state, max(1, canvas.width()), max(1, canvas.height()),
+                tuple(origin[index] + axis[index] * length for index in range(3)),
             )
-            if axis_projection is None:
+            delta = (0.0, 0.0) if end is None else (end[0][0] - center[0], end[0][1] - center[1])
+            pixels = math.hypot(*delta)
+            if pixels < 0.16 * size:  # pointing at the viewer: dragging it would jump
                 axes.append((None, axis, (0.0, 0.0), 0.0))
                 continue
-            delta = (axis_projection[0][0] - center[0], axis_projection[0][1] - center[1])
-            pixels_per_unit = math.hypot(*delta)
-            if pixels_per_unit <= 0.15:
-                axes.append((None, axis, delta, pixels_per_unit))
-                continue
-            screen_axis = (delta[0] / pixels_per_unit, delta[1] / pixels_per_unit)
-            endpoint = (center[0] + screen_axis[0] * 64.0,
-                        center[1] + screen_axis[1] * 64.0)
-            axes.append((endpoint, axis, screen_axis, pixels_per_unit))
+            axes.append((end[0], axis, (delta[0] / pixels, delta[1] / pixels), pixels / length))
         return center, tuple(axes)
 
     def _rotation_gizmo_rings(self, canvas: ViewportCanvas):
@@ -9314,39 +9325,17 @@ class NexusMainWindow(QMainWindow):
         if object_id not in self.scene.objects:
             return ()
         origin = self._gizmo_origin(object_id)
-        basis = object_world_axes(self.scene, object_id)
-        center_projection = project_world_point(
-            canvas.state, max(1, canvas.width()), max(1, canvas.height()), origin,
-        )
-        if center_projection is None:
+        place = self._gizmo_place(canvas, origin)
+        if place is None:
             return ()
-        center = center_projection[0]
-        projected_basis = []
-        for axis in basis:
-            projection = project_world_point(
-                canvas.state, max(1, canvas.width()), max(1, canvas.height()),
-                tuple(origin[i] + axis[i] for i in range(3)),
-            )
-            projected_basis.append(None if projection is None else
-                                   (projection[0][0] - center[0], projection[0][1] - center[1]))
+        radius = self._gizmo_pixels(canvas, RING) * place[1]
         rings = []
-        for axis_index in range(3):
-            # Cyclic basis order gives the right-handed local rotation direction.
-            other = [(axis_index + 1) % 3, (axis_index + 2) % 3]
-            vectors = [projected_basis[index] for index in other]
-            lengths = [math.hypot(*vector) for vector in vectors if vector is not None]
-            if not lengths or max(lengths) <= 0.15:
-                rings.append(())
-                continue
-            world_radius = 46.0 / (sum(lengths) / len(lengths))
+        for directions in self._ring_directions(object_id):
             points = []
-            for step in range(65):
-                angle = step * math.tau / 64
-                point = tuple(origin[i] + world_radius * (
-                    math.cos(angle) * basis[other[0]][i] + math.sin(angle) * basis[other[1]][i]
-                ) for i in range(3))
+            for direction in directions:
                 projection = project_world_point(
-                    canvas.state, max(1, canvas.width()), max(1, canvas.height()), point,
+                    canvas.state, max(1, canvas.width()), max(1, canvas.height()),
+                    tuple(origin[i] + radius * direction[i] for i in range(3)),
                 )
                 if projection is None:
                     points = []
@@ -9355,10 +9344,55 @@ class NexusMainWindow(QMainWindow):
             rings.append(tuple(points))
         return tuple(rings)
 
+    def _ring_directions(self, object_id: str):
+        """65 directions around each axis; the cyclic order turns right-handed."""
+        basis = object_world_axes(self.scene, object_id)
+        turns = [(math.cos(step * math.tau / 64), math.sin(step * math.tau / 64)) for step in range(65)]
+        return [[tuple(cosine * basis[(axis + 1) % 3][i] + sine * basis[(axis + 2) % 3][i] for i in range(3))
+                 for cosine, sine in turns] for axis in range(3)]
+
+    def _rotation_ring_depths(self, canvas: ViewportCanvas):
+        """How far each ring point lies behind (+) or in front of (-) the middle."""
+        forward = view_axes(canvas.state)[2]
+        return [[sum(direction[i] * forward[i] for i in range(3)) for direction in directions]
+                for directions in self._ring_directions(self.scene.active_object_id)]
+
+    def _gizmo_handle_at(self, canvas: ViewportCanvas, point: QPointF):
+        """Return the Move, Rotate or Scale handle under the pointer, or ``None``."""
+        tool = self._gizmo_tool()
+        if tool is None:
+            return None
+        try:
+            center, axes = self._transform_gizmo(canvas)
+            if center is None:
+                return None
+            if math.hypot(point.x() - center[0], point.y() - center[1]) > SIZE * 1.6:
+                return None
+            rings = self._rotation_gizmo_rings(canvas) if tool == "rotate" else ()
+        except (ValueError, KeyError, ArithmeticError):
+            return None  # nothing selected
+        return handle_at(tool, center, axes, rings, point)
+
+    def _soft_ring_shape(self, canvas: ViewportCanvas):
+        """Return (screen point, radius, pixels per meter) of the area Soft Selection reaches."""
+        if self._soft_settings() is None:
+            return None
+        parts = self._component_weights()
+        if parts is None:
+            return None
+        origin = self._gizmo_origin(self.scene.component_object_id)
+        place = self._gizmo_place(canvas, origin)
+        if place is None:
+            return None
+        _matrix, points, indices, _weights = parts
+        chosen = indices[:len(component_vertices(self.scene))]  # the rest only follows
+        reach = farthest_distance(points[chosen], origin) + self.soft_falloff.value()
+        return place[0], reach / place[1], 1.0 / place[1]
+
     def _begin_transform_drag(self, canvas: ViewportCanvas, point: QPointF) -> bool:
-        tool = self.transform_tool.currentData()
-        if (tool not in {"move", "rotate", "scale"} or self.selection_mode.currentData() != self.scene.selection_mode
-                or self.scene.active_object_id not in self.scene.selected_object_ids):
+        tool = self._gizmo_tool()
+        axis_index = self._gizmo_handle_at(canvas, point)
+        if axis_index is None:
             return False
         object_id = self.scene.active_object_id
         component = self.scene.selection_mode != "object"
@@ -9371,46 +9405,21 @@ class NexusMainWindow(QMainWindow):
         center, axes = self._transform_gizmo(canvas)
         if center is None:
             return False
-        center_distance = math.hypot(point.x() - center[0], point.y() - center[1])
-        axis_index = None
-        if tool == "rotate":
-            candidates = []
-            for index, ring in enumerate(self._rotation_gizmo_rings(canvas)):
-                if not ring:
-                    continue
-                distance = min(
-                    _distance_to_segment(point.x(), point.y(), *ring[i], *ring[i + 1])
-                    for i in range(len(ring) - 1)
-                )
-                candidates.append((distance, index))
-            if not candidates:
-                return False
-            error, axis_index = min(candidates)
-            if error > 8.0:
-                return False
-        elif tool == "move" and center_distance <= 11.0:
-            axis_index = None  # free move in the current view plane
-        elif tool == "scale" and center_distance <= 10.0:
-            axis_index = -1  # uniform scale
-        else:
-            distances = []
-            for index, (endpoint, _axis, _screen_axis, _pixels) in enumerate(axes):
-                if endpoint is not None:
-                    distances.append((math.hypot(point.x() - endpoint[0], point.y() - endpoint[1]), index))
-            if not distances:
-                return False
-            distance, axis_index = min(distances)
-            if distance > 12.0:
-                return False
+        start_angle, ring_orientation, ring_line = 0.0, 1.0, None
         if tool == "rotate":
             start_angle = math.atan2(point.y() - center[1], point.x() - center[0])
             ring = self._rotation_gizmo_rings(canvas)[axis_index]
             first = (ring[0][0] - center[0], ring[0][1] - center[1])
             second = (ring[1][0] - center[0], ring[1][1] - center[1])
             ring_orientation = 1.0 if first[0] * second[1] - first[1] * second[0] >= 0 else -1.0
-        else:
-            start_angle = 0.0
-            ring_orientation = 1.0
+            reach = [math.hypot(x - center[0], y - center[1]) for x, y in ring]
+            if min(reach) < 0.3 * max(reach):
+                # Seen from the side the ring is almost a line, so follow the pointer along it.
+                depths = self._rotation_ring_depths(canvas)[axis_index]
+                front = min(range(64), key=depths.__getitem__)
+                before, after = ring[(front - 1) % 64], ring[front + 1]
+                length = math.hypot(after[0] - before[0], after[1] - before[1])
+                ring_line = ((after[0] - before[0]) / length / max(reach), (after[1] - before[1]) / length / max(reach))
         self._move_drag = {
             "object_id": object_id,
             "object_ids": object_ids,
@@ -9425,6 +9434,8 @@ class NexusMainWindow(QMainWindow):
             "last_pointer_angle": start_angle,
             "accumulated_angle": 0.0,
             "ring_orientation": ring_orientation,
+            "ring_line": ring_line,
+            "readout": "",
             "original_states": {
                 target: (self.scene.objects[target].position, self.scene.objects[target].rotation_degrees,
                          self.scene.objects[target].scale)
@@ -9485,18 +9496,19 @@ class NexusMainWindow(QMainWindow):
     def _begin_move_drag(self, canvas: ViewportCanvas, point: QPointF) -> bool:
         return self._begin_transform_drag(canvas, point)
 
-    def _finish_transform_drag(self, canvas: ViewportCanvas, point: QPointF):
+    def _finish_transform_drag(self, canvas: ViewportCanvas, point: QPointF) -> bool:
+        """Apply the drag. False means the pointer never moved, so it was only a click."""
         drag = self._move_drag
         self._move_drag = None
         if drag is None or canvas.state.viewport_id != drag["viewport_id"]:
             if drag is not None:
                 self._restore_transform_drag(drag)
-            return
+            return True
         start = drag["start"]
         if math.hypot(point.x() - start.x(), point.y() - start.y()) < 2.0:
             self._restore_transform_drag(drag)
             self._refresh_transform_preview()
-            return
+            return False
         try:
             self._accumulate_rotation_drag(drag, point)
             operation_id, parameters = self._transform_operation(drag, canvas, point)
@@ -9512,6 +9524,7 @@ class NexusMainWindow(QMainWindow):
             self._restore_transform_drag(drag)
             self.report_error(str(exc))
         self._refresh_transform_preview()
+        return True
 
     def _run_transform_batch(self, operation_id: str, parameters: dict):
         if not self._ensure_editable():
@@ -9529,40 +9542,70 @@ class NexusMainWindow(QMainWindow):
 
     def _transform_operation(self, drag, canvas: ViewportCanvas, point: QPointF):
         dx, dy = point.x() - drag["start"].x(), point.y() - drag["start"].y()
-        tool, axis_index = drag["tool"], drag["axis_index"]
-        object_id = drag["object_id"]
+        tool, handle = drag["tool"], drag["axis_index"]
+        used = handle if isinstance(handle, tuple) else () if handle == CENTER else (handle,)
+        names = " ".join("XYZ"[index] for index in used)
         if tool == "move":
-            if axis_index is None:
+            if handle == CENTER:
                 delta = viewport_drag_delta(
                     canvas.state, max(1, canvas.width()), max(1, canvas.height()), drag["origin"], dx, dy,
                 )
+                world = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+                parts = [(axis, amount) for axis, amount in zip(world, delta) if abs(amount) > 1e-9]
             else:
-                _endpoint, axis, screen_axis, pixels_per_unit = drag["axes"][axis_index]
-                scalar = (dx * screen_axis[0] + dy * screen_axis[1]) / pixels_per_unit
-                delta = tuple(value * scalar for value in axis)
+                parts = self._axis_travel(drag, used, dx, dy)
             if self.snap_toggle.isChecked():
-                step = self.snap_spacing.value()
-                delta = tuple(round((drag["origin"][axis] + value) / step) * step
-                              - drag["origin"][axis] for axis, value in enumerate(delta))
+                parts = [(axis, self._snapped_travel(drag["origin"], axis, amount)) for axis, amount in parts]
+            delta = tuple(sum(axis[i] * amount for axis, amount in parts) for i in range(3))
+            drag["readout"] = ("  ".join(f"{name} {amount:+.3f} m" for name, (_axis, amount)
+                                         in zip((["XYZ"[i] for i in used]), parts)) if used else
+                               f"{math.hypot(*delta):.3f} m")
             if not any(abs(value) > 1e-12 for value in delta):
                 return "move_object_world", None
             return "move_object_world", {"object_ids": drag["object_ids"], "delta": delta}
         if tool == "rotate":
             delta_angle = drag["accumulated_angle"]
+            drag["readout"] = f"{names} {delta_angle:+.1f}\u00b0"
             if abs(delta_angle) < 1e-6:
                 return "rotate_object", None
-            delta = tuple(delta_angle if i == axis_index else 0.0 for i in range(3))
+            delta = tuple(delta_angle if i == handle else 0.0 for i in range(3))
             return "rotate_object", {"object_ids": drag["object_ids"], "delta_degrees": delta}
-        if axis_index == -1:
-            exponent = max(-4.0, min(4.0, (dx - dy) / 180.0))
-            factors = (math.exp(exponent),) * 3
+        if handle == CENTER:
+            exponent = (dx - dy) / 180.0
+            used = (0, 1, 2)
         else:
-            _endpoint, _axis, screen_axis, _pixels = drag["axes"][axis_index]
-            exponent = max(-4.0, min(4.0, (dx * screen_axis[0] + dy * screen_axis[1]) / 100.0))
-            factors = tuple(math.exp(exponent) if i == axis_index else 1.0 for i in range(3))
-        if all(abs(value - 1.0) < 1e-8 for value in factors):
+            along = [sum(drag["axes"][index][2][i] for index in used) for i in range(2)]
+            exponent = (dx * along[0] + dy * along[1]) / (100.0 * max(1e-6, math.hypot(*along)))
+        factor = math.exp(max(-4.0, min(4.0, exponent)))
+        factors = tuple(factor if i in used else 1.0 for i in range(3))
+        drag["readout"] = f"{names} {factor * 100:.0f} %".strip()
+        if abs(factor - 1.0) < 1e-8:
             return "scale_object", None
         return "scale_object", {"object_ids": drag["object_ids"], "factors": factors}
+
+    @staticmethod
+    def _axis_travel(drag, used, dx: float, dy: float):
+        """Split a mouse move into meters along one or two of the gizmo's axes."""
+        steps = [tuple(value * drag["axes"][index][3] for value in drag["axes"][index][2]) for index in used]
+        world = [drag["axes"][index][1] for index in used]
+        if len(used) == 1:
+            (x, y), = steps
+            return [(world[0], (dx * x + dy * y) / (x * x + y * y))]
+        (ax, ay), (bx, by) = steps
+        area = ax * by - ay * bx
+        return [(world[0], (dx * by - dy * bx) / area), (world[1], (ax * dy - ay * dx) / area)]
+
+    def _snapped_travel(self, origin, axis, amount: float) -> float:
+        """Snap along the dragged axis only, so the other directions never jump.
+
+        Straight world directions land on the grid; a turned axis moves in even steps.
+        """
+        step = self.snap_spacing.value()
+        main = max(range(3), key=lambda i: abs(axis[i]))
+        if abs(axis[main]) < 0.999999:
+            return round(amount / step) * step
+        target = round((origin[main] + amount * axis[main]) / step) * step
+        return (target - origin[main]) / axis[main]
 
     def _restore_transform_drag(self, drag):
         for object_id, state in drag["original_states"].items():
@@ -9608,6 +9651,11 @@ class NexusMainWindow(QMainWindow):
     @staticmethod
     def _accumulate_rotation_drag(drag, point: QPointF):
         if drag["tool"] != "rotate":
+            return
+        if drag["ring_line"] is not None:
+            along = drag["ring_line"]
+            drag["accumulated_angle"] = math.degrees((point.x() - drag["start"].x()) * along[0]
+                                                     + (point.y() - drag["start"].y()) * along[1])
             return
         angle = math.atan2(point.y() - drag["center"][1], point.x() - drag["center"][0])
         delta = (angle - drag["last_pointer_angle"] + math.pi) % math.tau - math.pi

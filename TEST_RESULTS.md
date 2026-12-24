@@ -1,5 +1,14 @@
 # Test results
 
+## On-screen gizmos (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **667 run, 667 passed, 0 failed, 0 skipped**. Ten tests are new, in `test_edit_gizmos.py`.
+- The gizmo test in `test_foundation.py` now starts its Rotate drag beside the spot where two rings cross. At the crossing itself the ring facing the viewer wins.
+- Hidden pictures of the Move, Rotate, Scale and Soft Selection gizmos were checked by eye, drawn with software graphics.
+- On the 6,227-vertex Ruth2 body each Soft Selection drag step still takes 0.17 to 0.21 s. Finding the handle under the pointer takes 2 to 4 ms.
+
+Nobody has tried these gizmos in the running app yet.
+
 ## Part dragging, Soft Selection, 3ds Max keys and view cube (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **657 run, 657 passed, 0 failed, 0 skipped**.
