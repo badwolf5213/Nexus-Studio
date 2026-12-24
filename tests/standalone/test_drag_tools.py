@@ -242,7 +242,7 @@ class DragToolWindowTests(unittest.TestCase):
                 self.window.set_edit_level(level)
                 self.assertEqual(shown, {tool for tool, button in pulls.items() if not button.isHidden()})
                 self.assertEqual(level != "object", row.copy.isHidden())
-        room = self.window.centralWidget().layout().itemAt(0).minimumSize().width()
+        room = row.fontMetrics().horizontalAdvance("n" * 130)  # the row must not force the window to be wide
         for level, tools in (("face", ("extrude", "inset", "bevel")), ("edge", ("chamfer",))):
             self.window.set_edit_level(level)
             self.assertLessEqual(row.minimumSizeHint().width(), room)

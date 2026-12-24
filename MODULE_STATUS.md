@@ -4,6 +4,7 @@
 
 | Module | What it does | State |
 | --- | --- | --- |
+| `toolbar_icons.py` | Icons for the top row, drawn for both looks (2026-12-24) | Tested off-screen; not reviewed in the running app |
 | `appearance.py` | Dark and light colors | Tested off-screen; light mode not reviewed in the running app |
 | `garments.py` | Shared garment list and its weight rules | Tested with synthetic garments |
 | `garment_cloth.py`, `garment_cloth_panel.py` | Fit Garment to Body in Modify > Cloth Simulation | Tested with synthetic garments |

@@ -121,7 +121,7 @@ class EditGizmoTests(unittest.TestCase):
 
     def test_the_row_above_the_views_holds_the_tools(self):
         row = self.window.tool_row
-        self.assertIs(self.window.centralWidget().layout().itemAt(1).widget(), row)
+        self.assertIs(self.window.centralWidget().layout().itemAt(0).widget(), row)
         self.assertTrue(row.copy.isEnabled() and row.size.isEnabled() and row.smooth.isEnabled())
         self.assertFalse(row.soft.isEnabled())
         self._select_top()
@@ -136,10 +136,10 @@ class EditGizmoTests(unittest.TestCase):
         self.assertFalse(row.copy.isEnabled() or row.smooth.isEnabled())
         self.assertEqual([], self.errors)
 
-    def test_the_row_is_no_wider_than_the_row_over_it(self):
-        layout = self.window.centralWidget().layout()
+    def test_the_row_stays_short_enough_for_a_small_window(self):
         self.window.shape_drawing.start("box")  # with the Done button showing
-        self.assertLessEqual(self.window.tool_row.minimumSizeHint().width(), layout.itemAt(0).minimumSize().width())
+        row = self.window.tool_row
+        self.assertLessEqual(row.minimumSizeHint().width(), row.fontMetrics().horizontalAdvance("n" * 130))
 
     def test_falloff_ring_can_be_dragged_and_escape_puts_it_back(self):
         from PySide6.QtCore import Qt

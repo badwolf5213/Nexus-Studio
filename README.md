@@ -23,6 +23,7 @@ See [ROADMAP.md](ROADMAP.md) for the order of work and [NEXT_STEPS.md](NEXT_STEP
 
 Added in the most recent work (December 22-23, 2026):
 
+- One row of **icons** under the menus for tools, views and shading. Rest the mouse on an icon to read its name.
 - **Dark Mode / Light Mode** button in the toolbar and View menu. Dark is the default; light uses an off-white background.
 - **Ready-made weights** in the Avatar tab for Ruth2 v4 and Roth2 v2, without importing either body. Choose Shirt, Bra, Underwear, Boxers, Socks, Shorts, Pants or Skirt.
 - **Fit Garment to Body** in Modify > Cloth Simulation, using the same garment list, so each garment hangs or fits snugly as it should.

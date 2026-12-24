@@ -21,7 +21,7 @@ from pathlib import Path
 
 try:
     from PySide6.QtCore import (
-        QByteArray, QBuffer, QEvent, QIODevice, QPointF, QRect, QRectF, QSettings, QUrl,
+        QByteArray, QBuffer, QEvent, QIODevice, QPointF, QRect, QRectF, QSettings, QSize, QUrl,
         QStandardPaths, QThreadPool, Qt, QSignalBlocker, QTimer, Slot, qVersion,
     )
     from PySide6.QtGui import (
@@ -62,6 +62,7 @@ from .groups import meshes_of, selection_target, selection_targets, with_members
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
+from .toolbar_icons import toolbar_icon
 from .drag_tools import DragTools
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
@@ -1395,8 +1396,12 @@ class NexusMainWindow(QMainWindow):
         self.setStyleSheet(style_sheet(_STYLE, self.light_mode))
         self.appearance_action.setText("Dark Mode" if self.light_mode else "Light Mode")
         self.appearance_action.setToolTip(
-            "Switch Nexus back to dark colors" if self.light_mode
-            else "Switch Nexus to a soft off-white background")
+            "Dark Mode\nSwitch Nexus back to dark colors" if self.light_mode
+            else "Light Mode\nSwitch Nexus to a soft off-white background")
+        for target, name in self._toolbar_icons:
+            if target is self.appearance_action:
+                name = "dark" if self.light_mode else "light"
+            target.setIcon(toolbar_icon(name, self.light_mode))
         self._refresh_material_swatch()
         for canvas in (*self._canvases.values(), self.uv_canvas):
             canvas.update()
@@ -3090,14 +3095,6 @@ class NexusMainWindow(QMainWindow):
         central = QWidget(self)
         layout = QVBoxLayout(central)
         layout.setContentsMargins(4, 4, 4, 4)
-        controls = QHBoxLayout()
-        controls.addWidget(QLabel("VIEWPORTS"))
-        for count, label in ((1, "Single"), (2, "2 Views"), (3, "3 Views"), (4, "Quad")):
-            button = QPushButton(label)
-            button.setToolTip(f"Show {count} independent viewport{'s' if count > 1 else ''}")
-            button.clicked.connect(lambda checked=False, n=count: self.set_view_count(n))
-            controls.addWidget(button)
-        controls.addWidget(QLabel("Active View"))
         self.active_view_combo = QComboBox()
         for label, view_type in (("Perspective", "perspective"), ("Top", "top"), ("Bottom", "bottom"),
                                  ("Front", "front"), ("Back", "back"),
@@ -3105,7 +3102,6 @@ class NexusMainWindow(QMainWindow):
             self.active_view_combo.addItem(label, view_type)
         self.active_view_combo.setToolTip("Change the active viewport to an orthographic or perspective view")
         self.active_view_combo.currentIndexChanged.connect(self._set_active_view_type)
-        controls.addWidget(self.active_view_combo)
         self.transform_tool = QComboBox()
         self.transform_tool.addItem("Select", "select")
         self.transform_tool.addItem("Move", "move")
@@ -3116,21 +3112,12 @@ class NexusMainWindow(QMainWindow):
             "numeric fields remain available in Modify."
         )
         self.transform_tool.currentIndexChanged.connect(self._transform_tool_changed)
-        controls.addWidget(QLabel("Units"))
         self.units_combo = QComboBox()
+        self.units_combo.setToolTip("Units: how sizes and positions are shown")
         for label, unit in (("Meters (m)", "m"), ("Centimeters (cm)", "cm"), ("Inches (in)", "in")):
             self.units_combo.addItem(label, unit)
         self.units_combo.setCurrentIndex(self.units_combo.findData(self.display_unit))
         self.units_combo.currentIndexChanged.connect(self.change_display_unit)
-        controls.addWidget(self.units_combo)
-        maximize = QPushButton("Maximize Active")
-        maximize.clicked.connect(self.maximize_active)
-        restore = QPushButton("Restore Layout")
-        restore.clicked.connect(self.restore_layout)
-        controls.addWidget(maximize)
-        controls.addWidget(restore)
-        controls.addStretch(1)
-        layout.addLayout(controls)
         self.viewport_grid_host = QWidget(central)
         self.viewport_grid = QGridLayout(self.viewport_grid_host)
         self.viewport_grid.setContentsMargins(0, 0, 0, 0)
@@ -8688,15 +8675,27 @@ class NexusMainWindow(QMainWindow):
         self.snap_spacing.setMaximumWidth(88)
         self.snap_spacing.setToolTip("Grid step for snapping, in meters")
         self.tool_row = ToolRow(self)
-        self.centralWidget().layout().insertWidget(1, self.tool_row)
+        self.centralWidget().layout().insertWidget(0, self.tool_row)
+
+    def _toolbar_action(self, toolbar, icon_name: str, action: QAction):
+        """Show an action as a small icon. Its name comes first in the tip that appears under the mouse."""
+        tip = action.toolTip()
+        if tip != action.text():
+            action.setToolTip(f"{action.text()}\n{tip}")
+        action.setIconVisibleInMenu(False)
+        toolbar.addAction(action)
+        self._toolbar_icons.append((action, icon_name))
 
     def _build_quick_access_toolbar(self):
+        """The one row under the menus: icons for the tools and the views, lists for the rest."""
+        self._toolbar_icons = []
         toolbar = QToolBar("Quick Access")
+        toolbar.setIconSize(QSize(20, 20))
         toolbar.setObjectName("NexusQuickAccessToolbar")
         toolbar.setMovable(False)
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
-        toolbar.addAction(self._undo_action())
-        toolbar.addAction(self._redo_action())
+        self._toolbar_action(toolbar, "undo", self._undo_action())
+        self._toolbar_action(toolbar, "redo", self._redo_action())
         toolbar.addSeparator()
         for mode, label in (("select", "Select"), ("move", "Move"),
                             ("rotate", "Rotate"), ("scale", "Scale")):
@@ -8710,42 +8709,40 @@ class NexusMainWindow(QMainWindow):
                 "scale": "Drag a scale gizmo handle in the active viewport",
             }[mode])
             action.triggered.connect(lambda checked=False, selected=mode: self._set_transform_tool(selected))
-            toolbar.addAction(action)
+            self._toolbar_action(toolbar, mode, action)
             self._quick_tool_actions[mode] = action
-        toolbar.addWidget(QLabel("Axes"))
         toolbar.addWidget(self.axis_tools.build())
         toolbar.addSeparator()
-        toolbar.addAction(self.rotate_view_action)
+        self._toolbar_action(toolbar, "rotate_view", self.rotate_view_action)
         frame_selected = QAction("Frame Selected", self)
         frame_selected.setToolTip("Center and zoom the active view around selected objects")
         frame_selected.triggered.connect(self.frame_selected)
-        toolbar.addAction(frame_selected)
+        self._toolbar_action(toolbar, "frame_selected", frame_selected)
         frame_all = QAction("Frame All", self)
         frame_all.setToolTip("Center and zoom the active view around all scene objects")
         frame_all.triggered.connect(self.frame_all)
-        toolbar.addAction(frame_all)
+        self._toolbar_action(toolbar, "frame_all", frame_all)
         toolbar.addSeparator()
         knife = QAction("Knife Cut", self)
         knife.setToolTip("Cut the selected polygon across two opposite perimeter edges")
         knife.triggered.connect(self.knife_cut_selected_face)
-        toolbar.addAction(knife)
+        self._toolbar_action(toolbar, "knife", knife)
         loop = QAction("Loop Cut", self)
         loop.setToolTip("Insert a quad loop from the currently selected edge")
         loop.triggered.connect(self.insert_loop_cut)
-        toolbar.addAction(loop)
+        self._toolbar_action(toolbar, "loop", loop)
         toolbar.addSeparator()
-        toolbar.addWidget(QLabel("Shading"))
         self.shading = QComboBox()
         for label, value in (("Solid", "solid"), ("Wireframe", "wireframe"),
                              ("Material Color", "material")):
             self.shading.addItem(label, value)
-        self.shading.setToolTip("Viewport shading for the active modeling view")
+        self.shading.setToolTip("Shading for the active modeling view")
         self.shading.currentIndexChanged.connect(self.change_shading)
         self.shading.setMaximumWidth(150)
         toolbar.addWidget(self.shading)
         self.display_menu_button = QToolButton()
         self.display_menu_button.setText("Display")
-        self.display_menu_button.setToolTip("Viewport shading, grid, overlays and object visibility")
+        self.display_menu_button.setToolTip("Display\nGrid, overlays and object visibility")
         self.display_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.display_menu = QMenu(self.display_menu_button)
         self.grid_display_action = self.display_menu.addAction("Show Grid")
@@ -8763,7 +8760,25 @@ class NexusMainWindow(QMainWindow):
         self.display_menu.addAction("Unhide All Objects", lambda: self._run("unhide_all", {}))
         self.display_menu_button.setMenu(self.display_menu)
         toolbar.addWidget(self.display_menu_button)
-        toolbar.addAction(self.appearance_action)
+        self._toolbar_icons.append((self.display_menu_button, "display"))
+        toolbar.addSeparator()
+        for count, label in ((1, "Single"), (2, "2 Views"), (3, "3 Views"), (4, "Quad")):
+            action = QAction(label, self)
+            action.setToolTip(f"Show {count} independent viewport{'s' if count > 1 else ''}")
+            action.triggered.connect(lambda checked=False, n=count: self.set_view_count(n))
+            self._toolbar_action(toolbar, f"views_{count}", action)
+        for label, tip, icon_name, callback in (
+                ("Maximize Active", "Fill the window with the active view. Click again to go back",
+                 "maximize", self.maximize_active),
+                ("Restore Layout", "Show all your views again", "restore", self.restore_layout)):
+            action = QAction(label, self)
+            action.setToolTip(tip)
+            action.triggered.connect(lambda checked=False, run=callback: run())
+            self._toolbar_action(toolbar, icon_name, action)
+        toolbar.addWidget(self.active_view_combo)
+        toolbar.addWidget(self.units_combo)
+        toolbar.addSeparator()
+        self._toolbar_action(toolbar, "light", self.appearance_action)
         self.quick_access_toolbar = toolbar
 
 
