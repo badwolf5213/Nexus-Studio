@@ -59,7 +59,8 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Loft along a path: a surface through several drawn shapes, with squares to drag for the place, size and angle of each
 - [ ] Modifier list to click through, with collapse
 - [x] Mirror, Bevel, Shell and Subdivision modifiers
-- [ ] Bend, Twist, Taper, Stretch, Noise, FFD boxes, Symmetry, Edit Poly
+- [x] Bend, Twist, Taper and Stretch: the Deform button above the views, with squares to drag for every main setting
+- [ ] Noise, FFD boxes, Symmetry, Edit Poly
 - [ ] Tube, Pyramid, Prism, Wedge and Rounded Box primitives
 
 ## Stage 5: Finishing for virtual worlds

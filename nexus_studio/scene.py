@@ -22,6 +22,7 @@ from .rigging import (
 )
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
+from .deforms import DEFAULTS as DEFORMS, deformed, settings_problem as deform_problem
 from .line_models import DEFAULTS as LINE_MODIFIERS, shape_problem
 from .shapes import (
     LINE_SHAPES,
@@ -135,6 +136,8 @@ class MeshData:
             elif kind == "subdivision":
                 for _level in range(params["levels"]):
                     result.subdivide_catmull_clark()
+            elif kind in DEFORMS:
+                result.vertices = deformed(result.vertices, kind, params)
             elif kind in ("extrude", "lathe", "sweep", "loft"):
                 raise SceneError("Extrude, Lathe, Sweep and Loft work on a line, and one of them has to be its first modifier")
             else:
@@ -1715,6 +1718,7 @@ _MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
     "shell": {"thickness": 0.05},
     "subdivision": {"levels": 1},
     **LINE_MODIFIERS,
+    **DEFORMS,
 }
 
 
@@ -1759,6 +1763,10 @@ def validate_modifiers(modifiers: Any) -> None:
                 raise SceneError("Subdivision levels must be an integer from 1 to 3")
         elif kind in LINE_MODIFIERS:
             wrong = shape_problem(kind, parameters)
+            if wrong:
+                raise SceneError(wrong)
+        elif kind in DEFORMS:
+            wrong = deform_problem(kind, parameters)
             if wrong:
                 raise SceneError(wrong)
         elif _number(parameters["thickness"], "Shell thickness") <= 0:

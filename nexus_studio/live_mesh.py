@@ -54,13 +54,34 @@ def _normalized(vector: tuple[float, float, float]) -> tuple[float, float, float
     return tuple(component / length for component in vector)
 
 
+def _laid_flat(points: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
+    """The corners of a warped polygon on its average plane, only to decide how to split it.
+
+    Bending or twisting a model, or moving one corner, leaves polygons that are not flat.
+    """
+    normal = [0.0, 0.0, 0.0]
+    for a, b in zip(points, points[1:] + points[:1]):
+        for axis in range(3):
+            following, last = (axis + 1) % 3, (axis + 2) % 3
+            normal[axis] += (a[following] - b[following]) * (a[last] + b[last])
+    length = math.sqrt(sum(part * part for part in normal))
+    if not math.isfinite(length) or length <= 1e-12:
+        return points
+    normal = [part / length for part in normal]
+    origin, result = points[0], []
+    for point in points:
+        height = sum((point[axis] - origin[axis]) * normal[axis] for axis in range(3))
+        result.append(tuple(point[axis] - height * normal[axis] for axis in range(3)))
+    return result
+
+
 def _triangulate_face(mesh: MeshData, face: tuple[int, ...], face_index: int) -> tuple[tuple[int, int, int], ...]:
     """Return triangles as source face-corner indices, rejecting unsafe polygons."""
     if len(face) == 3:
         return ((0, 1, 2),)
     if len(face) > 1024:
         raise LiveMeshError(f"Polygon {face_index} has more than 1,024 corners; triangulate it before Live Mesh")
-    local = MeshData([mesh.vertices[index] for index in face], [tuple(range(len(face)))])
+    local = MeshData(_laid_flat([mesh.vertices[index] for index in face]), [tuple(range(len(face)))])
     try:
         generated = local.triangulate_faces([0])[0]
     except SceneError as exc:

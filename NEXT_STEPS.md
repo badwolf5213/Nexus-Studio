@@ -47,6 +47,12 @@ Finished line models are remembered up to a total number of polygons (`_Remember
 
 Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab settings in `loft_tools.py`, and the handles are the "loft" tool in `drag_tools.py`. The line is the path, and `shapes` holds copies of the picked lines, each with a place in percent, a size and an angle, always in the order of the path. Shapes with equally many hard corners are matched corner to corner; others by the way around, turned so they twist least. The polygons along the path come from `_skin` in `sweeps.py`, which Sweep uses too. Levels near a tight corner are left out, so the model does not fold there. Differences from 3ds Max: the path is always selected first (no Get Path), new shapes find their own place (start, end, then the largest gap), shapes line up by themselves, and the Scale, Twist, Teeter, Bevel and Fit curves, Contour off, and shapes moved off the path are missing.
 
+## Bend, Twist, Taper and Stretch (2026-12-24)
+
+The math is in `deforms.py`: every modifier works in a frame of its own (`center`, `axis`, `turn`), so moving or turning the pivot keeps the form. The handles and the Modify tab settings are in `deform_tools.py`; `DragTools` only switches them on. A drag looks for the value that brings the square to the mouse. When the square would run toward the viewer, it uses the plain mouse distance instead. The Modifier Stack decides which one is edited when a model has two of a kind. Differences from 3ds Max: the center starts at the bottom of the model instead of at the pivot, a flat sheet gets an axis that works, Taper stops just before a point, the numbers of Bias and Amplify may give slightly different forms, and the gizmo itself cannot be moved sideways or turned in a view.
+
+`live_mesh.py` now lays a warped polygon flat to decide how to split it. Before, one polygon that was not flat stopped the whole model from being sent. The Triangulate tool still refuses such polygons.
+
 ## Icons in the top row (2026-12-24)
 
 Nikki found the area above the views too tall. The Quick Access toolbar now shows icons, and the view buttons, view list and Units list moved into it, so there is one row less. The icons are drawn in `nexus_studio/toolbar_icons.py` and follow the dark and light looks. Add a button with `_toolbar_action`, which puts its name first in the tip under the mouse. The row above the views (`tool_row.py`) keeps its words for now.

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude, Lathe, Sweep and Loft for a whole line.
+Bend, Twist, Taper and Stretch for a whole model are switched on here too; their handles are in deform_tools.py.
 
 A drag only shows a preview. The scene changes once, as one undo step, when the mouse
 button is let go. Bevel has a second handle that reshapes the outline of the last bevel.
@@ -14,6 +15,8 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
+from .deform_tools import TIPS as DEFORM_TIPS, WORDS as DEFORM_WORDS, DeformHandles
+from .deforms import NAMES as DEFORMS
 from .groups import selection_target
 from .line_models import LEAST, lathe_places, surface_maker, with_maker
 from .loft_tools import nearest_place
@@ -50,6 +53,12 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
               "Drag the Size square to make it thicker or thinner. Choose another shape with Section."),
     "loft": ("Loft", "object", "Stretch a surface over several shapes along this line, for vases, sleeves and car parts",
              "Drag a shape's square along the line. Drag the Size and Angle squares to change that shape."),
+    "bend": ("Bend", "object", DEFORM_TIPS["bend"],
+             "Drag the Angle square to bend, and the Direction square to choose which way."),
+    "twist": ("Twist", "object", DEFORM_TIPS["twist"], "Drag the Angle square around the model."),
+    "taper": ("Taper", "object", DEFORM_TIPS["taper"],
+              "Drag the Amount square in or out. Drag the Curve square to round the sides."),
+    "stretch": ("Stretch", "object", DEFORM_TIPS["stretch"], "Drag the Stretch square away from the model or toward it."),
 }
 _FOR_LINES = ("raise", "lathe", "sweep", "loft")
 _MAKERS = {"amount": "extrude", "axis": "lathe", "degrees": "lathe", "size": "sweep", "angle": "sweep",
@@ -75,6 +84,7 @@ class DragTools:
         self._last = None  # the newest Bevel or Connect, while it can still be changed
         self.segments, self.pinch = 1, 0.0  # of Connect
         self.weld = TargetWeld(window)
+        self.deforms = DeformHandles(window)
 
     # -- choosing ---------------------------------------------------------
 
@@ -85,6 +95,8 @@ class DragTools:
         if tool == "target":  # lines have points of their own kind
             obj = scene.objects.get(scene.component_object_id)
             return obj is not None and obj.spline is None
+        if tool in DEFORMS:
+            return self.deforms.model() is not None
         return tool not in _FOR_LINES or self._line() is not None
 
     def _line(self):
@@ -99,6 +111,9 @@ class DragTools:
             self._connect_now(wanted is None)
             return
         self.window._leave_view_tools()
+        if wanted in DEFORMS:
+            self.start_deform(wanted)
+            return
         line = self._line()
         if wanted in _FOR_LINES and line is not None:
             if self.window.scene.selection_mode != "object":
@@ -112,6 +127,28 @@ class DragTools:
         self.set_tool(wanted)
         if self.tool == "loft" and not self._made(self._line(), "loft"):
             self._pick(True)  # there is nothing to show before the first shape
+
+    # -- Bend, Twist, Taper and Stretch ----------------------------------------
+
+    def start_deform(self, kind: str, new: bool = False):
+        """Show the handles of one of these, and put it on the selected model when it has none yet."""
+        window = self.window
+        if window.scene.selection_mode != "object":
+            window.set_edit_level("object")
+        self.set_tool(None)
+        item = None if new else self.deforms.item(kind)
+        if item is None:
+            if not self.deforms.add(kind):
+                return
+        elif not item["enabled"] and window._run("deform_object", {
+                "object_id": window.scene.active_object_id, "kind": kind, "modifier_id": item["id"]}) is None:
+            return
+        else:
+            self.deforms.choose(item["id"])
+        said = window.statusBar().currentMessage() if item is None else ""
+        self.set_tool(kind)
+        if said.startswith("This model has few"):  # that matters more than what to drag
+            window.statusBar().showMessage(said, 12000)
 
     # -- Connect -------------------------------------------------------------
 
@@ -265,6 +302,7 @@ class DragTools:
         self.window._refresh_tool_row()
         if tool:
             self.window.statusBar().showMessage(TOOLS[tool][3], 10000)
+        self.window.deform_panel.refresh()
 
     def set_separate(self, on: bool):
         self.separate, self._last = bool(on), None
@@ -273,6 +311,8 @@ class DragTools:
     def refresh(self):
         """The scene or the selection changed."""
         if self.tool is not None and not self.fits(self.tool):
+            self.set_tool(None)
+        if self.tool in DEFORMS and self.deforms.item(self.tool) is None:  # undone, removed, or another model
             self.set_tool(None)
         if self._last is not None and self._last["generation"] != self.window.engine.generation:
             self._last = None
@@ -286,6 +326,8 @@ class DragTools:
         """Return (object, selected polygons or edges)."""
         if self.tool in _FOR_LINES:
             return self._line(), [0]
+        if self.tool in DEFORMS:
+            return self.deforms.model(), [0]
         scene = self.window.scene
         obj = scene.objects.get(scene.component_object_id)
         if obj is None or self.tool is None or not self.fits(self.tool):
@@ -296,8 +338,10 @@ class DragTools:
         """Return [(what it changes, place, direction)] in the object's own space. Moving along
         ``direction`` by its length changes the value by one."""
         obj, parts = self._parts()
-        if not parts or self.tool == "target":
+        if obj is None or not parts or self.tool == "target":
             return []
+        if self.tool in DEFORMS:
+            return self.deforms.places(self.tool)
         points, faces = obj.mesh.vertices, obj.mesh.faces
         if self.tool == "raise":  # in the middle of the end that moves
             line = np.concatenate([part.points for part in curves(points, obj.spline)])
@@ -413,7 +457,7 @@ class DragTools:
                 if (what, place, direction) != places[-1]:
                     continue  # the other side is easier to see
             found.append((what, spot, foot, world, along))
-        return found
+        return self.deforms.spread(found) if self.tool in DEFORMS else found
 
     def handle_at(self, canvas, point: QPointF):
         for what, spot, foot, _world, _along in reversed(self.handles(canvas)):
@@ -448,7 +492,7 @@ class DragTools:
         if self.tool == "connect":  # choose other edges, then click Connect again
             canvas._select_at(point)
             return True
-        if self.tool in _FOR_LINES:
+        if self.tool in _FOR_LINES or self.tool in DEFORMS:
             if selection_target(scene, hit) != selection_target(scene, scene.active_object_id):
                 canvas._select_at(point)
             elif self.tool == "raise":
@@ -468,7 +512,7 @@ class DragTools:
         if what.startswith("place:"):
             self.choose_shape(int(what[6:]))  # its other squares move there
         found = next((item for item in self.handles(canvas) if item[0] == what), None)
-        what = what.split(":")[0]
+        what, _colon, part = what.partition(":")
         if obj is None or found is None:
             return False
         reason = ("This object is protected." if obj.id in window.scene.protected_components else
@@ -494,6 +538,8 @@ class DragTools:
                      "on_handle": on_handle, "object": obj, "shown": obj.mesh, "base": base, "parts": parts,
                      "height": height, "value": begin if what in _KEPT else 0.0, "begin": begin,
                      "edges": list(window.scene.selected_edges), "moving": False}
+        if what == "deform":
+            self.deforms.begin(self.drag, part)
         return True
 
     def _amount(self, point: QPointF) -> float:
@@ -511,6 +557,8 @@ class DragTools:
         """Return (operation, settings) for a value, or ``None`` when it changes nothing."""
         drag, what = self.drag, self.drag["what"]
         target = {"object_id": drag["object"].id}
+        if what == "deform":
+            return self.deforms.request(drag, value)
         if what == "amount":
             return ("extrude_spline", {**target, "amount": value}) if abs(value) >= LEAST else None
         if what == "degrees":
@@ -599,6 +647,11 @@ class DragTools:
             if math.hypot(away.x(), away.y()) < _START:
                 return
             drag["moving"] = True
+        if drag["what"] == "deform":
+            drag["value"] = self.deforms.value(drag, point)
+            self.deforms.preview(drag, drag["value"])
+            window._refresh_transform_preview()
+            return
         value = self._place(point) if drag["what"] == "place" else drag["begin"] + self._amount(point)
         if drag["what"] in ("degrees", "angle", "loft_angle"):
             step = window.angle_step.value() if window.angle_snap.isChecked() else 1.0
@@ -700,6 +753,8 @@ class DragTools:
         window, drag = self.window, self.drag
         if drag is None or not drag["moving"]:
             return ""
+        if drag["what"] == "deform":
+            return self.deforms.readout(drag)
         if drag["what"] == "degrees":
             return f"Degrees {drag['value']:.0f}\u00b0"
         if drag["what"] == "place":
@@ -730,6 +785,8 @@ class DragTools:
     def draw(self, painter: QPainter, canvas, hover, pill):
         drag = self.drag
         self._draw_axis(painter, canvas)
+        if self.tool in DEFORMS:
+            self.deforms.draw(painter, canvas, self.tool, _COLOR)
         if self.tool == "target":
             self.weld.draw(painter, canvas, pill)
             return
@@ -757,7 +814,8 @@ class DragTools:
                 painter.setBrush(color)
                 painter.drawRect(QRectF(tip.x() - 6, tip.y() - 6, 12, 12))
             pill(painter, QPointF(tip.x() + 14, tip.y() - 10),
-                 f"Shape {int(what[6:]) + 1}" if what.startswith("place:") else _WORDS[what])
+                 f"Shape {int(what[6:]) + 1}" if what.startswith("place:") else
+                 DEFORM_WORDS[what[7:]] if what.startswith("deform:") else _WORDS[what])
 
     @staticmethod
     def cursor():

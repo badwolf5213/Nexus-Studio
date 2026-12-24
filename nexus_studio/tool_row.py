@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QWidget, QWidgetAction,
 )
 
+from .deforms import NAMES as DEFORMS
 from .drag_tools import TOOLS
 from .line_models import surface_maker
 from .line_tools import POINT_TYPES
@@ -123,7 +124,28 @@ class ToolRow(QWidget):
                                    SelectPanel(window))
         layout.addWidget(self.select)
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
-                      for tool, (label, _mode, tip, todo) in TOOLS.items()}
+                      for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS}
+        self.deform = QToolButton()
+        self.deform.setToolTip("Bend, Twist, Taper or Stretch the whole model. You can change or remove it later")
+        self.deform.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.deform)
+        menu.setToolTipsVisible(True)
+        for tool, label in DEFORMS.items():
+            made = menu.addAction(label, lambda chosen=tool: self._deform(chosen))
+            made.setToolTip(TOOLS[tool][2])
+            made.setCheckable(True)
+        self.deform.setMenu(menu)
+        layout.addWidget(self.deform)
+        self.deform_axis = QToolButton()
+        self.deform_axis.setToolTip("Which way it runs through the model. Z is up on most models")
+        self.deform_axis.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.deform_axis)
+        for axis in "XYZ":
+            menu.addAction(axis, lambda chosen=axis: self._change_deform(axis=chosen))
+        self.deform_axis.setMenu(menu)
+        layout.addWidget(self.deform_axis)
+        self.deform_limit = button("Limit Effect", "Change only the part between two orange squares. The rest follows "
+                                   "without changing its form", self._toggle_limit)
         self.section = QToolButton()
         self.section.setToolTip("Choose the shape that runs along the line")
         self.section.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -211,6 +233,40 @@ class ToolRow(QWidget):
         for panel in (self.select, self.tidy):
             panel.menu().actions()[0].defaultWidget().refresh()
 
+    def _deform(self, tool: str):
+        if self.window.drag_tools.tool != tool:
+            self.window.drag_tools.toggle(tool)
+        self.refresh()
+
+    def _change_deform(self, **values):
+        tools, window = self.window.drag_tools, self.window
+        item = tools.deforms.item(tools.tool)
+        if item is not None:
+            window._run("deform_object", {"object_id": window.scene.active_object_id, "kind": item["type"],
+                                          "modifier_id": item["id"], **values})
+
+    def _toggle_limit(self):
+        item = self.window.drag_tools.deforms.item(self.window.drag_tools.tool)
+        if item is not None:
+            self._change_deform(limit=not item["parameters"]["limit"])
+
+    def _refresh_deform(self, window, whole: bool, line_chosen: bool) -> bool:
+        tools = window.drag_tools
+        item = tools.deforms.item(tools.tool)
+        fits = whole and tools.fits("bend")
+        self.deform.setVisible(whole and not window.shape_drawing.active and (fits or not line_chosen)
+                               and (tools.tool is None or item is not None))
+        self.deform.setEnabled(fits)
+        self.deform.setText(DEFORMS[tools.tool] if item is not None else "Deform")
+        for made, tool in zip(self.deform.menu().actions(), DEFORMS):
+            made.setChecked(tools.tool == tool)
+        for made in (self.deform_axis, self.deform_limit):
+            made.setVisible(item is not None)
+        if item is not None:
+            self.deform_axis.setText(f"Axis: {item['parameters']['axis']}")
+            self.deform_limit.setChecked(item["parameters"]["limit"])
+        return item is not None
+
     def _close_line(self):
         pen = self.window.shape_drawing.pen
         if pen.points:
@@ -271,10 +327,13 @@ class ToolRow(QWidget):
         name = maker["parameters"]["section"] if maker else ""
         self.section.setText(f"Section: {SECTIONS[name][0] if name in SECTIONS else 'Your Own'}")
         self._refresh_parts(window, whole, line_chosen)
+        deforming = self._refresh_deform(window, whole, line_chosen)
         self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
         self.segments.setVisible(window.drag_tools.tool == "chamfer")
         for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
             made.setVisible(window.drag_tools.tool is None and not drawing)
+        if whole:
+            self.soft.setVisible(False)  # works on points, edges and polygons
         if line_chosen:
             self.soft.setVisible(editing and not drawing)  # works on points
             self.percent.setVisible(False)
@@ -286,9 +345,13 @@ class ToolRow(QWidget):
         if drawing or not whole:  # the buttons of this level need the room; Snap Settings has these two as well
             self.angle.setVisible(drawing)
             self.percent.setVisible(False)
-        self.copy.setVisible(whole and not drawing and not sweeping and not lofting)
-        self.size.setVisible(whole and not drawing and not sweeping and not lofting)
-        if sweeping or lofting:  # Section, Pick Shape and Add Shape need the room
+        self.copy.setVisible(whole and not drawing and not sweeping and not lofting and not deforming)
+        self.size.setVisible(whole and not drawing and not sweeping and not lofting and not deforming
+                             and not (line_chosen and window.drag_tools.fits("bend")))  # Deform needs the room
+        if deforming:  # Axis and Limit Effect need the room
+            for made in (self.smooth, *self.pulls.values()):
+                made.setVisible(False)
+        if sweeping or lofting or deforming:  # Section, Pick Shape and Add Shape need the room
             self.points.setVisible(False)
         self.copy.setEnabled(whole and chosen)
         self.copy.setChecked(window._copy_next)

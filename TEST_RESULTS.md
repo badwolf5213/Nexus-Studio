@@ -1,5 +1,16 @@
 # Test results
 
+## Bend, Twist, Taper and Stretch (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **937 run, 937 passed, 0 failed, 0 skipped**. 25 tests are new, in `test_deforms.py`.
+- Forms were compared with known sizes: the circle of a bend, the volume of a taper, the length and middle of a stretch, and the angle of a twist. X, Y and Z give the same form.
+- The form stayed the same after moving or turning the pivot, saving and undo, and it follows changes to the line of an extruded model.
+- Simulated drags of the squares in the front and perspective views, also for a model that points at the viewer, and changes in the Modify tab. The result was checked by eye in hidden pictures.
+- Found and fixed: a model with polygons that are not flat could not be sent to the Viewer. The new data was built without errors; no Viewer received it.
+- One drag step on a model of 11,250 polygons took about 3 milliseconds, and working out its form about 90.
+
+Nobody has tried these in the running app yet.
+
 ## Loft for lines (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **912 run, 912 passed, 0 failed, 0 skipped**. 18 tests are new, in `test_lofts.py`.
