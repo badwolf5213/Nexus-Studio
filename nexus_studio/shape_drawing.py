@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QCheckBox, QDoubleSpinBox, QFormLayout, QLabel, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from .pivots import pivot_matrix
 from .scene import Scene
 from .shapes import SHAPES, default_settings, fitted_settings, size_handles
 from .viewport_render import (
@@ -321,7 +323,9 @@ class ShapeSizer:
         shown = self.settings() if self.on else None
         if shown is None:
             return []
-        matrix = object_world_matrix(self.window.scene, self.window.scene.active_object_id)
+        scene = self.window.scene
+        matrix = (np.array(object_world_matrix(scene, scene.active_object_id))
+                  @ pivot_matrix(scene.objects[scene.active_object_id])).tolist()
         found = []
         for handle in size_handles(*shown):
             world = _transform_point(matrix, handle.place)
@@ -340,7 +344,7 @@ class ShapeSizer:
             return False
         handle, _spot, world, direction = next(item for item in self.handles(canvas) if item[0].key == key)
         self.drag = {"canvas": canvas, "handle": handle, "world": world, "direction": direction, "start": point,
-                     "object": obj, "before": (obj.mesh, obj.shape, obj.position), "settings": self.settings()[1],
+                     "object": obj, "before": (obj.mesh, obj.shape, obj.position, obj.pivot), "settings": self.settings()[1],
                      "dirty": window.dirty, "new": None,
                      "targets": window.snapping.others([obj.id]) if window.snap_toggle.isChecked() else None}
         return True
@@ -370,7 +374,7 @@ class ShapeSizer:
 
     def _restore(self):
         obj = self.drag["object"]
-        obj.mesh, obj.shape, obj.position = self.drag["before"]
+        obj.mesh, obj.shape, obj.position, obj.pivot = self.drag["before"]
 
     def finish(self):
         drag = self.drag

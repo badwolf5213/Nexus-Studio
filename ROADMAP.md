@@ -12,7 +12,7 @@ This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The f
 | --- | --- | --- |
 | Workspace | Scene Explorer, command tabs, assistant panel, one to four viewports, open-and-close sections, dark and light modes, preferences | Desktop visual review of recent work |
 | Projects and recovery | `.nexus` files, undo and redo, automatic recovery, protected parts | Version timeline, named snapshots, comparisons |
-| Modeling | Primitives, mesh editing, smoothing groups, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | Splines, pivots, snapping, attach and detach, more modifiers; see `MODELING_BASICS.md` |
+| Modeling | Primitives, mesh editing, smoothing groups, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | Splines, attach and detach, more modifiers; see `MODELING_BASICS.md` |
 | UVs and materials | UV editor, projections, island packing, five classic map types | Seam-aware unwrap |
 | Import | BLEND, DAE, glTF/GLB, OBJ, STL, 3DS, Maya ASCII, each with limits | FBX, MAX, Maya binary, STEP, USD |
 | Export | DAE (static and rigged), OBJ, STL, BVH, `.anim` | FBX; `.anim` has not been tried in a viewer |
@@ -67,7 +67,7 @@ The tools a 3ds Max user expects, in five stages. The full checklist is in `MODE
 
 ### Phase 3: Creator tools
 
-- [ ] Modeling and UVs: seam-aware unwrap, pivots, alignment, selective bevel
+- [ ] Modeling and UVs: seam-aware unwrap, selective bevel
 - [ ] Architectural tools: walls, doors, windows, stairs, roofs, railings, collision shapes
 - [ ] Texture Studio: layers, masks, recoloring, seamless repair, baked highlights and shadows, no PBR
 - [ ] LSL Script Editor: highlighting, autocomplete, function reference

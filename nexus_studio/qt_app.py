@@ -55,6 +55,7 @@ from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_C
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
 from .shapes import SHAPES
+from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
@@ -1222,6 +1223,7 @@ class NexusMainWindow(QMainWindow):
         self.shape_sizer = ShapeSizer(self)
         self.smoothing_tools = SmoothingTools(self)
         self.snapping = SnapTools(self)
+        self.pivot_tools = PivotTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -1350,6 +1352,9 @@ class NexusMainWindow(QMainWindow):
         self._pending_tab_scroll: dict[str, int] = {}
         self.command_tabs.currentChanged.connect(
             lambda _index: QTimer.singleShot(0, self, self._apply_pending_tab_scroll))
+        # As in 3ds Max, leaving the Hierarchy tab makes the handles move objects again.
+        self.command_tabs.currentChanged.connect(
+            lambda index: self.command_tabs.tabText(index) == "Hierarchy" or self.pivot_tools.set_on(False))
         for section in self._command_sections().values():
             section.toggle.toggled.connect(lambda _expanded: self._schedule_session_save())
         self._restore_application_session()
@@ -4103,6 +4108,7 @@ class NexusMainWindow(QMainWindow):
 
     def _hierarchy_page(self):
         page, layout = self._page_layout("Object Relationships")
+        layout.addWidget(CollapsibleSection.from_group(self.pivot_tools.panel(), expanded=True))
         parent_group = QGroupBox("Parenting")
         parent_layout = QVBoxLayout(parent_group)
         parent_layout.addWidget(QLabel("Select one or more child objects in Scene Explorer, then select a parent."))
@@ -8780,7 +8786,7 @@ class NexusMainWindow(QMainWindow):
         mode = self.transform_tool.itemData(index)
         if mode:
             self._sync_transform_tool_actions(mode)
-            self._leave_view_tools()
+            self._leave_view_tools(keep_pivot=mode in ("move", "rotate"))
             for canvas in self._canvases.values():
                 canvas.update()
 
@@ -8801,7 +8807,7 @@ class NexusMainWindow(QMainWindow):
             return
         self.transform_tool.setCurrentIndex(index)
         self._sync_transform_tool_actions(mode)
-        self._leave_view_tools()
+        self._leave_view_tools(keep_pivot=mode in ("move", "rotate"))
         self._schedule_session_save()
         for canvas in self._canvases.values():
             canvas.update()
@@ -9299,6 +9305,8 @@ class NexusMainWindow(QMainWindow):
 
     def _gizmo_origin(self, object_id: str):
         """The object's pivot, or the middle of the selected points, edges or polygons."""
+        if self._move_drag and self._move_drag.get("pivot"):
+            return self._move_drag["pivot"][0]
         if self.scene.selection_mode == "object" or self.scene.component_object_id != object_id:
             return object_world_origin(self.scene, object_id)
         if self._move_drag and "component" in self._move_drag and self._move_drag["tool"] != "move":
@@ -9309,6 +9317,11 @@ class NexusMainWindow(QMainWindow):
         vertices = self.scene.objects[object_id].mesh.vertices
         middle = tuple(sum(vertices[index][axis] for index in selected) / len(selected) for axis in range(3))
         return tuple(float(value) for value in world_points(object_world_matrix(self.scene, object_id), [middle])[0])
+
+    def _gizmo_axes(self, object_id: str):
+        if self._move_drag and self._move_drag.get("pivot"):
+            return self._move_drag["pivot"][1]
+        return object_world_axes(self.scene, object_id)
 
     def _gizmo_tool(self) -> str | None:
         """The handles to show: the chosen tool, or Move while Select is on and part of a mesh is picked."""
@@ -9356,7 +9369,7 @@ class NexusMainWindow(QMainWindow):
         size = self._gizmo_pixels(canvas, SIZE)
         length = size * meters
         axes = []
-        for axis in object_world_axes(self.scene, object_id):
+        for axis in self._gizmo_axes(object_id):
             end = project_world_point(
                 canvas.state, max(1, canvas.width()), max(1, canvas.height()),
                 tuple(origin[index] + axis[index] * length for index in range(3)),
@@ -9395,7 +9408,7 @@ class NexusMainWindow(QMainWindow):
 
     def _ring_directions(self, object_id: str):
         """65 directions around each axis; the cyclic order turns right-handed."""
-        basis = object_world_axes(self.scene, object_id)
+        basis = self._gizmo_axes(object_id)
         turns = [(math.cos(step * math.tau / 64), math.sin(step * math.tau / 64)) for step in range(65)]
         return [[tuple(cosine * basis[(axis + 1) % 3][i] + sine * basis[(axis + 2) % 3][i] for i in range(3))
                  for cosine, sine in turns] for axis in range(3)]
@@ -9450,7 +9463,11 @@ class NexusMainWindow(QMainWindow):
         component = self.scene.selection_mode != "object"
         if component and (self.scene.component_object_id != object_id or not component_vertices(self.scene)):
             return False
-        object_ids = [object_id] if component else self._selected_transform_roots()
+        placing = self.pivot_tools.on and not component
+        object_ids = ([object_id] if component else self.pivot_tools.begin() if placing
+                      else self._selected_transform_roots())
+        if not object_ids:
+            return False
         if any(target in self.scene.protected_components for target in object_ids):
             self.statusBar().showMessage("A selected object is protected; transform cancelled.", 3500)
             return False
@@ -9490,16 +9507,18 @@ class NexusMainWindow(QMainWindow):
             "readout": "",
             "source": grabbed.point if grabbed else self._gizmo_origin(object_id),
             "targets": None,
-            "copying": (copying or self._copy_next) and not component,
+            "copying": (copying or self._copy_next) and not component and not placing,
             "stand_ins": {},
             "original_states": {
                 target: (self.scene.objects[target].position, self.scene.objects[target].rotation_degrees,
                          self.scene.objects[target].scale)
-                for target in object_ids
+                for target in (() if placing else object_ids)
             },
             "dirty_before": self.dirty,
             "previewed": False,
         }
+        if placing:
+            self.pivot_tools.show(self._move_drag, "", None)
         if component:
             obj = self.scene.objects[object_id]
             if (obj.skin_binding is not None
@@ -9519,7 +9538,7 @@ class NexusMainWindow(QMainWindow):
             drag = self._move_drag
             # A copy may stick to the object it came from.
             drag["targets"] = self.snapping.others(
-                [] if drag["copying"] else object_ids,
+                [] if drag["copying"] or placing else object_ids,
                 (object_id, drag["component"][2]) if component else None)
         return True
 
@@ -9577,7 +9596,9 @@ class NexusMainWindow(QMainWindow):
             self._accumulate_rotation_drag(drag, point)
             operation_id, parameters = self._transform_operation(drag, canvas, point)
             self._restore_transform_drag(drag)
-            if parameters is not None and drag["copying"]:
+            if parameters is not None and "pivot" in drag:
+                self.pivot_tools.finish(drag, operation_id, parameters)
+            elif parameters is not None and drag["copying"]:
                 self._copy_next = False
                 self._refresh_tool_row()
                 change, value = {"move_object_world": ("move", "delta"), "rotate_object": ("rotate", "delta_degrees"),
@@ -9646,7 +9667,7 @@ class NexusMainWindow(QMainWindow):
             if abs(delta_angle) < 1e-6:
                 return "rotate_object", None
             delta = tuple(delta_angle if i == handle else 0.0 for i in range(3))
-            return "rotate_object", {"object_ids": drag["object_ids"], "delta_degrees": delta}
+            return "rotate_object", {"object_ids": drag["object_ids"], "delta_degrees": delta, "local": True}
         if handle == CENTER:
             exponent = (dx - dy) / 180.0
             used = (0, 1, 2)
@@ -9720,6 +9741,11 @@ class NexusMainWindow(QMainWindow):
         try:
             self._accumulate_rotation_drag(drag, point)
             operation_id, parameters = self._transform_operation(drag, canvas, point)
+            if "pivot" in drag:
+                self.pivot_tools.show(drag, operation_id, parameters)
+                for viewport in self._canvases.values():
+                    viewport.update()
+                return
             self._restore_transform_drag(drag)
             if parameters is not None and "component" in drag:
                 vertices = list(drag["original_vertices"])
@@ -9733,7 +9759,7 @@ class NexusMainWindow(QMainWindow):
                     if operation_id == "move_object_world":
                         translate_object_world(self.scene, object_id, parameters["delta"])
                     elif operation_id == "rotate_object":
-                        self.scene.rotate_object(object_id, parameters["delta_degrees"])
+                        self.scene.rotate_object(object_id, parameters["delta_degrees"], local=True)
                     else:
                         self.scene.scale_object(object_id, parameters["factors"])
             drag["previewed"] = parameters is not None
@@ -9952,6 +9978,7 @@ class NexusMainWindow(QMainWindow):
                 self.face_index.setValue(self.scene.selected_face_indices[0])
         self.shape_panel.refresh()
         self.smoothing_panel.refresh()
+        self.pivot_tools.refresh()
         self._refresh_tool_row()
         self._refresh_modifier_controls(active)
         self._sync_display_controls()
@@ -10926,8 +10953,10 @@ class NexusMainWindow(QMainWindow):
             self.statusBar().showMessage(
                 "New segments: the UV map no longer fits and was removed. Undo brings it back.", 8000)
 
-    def _leave_view_tools(self):
-        """End drawing, resizing and copying in the views before another tool starts."""
+    def _leave_view_tools(self, keep_pivot: bool = False):
+        """End drawing, resizing, copying and pivot placing before another tool starts."""
+        if not keep_pivot:
+            self.pivot_tools.set_on(False)
         self.shape_drawing.stop()
         self.shape_sizer.cancel()
         self.shape_sizer.on = False

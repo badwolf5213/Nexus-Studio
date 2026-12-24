@@ -990,8 +990,13 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "space": "world"}
 
         def rotate(scene: Scene, args: Mapping[str, Any]):
-            scene.rotate_object(args["object_id"], args["delta_degrees"])
+            scene.rotate_object(args["object_id"], args["delta_degrees"], local=bool(args.get("local", False)))
             return (), {"object_id": args["object_id"]}
+
+        def change_pivot(scene: Scene, args: Mapping[str, Any]):
+            from .pivots import set_pivot
+            return (), {"object_id": args["object_id"],
+                        "moved": set_pivot(scene, args["object_id"], args["action"], args.get("value"))}
 
         def scale(scene: Scene, args: Mapping[str, Any]):
             scene.scale_object(args["object_id"], args["factors"])
@@ -1872,7 +1877,8 @@ class OperationEngine:
             ("create_line", {"name", "points", "radius"}, {"sides"}, create_line, ()),
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
             ("move_object_world", {"object_id", "delta"}, set(), move_world, ("object_id",)),
-            ("rotate_object", {"object_id", "delta_degrees"}, set(), rotate, ("object_id",)),
+            ("rotate_object", {"object_id", "delta_degrees"}, {"local"}, rotate, ("object_id",)),
+            ("set_pivot", {"object_id", "action"}, {"value"}, change_pivot, ("object_id",)),
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
             ("set_object_modifiers", {"object_id", "modifiers"}, set(), set_modifiers, ("object_id",)),
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),

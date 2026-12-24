@@ -126,18 +126,21 @@ def _matrix_multiply(left, right):
                        for column in range(4)) for row in range(4))
 
 
-def _local_matrix(obj: SceneObject):
-    rx, ry, rz = (math.radians(value) for value in obj.rotation_degrees)
+def _rotation_rows(degrees):
+    rx, ry, rz = (math.radians(value) for value in degrees)
     cx, sx = math.cos(rx), math.sin(rx)
     cy, sy = math.cos(ry), math.sin(ry)
     cz, sz = math.cos(rz), math.sin(rz)
     # XYZ Euler, applied to column vectors: Rz * Ry * Rx.
-    rotation = (
+    return (
         (cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx),
         (sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx),
         (-sy, cy * sx, cy * cx),
     )
-    scale = obj.scale
+
+
+def _local_matrix(obj: SceneObject):
+    rotation, scale = _rotation_rows(obj.rotation_degrees), obj.scale
     linear = tuple(tuple(rotation[row][column] * scale[column] for column in range(3))
                    for row in range(3))
     return (
@@ -266,31 +269,69 @@ def relative_transform(scene: Scene, object_id: str, parent_id: str | None):
         local = np.linalg.solve(new_parent, np.array(matrices[object_id]))
     except np.linalg.LinAlgError as exc:
         raise ViewportRenderError("The parent has no usable size") from exc
-    linear = local[:3, :3]
-    lengths = np.linalg.norm(linear, axis=0)
-    if not np.isfinite(local).all() or not (lengths > 0.0).all():
-        raise ViewportRenderError(f"{obj.name} has no usable size")
-    signs = np.sign(obj.scale)  # keep the object mirrored on the axis it already was
-    if np.linalg.det(linear / lengths) * signs.prod() < 0.0:
-        signs[0] = -signs[0]
-    scale = lengths * signs
-    left, _sizes, right = np.linalg.svd(linear / scale)
-    turn = left @ right  # the nearest pure rotation
-    exact = bool(np.abs(turn * scale - linear).max() <= 1e-6 * lengths.max())
+    return closest_transform(local, obj.scale, obj.name)
+
+
+def rotation_matrix(degrees):
+    import numpy as np
+
+    return np.array(_rotation_rows(degrees))
+
+
+def _tidy(value) -> float:
+    value = float(value)
+    short = round(value, 9)
+    return short + 0.0 if abs(short - value) <= 1e-12 * max(1.0, abs(value)) else value
+
+
+def _rotation_degrees(turn) -> Vec3:
     flat = math.hypot(turn[0, 0], turn[1, 0])
     if flat > 1e-9:
         angles = (math.atan2(turn[2, 1], turn[2, 2]), math.atan2(-turn[2, 0], flat),
                   math.atan2(turn[1, 0], turn[0, 0]))
     else:
         angles = (math.atan2(-turn[1, 2], turn[1, 1]), math.atan2(-turn[2, 0], flat), 0.0)
+    return tuple(_tidy(math.degrees(angle)) for angle in angles)  # type: ignore[return-value]
 
-    def tidy(value) -> float:
-        value = float(value)
-        short = round(value, 9)
-        return short + 0.0 if abs(short - value) <= 1e-12 * max(1.0, abs(value)) else value
 
-    return (tuple(map(tidy, local[:3, 3])), tuple(tidy(math.degrees(angle)) for angle in angles),
-            tuple(map(tidy, scale)), exact)
+def closest_rotation(linear) -> Vec3:
+    """The rotation whose axes point as closely as possible along the columns of a matrix."""
+    import numpy as np
+
+    linear = np.array(linear, dtype=float)
+    linear /= np.linalg.norm(linear, axis=0)
+    left, _sizes, right = np.linalg.svd(linear)
+    if np.linalg.det(left @ right) < 0.0:
+        left[:, 2] = -left[:, 2]
+    return _rotation_degrees(left @ right)
+
+
+def turned_degrees(obj: SceneObject, delta) -> Vec3:
+    """The object's rotation after turning it around its own axes, the way its rings point."""
+    signs = [math.copysign(1.0, value) for value in obj.scale]
+    delta = [float(delta[i]) * signs[(i + 1) % 3] * signs[(i + 2) % 3] for i in range(3)]
+    turn = rotation_matrix(obj.rotation_degrees) @ rotation_matrix(delta)
+    simple = tuple(old + change for old, change in zip(obj.rotation_degrees, delta))
+    # Adding the numbers is often the same turn; then a full circle stays readable as 360.
+    return simple if abs(rotation_matrix(simple) - turn).max() <= 1e-12 else _rotation_degrees(turn)
+
+
+def closest_transform(local, scale, name: str):
+    """Split a matrix into (position, rotation, scale, whether they match it exactly)."""
+    import numpy as np
+
+    linear = local[:3, :3]
+    lengths = np.linalg.norm(linear, axis=0)
+    if not np.isfinite(local).all() or not (lengths > 0.0).all():
+        raise ViewportRenderError(f"{name} has no usable size")
+    signs = np.sign(scale)  # keep the object mirrored on the axis it already was
+    if np.linalg.det(linear / lengths) * signs.prod() < 0.0:
+        signs[0] = -signs[0]
+    scale = lengths * signs
+    left, _sizes, right = np.linalg.svd(linear / scale)
+    turn = left @ right  # the nearest pure rotation
+    exact = bool(np.abs(turn * scale - linear).max() <= 1e-6 * lengths.max())
+    return tuple(map(_tidy, local[:3, 3])), _rotation_degrees(turn), tuple(map(_tidy, scale)), exact
 
 
 def object_world_axes(scene: Scene, object_id: str) -> tuple[Vec3, Vec3, Vec3]:

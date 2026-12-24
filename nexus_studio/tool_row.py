@@ -105,8 +105,7 @@ class ToolRow(QWidget):
         self.percent = button("Percent Snap", "Scale in even steps (Ctrl+Shift+P)", window.percent_snap.toggle)
         layout.addWidget(self.snap_settings)
         layout.addSpacing(10)
-        self.done = button("Done", "Stop drawing shapes. A right click in the view does the same.",
-                           window.shape_drawing.stop, checkable=False)
+        self.done = button("Done", "", window._leave_view_tools, checkable=False)
         layout.addStretch(1)
         for box in (window.soft_enabled, window.angle_snap, window.percent_snap):
             box.toggled.connect(lambda _on: self.refresh())
@@ -125,6 +124,8 @@ class ToolRow(QWidget):
         self.smooth.setEnabled(chosen)
         self.angle.setChecked(window.angle_snap.isChecked())
         self.percent.setChecked(window.percent_snap.isChecked())
-        self.done.setVisible(window.shape_drawing.active)
+        self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on)
+        self.done.setToolTip("Stop placing the pivot" if window.pivot_tools.on else
+                             "Stop drawing shapes. A right click in the view does the same.")
         for canvas in window._canvases.values():
             canvas.update()

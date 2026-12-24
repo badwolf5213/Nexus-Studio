@@ -96,7 +96,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Element / Mesh island selection
 - [x] Boundary selection mode
 - [x] Local / Isolation mode
-- [ ] Pivot editing mode
+- [x] Pivot editing mode
 - [ ] Origin editing mode
 - [ ] Curve editing mode
 - [ ] Sculpt mode 🟡
@@ -264,24 +264,24 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] 🟡 Individual origins pivot (partly: believed to work this way, always on, no choice; not tested)
 - [ ] Active element pivot
 - [ ] World origin pivot
-- [ ] Custom pivot point
+- [x] Custom pivot point
 - [ ] 3D cursor or equivalent reference point
-- [ ] Move pivot independently
-- [ ] Rotate pivot independently
+- [x] Move pivot independently
+- [x] Rotate pivot independently
 - [ ] Set origin to geometry
 - [ ] Set geometry to origin
 - [ ] Set origin to selection
 - [ ] Set origin to cursor
 - [ ] Set origin to world center
 - [ ] Set origin to center of mass
-- [ ] Set origin to bounding box center
+- [x] Set origin to bounding box center
 - [ ] Set origin to object base
-- [ ] Snap pivot to vertex
-- [ ] Snap pivot to edge
-- [ ] Snap pivot to face
-- [ ] Reset pivot orientation
+- [x] Snap pivot to vertex
+- [x] Snap pivot to edge
+- [x] Snap pivot to face
+- [x] Reset pivot orientation
 - [ ] Temporary pivot override
-- [ ] Preserve geometry when changing origin
+- [x] Preserve geometry when changing origin
 
 ---
 
@@ -1789,7 +1789,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 23 | Shortest path selection | 🟠 | ❌ Missing |
 | 24 | Proportional editing | 🟠 | ✅ Done |
 | 25 | Individual origins transformation | 🔴 | 🟡 Partly: no choice; not tested |
-| 26 | Custom pivot placement | 🔴 | ❌ Missing |
+| 26 | Custom pivot placement | 🔴 | ✅ Done |
 | 27 | Editable object origin | 🔴 | ❌ Missing |
 | 28 | Normal-based transform orientation | 🔴 | ❌ Missing |
 | 29 | Custom transform orientations | 🟠 | ❌ Missing |

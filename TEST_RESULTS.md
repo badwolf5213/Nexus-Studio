@@ -1,5 +1,16 @@
 # Test results
 
+## Pivot tools (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **763 run, 763 passed, 0 failed, 0 skipped**. 16 tests are new, in `test_pivots.py`. Afterwards only the place of the "Pivot" label changed; the pivot, handle and appearance tests were run again.
+- Simulated mouse drags moved and turned a pivot, snapped it to a corner of its own object, and turned an object around it. The object and everything linked to it stayed still, also with uneven and mirrored scale.
+- Size and segments of a starter shape still work after its pivot moved. Undo and the saved project data keep the pivot.
+- Not possible, with a message: objects attached to a skeleton, cloth, and objects with a Mirror modifier.
+- Dragging a ring now turns a tilted object around the ring that was dragged. Before, the rotation numbers were simply added up, which could turn it another way. Copies made with a ring do the same.
+- The Pivot box and the handles were checked by eye in hidden pictures.
+
+Nobody has tried the pivot tools in the running app yet.
+
 ## Tool buttons moved out of the views (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **747 run, 747 passed, 0 failed, 0 skipped**.

@@ -1769,6 +1769,8 @@ class SceneObject:
     source_metadata: dict[str, Any] | None = None
     collada_skin_controller: ColladaSkinControllerData | None = None
     shape: dict[str, Any] | None = None  # size and segments it was made from, see shapes.py
+    # Three matrix rows from the mesh's starting space to the present one, once the pivot moved.
+    pivot: list[tuple[float, float, float, float]] | None = None
 
     @property
     def mirrored(self) -> bool:
@@ -1788,6 +1790,10 @@ class SceneObject:
         scale = _vector(self.scale, 3, "Object scale")
         if any(component == 0.0 for component in scale):
             raise SceneError("Object scale components must be non-zero")
+        if self.pivot is not None and (
+                not isinstance(self.pivot, list) or len(self.pivot) != 3
+                or any(_vector(row, 4, "Object pivot") is None for row in self.pivot)):
+            raise SceneError("Object pivot must contain three rows")
         if self.parent_id is not None and not isinstance(self.parent_id, str):
             raise SceneError("Parent ID must be a string or null")
         if type(self.hidden) is not bool:
@@ -1873,6 +1879,7 @@ class SceneObject:
             **({"collada_skin_controller": self.collada_skin_controller.to_dict()}
                if self.collada_skin_controller is not None else {}),
             **({"shape": copy.deepcopy(self.shape)} if self.shape is not None else {}),
+            **({"pivot": [list(row) for row in self.pivot]} if self.pivot is not None else {}),
         }
 
     @classmethod
@@ -1899,6 +1906,8 @@ class SceneObject:
             collada_skin_controller=(ColladaSkinControllerData.from_dict(data["collada_skin_controller"])
                                      if data.get("collada_skin_controller") is not None else None),
             shape=readable_record(data.get("shape")),
+            pivot=([_vector(row, 4, "Object pivot") for row in data["pivot"]]
+                   if isinstance(data.get("pivot"), (list, tuple)) else None),
         )
         obj.validate()
         return obj
@@ -4294,14 +4303,23 @@ class Scene:
         return len(chosen)
 
     def set_shape(self, object_id: str, settings: Mapping[str, Any]) -> bool:
-        """Rebuild a starter shape; its base stays in place. Return True if its UV map had to go."""
+        """Rebuild a starter shape; its base and a pivot placed by hand stay where they are.
+
+        Return True if its UV map had to go.
+        """
         obj, current = self._object(object_id), self.shape_settings(object_id)
         if current is None:
             raise SceneError("This object was changed by hand, so its starting size cannot be edited. Use Scale.")
         kind, before = current
         made = Scene().add_shape(kind, obj.name, {**before, **settings})
         rise = made.shape["settings"].get("height", 0.0) - before.get("height", 0.0)
-        if rise:
+        if obj.pivot is not None:
+            from .soft_selection import world_points
+            obj.pivot = [(*row[:3], row[3] + row[2] * rise / 2.0) for row in obj.pivot]
+            made.mesh.vertices = list(map(tuple, world_points(
+                [*obj.pivot, (0.0, 0.0, 0.0, 1.0)], made.mesh.vertices).tolist()))
+            made.shape["fingerprint"] = fingerprint(made.mesh.vertices, made.mesh.faces)
+        elif rise:
             from .viewport_render import _local_matrix
             matrix = _local_matrix(obj)
             obj.position = _vector(tuple(obj.position[row] + matrix[row][2] * rise / 2.0 for row in range(3)),
@@ -4359,7 +4377,7 @@ class Scene:
                 elif change == "move":
                     translate_object_world(self, twin_id, tuple(part * step for part in value))
                 elif change == "rotate":
-                    self.rotate_object(twin_id, tuple(part * step for part in value))
+                    self.rotate_object(twin_id, tuple(part * step for part in value), local=True)
                 else:
                     self.scale_object(twin_id, tuple(part ** step for part in value))
             made.extend(twins.values())
@@ -4510,9 +4528,15 @@ class Scene:
             "Resulting object position",
         )  # type: ignore[assignment]
 
-    def rotate_object(self, object_id: str, delta_degrees: Vec3) -> None:
+    def rotate_object(self, object_id: str, delta_degrees: Vec3, *, local: bool = False) -> None:
+        """Add to the rotation numbers, or with ``local`` turn around the object's own axes."""
         obj = self._object(object_id)
         dx, dy, dz = _vector(delta_degrees, 3, "Rotation delta")
+        if local:
+            from .viewport_render import turned_degrees
+            obj.rotation_degrees = _vector(turned_degrees(obj, (dx, dy, dz)), 3,
+                                           "Resulting object rotation")  # type: ignore[assignment]
+            return
         obj.rotation_degrees = _vector(
             tuple(current + delta for current, delta in zip(obj.rotation_degrees, (dx, dy, dz))),
             3,

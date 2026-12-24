@@ -12,6 +12,7 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF
 
+from .pivot_tools import TIPS as PIVOT_TIPS
 from .snap_tools import GRAB_TIP
 
 SIZE = 80.0  # length of an axis lying flat on the screen, in pixels
@@ -174,7 +175,8 @@ class EditGizmos:
             return GRAB_TIP
         if self.hover[0] == "size":
             return _SIZE_TIP
-        return _TIPS.get(self.canvas.window._gizmo_tool(), "")
+        tips = PIVOT_TIPS if self.canvas.window.pivot_tools.on else _TIPS
+        return tips.get(self.canvas.window._gizmo_tool(), "")
 
     # -- mouse ------------------------------------------------------------
 
@@ -418,6 +420,12 @@ class EditGizmos:
                 painter.drawEllipse(QPointF(*center), 6, 6)
             else:
                 painter.drawRect(QRectF(center[0] - 6, center[1] - 6, 12, 12))
+        if window.pivot_tools.on:
+            painter.setPen(QPen(_KNOB_COLOR, 2.4))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(*center), 11, 11)
+            if not dragging:
+                self._pill(painter, QPointF(center[0] + 16, center[1] + (RING + 8 if tool == "rotate" else 18)), "Pivot")
         if dragging and drag.get("readout"):
             painter.setFont(_font(12))
             width = QFontMetricsF(painter.font()).horizontalAdvance(drag["readout"]) + 14

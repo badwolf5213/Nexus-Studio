@@ -28,7 +28,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 
 - [x] Snap switch above the views: grid, points, middles, edges, faces, face centers and pivots, while moving, copying, drawing and resizing; drag an object by one of its corners
 - [x] Angle and percent snap
-- [ ] Pivot tools: move, center, align, reset
+- [x] Pivot tools in the Hierarchy tab: Affect Pivot Only with the Move and Rotate handles, Center, Align to Object or World, Reset; the pivot can snap to corners and edges
 - [ ] World, Local, View and Parent axes
 - [ ] Attach and Detach
 - [ ] Group, Ungroup, open and close groups
