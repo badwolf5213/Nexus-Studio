@@ -139,21 +139,24 @@ class ShapeDrawingTests(unittest.TestCase):
         self.assertEqual(count + 1, len(self.scene.objects))
         self.assertIn("create/draw_in_view", self.window._last_used_controls())
         self.window.shape_drawing.start("box")
-        self.assertEqual({"done", "snap"}, set(self._bar()))
+        done = self.window.tool_row.done
+        self.assertTrue(done.isVisibleTo(self.window))
+        done.click()
+        self.assertFalse(self.window.shape_drawing.active or done.isVisibleTo(self.window))
+        self.window.shape_drawing.start("box")
         self.window._set_transform_tool("move")
+        self.assertFalse(done.isVisibleTo(self.window))
         self.assertFalse(self.window.shape_drawing.active)
 
-    def _bar(self):
-        self.window.activate_viewport(self.canvas.state.viewport_id)
-        self.canvas.resize(500, 400)
-        return self.canvas._edit_gizmos.bar_items()
-
-    def _press_bar(self, name):
-        middle = self._bar()[name][0].center()
-        self._drag((middle.x(), middle.y()), (0, 0))
+    def test_a_made_up_name_from_an_earlier_session_is_not_reused(self):
+        self.window.draw_in_view.setChecked(False)
+        for left_over, expected in (("Sphere_002", "Plane"), ("My floor", "My floor")):
+            self.window.create_name.setText(left_over)
+            self._button("Plane")
+            self.assertEqual(expected, self._new().name)
 
     def test_size_handles_resize_once_and_keep_the_base(self):
-        self._press_bar("size")
+        self.window.tool_row.size.click()
         handles = {item[0].key: item for item in self.window.shape_sizer.handles(self.canvas)}
         self.assertEqual({"width", "height"}, set(handles))  # depth points at the viewer in Front
         low = object_bounds(self.scene, self.box.id)[0][2]
@@ -192,7 +195,7 @@ class ShapeDrawingTests(unittest.TestCase):
         self.scene.objects[self.box.id].mesh.vertices = list(self.scene.objects[self.box.id].mesh.vertices)
         self.window.refresh_scene()
         self.assertIn("edited by hand", panel.note.text())
-        self.assertNotIn("size", self._bar())
+        self.assertFalse(self.window.tool_row.size.isEnabled())
 
     def _copy_drag(self, answer, **kwargs):
         self.window._set_transform_tool("move") if self.window.transform_tool.currentData() == "select" else None
@@ -217,7 +220,7 @@ class ShapeDrawingTests(unittest.TestCase):
         self.assertEqual([self.box.id], list(self.scene.objects))
 
     def test_copy_button_shows_the_original_while_dragging_and_works_once(self):
-        self._press_bar("copy")
+        self.window.tool_row.copy.click()
         self.assertEqual("move", self.window.transform_tool.currentData())
         self.assertTrue(self.window._copy_next)
         _ask, during = self._copy_drag((1, "Table"), release=False)
@@ -227,7 +230,7 @@ class ShapeDrawingTests(unittest.TestCase):
         from PySide6.QtCore import Qt
         self.canvas._drag_button = Qt.MouseButton.NoButton
         self._copy_drag((1, "Table"))
-        self.assertFalse(self.window._copy_next)
+        self.assertFalse(self.window._copy_next or self.window.tool_row.copy.isChecked())
         self.assertEqual({"Box", "Table_001"}, {obj.name for obj in self.scene.objects.values()})
         self._copy_drag((1, "x"))  # an ordinary move again
         self.assertEqual(2, len(self.scene.objects))

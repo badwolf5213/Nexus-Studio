@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The Snap button in the views, its settings, and the marker on the spot things stick to.
+"""The snap switches, their settings, and the marker on the spot things stick to.
 
 As in 3ds Max there are three separate snaps: one for moving, one for turning and one for
-scaling. The Snap button always means the one for the tool in use.
+scaling. Their buttons are in the row above the views (tool_row.py).
 """
 
 from __future__ import annotations
@@ -11,14 +11,14 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QFormLayout, QLabel, QMenu, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
+    QCheckBox, QDoubleSpinBox, QFormLayout, QLabel, QVBoxLayout, QWidget,
 )
 
 from .snapping import POINTS, SnapGeometry
 from .soft_selection import component_vertices
 from .viewport_render import project_world_point
 
-# (kind, button, name of one, explanation, on from the start)
+# (kind, choice, name of one, explanation, on from the start)
 KINDS = (("grid", "Grid", "Grid", "Land on the steps of the grid when nothing else is near", True),
          ("vertex", "Points", "Point", "Stick to the corners of other objects", True),
          ("midpoint", "Middles", "Middle", "Stick to the middle of an edge", True),
@@ -27,10 +27,6 @@ KINDS = (("grid", "Grid", "Grid", "Land on the steps of the grid when nothing el
          ("center", "Face Centers", "Face center", "Stick to the middle of a polygon", False),
          ("pivot", "Pivots", "Pivot", "Stick to the pivot of another object", False))
 _NAMES = {kind: name for kind, _label, name, _tip, _on in KINDS}
-SNAP_TIP = ("Snap: move, turn or scale in exact steps. While moving, put the pointer on a corner of another "
-            "object to stick to it. To move an object by one of its corners, drag that corner.")
-ANGLE_TIP = "Drag left or right: how many degrees each step turns"
-PERCENT_TIP = "Drag left or right: how much each step scales"
 GRAB_TIP = "Drag this spot onto another object"
 _COLOR = QColor("#ffe14d")
 
@@ -46,23 +42,9 @@ class SnapTools:
 
     # -- switches ----------------------------------------------------------
 
-    def _toggle_for(self, tool):
-        window = self.window
-        return {"rotate": window.angle_snap, "scale": window.percent_snap}.get(tool, window.snap_toggle)
-
-    def current_tool(self) -> str:
-        """Which of the three snaps the Snap button means now."""
-        window = self.window
-        if window.shape_drawing.active or window.shape_sizer.on:
-            return "move"
-        tool = window.transform_tool.currentData()
-        return tool if tool in ("rotate", "scale") else "move"
-
-    def is_on(self, tool: str | None = None) -> bool:
-        return self._toggle_for(tool or self.current_tool()).isChecked()
-
-    def toggle(self):
-        self._toggle_for(self.current_tool()).toggle()
+    def is_on(self) -> bool:
+        """Whether moving and drawing snap. Turning and scaling have their own switches."""
+        return self.window.snap_toggle.isChecked()
 
     def kinds(self) -> set[str]:
         return {kind for kind, box in self.window.snap_kinds.items() if box.isChecked()}
@@ -116,7 +98,7 @@ class SnapTools:
         """Return the spot to stick to under the pointer, and mark it. ``None`` when there is none."""
         kinds = self.kinds() - {"grid"}
         found = None
-        if self.is_on("move") and kinds:
+        if self.is_on() and kinds:
             found = self._look(geometry or self.everything(), canvas, point, kinds)
         self.shown = found
         return found
@@ -217,16 +199,3 @@ class SnapPanel(QWidget):
         window._schedule_session_save()
         for canvas in window._canvases.values():
             canvas.update()
-
-
-def snap_menu_button(window) -> QToolButton:
-    button = QToolButton()
-    button.setText("Snap Settings ▾")
-    button.setToolTip("What to snap to, and the steps for turning and scaling")
-    button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-    menu = QMenu(button)
-    holder = QWidgetAction(menu)  # a panel instead of menu lines, so it stays open while choosing
-    holder.setDefaultWidget(SnapPanel(window))
-    menu.addAction(holder)
-    button.setMenu(menu)
-    return button

@@ -52,7 +52,7 @@ Phases run in order, and each one ends with a check you can do yourself. No date
 The tools a 3ds Max user expects, in five stages. The full checklist is in `MODELING_BASICS.md`.
 
 - [x] Dragging parts of a mesh, Soft Selection, 3ds Max keys and mouse, view cube
-- [x] 3ds Max style gizmos, a tool bar in the view, Soft Selection gizmo
+- [x] 3ds Max style gizmos, a tool row above the views, Soft Selection gizmo
 - [x] Drawing shapes in the view, resizing them later, segments, and copying by dragging
 - [ ] The rest of stage 1, then stages 2 to 5
 

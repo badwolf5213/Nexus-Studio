@@ -305,41 +305,42 @@ class SmoothControlsTests(unittest.TestCase):
     setUp, tearDown = _window_tests.setUp, _window_tests.tearDown
     _drag, _select_top = _window_tests._drag, _window_tests._select_top
 
-    def _click(self, name, move=(0, 0), release=True):
-        self.window.activate_viewport(self.canvas.state.viewport_id)
-        middle = self.canvas._edit_gizmos.bar_items()[name][0].center()
-        self._drag((middle.x(), middle.y()), move, release=release)
+    def _panel(self):
+        from nexus_studio.tool_row import SmoothMenuPanel
+        return next(iter(self.window.findChildren(SmoothMenuPanel)))
+
+    def _click(self, label):
+        from PySide6.QtWidgets import QPushButton
+        next(b for b in self._panel().findChildren(QPushButton) if b.text() == label).click()
 
     def _groups(self):
         return self.window.scene.objects[self.box.id].mesh.face_smoothing
 
-    def test_buttons_in_the_view_smooth_the_object(self):
-        self.assertNotIn("auto", self.canvas._edit_gizmos.bar_items())
-        self._click("smooth")
-        self._click("round")
+    def test_the_smooth_menu_smooths_the_object(self):
+        self._click("Make Smooth")
         self.assertEqual([1] * 6, self._groups())
-        self._click("sharp")
+        self._click("Make Sharp")
         self.assertEqual(FLAT, self._groups())
-        self._click("auto")
+        self._click("Auto Smooth")
         self.assertEqual(FLAT, self._groups())
-        self._click("smooth")
-        self.assertNotIn("auto", self.canvas._edit_gizmos.bar_items())
         self.assertEqual([], self.errors)
 
     def test_dragging_angle_shows_the_result_and_is_one_undo_step(self):
-        self._click("smooth")
+        slider = self._panel().slider
+        self.assertEqual(45, slider.value())
         steps = len(self.window.engine._undo)
-        self._click("angle", (110, 0), release=False)
+        slider.setSliderDown(True)
+        for value in (70, 100):
+            slider.setSliderPosition(value)
         self.assertEqual(100.0, self.window.smooth_angle.value())
         self.assertEqual([1] * 6, self._groups())
-        self.canvas._edit_gizmos.cancel()
-        self.assertEqual(45.0, self.window.smooth_angle.value())
-        self.assertEqual(FLAT, self._groups())
-        self._click("angle", (110, 0))
+        slider.setSliderDown(False)
         self.assertEqual([1] * 6, self._groups())
         self.assertEqual(steps + 1, len(self.window.engine._undo))
         self.window.engine.undo()
         self.assertEqual(FLAT, self._groups())
+        self.window.smooth_angle.setValue(30)
+        self.assertEqual(30, slider.value())
 
     def test_selected_polygons_and_the_32_groups(self):
         self._select_top("face")

@@ -1,5 +1,14 @@
 # Test results
 
+## Tool buttons moved out of the views (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **747 run, 747 passed, 0 failed, 0 skipped**.
+- Nikki opened 0.1.65 and did not want buttons inside the views. Copy, Size, Soft Selection, Smooth and the snap switches are now in one row above them. Tests press the real buttons and check that nothing is left in the bottom of a view.
+- New shapes no longer take an automatic name left over from an earlier session: a box had been named Sphere_002.
+- The new row and its two menus were checked by eye in hidden pictures.
+
+Nobody has tried the new row in the running app yet.
+
 ## Snapping (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **746 run, 746 passed, 0 failed, 0 skipped**. 19 tests are new, in `test_snapping.py`.

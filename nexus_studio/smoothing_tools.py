@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Smoothing buttons: the Smooth row in the views and the Smoothing section on the Modify tab."""
+"""Smoothing buttons: the Smooth button above the views and the Smoothing section on the Modify tab."""
 
 from __future__ import annotations
 
@@ -17,11 +17,10 @@ MODES = (("auto", "Auto Smooth", "Round off gentle corners and keep the sharp on
 
 
 class SmoothingTools:
-    """What the Smooth controls act on, shared by the views and the Modify tab."""
+    """What the Smooth controls act on, shared by the row above the views and the Modify tab."""
 
     def __init__(self, window):
         self.window = window
-        self.on = False  # the second row in the view is open
         self._before = None
 
     def target(self):
@@ -51,7 +50,7 @@ class SmoothingTools:
             done = {"auto": "Auto Smooth done", "smooth": "Made smooth", "sharp": "Made sharp"}[mode]
             self.window.statusBar().showMessage(f"{done}: {count:,} polygon{'' if count == 1 else 's'}", 4000)
 
-    # -- dragging Angle in a view: the result shows while dragging, and counts as one step for Undo
+    # -- dragging Angle: the result shows while dragging, and counts as one step for Undo
 
     def begin_angle(self):
         self._before = []
@@ -80,11 +79,6 @@ class SmoothingTools:
         self._restore()
         if moved:
             self.apply("auto")
-
-    def cancel_angle(self):
-        self._restore()
-        self.window._refresh_transform_preview()
-
 
 class SmoothingPanel(QWidget):
     """Auto Smooth, Make Smooth, Make Sharp and the 32 groups."""

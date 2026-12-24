@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Handles for editing inside a view, laid out like the 3ds Max gizmos.
 
-Move, Rotate and Scale handles sit on the selection. A small bar in the active
-view picks the tool and holds the Soft Selection controls, so nothing here
-needs a keyboard shortcut.
+Move, Rotate and Scale handles sit on the selection, with the Soft Selection ring and
+the Size squares beside them. The buttons are in the row above the views (tool_row.py).
 """
 
 from __future__ import annotations
@@ -13,8 +12,7 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF
 
-from .smoothing_tools import MODES
-from .snap_tools import ANGLE_TIP, GRAB_TIP, KINDS, PERCENT_TIP, SNAP_TIP
+from .snap_tools import GRAB_TIP
 
 SIZE = 80.0  # length of an axis lying flat on the screen, in pixels
 RING = 66.0  # radius of a turning ring
@@ -28,29 +26,11 @@ _KNOB_GRAB = 11.0
 _AXIS_COLORS = (QColor("#ff6159"), QColor("#62d178"), QColor("#589bff"))
 _LIT = QColor("#ffe14d")
 _KNOB_COLOR = QColor("#ffb347")
-_BAR_HEIGHT = 23.0
 
-_TOOLS = (("select", "Select", "Pick things without moving them"),
-          ("move", "Move", "Drag an arrow, a square between two arrows, or the middle"),
-          ("rotate", "Rotate", "Drag a colored ring to turn the selection"),
-          ("scale", "Scale", "Drag a colored box, or the middle to scale evenly"))
-_SOFT = ("soft", "Soft Selection", "Nearby points follow the selection, less and less with distance")
-_DIALS = (("falloff", "Falloff", "Drag left or right: how far the effect reaches"),
-          ("pinch", "Pinch", "Drag left or right: sharpens the top into a point"),
-          ("bubble", "Bubble", "Drag left or right: swells the sides outward"))
-_COPY = ("copy", "Copy", "Click, then drag an arrow, ring or box to place a copy. "
-         "Shift + drag does the same.")
-_RESIZE = ("size", "Size", "Drag the orange squares to change the size of this shape")
-_SMOOTH = ("smooth", "Smooth", "Open the smoothing buttons: round off curves or keep edges hard")
-_SMOOTHING = (("auto", "Auto Smooth", MODES[0][2]),
-              ("angle", "Angle", "Drag left or right: corners up to this angle look round"),
-              ("round", "Make Smooth", MODES[1][2]),
-              ("sharp", "Make Sharp", MODES[2][2]))
-_SNAP = ("snap", "Snap", SNAP_TIP)
-_SNAP_KINDS = tuple((f"snap_{kind}", label, tip) for kind, label, _name, tip, _on in KINDS)
-_SNAP_STEPS = (("snap_angle", "Angle", ANGLE_TIP), ("snap_percent", "Percent", PERCENT_TIP))
-_DRAGGED = ("falloff", "pinch", "bubble", "angle", "snap_angle", "snap_percent")  # controls in the bar that hold a value
-_DONE = ("done", "Done Drawing", "Stop drawing shapes")
+_TIPS = {"move": "Drag an arrow, a square between two arrows, or the middle",
+         "rotate": "Drag a colored ring to turn the selection",
+         "scale": "Drag a colored box, or the middle to scale evenly"}
+_SIZE_TIP = "Drag the orange squares to change the size of this shape"
 _KNOB_TIP = "Drag to make the soft area bigger or smaller"
 
 
@@ -123,11 +103,10 @@ class EditGizmos:
 
     def __init__(self, canvas):
         self.canvas = canvas
-        self.hover = None  # ("bar", name), ("knob",), ("size", setting) or ("handle", part)
+        self.hover = None  # ("knob",), ("size", setting), ("grab", spot) or ("handle", part)
         self.held = None
         self._start = QPointF()
         self._start_value = 0.0
-        self._start_distance = 0.0
 
     # -- what is on screen ------------------------------------------------
 
@@ -139,76 +118,6 @@ class EditGizmos:
 
     def _part_level(self) -> bool:
         return self.canvas.window.scene.selection_mode != "object"
-
-    def bar_items(self) -> dict[str, tuple[QRectF, str]]:
-        """Return the place and text of every control in the bar, wrapped to the view's width."""
-        canvas, window = self.canvas, self.canvas.window
-        drawing = window.shape_drawing.active
-        if (not (drawing or self._editing()) or window.layout.active_viewport_id != canvas.state.viewport_id
-                or canvas.width() < 300 or canvas.height() < 270):
-            return {}
-        metrics = QFontMetricsF(_font(12))
-        rows = [[(name, label, label) for name, label, _tip in _TOOLS]]
-        if drawing:
-            rows = [[(_DONE[0], _DONE[1], _DONE[1])]]
-        elif not self._part_level():
-            if window.shape_sizer.settings() is not None:
-                rows[0].append((_RESIZE[0], _RESIZE[1], _RESIZE[1]))
-            rows[0].append((_COPY[0], _COPY[1], _COPY[1]))
-        else:
-            rows[0].append((_SOFT[0], _SOFT[1], _SOFT[1]))
-            if window.soft_enabled.isChecked() and not window.smoothing_tools.on:  # one extra row at a time
-                rows.append([(name, f"{label} {self._dial(name).value():.2f}", f"{label} -000.00")
-                             for name, label, _tip in _DIALS])
-        low = canvas.height() < 340  # room for one set of extra buttons at a time
-        if not drawing and not (low and len(rows) > 1):
-            rows[0].append((_SMOOTH[0], _SMOOTH[1], _SMOOTH[1]))
-            if window.smoothing_tools.on:
-                if low:
-                    rows[0] = rows[0][-1:]
-                rows.append([(name, f"{label} {window.smooth_angle.value():.0f}°", f"{label} 000°")
-                             if name == "angle" else (name, label, label) for name, label, _tip in _SMOOTHING])
-        if not (low and not drawing and (window.smoothing_tools.on or len(rows) > 1)):
-            rows[0].append((_SNAP[0], _SNAP[1], _SNAP[1]))
-            if window.snapping.is_on() and len(rows) == 1:
-                rows.append(self._snap_row())
-        # Centered along the bottom, filled upward, and above the color legends when those are shown.
-        lines = []
-        for number, row in enumerate(rows):
-            if number and row[0][0].startswith("snap_") and canvas.height() < 340 + 27 * len(lines):
-                break  # no room here; Snap Settings in the top bar has them too
-            line, used = [], 0.0
-            for name, text, widest in row:
-                width = metrics.horizontalAdvance(widest) + (30 if name in _DRAGGED else 16)
-                if line and used + width > canvas.width() - 16:
-                    lines.append((line, used))
-                    line, used = [], 0.0
-                line.append((name, text, width))
-                used += width + 4
-            lines.append((line, used))
-        legend = window._active_weight_visualization() or window._active_fit_visualization()
-        y = canvas.height() - (66.0 if legend else 8.0) - _BAR_HEIGHT
-        items = {}
-        for line, used in lines:
-            x = (canvas.width() - used + 4) / 2
-            for name, text, width in line:
-                items[name] = (QRectF(x, y, width, _BAR_HEIGHT), text)
-                x += width + 4
-            y -= _BAR_HEIGHT + 4
-        return items
-
-    def _snap_row(self):
-        window, tool = self.canvas.window, self.canvas.window.snapping.current_tool()
-        if tool == "rotate":
-            return [("snap_angle", f"Angle {window.angle_step.value():g}°", "Angle 000.0°")]
-        if tool == "scale":
-            return [("snap_percent", f"Percent {window.percent_step.value():.0f}", "Percent 000")]
-        return [(name, label, label) for name, label, _tip in _SNAP_KINDS]
-
-    def _dial(self, name: str):
-        window = self.canvas.window
-        return {"falloff": window.soft_falloff, "pinch": window.soft_pinch, "bubble": window.soft_bubble,
-                "snap_angle": window.angle_step, "snap_percent": window.percent_step}[name]
 
     def soft_ring(self):
         """Return (center, radius, knob, pixels per meter) of the Falloff ring, or ``None``."""
@@ -222,7 +131,6 @@ class EditGizmos:
         if shape is None:
             return None
         center, radius, scale = shape
-        items = self.bar_items().values()
         # Keep the knob clear of the arrows and inside the view, wherever the ring itself is.
         reach = max(radius, SIZE + 22.0)
         for shrink in (1.0, 0.75, 0.5, 0.35):
@@ -230,18 +138,14 @@ class EditGizmos:
                 distance = max(SIZE + 22.0, reach * shrink)
                 knob = (center[0] + distance * math.cos(math.radians(degrees)),
                         center[1] + distance * math.sin(math.radians(degrees)))
-                if (14 <= knob[0] <= canvas.width() - 100 and 14 <= knob[1] <= canvas.height() - 14
-                        and not any(rect.adjusted(-12, -12, 12, 12).contains(QPointF(*knob)) for rect, _ in items)):
+                if (14 <= knob[0] <= canvas.width() - 100 and 14 <= knob[1] <= canvas.height() - 14):
                     return center, radius, knob, scale
         return center, radius, None, scale
 
     def at(self, point: QPointF):
-        """Return what the pointer is on; the bar comes first, then the handles, then the ring's knob."""
+        """Return what the pointer is on; the handles come first, then the ring's knob."""
         if self.canvas._view_controls.button_at(point) is not None:
             return None
-        for name, (rect, _text) in self.bar_items().items():
-            if rect.contains(point):
-                return ("bar", name)
         if not self._editing() or self.canvas.window.shape_drawing.active:
             return None
         for handle, spot, _world, _direction in self.canvas.window.shape_sizer.handles(self.canvas):
@@ -269,13 +173,8 @@ class EditGizmos:
         if self.hover[0] == "grab":
             return GRAB_TIP
         if self.hover[0] == "size":
-            return _RESIZE[2]
-        if self.hover[0] == "handle":
-            tool = self.canvas.window._gizmo_tool()
-            return next((tip for name, _label, tip in _TOOLS if name == tool), "")
-        return next(tip for name, _label, tip in (*_TOOLS, _SOFT, *_DIALS, _COPY, _RESIZE, _SMOOTH, *_SMOOTHING, _SNAP,
-                                              *_SNAP_KINDS, *_SNAP_STEPS, _DONE)
-                    if name == self.hover[1])
+            return _SIZE_TIP
+        return _TIPS.get(self.canvas.window._gizmo_tool(), "")
 
     # -- mouse ------------------------------------------------------------
 
@@ -292,37 +191,10 @@ class EditGizmos:
         if found[0] == "size" and not window.shape_sizer.begin(self.canvas, found[1], event.position()):
             return False
         self.held, self._start = found, event.position()
-        if found[0] == "size":
-            pass
-        elif found[0] == "knob":
-            center, _radius, knob, scale = self.soft_ring()
+        if found[0] == "knob":
+            center, _radius, _knob, scale = self.soft_ring()
             self._start_value = window.soft_falloff.value()
-            self._start_distance = math.hypot(knob[0] - center[0], knob[1] - center[1])
             self._center, self._scale = center, scale
-        elif found[1] == "snap":
-            window.snapping.toggle()
-        elif found[1] in ("falloff", "pinch", "bubble", "snap_angle", "snap_percent"):
-            self._start_value = self._dial(found[1]).value()
-        elif found[1].startswith("snap_"):
-            window.snap_kinds[found[1][5:]].toggle()
-        elif found[1] == "angle":
-            self._start_value = window.smooth_angle.value()
-            window.smoothing_tools.begin_angle()
-        elif found[1] == "smooth":
-            window.smoothing_tools.on = not window.smoothing_tools.on
-        elif found[1] in ("auto", "round", "sharp"):
-            window.smoothing_tools.apply({"round": "smooth"}.get(found[1], found[1]))
-        elif found[1] == "soft":
-            window.soft_enabled.toggle()
-            window.smoothing_tools.on = False
-        elif found[1] == "copy":
-            window.toggle_copy_next()
-        elif found[1] == "size":
-            window.shape_sizer.toggle()
-        elif found[1] == "done":
-            window.shape_drawing.stop()
-        else:
-            window._set_transform_tool(found[1])
         event.accept()
         self.canvas.update()
         return True
@@ -336,11 +208,10 @@ class EditGizmos:
             hover = self.at(event.position())
             if hover != self.hover:
                 self.hover = hover
-                if hover is None or hover[0] == "bar" and hover[1] not in _DRAGGED:
+                if hover is None:
                     self._plain_cursor()
                 else:
-                    self.canvas.setCursor(Qt.CursorShape.SizeHorCursor if hover[0] == "bar"
-                                          else Qt.CursorShape.SizeAllCursor)
+                    self.canvas.setCursor(Qt.CursorShape.SizeAllCursor)
                 self.canvas.update()
         return False
 
@@ -354,7 +225,6 @@ class EditGizmos:
 
     def _drag(self, position: QPointF):
         window = self.canvas.window
-        travel = position - self._start
         if self.held[0] == "size":
             window.shape_sizer.move(position)
         elif self.held[0] == "knob":
@@ -363,18 +233,6 @@ class EditGizmos:
             change = math.hypot(now.x(), now.y()) - math.hypot(start.x(), start.y())
             window.soft_falloff.setValue(max(window.soft_falloff.minimum(),
                                              self._start_value + change / self._scale))
-        elif self.held[1] == "falloff":
-            window.soft_falloff.setValue(self._start_value * math.exp(travel.x() / 100.0))
-        elif self.held[1] in ("pinch", "bubble"):
-            self._dial(self.held[1]).setValue(self._start_value + travel.x() / 100.0)
-        elif self.held[1] in ("snap_angle", "snap_percent"):  # whole, handy steps
-            dial = self._dial(self.held[1])
-            dial.setValue(max(5.0, 5.0 * round((self._start_value + travel.x() / 4.0) / 5.0))
-                          if abs(travel.x()) >= 4 else self._start_value)
-        elif self.held[1] == "angle":
-            value = max(0.0, min(180.0, round(self._start_value + travel.x() / 2.0)))
-            if value != window.smooth_angle.value():
-                window.smoothing_tools.drag_angle(value)
 
     def release(self, event) -> bool:
         if self.held is None:
@@ -383,10 +241,6 @@ class EditGizmos:
             if self.held[0] == "size":
                 self.held = None
                 self.canvas.window.shape_sizer.finish()
-            elif self.held[1:] == ("angle",):
-                self.held = None
-                window = self.canvas.window
-                window.smoothing_tools.finish_angle(window.smooth_angle.value() != self._start_value)
             self.stop()
         event.accept()
         return True
@@ -395,12 +249,8 @@ class EditGizmos:
         """Put back the value a running drag started from."""
         if self.held is None:
             return False
-        if self.held[0] == "knob" or self.held[1] == "falloff":
+        if self.held[0] == "knob":
             self.canvas.window.soft_falloff.setValue(self._start_value)
-        elif self.held[1] in ("pinch", "bubble", "snap_angle", "snap_percent"):
-            self._dial(self.held[1]).setValue(self._start_value)
-        elif self.held[1] == "angle":
-            self.canvas.window.smooth_angle.setValue(self._start_value)
         self.stop()
         return True
 
@@ -414,8 +264,6 @@ class EditGizmos:
         if self.held is not None:
             if self.held[0] == "size":
                 self.canvas.window.shape_sizer.cancel()
-            elif self.held[1:] == ("angle",):
-                self.canvas.window.smoothing_tools.cancel_angle()
             self.held = None
             self.canvas.update()
 
@@ -428,13 +276,11 @@ class EditGizmos:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             drawing.draw(painter, self.canvas)
             self._draw_snap(painter)
-            self._draw_bar(painter)
-            items = self.bar_items()
-            if items:  # what to do next, right above the button
+            if self.canvas.window.layout.active_viewport_id == self.canvas.state.viewport_id:  # what to do next
                 text = drawing.readout() or drawing.hint()
                 painter.setFont(_font(12))
                 width = QFontMetricsF(painter.font()).horizontalAdvance(text) + 14
-                self._pill(painter, QPointF((self.canvas.width() - width) / 2, min(rect.top() for rect, _text in items.values()) - 26), text)
+                self._pill(painter, QPointF((self.canvas.width() - width) / 2, self.canvas.height() - 28), text)
             painter.restore()
             return
         if not self._editing():
@@ -448,7 +294,6 @@ class EditGizmos:
         except (ValueError, KeyError, ArithmeticError):
             pass  # nothing selected, or the selection is out of sight
         self._draw_snap(painter)
-        self._draw_bar(painter)
         painter.restore()
 
     def _draw_snap(self, painter: QPainter):
@@ -456,28 +301,6 @@ class EditGizmos:
         marked = self.canvas.window.snapping.draw(painter, self.canvas, self.canvas.window.snapping.shown or held)
         if marked:
             self._pill(painter, *marked)
-
-    def _draw_bar(self, painter: QPainter):
-        window = self.canvas.window
-        painter.setFont(_font(12))
-        for name, (rect, text) in self.bar_items().items():
-            here = ("bar", name) in (self.hover, self.held)
-            on = {**{f"snap_{kind}": box.isChecked() for kind, box in window.snap_kinds.items()},
-                  "snap": window.snapping.is_on(), "soft": window.soft_enabled.isChecked(), "copy": window._copy_next,
-                  "size": window.shape_sizer.on, "smooth": window.smoothing_tools.on}.get(name, name == window.transform_tool.currentData()
-                                                     and not window.shape_sizer.on)
-            painter.setPen(QPen(QColor("#ffffff") if here else QColor("#39c9b7"), 1.2))
-            painter.setBrush(QColor("#1f9a8e") if on else QColor("#1f5f66") if here else QColor("#14343b"))
-            painter.drawRoundedRect(rect, 5, 5)
-            painter.setPen(QColor("#ffffff"))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
-            if name in _DRAGGED:  # little arrows: this one is dragged sideways
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(_KNOB_COLOR)
-                middle = rect.center().y()
-                for tip, back in ((rect.left() + 4, rect.left() + 9), (rect.right() - 4, rect.right() - 9)):
-                    painter.drawPolygon(QPolygonF([QPointF(tip, middle), QPointF(back, middle - 4),
-                                                   QPointF(back, middle + 4)]))
 
     def _draw_size_handles(self, painter: QPainter):
         window = self.canvas.window

@@ -2,7 +2,7 @@
 
 Nexus Studio should cover the basics a 3ds Max user expects when building homes, cars, furniture, clothing and avatars for virtual worlds. This list came from reading the standalone app's code on 2026-12-23, not from older status notes. New tools follow the 3ds Max way of working unless there is a clear reason not to. The Nexus tabs with their open-and-close groups stay as they are, every tool should make sense to a complete beginner, and OpenSim compatibility comes first.
 
-**Gizmos first.** Every editing tool needs a handle to drag or a button in the view. A keyboard shortcut is an extra, never the only way.
+**Gizmos first.** Every editing tool needs a handle to drag or a button in the row above the views. No buttons inside the views, apart from the view cube. A keyboard shortcut is an extra, never the only way.
 
 A checked box means the tool exists in the code and has automatic tests. It does not mean someone has tried it in the running app.
 
@@ -10,7 +10,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 
 - [x] Move, Rotate and Scale handles on vertices, edges, borders, polygons and elements
 - [x] 3ds Max style gizmos: arrows, two-axis squares, scale boxes, rings, yellow highlight, live values
-- [x] Tool bar in the active view: Select, Move, Rotate, Scale, Soft Selection
+- [x] Tool buttons above the views: Select, Move, Rotate, Scale, Copy, Size, Soft Selection, Smooth, Snap
 - [x] Soft Selection gizmo: drag the Falloff ring, or the Falloff, Pinch and Bubble controls
 - [x] Soft Selection: Falloff, Pinch, Bubble, Edge Distance, Affect Backfacing, color display
 - [x] Keys Q W E R, 1 to 6, T B F L P, Z, G, S, F3, F4, Alt+W
@@ -26,7 +26,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 
 ## Stage 2: Accuracy and organizing
 
-- [x] Snap button in the view: grid, points, middles, edges, faces, face centers and pivots, while moving, copying, drawing and resizing; drag an object by one of its corners
+- [x] Snap switch above the views: grid, points, middles, edges, faces, face centers and pivots, while moving, copying, drawing and resizing; drag an object by one of its corners
 - [x] Angle and percent snap
 - [ ] Pivot tools: move, center, align, reset
 - [ ] World, Local, View and Parent axes
@@ -40,7 +40,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 
 ## Stage 3: Polygon tools
 
-- [x] Smoothing groups: Smooth button in the view, Auto Smooth with a draggable Angle, Make Smooth, Make Sharp, all 32 groups, Select By Group
+- [x] Smoothing groups: Smooth button above the views, Auto Smooth with an Angle slider, Make Smooth, Make Sharp, all 32 groups, Select By Group
 - [x] Smoothing kept through edits, `.nexus` files, import (BLEND, DAE, glTF, OBJ, 3DS, Maya ASCII), export (DAE, OBJ) and Live Mesh
 - [x] Extrude, inset, bevel edges, bridge, cap, weld, loop cut, edge loop
 - [ ] Extrude, inset, bevel and chamfer by dragging, with a live preview

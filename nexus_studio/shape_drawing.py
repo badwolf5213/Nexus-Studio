@@ -90,6 +90,7 @@ class ShapeDrawing:
         for canvas in window._canvases.values():
             canvas.setCursor(Qt.CursorShape.CrossCursor)
             canvas.update()
+        window._refresh_tool_row()
         window.statusBar().showMessage(self.hint())
 
     def stop(self):
@@ -101,6 +102,7 @@ class ShapeDrawing:
         for canvas in self.window._canvases.values():
             canvas.unsetCursor()
             canvas.update()
+        self.window._refresh_tool_row()
         self.window.statusBar().clearMessage()
 
     def step_back(self):

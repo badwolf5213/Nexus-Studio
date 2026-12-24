@@ -27,6 +27,7 @@ _LIGHT_STYLE_COLORS = {
     "#263b47": "#cdc8bb",
     "#1a2832": "#e6e2d7",  # tabs
     "#a9bdc8": "#55626a",
+    "#5b6f7a": "#a19c8e",
     "#20434a": "#cfe6e1",
     "#35c3b0": "#1f8a7e",
     "#18242d": "#fbf9f4",  # boxes to type in

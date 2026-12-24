@@ -25,7 +25,8 @@ QToolButton, QPushButton { background: #20313c; color: #e4eef3; border: 1px soli
   border-radius: 3px; padding: 5px 8px; }
 QToolButton:hover, QPushButton:hover { background: #29444e; border-color: #38b9aa; }
 QPushButton:pressed { background: #176d67; }
-QToolBar QToolButton:checked { background: #176d67; border-color: #38c5b3; }
+QToolBar QToolButton:checked, ToolRow QToolButton:checked { background: #176d67; border-color: #38c5b3; }
+ToolRow QToolButton:disabled { background: #15222b; color: #5b6f7a; border-color: #263b47; }
 QTabWidget::pane { border: 1px solid #263b47; }
 QTabBar::tab { background: #1a2832; color: #a9bdc8; padding: 7px 9px; border: 1px solid #263b47; }
 QTabBar::tab:selected { color: #f1fbfc; background: #20434a; border-bottom: 2px solid #35c3b0; }

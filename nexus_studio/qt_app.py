@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+import re
 import hashlib
 import json
 import logging
@@ -53,7 +54,9 @@ from .appearance import style_color, style_sheet, view_color
 from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
-from .snap_tools import SnapTools, snap_menu_button
+from .shapes import SHAPES
+from .snap_tools import SnapTools
+from .tool_row import ToolRow
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
 from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box
@@ -1290,6 +1293,7 @@ class NexusMainWindow(QMainWindow):
         self._build_alice_panel()
         self._build_menus()
         self._build_quick_access_toolbar()
+        self._build_tool_row()
         self._build_view_keys()
         self.resizeDocks([self.command_dock], [300], Qt.Orientation.Horizontal)
         self._default_workspace_state = self.saveState(1)
@@ -8642,6 +8646,16 @@ class NexusMainWindow(QMainWindow):
         except Exception as exc:
             self._append_alice_message("Nyx error", redact_error(exc))
 
+    def _build_tool_row(self):
+        self.snap_toggle = QCheckBox("Snap")
+        self.snap_toggle.setToolTip("Move and draw in exact places: on the grid, or on the corners of other objects (S)")
+        self.snap_spacing = self._number(0.25, 0.0001, 100_000.0)
+        self.snap_spacing.setPrefix("m ")
+        self.snap_spacing.setMaximumWidth(88)
+        self.snap_spacing.setToolTip("Grid step for snapping, in meters")
+        self.tool_row = ToolRow(self)
+        self.centralWidget().layout().insertWidget(1, self.tool_row)
+
     def _build_quick_access_toolbar(self):
         toolbar = QToolBar("Quick Access")
         toolbar.setObjectName("NexusQuickAccessToolbar")
@@ -8684,16 +8698,6 @@ class NexusMainWindow(QMainWindow):
         loop.triggered.connect(self.insert_loop_cut)
         toolbar.addAction(loop)
         toolbar.addSeparator()
-        self.snap_toggle = QCheckBox("Snap")
-        self.snap_toggle.setToolTip("Move and draw in exact places: on the grid, or on the corners of other objects (S)")
-        toolbar.addWidget(self.snap_toggle)
-        self.snap_spacing = self._number(0.25, 0.0001, 100_000.0)
-        self.snap_spacing.setPrefix("m ")
-        self.snap_spacing.setMaximumWidth(88)
-        self.snap_spacing.setToolTip("Grid step for snapping, in meters")
-        toolbar.addWidget(self.snap_spacing)
-        toolbar.addWidget(snap_menu_button(self))
-        toolbar.addSeparator()
         toolbar.addWidget(QLabel("Shading"))
         self.shading = QComboBox()
         for label, value in (("Solid", "solid"), ("Wireframe", "wireframe"),
@@ -8704,7 +8708,7 @@ class NexusMainWindow(QMainWindow):
         self.shading.setMaximumWidth(150)
         toolbar.addWidget(self.shading)
         self.display_menu_button = QToolButton()
-        self.display_menu_button.setText("Display ▾")
+        self.display_menu_button.setText("Display")
         self.display_menu_button.setToolTip("Viewport shading, grid, overlays and object visibility")
         self.display_menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.display_menu = QMenu(self.display_menu_button)
@@ -9511,7 +9515,7 @@ class NexusMainWindow(QMainWindow):
                 self.report_error(str(exc))
                 return False
             self._move_drag["original_vertices"] = obj.mesh.vertices
-        if tool == "move" and self.snapping.is_on("move"):
+        if tool == "move" and self.snapping.is_on():
             drag = self._move_drag
             # A copy may stick to the object it came from.
             drag["targets"] = self.snapping.others(
@@ -9575,6 +9579,7 @@ class NexusMainWindow(QMainWindow):
             self._restore_transform_drag(drag)
             if parameters is not None and drag["copying"]:
                 self._copy_next = False
+                self._refresh_tool_row()
                 change, value = {"move_object_world": ("move", "delta"), "rotate_object": ("rotate", "delta_degrees"),
                                  "scale_object": ("scale", "factors")}[operation_id]
                 # Ask after the mouse button is fully released, or the view would keep the mouse.
@@ -9623,7 +9628,7 @@ class NexusMainWindow(QMainWindow):
                 parts = [(axis, amount) for axis, amount in zip(world, delta) if abs(amount) > 1e-9]
             else:
                 parts = self._axis_travel(drag, used, dx, dy)
-            if target is None and self.snapping.is_on("move") and "grid" in self.snapping.kinds():
+            if target is None and self.snapping.is_on() and "grid" in self.snapping.kinds():
                 parts = [(axis, self._snapped_travel(drag["source"], axis, amount)) for axis, amount in parts]
             delta = tuple(sum(axis[i] * amount for axis, amount in parts) for i in range(3))
             drag["readout"] = ("  ".join(f"{name} {amount:+.3f} m" for name, (_axis, amount)
@@ -9947,6 +9952,7 @@ class NexusMainWindow(QMainWindow):
                 self.face_index.setValue(self.scene.selected_face_indices[0])
         self.shape_panel.refresh()
         self.smoothing_panel.refresh()
+        self._refresh_tool_row()
         self._refresh_modifier_controls(active)
         self._sync_display_controls()
         self._refresh_uv_controls(active)
@@ -10894,7 +10900,9 @@ class NexusMainWindow(QMainWindow):
     def _new_shape_name(self, kind: str) -> tuple[str, bool]:
         """Return the name for a new shape and whether Nexus made it up."""
         entered = self.create_name.text().strip() or "Object"
-        if entered not in ("Object", self._last_generated_create_name):
+        # A name Nexus made up in an earlier session is not one the user chose.
+        made_up = re.fullmatch(rf"({'|'.join(SHAPES)})_\d{{3,}}", entered, re.IGNORECASE)
+        if entered not in ("Object", self._last_generated_create_name) and not made_up:
             return entered, False
         taken = {obj.name for obj in self.scene.objects.values()}
         name, number = kind.title(), 1
@@ -10926,6 +10934,11 @@ class NexusMainWindow(QMainWindow):
         self._copy_next = False
         self.snapping.clear()
         self._stop_rotate_view()
+        self._refresh_tool_row()
+
+    def _refresh_tool_row(self):
+        if hasattr(self, "tool_row"):  # built last
+            self.tool_row.refresh()
 
     def toggle_copy_next(self):
         """The Copy button: the next drag with a handle makes copies."""
@@ -10934,6 +10947,7 @@ class NexusMainWindow(QMainWindow):
         if wanted and self.transform_tool.currentData() == "select":
             self._set_transform_tool("move")
         self._copy_next = wanted
+        self._refresh_tool_row()
         self.statusBar().showMessage("Copy: drag an arrow, ring or box to place the first copy" if wanted else "", 6000)
 
     def _ask_copies(self, name: str) -> tuple[int, str] | None:

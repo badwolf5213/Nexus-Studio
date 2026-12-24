@@ -218,43 +218,15 @@ class SnapWindowTests(unittest.TestCase):
         self._drag(center, (45, 0))
         np.testing.assert_allclose(self.scene.objects[self.box.id].scale, (1.25,) * 3)
 
-    def test_the_button_means_the_tool_in_use(self):
-        gizmos = self.canvas._edit_gizmos
-        self.canvas.resize(900, 700)
-
-        def click(name, move=(0, 0)):
-            middle = gizmos.bar_items()[name][0].center()
-            self._drag((middle.x(), middle.y()), move)
-
-        self.assertIn("snap_vertex", gizmos.bar_items())
-        click("snap_vertex")
-        self.assertFalse(self.window.snap_kinds["vertex"].isChecked())
-        click("snap")
-        self.assertFalse(self.window.snap_toggle.isChecked())
-        self.assertNotIn("snap_vertex", gizmos.bar_items())
-        self.window._set_transform_tool("rotate")
-        click("snap")
-        self.assertTrue(self.window.angle_snap.isChecked())
-        self.assertFalse(self.window.snap_toggle.isChecked())
-        click("snap_angle", (40, 0))
-        self.assertEqual(15.0, self.window.angle_step.value())
-        self.window._set_transform_tool("scale")
-        click("snap")
-        click("snap_percent", (-60, 0))
-        self.assertEqual(5.0, self.window.percent_step.value())
-        self.canvas.grab()
-        for key in ("S", "A", "Ctrl+Shift+P"):
+    def test_the_three_snaps_have_their_own_switches(self):
+        row = self.window.tool_row
+        row.angle.click()
+        self.assertTrue(self.window.angle_snap.isChecked() and row.angle.isChecked())
+        self.assertFalse(self.window.percent_snap.isChecked())
+        self.window._view_keys["Ctrl+Shift+P"].activated.emit()
+        self.assertTrue(row.percent.isChecked())
+        for key in ("S", "A"):
             self.assertIn(key, self.window._view_keys)
-
-    def test_the_bar_fits_small_views(self):
-        for size in ((300, 270), (300, 340), (418, 388), (900, 700)):
-            self.canvas.resize(*size)
-            rects = [rect for rect, _text in self.canvas._edit_gizmos.bar_items().values()]
-            for number, rect in enumerate(rects):
-                self.assertTrue(rect.left() >= 0 and rect.right() <= size[0] and rect.bottom() <= size[1])
-                self.assertFalse(any(rect.intersects(other) for other in rects[:number]))
-                for name in ("left", "right", "up", "down", "reset"):
-                    self.assertFalse(rect.intersects(self.canvas._view_controls.button_rect(name)), (size, name))
 
     def test_drawing_starts_on_a_corner(self):
         self.window.shape_drawing.start("plane")

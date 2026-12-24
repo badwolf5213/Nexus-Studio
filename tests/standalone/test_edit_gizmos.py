@@ -22,10 +22,6 @@ class EditGizmoTests(unittest.TestCase):
         self.window.activate_viewport(self.canvas.state.viewport_id)
         return self.canvas._edit_gizmos
 
-    def _middle(self, name):
-        middle = self._gizmos().bar_items()[name][0].center()
-        return middle.x(), middle.y()
-
     def _hover(self, point):
         from PySide6.QtCore import QEvent, QPointF, Qt
         from PySide6.QtGui import QMouseEvent
@@ -116,38 +112,34 @@ class EditGizmoTests(unittest.TestCase):
         self._drag(self.window._transform_gizmo(self.canvas)[1][2][0], (0, 0))
         self.assertEqual(chosen, self.scene.selected_vertex_indices)
 
-    def test_bar_picks_tools_and_soft_selection(self):
-        self.assertNotIn("soft", self._gizmos().bar_items())
-        for tool in ("move", "rotate", "scale", "select"):
-            self._drag(self._middle(tool), (0, 0))
-            self.assertEqual(tool, self.window.transform_tool.currentData())
-        self.assertEqual([self.box.id], self.scene.selected_object_ids)
-        self._select_top()
-        self.assertNotIn("falloff", self._gizmos().bar_items())
-        self._drag(self._middle("soft"), (0, 0))
-        self.assertTrue(self.window.soft_enabled.isChecked())
-        self.window.soft_falloff.setValue(0.5)
-        self._drag(self._middle("falloff"), (100, 0))
-        self.assertAlmostEqual(0.5 * np.e, self.window.soft_falloff.value(), places=2)
-        for dial in ("pinch", "bubble"):
-            self._drag(self._middle(dial), (50, 0))
-            self.assertAlmostEqual(0.5, getattr(self.window, f"soft_{dial}").value())
-        self.assertTrue(self.scene.selected_vertex_indices)
-        self.assertEqual([], self.errors)
-
-    def test_bar_stays_inside_the_view_and_clear_of_the_cube(self):
+    def test_no_buttons_cover_the_views(self):
+        self.window.snap_toggle.setChecked(True)
         self._select_top()
         self.window.soft_enabled.setChecked(True)
-        for size, smoothing in (((300, 270), False), ((300, 270), True), ((300, 340), True), ((418, 388), True), ((1400, 900), True)):
-            self.canvas.resize(*size)
-            self.window.smoothing_tools.on = smoothing
-            rects = [rect for rect, _text in self._gizmos().bar_items().values()]
-            self.assertEqual((5 if size[1] < 340 else 11) if smoothing else 8, len(rects))
-            for number, rect in enumerate(rects):
-                self.assertTrue(rect.left() >= 0 and rect.right() <= size[0] and rect.bottom() <= size[1])
-                self.assertFalse(any(rect.intersects(other) for other in rects[:number]))
-                for name in ("left", "right", "up", "down", "reset"):
-                    self.assertFalse(rect.intersects(self.canvas._view_controls.button_rect(name)), (size, name))
+        for x in range(20, 480, 12):
+            self.assertIsNone(self._hover((x, 385)), x)
+
+    def test_the_row_above_the_views_holds_the_tools(self):
+        row = self.window.tool_row
+        self.assertIs(self.window.centralWidget().layout().itemAt(1).widget(), row)
+        self.assertTrue(row.copy.isEnabled() and row.size.isEnabled() and row.smooth.isEnabled())
+        self.assertFalse(row.soft.isEnabled())
+        self._select_top()
+        self.assertFalse(row.copy.isEnabled() or row.size.isEnabled())
+        row.soft.click()
+        self.assertTrue(self.window.soft_enabled.isChecked() and row.soft.isChecked())
+        self.window.soft_enabled.setChecked(False)  # the same switch on the Modify tab
+        self.assertFalse(row.soft.isChecked())
+        self.assertTrue(self.scene.selected_vertex_indices)
+        self.window.scene.set_object_selection([])
+        self.window.refresh_scene()
+        self.assertFalse(row.copy.isEnabled() or row.smooth.isEnabled())
+        self.assertEqual([], self.errors)
+
+    def test_the_row_is_no_wider_than_the_row_over_it(self):
+        layout = self.window.centralWidget().layout()
+        self.window.shape_drawing.start("box")  # with the Done button showing
+        self.assertLessEqual(self.window.tool_row.minimumSizeHint().width(), layout.itemAt(0).minimumSize().width())
 
     def test_falloff_ring_can_be_dragged_and_escape_puts_it_back(self):
         from PySide6.QtCore import Qt
