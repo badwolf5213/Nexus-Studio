@@ -53,6 +53,7 @@ from .appearance import style_color, style_sheet, view_color
 from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
+from .snap_tools import SnapTools, snap_menu_button
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
 from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box
@@ -1217,6 +1218,7 @@ class NexusMainWindow(QMainWindow):
         self.shape_drawing = ShapeDrawing(self)
         self.shape_sizer = ShapeSizer(self)
         self.smoothing_tools = SmoothingTools(self)
+        self.snapping = SnapTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -1560,6 +1562,11 @@ class NexusMainWindow(QMainWindow):
             "soft/use_edges": self.soft_use_edges,
             "soft/edge_distance": self.soft_edge_distance,
             "soft/backfacing": self.soft_backfacing,
+            **{f"snap/{kind}": box for kind, box in self.snap_kinds.items()},
+            "snap/angle": self.angle_snap,
+            "snap/angle_step": self.angle_step,
+            "snap/percent": self.percent_snap,
+            "snap/percent_step": self.percent_step,
             "modifier/type": self.modifier_type,
             "modifier/axis": self.modifier_axis,
             "modifier/mirror_merge": self.modifier_mirror_merge,
@@ -8678,13 +8685,14 @@ class NexusMainWindow(QMainWindow):
         toolbar.addAction(loop)
         toolbar.addSeparator()
         self.snap_toggle = QCheckBox("Snap")
-        self.snap_toggle.setToolTip("Snap Move Handle translations to the world-space increment")
+        self.snap_toggle.setToolTip("Move and draw in exact places: on the grid, or on the corners of other objects (S)")
         toolbar.addWidget(self.snap_toggle)
         self.snap_spacing = self._number(0.25, 0.0001, 100_000.0)
         self.snap_spacing.setPrefix("m ")
         self.snap_spacing.setMaximumWidth(88)
-        self.snap_spacing.setToolTip("World-space move increment in meters")
+        self.snap_spacing.setToolTip("Grid step for snapping, in meters")
         toolbar.addWidget(self.snap_spacing)
+        toolbar.addWidget(snap_menu_button(self))
         toolbar.addSeparator()
         toolbar.addWidget(QLabel("Shading"))
         self.shading = QComboBox()
@@ -9428,9 +9436,12 @@ class NexusMainWindow(QMainWindow):
 
     def _begin_transform_drag(self, canvas: ViewportCanvas, point: QPointF, *, copying: bool = False) -> bool:
         tool = self._gizmo_tool()
-        axis_index = self._gizmo_handle_at(canvas, point)
+        axis_index, grabbed = self._gizmo_handle_at(canvas, point), None
         if axis_index is None:
-            return False
+            grabbed = self.snapping.grab_at(canvas, point)  # a corner of the selection moves it freely
+            if grabbed is None:
+                return False
+            axis_index = CENTER
         object_id = self.scene.active_object_id
         component = self.scene.selection_mode != "object"
         if component and (self.scene.component_object_id != object_id or not component_vertices(self.scene)):
@@ -9473,6 +9484,8 @@ class NexusMainWindow(QMainWindow):
             "ring_orientation": ring_orientation,
             "ring_line": ring_line,
             "readout": "",
+            "source": grabbed.point if grabbed else self._gizmo_origin(object_id),
+            "targets": None,
             "copying": (copying or self._copy_next) and not component,
             "stand_ins": {},
             "original_states": {
@@ -9498,6 +9511,12 @@ class NexusMainWindow(QMainWindow):
                 self.report_error(str(exc))
                 return False
             self._move_drag["original_vertices"] = obj.mesh.vertices
+        if tool == "move" and self.snapping.is_on("move"):
+            drag = self._move_drag
+            # A copy may stick to the object it came from.
+            drag["targets"] = self.snapping.others(
+                [] if drag["copying"] else object_ids,
+                (object_id, drag["component"][2]) if component else None)
         return True
 
     def _component_positions(self, drag, operation_id: str, parameters: dict):
@@ -9539,6 +9558,8 @@ class NexusMainWindow(QMainWindow):
         """Apply the drag. False means the pointer never moved, so it was only a click."""
         drag = self._move_drag
         self._move_drag = None
+        if drag is not None:
+            QTimer.singleShot(0, self, self.snapping.clear)
         if drag is None or canvas.state.viewport_id != drag["viewport_id"]:
             if drag is not None:
                 self._restore_transform_drag(drag)
@@ -9591,7 +9612,10 @@ class NexusMainWindow(QMainWindow):
         used = handle if isinstance(handle, tuple) else () if handle == CENTER else (handle,)
         names = " ".join("XYZ"[index] for index in used)
         if tool == "move":
-            if handle == CENTER:
+            target = self.snapping.target(canvas, point, drag["targets"]) if drag["targets"] is not None else None
+            if target is not None:
+                parts = self._travel_to(drag, used, target.point)
+            elif handle == CENTER:
                 delta = viewport_drag_delta(
                     canvas.state, max(1, canvas.width()), max(1, canvas.height()), drag["origin"], dx, dy,
                 )
@@ -9599,8 +9623,8 @@ class NexusMainWindow(QMainWindow):
                 parts = [(axis, amount) for axis, amount in zip(world, delta) if abs(amount) > 1e-9]
             else:
                 parts = self._axis_travel(drag, used, dx, dy)
-            if self.snap_toggle.isChecked():
-                parts = [(axis, self._snapped_travel(drag["origin"], axis, amount)) for axis, amount in parts]
+            if target is None and self.snapping.is_on("move") and "grid" in self.snapping.kinds():
+                parts = [(axis, self._snapped_travel(drag["source"], axis, amount)) for axis, amount in parts]
             delta = tuple(sum(axis[i] * amount for axis, amount in parts) for i in range(3))
             drag["readout"] = ("  ".join(f"{name} {amount:+.3f} m" for name, (_axis, amount)
                                          in zip((["XYZ"[i] for i in used]), parts)) if used else
@@ -9610,6 +9634,9 @@ class NexusMainWindow(QMainWindow):
             return "move_object_world", {"object_ids": drag["object_ids"], "delta": delta}
         if tool == "rotate":
             delta_angle = drag["accumulated_angle"]
+            if self.angle_snap.isChecked():
+                step = self.angle_step.value()
+                delta_angle = round(delta_angle / step) * step
             drag["readout"] = f"{names} {delta_angle:+.1f}\u00b0"
             if abs(delta_angle) < 1e-6:
                 return "rotate_object", None
@@ -9622,6 +9649,9 @@ class NexusMainWindow(QMainWindow):
             along = [sum(drag["axes"][index][2][i] for index in used) for i in range(2)]
             exponent = (dx * along[0] + dy * along[1]) / (100.0 * max(1e-6, math.hypot(*along)))
         factor = math.exp(max(-4.0, min(4.0, exponent)))
+        if self.percent_snap.isChecked():
+            step = self.percent_step.value()
+            factor = max(1.0, round(factor * 100.0 / step)) * step / 100.0
         factors = tuple(factor if i in used else 1.0 for i in range(3))
         drag["readout"] = f"{names} {factor * 100:.0f} %".strip()
         if abs(factor - 1.0) < 1e-8:
@@ -9639,6 +9669,20 @@ class NexusMainWindow(QMainWindow):
         (ax, ay), (bx, by) = steps
         area = ax * by - ay * bx
         return [(world[0], (dx * by - dy * bx) / area), (world[1], (ax * dy - ay * dx) / area)]
+
+    @staticmethod
+    def _travel_to(drag, used, target):
+        """How far to go so the held spot meets ``target``, or lines up with it on the dragged axes."""
+        wanted = [target[i] - drag["source"][i] for i in range(3)]
+        if not used:
+            return [((1.0, 0.0, 0.0), wanted[0]), ((0.0, 1.0, 0.0), wanted[1]), ((0.0, 0.0, 1.0), wanted[2])]
+        axes = [drag["axes"][index][1] for index in used]
+        along = [sum(axis[i] * wanted[i] for i in range(3)) for axis in axes]
+        if len(axes) == 1:
+            return [(axes[0], along[0])]
+        lean = sum(axes[0][i] * axes[1][i] for i in range(3))  # 0 unless a parent skews the axes
+        return [(axes[0], (along[0] - lean * along[1]) / (1.0 - lean * lean)),
+                (axes[1], (along[1] - lean * along[0]) / (1.0 - lean * lean))]
 
     def _snapped_travel(self, origin, axis, amount: float) -> float:
         """Snap along the dragged axis only, so the other directions never jump.
@@ -9727,6 +9771,7 @@ class NexusMainWindow(QMainWindow):
     def _cancel_transform_drag(self, canvas: ViewportCanvas | None = None):
         drag = self._move_drag
         self._move_drag = None
+        self.snapping.clear()
         if drag is None:
             return
         self._restore_transform_drag(drag)
@@ -10258,7 +10303,8 @@ class NexusMainWindow(QMainWindow):
             "T": view("top"), "B": view("bottom"), "F": view("front"), "L": view("left"), "P": view("perspective"),
             "Z": self.frame_selected_or_all, "Alt+W": self.maximize_active, "F3": shade,
             "F4": lambda: self.edged_faces_action.toggle(), "G": lambda: self.grid_display_action.toggle(),
-            "S": lambda: self.snap_toggle.toggle(), "Ctrl+Y": self._redo_action().trigger,
+            "S": lambda: self.snap_toggle.toggle(), "A": lambda: self.angle_snap.toggle(),
+            "Ctrl+Shift+P": lambda: self.percent_snap.toggle(), "Ctrl+Y": self._redo_action().trigger,
         }
         for key, level in zip("123456", ("vertex", "edge", "border", "face", "element", "object")):
             keys[key] = lambda chosen=level: self.set_edit_level(chosen)
@@ -10878,6 +10924,7 @@ class NexusMainWindow(QMainWindow):
         self.shape_sizer.cancel()
         self.shape_sizer.on = False
         self._copy_next = False
+        self.snapping.clear()
         self._stop_rotate_view()
 
     def toggle_copy_next(self):

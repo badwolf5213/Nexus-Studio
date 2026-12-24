@@ -97,6 +97,7 @@ class ShapeDrawing:
             return
         self.kind = None
         self._reset()
+        self.window.snapping.clear()
         for canvas in self.window._canvases.values():
             canvas.unsetCursor()
             canvas.update()
@@ -131,6 +132,10 @@ class ShapeDrawing:
         self.canvas, self._press, self._anchor = canvas, point, spot
 
     def move(self, canvas, point: QPointF, *, square: bool = False):
+        if self.canvas is None and self.window.snap_toggle.isChecked():  # show where the shape would start
+            before = self.window.snapping.shown
+            if self.window.snapping.target(canvas, point) != before:
+                self._show()
         if canvas is not self.canvas:
             return
         try:
@@ -157,13 +162,14 @@ class ShapeDrawing:
     def _spot(self, canvas, point):
         """Return where the pointer meets the drawing plane, along its right and up directions."""
         right, up, normal, _turn = drawing_frame(canvas.state)
-        world = drawing_point(canvas.state, *_size(canvas), point.x(), point.y(), normal)
+        target = self.window.snapping.target(canvas, point)  # its shadow on the plane, as the base lies there
+        world = target.point if target else drawing_point(
+            canvas.state, *_size(canvas), point.x(), point.y(), normal)
         if world is None:
             return None
         spot = [sum(world[i] * axis[i] for i in range(3)) for axis in (right, up)]
-        if self.window.snap_toggle.isChecked():
-            step = self.window.snap_spacing.value()
-            spot = [round(value / step) * step for value in spot]
+        if self.window.snap_toggle.isChecked() and target is None:
+            spot = [self.window.snapping.step(value) for value in spot]
         return tuple(spot)
 
     def _measure_first(self, point, square) -> bool:
@@ -197,13 +203,15 @@ class ShapeDrawing:
         base = tuple(right[i] * self._base[0] + up[i] * self._base[1] for i in range(3))
         upward = QPointF(0.0, self._pivot.y() - point.y())
         amount = _travel_along(self.canvas, base, normal, self._pivot, point) if self.kind != "torus" else None
+        target = self.window.snapping.target(self.canvas, point) if amount is not None else None
         if amount is None:  # the plane faces the viewer, or this size has no direction: use up and down
             toward = _travel_along(self.canvas, base, view_axes(self.canvas.state)[1], QPointF(),
                                    QPointF(0.0, -upward.y()))
             amount = toward or 0.0
-        if self.window.snap_toggle.isChecked():
-            step = self.window.snap_spacing.value()
-            amount = round(amount / step) * step
+        if target is not None:  # as high as that spot
+            amount = sum(target.point[i] * normal[i] for i in range(3))
+        elif self.window.snap_toggle.isChecked():
+            amount = self.window.snapping.step(amount)
         settings = dict(self.settings)
         if self.kind == "torus":
             settings["minor_radius"] = max(_SMALLEST, 0.1 * settings["major_radius"] + amount)
@@ -331,7 +339,8 @@ class ShapeSizer:
         handle, _spot, world, direction = next(item for item in self.handles(canvas) if item[0].key == key)
         self.drag = {"canvas": canvas, "handle": handle, "world": world, "direction": direction, "start": point,
                      "object": obj, "before": (obj.mesh, obj.shape, obj.position), "settings": self.settings()[1],
-                     "dirty": window.dirty, "new": None}
+                     "dirty": window.dirty, "new": None,
+                     "targets": window.snapping.others([obj.id]) if window.snap_toggle.isChecked() else None}
         return True
 
     def move(self, point: QPointF):
@@ -340,10 +349,14 @@ class ShapeSizer:
         if travel is None:
             return
         handle = drag["handle"]
+        target = window.snapping.target(drag["canvas"], point, drag["targets"]) if drag["targets"] else None
+        if target is not None:  # grow until level with that spot
+            direction = drag["direction"]
+            travel = (sum((target.point[i] - drag["world"][i]) * direction[i] for i in range(3))
+                      / sum(part * part for part in direction))
         value = drag["settings"][handle.key] + travel * handle.ratio
-        if window.snap_toggle.isChecked():
-            step = window.snap_spacing.value()
-            value = max(step, round(value / step) * step)
+        if target is None and window.snap_toggle.isChecked() and "grid" in window.snapping.kinds():
+            value = max(window.snap_spacing.value(), window.snapping.step(value))
         value = max(_SMALLEST, value)
         self._restore()
         try:
@@ -361,6 +374,7 @@ class ShapeSizer:
         drag = self.drag
         self._restore()
         self.drag = None
+        self.window.snapping.clear()
         if drag["new"] is not None and drag["new"] != drag["settings"][drag["handle"].key]:
             self.window.apply_shape_setting(drag["handle"].key, drag["new"])
         self.window._refresh_transform_preview()
@@ -369,6 +383,7 @@ class ShapeSizer:
         if self.drag is not None:
             self._restore()
             self.drag = None
+            self.window.snapping.clear()
             self.window._refresh_transform_preview()
 
 

@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 373 |
+| Done | 387 |
 | 🟡 Partly | 124 |
 | 🟠 Wrong | 0 |
-| Missing | 909 |
+| Missing | 895 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -292,19 +292,19 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Grid snapping
 - [x] Increment snapping
 - [x] Absolute grid snapping
-- [ ] Vertex snapping
-- [ ] Edge snapping
-- [ ] Edge midpoint snapping
-- [ ] Face snapping
-- [ ] Face center snapping
-- [ ] Surface snapping
-- [ ] Object origin snapping
+- [x] Vertex snapping
+- [x] Edge snapping
+- [x] Edge midpoint snapping
+- [x] Face snapping
+- [x] Face center snapping
+- [x] Surface snapping
+- [x] Object origin snapping
 - [ ] Bounding box snapping
 - [ ] Intersection snapping
 - [ ] Perpendicular snapping
-- [ ] Angle snapping
-- [ ] Rotation snapping
-- [ ] Scale snapping
+- [x] Angle snapping
+- [x] Rotation snapping
+- [x] Scale snapping
 - [ ] Snap to cursor
 - [ ] Cursor to selection
 - [ ] Selection to cursor
@@ -316,9 +316,9 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Snap while creating geometry
 - [ ] Temporary snapping override
 - [x] Configurable snapping distance
-- [ ] Snap target highlighting
-- [ ] Exclude selected geometry from snapping
-- [ ] Multiple snap targets
+- [x] Snap target highlighting
+- [x] Exclude selected geometry from snapping
+- [x] Multiple snap targets
 
 ### Alignment 🟠
 
@@ -376,7 +376,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Space vertices evenly
 - [ ] Align vertices
 - [ ] Project vertices onto surface
-- [ ] Snap vertices together
+- [x] Snap vertices together
 - [ ] 🟡 Shrink / Fatten along normals (partly: only in the clothing fit tools)
 - [ ] Vertex crease
 - [x] Vertex weight editing
@@ -1794,7 +1794,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 28 | Normal-based transform orientation | 🔴 | ❌ Missing |
 | 29 | Custom transform orientations | 🟠 | ❌ Missing |
 | 30 | Exact numerical dimensions | 🔴 | 🟡 Partly: starter shapes only |
-| 31 | Vertex, edge and face snapping | 🔴 | ❌ Missing |
+| 31 | Vertex, edge and face snapping | 🔴 | ✅ Done |
 | 32 | Apply transformations | 🔴 | ❌ Missing |
 | 33 | Negative scale normal correction | 🔴 | ✅ Done |
 | 34 | Live mirror with center clipping | 🔴 | 🟡 Partly: a modifier that joins the middle, no clipping |

@@ -26,8 +26,8 @@ A checked box means the tool exists in the code and has automatic tests. It does
 
 ## Stage 2: Accuracy and organizing
 
-- [ ] Snap to vertex, edge, midpoint, face and pivot (today only grid steps for Move)
-- [ ] Angle and percent snap
+- [x] Snap button in the view: grid, points, middles, edges, faces, face centers and pivots, while moving, copying, drawing and resizing; drag an object by one of its corners
+- [x] Angle and percent snap
 - [ ] Pivot tools: move, center, align, reset
 - [ ] World, Local, View and Parent axes
 - [ ] Attach and Detach

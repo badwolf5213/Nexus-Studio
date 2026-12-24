@@ -1,5 +1,16 @@
 # Test results
 
+## Snapping (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **746 run, 746 passed, 0 failed, 0 skipped**. 19 tests are new, in `test_snapping.py`.
+- Simulated mouse drags joined two boxes corner to corner, lined one up along a single arrow, moved single points, copied against the original, drew a shape from a corner and resized one level with a corner.
+- Spots covered by a surface are skipped, except in Wireframe.
+- With 43,200 polygons in sight, finding the spot under the pointer took about 22 ms.
+- Hidden pictures of the marker and the Snap buttons were checked by eye, drawn as outlines without the 3D surfaces.
+- Two older tests changed because the bar has one more button.
+
+Nobody has tried snapping in the running app yet.
+
 ## Extrude, materials, linking and mirrored exports (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **727 run, 727 passed, 0 failed, 0 skipped**. 13 tests are new, in `test_modeling_results.py`.

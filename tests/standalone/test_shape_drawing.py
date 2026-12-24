@@ -139,7 +139,7 @@ class ShapeDrawingTests(unittest.TestCase):
         self.assertEqual(count + 1, len(self.scene.objects))
         self.assertIn("create/draw_in_view", self.window._last_used_controls())
         self.window.shape_drawing.start("box")
-        self.assertEqual({"done"}, set(self._bar()))
+        self.assertEqual({"done", "snap"}, set(self._bar()))
         self.window._set_transform_tool("move")
         self.assertFalse(self.window.shape_drawing.active)
 
