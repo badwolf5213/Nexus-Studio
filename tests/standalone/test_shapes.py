@@ -50,6 +50,52 @@ class ShapeTests(unittest.TestCase):
         self.assertEqual(((-1, -1.5, -2), (1, 1.5, 2)), tuple(map(tuple, object_bounds(scene, box.id))))
         self.assertAlmostEqual(24, _volume(box.mesh))
 
+    def test_new_shapes_have_the_right_size_and_volume(self):
+        sizes = {"width": 2.0, "depth": 3.0, "height": 4.0}
+        pyramid = {"width_segments": 2, "depth_segments": 3, "height_segments": 4}
+        slices = {"depth_segments": 3, "height_segments": 4}
+        for kind, settings, volume, faces in (
+                ("pyramid", {**sizes, **pyramid}, 8.0, 6 + 10 * 4), ("pyramid", sizes, 8.0, 5),
+                ("prism", {**sizes, **slices}, 12.0, 3 * 9 + 8), ("prism", {**sizes, "ridge": 0.0}, 12.0, 5),
+                ("prism", {**sizes, "ridge": 100.0, **slices}, 12.0, 35), ("wedge", {**sizes, **slices}, 12.0, 35),
+                ("wedge", sizes, 12.0, 5)):
+            with self.subTest(kind, settings=settings):
+                scene = Scene()
+                obj = scene.add_shape(kind, "Shape", settings)
+                self.assertAlmostEqual(volume, _volume(obj.mesh))
+                self.assertEqual(faces, len(obj.mesh.faces))
+                np.testing.assert_allclose(object_bounds(scene, obj.id), ((-1, -1.5, -2), (1, 1.5, 2)), atol=1e-12)
+                for face in obj.mesh.faces:  # every polygon is flat
+                    points = np.array([obj.mesh.vertices[index] for index in face])
+                    self.assertLess(np.linalg.svd(points - points.mean(axis=0))[1][2] if len(face) > 3 else 0.0, 1e-9)
+        ridge = max(Scene().add_shape("prism", "Roof", {**sizes, "ridge": 25.0}).mesh.vertices, key=lambda v: v[2])
+        self.assertAlmostEqual(-0.5, ridge[0])
+        slope = max(Scene().add_shape("wedge", "Ramp", sizes).mesh.vertices, key=lambda v: v[2])
+        self.assertAlmostEqual(1.0, slope[0])
+
+    def test_tube_has_a_hole_and_a_wall(self):
+        tube = Scene().add_shape("tube", "Tube", {"radius": 1.0, "inner_radius": 0.5, "height": 2.0, "segments": 512})
+        self.assertAlmostEqual(2.0 * np.pi * 0.75, _volume(tube.mesh), places=3)
+        self.assertAlmostEqual(0.5, min(np.hypot(x, y) for x, y, _z in tube.mesh.vertices))
+        thin = Scene().add_shape("tube", "Tube", {"radius": 1.0, "inner_radius": 5.0})
+        self.assertAlmostEqual(0.98, thin.shape["settings"]["inner_radius"])
+
+    def test_rounded_box_is_round_and_keeps_its_size(self):
+        scene = Scene()
+        size = np.array((2.0, 3.0, 4.0))
+        obj = scene.add_shape("rounded_box", "Box", {
+            "width": 2.0, "depth": 3.0, "height": 4.0, "rounding": 0.5, "rounding_segments": 12, "width_segments": 3})
+        np.testing.assert_allclose(object_bounds(scene, obj.id), (-size / 2, size / 2), atol=1e-12)
+        points = np.array(obj.mesh.vertices)
+        inner = np.clip(points, -(size / 2 - 0.5), size / 2 - 0.5)
+        np.testing.assert_allclose(np.linalg.norm(points - inner, axis=1), 0.5)  # exactly round everywhere
+        core = size - 1.0
+        exact = (core.prod() + 2 * 0.5 * (core[0] * core[1] + core[1] * core[2] + core[0] * core[2])
+                 + np.pi * 0.25 * core.sum() + 4 / 3 * np.pi * 0.125)
+        self.assertAlmostEqual(exact, _volume(obj.mesh), delta=0.01 * exact)
+        small = scene.add_shape("rounded_box", "Cushion", {"height": 0.2, "rounding": 9.0})
+        self.assertAlmostEqual(0.098, scene.shape_settings(small.id)[1]["rounding"])
+
     def test_resizing_keeps_the_base_in_place_and_survives_saving(self):
         scene = Scene()
         box = scene.add_box("Box", (1, 1, 1))
@@ -114,6 +160,15 @@ class ShapeTests(unittest.TestCase):
             for handle in size_handles(kind, scene.shape_settings(obj.id)[1]):
                 self.assertIn(handle.key, default_settings(kind))
                 self.assertTrue(all(low[i] - 1e-9 <= handle.place[i] <= high[i] + 0.16 for i in range(3)), handle)
+
+
+    def test_size_squares_never_cover_each_other_in_a_flat_view(self):
+        for kind in set(SHAPES) - set(LINE_SHAPES):
+            handles = size_handles(kind, default_settings(kind))
+            for away in range(3):  # looking along X, Y or Z; a square that points at the viewer is not shown
+                spots = [tuple(round(value, 6) for axis, value in enumerate(handle.place) if axis != away)
+                         for handle in handles if abs(handle.direction[away]) < 0.9]
+                self.assertEqual(len(spots), len(set(spots)), (kind, away, spots))
 
 
 class CopyTests(unittest.TestCase):

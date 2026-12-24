@@ -421,13 +421,16 @@ class EditGizmos:
         window = self.canvas.window
         shown = window.shape_sizer.settings()
         factor = window._unit_to_meters(window.display_unit)
-        for handle, spot, _world, _direction in window.shape_sizer.handles(self.canvas):
+        handles = window.shape_sizer.handles(self.canvas)
+        for handle, spot, _world, _direction in handles:  # first, so no label hides a square
+            value = shown[1][handle.key]
+            self._pill(painter, QPointF(spot[0] + 12, spot[1] - 10), f"{handle.label} " + (
+                f"{value:.0f} %" if handle.key == "ridge" else f"{value / factor:.2f} {window.display_unit}"))
+        for handle, spot, _world, _direction in handles:
             lit = ("size", handle.key) in (self.hover, self.held)
             painter.setPen(QPen(QColor("#101820"), 1.6))
             painter.setBrush(_LIT if lit else _KNOB_COLOR)
             painter.drawRect(QRectF(spot[0] - 6, spot[1] - 6, 12, 12))
-            self._pill(painter, QPointF(spot[0] + 12, spot[1] - 10),
-                       f"{handle.label} {shown[1][handle.key] / factor:.2f} {window.display_unit}")
 
     def _draw_soft_ring(self, painter: QPainter):
         ring = self.soft_ring()

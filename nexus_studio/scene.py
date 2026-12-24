@@ -28,6 +28,7 @@ from .symmetry import DEFAULTS as SYMMETRY, settings_problem as symmetry_problem
 from .shapes import (
     LINE_SHAPES,
     box_geometry, fingerprint, fitted_settings, plane_geometry, readable_record, shape_record,
+    solid_geometry,
 )
 from .smoothing import ALL_GROUPS, DEFAULT_ANGLE, auto_groups, free_group
 
@@ -4315,6 +4316,8 @@ class Scene:
                                     top_radius=s.get("top_radius"), height_segments=s["height_segments"])
             obj.shape = shape_record(kind, s, obj.mesh.vertices, obj.mesh.faces)  # a straight cone stays a cone
             return obj
+        if kind in ("tube", "pyramid", "prism", "wedge", "rounded_box"):
+            return self._add_object(name, MeshData(*solid_geometry(kind, s)), (kind, s))
         return {"sphere": self.add_sphere, "torus": self.add_torus, "capsule": self.add_capsule}[kind](name, **s)
 
     def shape_settings(self, object_id: str) -> tuple[str, dict[str, Any]] | None:

@@ -54,7 +54,7 @@ from .appearance import style_color, style_sheet, view_color
 from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
-from .shapes import SHAPES
+from .shapes import SHAPES, shape_name
 from .attach_tools import AttachTools
 from .axis_tools import AxisTools
 from .group_tools import GroupTools
@@ -3382,18 +3382,23 @@ class NexusMainWindow(QMainWindow):
         layout.addLayout(form)
         box = QGroupBox("Standard Primitives")
         grid = QGridLayout(box)
-        for index, (label, op) in enumerate((
-            ("Box", "box"), ("Sphere", "sphere"), ("Cylinder", "cylinder"),
-            ("Cone", "cone"), ("Plane", "plane"), ("Torus", "torus"),
-            ("Capsule", "capsule"),
+        for index, (label, op, tip) in enumerate((
+            ("Box", "box", ""), ("Sphere", "sphere", ""), ("Cylinder", "cylinder", ""),
+            ("Cone", "cone", ""), ("Plane", "plane", ""), ("Torus", "torus", ""),
+            ("Capsule", "capsule", ""), ("Tube", "tube", "A pipe with a wall, for rings and round frames"),
+            ("Pyramid", "pyramid", "Four sides that meet in a point, for roofs and spikes"),
+            ("Prism", "prism", "A gable roof. The Size button has a square to move its ridge"),
+            ("Wedge", "wedge", "A ramp or a roof that slopes one way"),
+            ("Rounded Box", "rounded_box", "A box with soft edges. The Size button has a square for the rounding"),
         )):
             button = QPushButton(label)
+            button.setToolTip(tip)
             button.clicked.connect(lambda checked=False, operation=op: (
                 self.shape_drawing.start(operation) if self.draw_in_view.isChecked()
                 else self.create_primitive(operation)))
             grid.addWidget(button, index // 2, index % 2)
         self.draw_in_view = draw_in_view_box()
-        grid.addWidget(self.draw_in_view, 4, 0, 1, 2)
+        grid.addWidget(self.draw_in_view, 6, 0, 1, 2)
         layout.addWidget(CollapsibleSection.from_group(box, expanded=True))
         splines = QGroupBox("Lines and Curves")
         spline_grid = QGridLayout(splines)
@@ -11331,7 +11336,14 @@ class NexusMainWindow(QMainWindow):
                                          "minor_radius": max(0.001, min(x, y, z) / 8)}),
             "capsule": ("create_capsule", {"name": name, "radius": min(x, y) / 2, "height": z}),
         }
-        operation, parameters = operations[primitive]
+        if primitive in operations:
+            operation, parameters = operations[primitive]
+        else:
+            sizes = ({"radius": min(x, y) / 2, "inner_radius": min(x, y) * 0.4, "height": z} if primitive == "tube" else
+                     {"width": x, "depth": y, "height": z})
+            if primitive == "rounded_box":
+                sizes["rounding"] = 0.1 * min(x, y, z)
+            operation, parameters = "create_shape", {"kind": primitive, "name": name, "settings": sizes}
         was_empty = not self.scene.objects
         result = self._run(operation, parameters)
         if result and result.created_object_ids:
@@ -11344,18 +11356,18 @@ class NexusMainWindow(QMainWindow):
         """Return the name for a new shape and whether Nexus made it up."""
         entered = self.create_name.text().strip() or "Object"
         # A name Nexus made up in an earlier session is not one the user chose.
-        made_up = re.fullmatch(rf"({'|'.join((*SHAPES, 'line'))})_\d{{3,}}", entered, re.IGNORECASE)
+        made_up = re.fullmatch(rf"({'|'.join(map(shape_name, (*SHAPES, 'line')))})_\d{{3,}}", entered, re.IGNORECASE)
         if entered not in ("Object", self._last_generated_create_name) and not made_up:
             return entered, False
         taken = {obj.name for obj in self.scene.objects.values()}
-        name, number = kind.title(), 1
+        name, number = shape_name(kind), 1
         while name in taken:
             number += 1
-            name = f"{kind.title()}_{number:03}"
+            name = f"{shape_name(kind)}_{number:03}"
         return name, True
 
     def _advance_shape_name(self, kind: str):
-        self._last_generated_create_name = f"{kind.title()}_{len(self.scene.objects) + 1:03}"
+        self._last_generated_create_name = f"{shape_name(kind)}_{len(self.scene.objects) + 1:03}"
         self.create_name.setText(self._last_generated_create_name)
 
     def apply_shape_setting(self, key: str, value):

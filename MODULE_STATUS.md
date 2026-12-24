@@ -5,6 +5,7 @@
 | Module | What it does | State |
 | --- | --- | --- |
 | `poly_tools.py`, `poly_tool_panels.py` | Grow, Shrink, Loop, Ring, Connect, Target Weld, Collapse, Make Planar and Relax (2026-12-24) | Tested off-screen; not tried in the running app |
+| `shapes.py` | Starter shapes; new are Tube, Pyramid, Prism, Wedge and Rounded Box (2026-12-24) | Tested off-screen; the new ones were not tried in the running app |
 | `part_tools.py` | Copying polygons, Exact Values and the right-click menu for selected points, edges and polygons (2026-12-24) | Tested off-screen; not tried in the running app |
 | `arrays.py`, `array_tools.py` | Array: rows, grids, circles and copies along a line, with handles (2026-12-24) | Tested off-screen; not tried in the running app |
 | `measuring.py` | Measure Distance: tapes between two spots in the views (2026-12-24) | Tested off-screen; not tried in the running app |

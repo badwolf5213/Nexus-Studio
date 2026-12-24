@@ -76,7 +76,8 @@ class ShapeDrawingTests(unittest.TestCase):
                    "perspective": ((-1, -1, 0), (0, 0, 0))}
         for view, (start, end) in corners.items():
             self._view(view)
-            for kind in ("box", "plane", "sphere", "cylinder", "cone", "torus", "capsule"):
+            for kind in ("box", "plane", "sphere", "cylinder", "cone", "torus", "capsule", "tube", "pyramid", "prism",
+                         "wedge", "rounded_box"):
                 with self.subTest(view=view, kind=kind):
                     count = len(self.scene.objects)
                     self.window.shape_drawing.start(kind)
@@ -205,6 +206,56 @@ class ShapeDrawingTests(unittest.TestCase):
             during = len(self.scene.objects)
             self.app.processEvents()
         return ask, during
+
+    def test_new_shapes_have_buttons_names_and_sensible_first_sizes(self):
+        self._view("perspective")
+        for label, kind in (("Tube", "tube"), ("Pyramid", "pyramid"), ("Prism", "prism"), ("Wedge", "wedge"),
+                            ("Rounded Box", "rounded_box")):
+            with self.subTest(label):
+                self._button(label)
+                self.assertIn(label, self.window.statusBar().currentMessage())
+                self._draw((-1, -1, 0), (1, 0.5, 0), (0, -60))
+                obj = self._new()
+                self.assertTrue(obj.name.startswith(label), obj.name)
+                made, size = self.scene.shape_settings(obj.id)
+                self.assertEqual(kind, made)
+                self.assertAlmostEqual(0.0, object_bounds(self.scene, obj.id)[0][2])
+                self.assertGreater(size["height"], 0.3)
+                if kind == "tube":
+                    self.assertAlmostEqual(0.8 * size["radius"], size["inner_radius"])
+                if kind == "rounded_box":
+                    self.assertAlmostEqual(0.1 * min(size[key] for key in ("width", "depth", "height")), size["rounding"])
+        self.window.draw_in_view.setChecked(False)
+        for label in ("Tube", "Pyramid", "Prism", "Wedge", "Rounded Box"):
+            with self.subTest(label, drawn=False):
+                self._button(label)
+                low, high = map(np.array, object_bounds(self.scene, self._new().id))
+                np.testing.assert_allclose(high - low, (2, 2, 2), atol=1e-9)
+        self.assertEqual([], self.errors)
+
+    def test_new_shapes_resize_by_their_own_handles(self):
+        self._view("top")
+        self.canvas.state.distance = 3.0
+        for kind, key, direction in (("tube", "inner_radius", (0, 20)), ("prism", "ridge", (30, 0)),
+                                     ("rounded_box", "rounding", (-15, 0))):
+            with self.subTest(kind):
+                item = self.window._run("create_shape", {"kind": kind, "name": kind, "settings": {}}).created_object_ids[0]
+                self.scene.set_active(item)
+                self.window.refresh_scene()
+                self.window.shape_sizer.toggle()
+                if not self.window.shape_sizer.on:
+                    self.window.shape_sizer.toggle()
+                before = self.scene.shape_settings(item)[1]
+                spot = next(found[1] for found in self.window.shape_sizer.handles(self.canvas) if found[0].key == key)
+                self._drag(spot, direction)
+                after = self.scene.shape_settings(item)[1]
+                self.assertGreater(after[key], before[key])
+                self.assertEqual({name: value for name, value in before.items() if name != key},
+                                 {name: value for name, value in after.items() if name != key})
+                self.assertTrue(self.window.engine.undo())
+                self.assertEqual(before, self.scene.shape_settings(item)[1])
+                self.window.refresh_scene()
+        self.assertEqual([], self.errors)
 
     def test_shift_drag_copies(self):
         from PySide6.QtCore import Qt

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from .line_drawing import LinePen
 from .pivots import pivot_matrix
 from .scene import Scene
-from .shapes import LINE_SHAPES, SHAPES, default_settings, fitted_settings, size_handles
+from .shapes import LINE_SHAPES, SHAPES, default_settings, fitted_settings, shape_name, size_handles
 from .splines import drawn_vertices
 from .viewport_render import (
     _transform_point, drawing_point, object_world_matrix, project_world_point, view_axes,
@@ -30,9 +30,13 @@ _SMALLEST = 0.001
 # The second size of each shape: (setting, what to tell the user)
 _SECOND = {"box": ("height", "height"), "cylinder": ("height", "height"), "cone": ("height", "height"),
            "capsule": ("height", "height"), "torus": ("minor_radius", "tube thickness"),
-           "arc": ("radius", "bend")}
+           "tube": ("height", "height"), "pyramid": ("height", "height"), "prism": ("height", "height"),
+           "wedge": ("height", "height"), "rounded_box": ("height", "height"), "arc": ("radius", "bend")}
+_CORNERED = ("box", "plane", "rectangle", "pyramid", "prism", "wedge", "rounded_box")  # drawn from corner to corner
+_LATER = ("corner_radius", "top_radius", "inner_radius", "rounding")  # not set by drawing
 _FLAT = ("torus", "arc")  # their second size is not a height
-_FIRST = {"box": "base", "plane": "sheet", "torus": "ring", "rectangle": "corners", "circle": "radius",
+_FIRST = {"box": "base", "plane": "sheet", "torus": "ring", "pyramid": "base", "prism": "base",
+          "wedge": "base", "rounded_box": "base", "rectangle": "corners", "circle": "radius",
           "arc": "line from end to end"}
 # Turns that make a shape stand on the drawing plane of a flat view.
 _TURNS = {"front": (90.0, 0.0, 0.0), "back": (90.0, 0.0, 180.0), "left": (90.0, 0.0, -90.0),
@@ -139,7 +143,7 @@ class ShapeDrawing:
     def hint(self) -> str:
         if self.kind == "line":
             return self.pen.hint()
-        name = self.kind.title()
+        name = shape_name(self.kind)
         if self.second:
             return f"{name}: move the mouse to set the {_SECOND[self.kind][1]}, then click"
         return f"{name}: press and drag the {_FIRST.get(self.kind, 'width')} in any view"
@@ -223,7 +227,7 @@ class ShapeDrawing:
             self._chord = (self._anchor, spot)
             self._bend_arc(0.0)
             return True
-        if self.kind in ("box", "plane", "rectangle"):
+        if self.kind in _CORNERED:
             if square:
                 side = max(abs(dx), abs(dy))
                 dx, dy = math.copysign(side, dx), math.copysign(side, dy)
@@ -235,6 +239,8 @@ class ShapeDrawing:
             self._base = self._anchor
             if self.kind == "torus":
                 settings["minor_radius"] = radius * 0.1
+            elif self.kind == "tube":
+                settings["inner_radius"] = radius * 0.8
         if self.kind in _SECOND and self.kind not in _FLAT:
             settings["height"] = _SMALLEST
         self._apply(settings, 0.0 if self.kind != "capsule" else 2 * settings["radius"])
@@ -281,6 +287,8 @@ class ShapeDrawing:
             return True
         lowest = 2 * settings["radius"] if self.kind == "capsule" else _SMALLEST
         settings["height"] = max(lowest, abs(amount))
+        if self.kind == "rounded_box":
+            settings["rounding"] = 0.1 * min(settings[key] for key in ("width", "depth", "height"))
         self._apply(settings, math.copysign(settings["height"], amount))
         return True
 
@@ -319,8 +327,8 @@ class ShapeDrawing:
             return ""
         factor = self.window._unit_to_meters(self.window.display_unit)
         keys = [setting for setting in SHAPES[self.kind] if not setting.is_count and not setting.is_angle
-                and setting.key != "corner_radius"
-                and not (setting.key == "top_radius" or setting.key == _SECOND.get(self.kind, ("",))[0]
+                and setting.key not in _LATER
+                and not (setting.key == _SECOND.get(self.kind, ("",))[0]
                          and not self.second)]
         return "   ".join(f"{item.label} {self.settings[item.key] / factor:.2f}" for item in keys) + (
             f" {self.window.display_unit}")

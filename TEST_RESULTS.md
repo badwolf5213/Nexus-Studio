@@ -1,5 +1,15 @@
 # Test results
 
+## Tube, Pyramid, Prism, Wedge and Rounded Box (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,027 run, 1,027 passed, 0 failed, 0 skipped**. 6 tests are new, in `test_shapes.py` and `test_shape_drawing.py`.
+- Every new shape is closed, faces outward and has the exact size and the right volume, with few and with many segments. The rounded parts of the Rounded Box are exactly round.
+- Simulated drawing in all seven views, the buttons with and without Draw in the view, and dragging the Inner radius, Ridge and Rounding squares, with undo.
+- Found and fixed: squares of the Prism covered each other from above, and a label could hide the square of another size.
+- The shapes with their squares and the Create tab were checked by eye in hidden pictures.
+
+Nobody has tried these in the running app yet.
+
 ## Copying polygons, Exact Values and the right-click menus (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,021 run, 1,021 passed, 0 failed, 0 skipped**. 16 tests are new, in `test_part_tools.py`.

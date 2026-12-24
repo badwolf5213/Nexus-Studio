@@ -26,7 +26,7 @@ class Setting:
     default: float | int
     low: float | int = 0.0001
     high: float | int = _LONGEST
-    is_angle: bool = False  # degrees instead of meters
+    is_angle: bool = False  # degrees, or percent, instead of meters
 
     @property
     def is_count(self) -> bool:
@@ -57,6 +57,26 @@ SHAPES: dict[str, tuple[Setting, ...]] = {
               _count("minor_segments", "Sides of the tube", 12, 3, 512)),
     "capsule": (Setting("radius", "Radius", 0.5), Setting("height", "Height", 2.0),
                 _count("segments", "Sides", 32, 3, 1024), _count("hemisphere_rings", "Rings per end", 8, 2, 512)),
+    "tube": (Setting("radius", "Outer radius", 0.5), Setting("inner_radius", "Inner radius", 0.4),
+             Setting("height", "Height", 1.0), _count("segments", "Sides", 32, 3, 1024),
+             _count("height_segments", "Height segments", 1, 1, 500)),
+    "pyramid": (Setting("width", "Width", 1.0), Setting("depth", "Depth", 1.0), Setting("height", "Height", 1.0),
+                _count("width_segments", "Width segments", 1, 1, 200),
+                _count("depth_segments", "Depth segments", 1, 1, 200),
+                _count("height_segments", "Height segments", 1, 1, 200)),
+    "prism": (Setting("width", "Width", 1.0), Setting("depth", "Depth", 1.0), Setting("height", "Height", 1.0),
+              Setting("ridge", "Ridge place (%)", 50.0, 0.0, 100.0, True),
+              _count("depth_segments", "Depth segments", 1, 1, 500),
+              _count("height_segments", "Height segments", 1, 1, 500)),
+    "wedge": (Setting("width", "Width", 1.0), Setting("depth", "Depth", 1.0), Setting("height", "Height", 1.0),
+              _count("depth_segments", "Depth segments", 1, 1, 500),
+              _count("height_segments", "Height segments", 1, 1, 500)),
+    "rounded_box": (Setting("width", "Width", 1.0), Setting("depth", "Depth", 1.0), Setting("height", "Height", 1.0),
+                    Setting("rounding", "Rounding", 0.1),
+                    _count("rounding_segments", "Rounding segments", 2, 1, 32),
+                    _count("width_segments", "Width segments", 1, 1, 100),
+                    _count("depth_segments", "Depth segments", 1, 1, 100),
+                    _count("height_segments", "Height segments", 1, 1, 100)),
     "rectangle": (Setting("width", "Width", 1.0), Setting("depth", "Length", 1.0),
                   Setting("corner_radius", "Corner radius", 0.0, 0.0)),
     "circle": (Setting("radius", "Radius", 0.5),),
@@ -64,6 +84,11 @@ SHAPES: dict[str, tuple[Setting, ...]] = {
             Setting("end", "To (\u00b0)", 180.0, 0.0, 360.0, True)),
 }
 LINE_SHAPES = ("rectangle", "circle", "arc")  # these are lines without polygons, see splines.py
+
+
+def shape_name(kind: str) -> str:
+    """What the user sees: Rounded Box for rounded_box."""
+    return kind.replace("_", " ").title()
 
 
 def default_settings(kind: str) -> dict[str, Any]:
@@ -92,6 +117,10 @@ def fitted_settings(kind: str, values: Mapping[str, Any]) -> dict[str, Any]:
         result["height"] = max(result["height"], 2.0 * result["radius"])
     elif kind == "torus":
         result["minor_radius"] = min(result["minor_radius"], 0.98 * result["major_radius"])
+    elif kind == "tube":
+        result["inner_radius"] = min(result["inner_radius"], 0.98 * result["radius"])
+    elif kind == "rounded_box":
+        result["rounding"] = min(result["rounding"], 0.49 * min(result[key] for key in ("width", "depth", "height")))
     elif kind == "rectangle":
         result["corner_radius"] = min(result["corner_radius"], result["width"] / 2, result["depth"] / 2)
     if _face_count(kind, result) > MAX_FACES:
@@ -105,6 +134,16 @@ def _face_count(kind: str, s: Mapping[str, Any]) -> int:
     if kind == "box":
         x, y, z = s["width_segments"], s["depth_segments"], s["height_segments"]
         return 2 * (x * y + y * z + x * z)
+    if kind == "rounded_box":
+        x, y, z = (s[f"{side}_segments"] + 2 * s["rounding_segments"] for side in ("width", "depth", "height"))
+        return 2 * (x * y + y * z + x * z)
+    if kind == "tube":
+        return 2 * s["segments"] * (s["height_segments"] + 1)
+    if kind == "pyramid":
+        x, y = s["width_segments"], s["depth_segments"]
+        return x * y + 2 * (x + y) * s["height_segments"]
+    if kind in ("prism", "wedge"):
+        return s["depth_segments"] * (2 * s["height_segments"] + 1) + 2 * s["height_segments"]
     if kind == "plane":
         return s["width_segments"] * s["depth_segments"]
     if kind == "sphere":
@@ -116,15 +155,15 @@ def _face_count(kind: str, s: Mapping[str, Any]) -> int:
     return s["segments"] * s["height_segments"] + 2
 
 
-def box_geometry(width, depth, height, x_steps: int, y_steps: int, z_steps: int):
-    """A closed box whose sides share their border points."""
+def box_geometry(width, depth, height, x_steps: int, y_steps: int, z_steps: int, place=None):
+    """A closed box whose sides share their border points. ``place`` can put them somewhere else."""
     counts, sizes = (x_steps, y_steps, z_steps), (width, depth, height)
     vertices, index_of = [], {}
 
     def corner(spot):
         if spot not in index_of:
             index_of[spot] = len(vertices)
-            vertices.append(tuple(sizes[a] * (spot[a] / counts[a] - 0.5) for a in range(3)))
+            vertices.append(place(spot) if place else tuple(sizes[a] * (spot[a] / counts[a] - 0.5) for a in range(3)))
         return index_of[spot]
 
     faces = []
@@ -139,6 +178,89 @@ def box_geometry(width, depth, height, x_steps: int, y_steps: int, z_steps: int)
                         face.append(corner(tuple(spot)))
                     faces.append(tuple(face if end else reversed(face)))
     return vertices, faces
+
+
+def rounded_box_geometry(s: Mapping[str, Any]):
+    """A box with round edges and corners: every point of a finer box moves onto the round surface."""
+    round_steps, rounding = s["rounding_segments"], s["rounding"]
+    sizes, flat = ((s["width"], s["depth"], s["height"]),
+                   (s["width_segments"], s["depth_segments"], s["height_segments"]))
+
+    def place(spot):
+        middle, way = [], []
+        for size, steps, index in zip(sizes, flat, spot):
+            reach = size / 2.0 - rounding  # where the round part starts
+            into = index - round_steps
+            middle.append(reach * (2.0 * min(max(into, 0), steps) / steps - 1.0))
+            turn = min(into, 0) + max(into - steps, 0)
+            way.append(math.tan(math.pi / 4.0 * turn / round_steps))  # even angles
+        length = math.hypot(*way)
+        return tuple(middle[a] + rounding * way[a] / length for a in range(3))
+
+    return box_geometry(*sizes, *(steps + 2 * round_steps for steps in flat), place)
+
+
+def tube_geometry(radius, inner_radius, height, segments: int, height_segments: int):
+    """A pipe with a wall: rings of points up the outside, then down the inside."""
+    turns = [(math.cos(math.tau * i / segments), math.sin(math.tau * i / segments)) for i in range(segments)]
+    levels = [height * (k / height_segments - 0.5) for k in range(height_segments + 1)]
+    rings = [(radius, z) for z in levels] + [(inner_radius, z) for z in reversed(levels)]
+    vertices = [(wide * x, wide * y, z) for wide, z in rings for x, y in turns]
+    faces = []
+    for ring in range(len(rings)):
+        low, high = ring * segments, (ring + 1) % len(rings) * segments
+        faces += [(low + i, low + (i + 1) % segments, high + (i + 1) % segments, high + i) for i in range(segments)]
+    return vertices, faces
+
+
+def pyramid_geometry(width, depth, height, x_steps: int, y_steps: int, z_steps: int):
+    vertices, faces = plane_geometry(width, depth, x_steps, y_steps)
+    vertices = [(x, y, -height / 2.0) for x, y, _z in vertices]
+    faces = [tuple(reversed(face)) for face in faces]
+    row = x_steps + 1
+    around = ([x for x in range(x_steps)] + [y * row + x_steps for y in range(y_steps)]
+              + [y_steps * row + x for x in range(x_steps, 0, -1)] + [y * row for y in range(y_steps, 0, -1)])
+    border, lower = [vertices[index] for index in around], around
+    for step in range(1, z_steps):
+        part, start = step / z_steps, len(vertices)
+        vertices += [(x * (1.0 - part), y * (1.0 - part), height * (part - 0.5)) for x, y, _z in border]
+        upper = list(range(start, start + len(around)))
+        faces += [(a, b, c, d) for a, b, c, d in zip(lower, lower[1:] + lower[:1], upper[1:] + upper[:1], upper)]
+        lower = upper
+    top = len(vertices)
+    vertices.append((0.0, 0.0, height / 2.0))
+    faces += [(a, b, top) for a, b in zip(lower, lower[1:] + lower[:1])]
+    return vertices, faces
+
+
+def prism_geometry(width, depth, height, ridge: float, y_steps: int, z_steps: int):
+    """A triangle seen from the front, pulled back along Y. ``ridge`` is where its top lies, 0 left to 1 right."""
+    top, half = width * (ridge - 0.5), width / 2.0
+    climb = [k / z_steps for k in range(z_steps)]
+    outline = ([(half + (top - half) * part, height * (part - 0.5)) for part in climb] + [(top, height / 2.0)]
+               + [(-half + (top + half) * part, height * (part - 0.5)) for part in reversed(climb)])
+    count = len(outline)
+    vertices = [(x, depth * (j / y_steps - 0.5), z) for j in range(y_steps + 1) for x, z in outline]
+    faces = [(j * count + i, (j + 1) * count + i, (j + 1) * count + (i + 1) % count, j * count + (i + 1) % count)
+             for j in range(y_steps) for i in range(count)]
+    for start, step in ((0, 1), (y_steps * count, -1)):  # the front, and the back the other way round
+        ends = [(count - 1 - k, k, k + 1, count - 2 - k) for k in range(z_steps - 1)]
+        ends.append((z_steps + 1, z_steps - 1, z_steps))
+        faces += [tuple(start + index for index in end)[::step] for end in ends]
+    return vertices, faces
+
+
+def solid_geometry(kind: str, s: Mapping[str, Any]):
+    """Points and polygons of the shapes that have no function of their own in scene.py."""
+    if kind == "rounded_box":
+        return rounded_box_geometry(s)
+    if kind == "tube":
+        return tube_geometry(**s)
+    sizes = s["width"], s["depth"], s["height"]
+    if kind == "pyramid":
+        return pyramid_geometry(*sizes, s["width_segments"], s["depth_segments"], s["height_segments"])
+    return prism_geometry(*sizes, s["ridge"] / 100.0 if kind == "prism" else 1.0,
+                          s["depth_segments"], s["height_segments"])
 
 
 def plane_geometry(width, depth, x_steps: int, y_steps: int):
@@ -189,6 +311,23 @@ def size_handles(kind: str, s: Mapping[str, Any]) -> tuple[SizeHandle, ...]:
         sides = (SizeHandle("width", "Width", (s["width"] / 2, 0.0, 0.0), x, 2.0),
                  SizeHandle("depth", "Depth", (0.0, -s["depth"] / 2, 0.0), front, 2.0))
         return sides if kind == "plane" else (*sides, _top(s))
+    if kind == "rounded_box":
+        return (SizeHandle("width", "Width", (s["width"] / 2, 0.0, 0.0), x, 2.0),
+                SizeHandle("depth", "Depth", (0.0, -s["depth"] / 2, 0.0), front, 2.0), _top(s),
+                SizeHandle("rounding", "Rounding", (s["width"] / 2 - s["rounding"], s["rounding"] - s["depth"] / 2,
+                                                    s["height"] / 2), (-1.0, 0.0, 0.0), 1.0))
+    if kind in ("pyramid", "prism", "wedge"):
+        ridge = s["width"] * ({"prism": s.get("ridge"), "wedge": 100.0}.get(kind, 50.0) / 100.0 - 0.5)
+        sides = (SizeHandle("width", "Width", (s["width"] / 2, 0.0, -s["height"] / 2), x, 2.0),
+                 SizeHandle("depth", "Depth", (-s["width"] / 4 if kind == "prism" else 0.0, -s["depth"] / 2,
+                                               -s["height"] / 2), front, 2.0),
+                 SizeHandle("height", "Height", (ridge, 0.0, s["height"] / 2), z, 1.0))
+        return sides if kind != "prism" else (*sides, SizeHandle(
+            "ridge", "Ridge", (ridge, -s["depth"] / 2, 0.0), x, 100.0 / s["width"]))
+    if kind == "tube":
+        return (SizeHandle("radius", "Outer radius", (s["radius"], 0.0, 0.0), x, 1.0),
+                SizeHandle("inner_radius", "Inner radius", (0.0, -s["inner_radius"], s["height"] / 2), front, 1.0),
+                SizeHandle("height", "Height", (-(s["radius"] + s["inner_radius"]) / 2, 0.0, s["height"] / 2), z, 1.0))
     if kind == "rectangle":
         return (SizeHandle("width", "Width", (s["width"] / 2, 0.0, 0.0), x, 2.0),
                 SizeHandle("depth", "Length", (0.0, -s["depth"] / 2, 0.0), front, 2.0),
