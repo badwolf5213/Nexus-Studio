@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, and Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, and Break and Trim for lines in 0.1.84. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 506 |
-| 🟡 Partly | 116 |
+| Done | 508 |
+| 🟡 Partly | 115 |
 | 🟠 Wrong | 0 |
-| Missing | 784 |
+| Missing | 783 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -989,8 +989,8 @@ This is one of the most commonly underestimated areas of modeling software.
 - [x] Move control points
 - [ ] Subdivide curve
 - [ ] 🟡 Join curves (partly: Attach puts lines in one object, but does not weld their ends)
-- [ ] 🟡 Split curve (partly: Separate Lines takes whole lines apart, not one line at a point)
-- [ ] Trim curve
+- [x] Split curve
+- [x] Trim curve
 - [ ] Extend curve
 - [x] Close curve
 - [x] Open curve

@@ -108,15 +108,26 @@ QAbstractItemView::item:selected { background: #bfe0da; color: #10292c; }
 """
 
 
+# On the dark background an empty box of the Windows style can hardly be seen.
+_DARK_CONTROLS = """
+QCheckBox::indicator, QGroupBox::indicator, QAbstractItemView::indicator {
+  width: 14px; height: 14px; background: #18242d; border: 1px solid #8fa5b1; border-radius: 3px; }
+QCheckBox::indicator:hover, QGroupBox::indicator:hover { border-color: #38c5b3; }
+QCheckBox::indicator:checked, QGroupBox::indicator:checked, QAbstractItemView::indicator:checked {
+  background: #1f8a7e; border-color: #38c5b3; image: url("ICONS/check.png"); }
+QCheckBox::indicator:disabled, QGroupBox::indicator:disabled { background: #1a2832; border-color: #4a5c66; }
+"""
+
+
 def style_color(color: str, light: bool) -> str:
     """Return a style sheet color for the current look."""
     return _LIGHT_STYLE_COLORS[color] if light else color
 
 
 def style_sheet(dark_style: str, light: bool) -> str:
-    """Return the dark style sheet as it is, or with every color swapped for light."""
+    """Return the dark style sheet, or with every color swapped for light."""
     if not light:
-        return dark_style
+        return dark_style + _DARK_CONTROLS.replace("ICONS", _ICONS)
     swapped = re.sub(r"#[0-9a-fA-F]{6}\b", lambda match: _LIGHT_STYLE_COLORS[match.group()], dark_style)
     return swapped + _LIGHT_CONTROLS.replace("ICONS", _ICONS)
 

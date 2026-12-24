@@ -14,7 +14,7 @@ from .arrays import KINDS as ARRAYS, MAX_COPIES
 from .deforms import NAMES as DEFORMS
 from .drag_tools import MIRRORS, TOOLS
 from .line_models import surface_maker
-from .line_tools import POINT_TYPES
+from .line_tools import BREAK_TIP, POINT_TYPES, TRIM_TIP
 from .mirrors import AXES
 from .part_tools import PartPanel
 from .poly_tool_panels import SelectPanel, TidyPanel
@@ -109,7 +109,7 @@ class ToolRow(QWidget):
         self.points = button("Edit Points", "Show the points of this line, to select and drag them",
                              lines.toggle_points)
         self.point_type = QToolButton()
-        self.point_type.setText("Type")
+        self.point_type.setText("Point Type")
         self.point_type.setToolTip("Choose how the line bends at the selected points")
         self.point_type.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.point_type)
@@ -121,6 +121,23 @@ class ToolRow(QWidget):
         self.add_point = button("Add", "Click on the line to add points. It keeps its form", lines.toggle_adding)
         self.delete_point = button("Delete", "Remove the selected points", lines.delete_points, checkable=False)
         self.close_line = button("Close Line", "Join the last point to the first", self._close_line, checkable=False)
+        self.line_menu = QToolButton()
+        self.line_menu.setText("Line Tools")
+        self.line_menu.setToolTip("Fillet, Break, Trim, and open or close the line")
+        self.line_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.line_menu)
+        menu.setToolTipsVisible(True)
+        self.line_actions = {}
+        for name, label, tip, action in (
+                ("fillet", "Fillet", TOOLS["fillet"][2], lines.toggle_fillet),
+                ("break", "Break", BREAK_TIP, lines.break_points),
+                ("trim", "Trim", TRIM_TIP, lines.toggle_trimming),
+                ("close", "Close Line", "Join the last point to the first, or open the line there", self._close_line)):
+            self.line_actions[name] = menu.addAction(label, lambda chosen=action: (chosen(), self.refresh()))
+            self.line_actions[name].setToolTip(tip)
+        self.line_menu.setMenu(menu)
+        layout.addWidget(self.line_menu)
+        self.trim = button("Trim", TRIM_TIP, lines.toggle_trimming)
         self.attach = button("Attach", "Click other lines to make them part of this one. "
                              "A closed line inside another one becomes a hole",
                              lambda: window.attach_tools.set_on(not window.attach_tools.on))
@@ -367,7 +384,7 @@ class ToolRow(QWidget):
         self.tidy.setVisible(shown)
         ready = not whole and window.part_tools.selected() is not None
         self.part_exact.setVisible(not whole and tool is None and not window.shape_drawing.active
-                                   and not window.line_tools.adding)
+                                   and not window.line_tools.clicking)
         self.part_exact.setEnabled(ready)
         if self.part_panel.isVisible():
             self.part_panel.refresh()
@@ -395,7 +412,7 @@ class ToolRow(QWidget):
         self.fillet_radius.setValue(tools.radius / factor)
         self._loading = False
         self.round_off.setEnabled(bool(tools._parts()[1]))
-        for made in (self.points, self.point_type, self.add_point, self.delete_point, self.close_line):
+        for made in (self.points, self.point_type, self.add_point, self.delete_point, self.line_menu):
             made.setVisible(False)
 
     def _deform(self, tool: str):
@@ -496,14 +513,17 @@ class ToolRow(QWidget):
         self.undo_point.setEnabled(bool(pen.points))
         self.points.setVisible(line is not None and not window.shape_drawing.active)
         self.points.setChecked(editing)
-        for made in (self.point_type, self.add_point, self.delete_point):
-            made.setVisible(editing)
+        for made in (self.point_type, self.add_point, self.delete_point, self.line_menu):
+            made.setVisible(editing and not lines.trimming)
+        self.trim.setVisible(editing and lines.trimming)
+        self.trim.setChecked(lines.trimming)
+        self.line_actions["break"].setEnabled(lines.can_break())
+        self.line_actions["close"].setText("Open Line" if editing and lines.is_closed() else "Close Line")
         self.add_point.setChecked(lines.adding)
         for made in (self.point_type, self.delete_point):
             made.setEnabled(bool(lines.numbers()))
-        self.close_line.setVisible(drawing or editing)
-        self.close_line.setEnabled(pen.can_close() if drawing else True)
-        self.close_line.setText("Open Line" if editing and lines.is_closed() else "Close Line")
+        self.close_line.setVisible(drawing)  # for a finished line it is in Line Tools
+        self.close_line.setEnabled(pen.can_close())
         self.smooth.setVisible(line is None and not drawing)  # that button is about surfaces
         return drawing, editing
 
@@ -530,7 +550,8 @@ class ToolRow(QWidget):
         line_chosen = window.line_tools.chosen() is not None
         chosen = any(item in scene.objects for item in scene.selected_object_ids)
         for tool, made in self.pulls.items():  # each level shows its own tools, so the row stays short
-            made.setVisible(window.drag_tools.fits(tool) and not window.shape_drawing.active)
+            made.setVisible(window.drag_tools.fits(tool) and not window.shape_drawing.active
+                            and (tool != "fillet" or window.drag_tools.tool == tool))  # else in Line Tools
             made.setChecked(window.drag_tools.tool == tool)
         sweeping = window.drag_tools.tool == "sweep"
         lofting = self._refresh_loft(window.drag_tools)
@@ -552,7 +573,7 @@ class ToolRow(QWidget):
         if whole:
             self.soft.setVisible(False)  # works on points, edges and polygons
         if line_chosen:
-            self.soft.setVisible(editing and not drawing and window.drag_tools.tool is None)  # works on points
+            self.soft.setVisible(editing and not drawing and window.drag_tools.tool is None and not window.line_tools.trimming)  # works on points
             self.percent.setVisible(False)
             self.angle.setVisible(False)  # also in Snap Settings; the line tools need the room
         for made in (window.snap_toggle, window.snap_spacing):
@@ -589,12 +610,13 @@ class ToolRow(QWidget):
         self.angle.setChecked(window.angle_snap.isChecked())
         self.percent.setChecked(window.percent_snap.isChecked())
         self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on or window.attach_tools.on
-                             or window.drag_tools.tool is not None or window.line_tools.adding or window.measuring.on)
+                             or window.drag_tools.tool is not None or window.line_tools.clicking is not None
+                             or window.measuring.on)
         self.done.setToolTip("Stop placing the pivot" if window.pivot_tools.on else
                              "Stop measuring. A right click in the view does the same." if window.measuring.on else
                              "Stop joining objects" if window.attach_tools.on else
                              "Stop this tool. A right click in the view does the same."
-                             if window.drag_tools.tool or window.line_tools.adding else
+                             if window.drag_tools.tool or window.line_tools.clicking else
                              "Finish the line and stop drawing" if window.shape_drawing.kind == "line" else
                              "Stop drawing shapes. A right click in the view does the same.")
         self._refresh_measuring(window)

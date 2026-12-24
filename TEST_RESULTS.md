@@ -1,5 +1,16 @@
 # Test results
 
+## Break, Trim and clearer check boxes (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,069 run, 1,069 passed, 0 failed, 0 skipped**. 21 tests are new, in `test_line_cuts.py`.
+- Break: open and closed lines, one or several cuts, curves that keep their form, one line of several in an object, and undo.
+- Trim: ends, middles, closed lines, curves cut exactly on the other line, a line that crosses itself, turned, scaled and hidden lines, and 40 places around a star and an ellipse.
+- Simulated clicks and drags, the red piece, the menus, right-click to stop, and a message when nothing crosses.
+- Found and fixed: while adding a point to a straight line, the yellow dot was not exactly under the mouse. The point itself was placed correctly.
+- Trim, the row, the menus and the check boxes were checked by eye in hidden pictures.
+
+Nobody has tried these in the running app yet.
+
 ## Ellipse, Polygon, Star, Helix and Text lines, and Fillet (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,048 run, 1,048 passed, 0 failed, 0 skipped**. 21 tests are new, in `test_line_shapes.py`.

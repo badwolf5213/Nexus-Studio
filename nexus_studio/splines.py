@@ -141,7 +141,12 @@ def place_on(vertices, spline: Mapping[str, Any], segment: int, amount: float) -
         return None
     part = part_with(spline, segment)
     ends = _part_ends(controls(vertices), spline, part)
-    return _bend(ends[segment - part[0]], amount) if segment - part[0] < len(ends) else None
+    if segment - part[0] >= len(ends):
+        return None
+    stretch = ends[segment - part[0]]
+    if _is_straight(stretch[None])[0]:  # evenly along it, like the drawn line
+        return stretch[0] + (stretch[3] - stretch[0]) * amount
+    return _bend(stretch, amount)
 
 
 def _part_ends(points: np.ndarray, spline: Mapping[str, Any], part) -> np.ndarray:

@@ -973,7 +973,7 @@ class ViewportCanvas(QOpenGLWidget):
                 if show_context_menu and self.window.shape_drawing.active:
                     show_context_menu = False
                     self.window.shape_drawing.step_back(drop=False)
-                elif show_context_menu and self.window.line_tools.adding:
+                elif show_context_menu and self.window.line_tools.clicking:
                     show_context_menu = False
                     self.window.line_tools.set_adding(False)
                 elif show_context_menu and self.window.measuring.on:
@@ -1016,7 +1016,7 @@ class ViewportCanvas(QOpenGLWidget):
                 self.window.shape_drawing.pen.end()
                 event.accept()
                 return
-        if event.key() == Qt.Key.Key_Escape and self.window.line_tools.adding:
+        if event.key() == Qt.Key.Key_Escape and self.window.line_tools.clicking:
             self.window.line_tools.set_adding(False)
             event.accept()
             return

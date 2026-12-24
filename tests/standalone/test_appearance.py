@@ -55,7 +55,7 @@ class AppearanceWindowTests(unittest.TestCase):
     def test_every_style_color_has_a_light_counterpart(self):
         from nexus_studio.panel_widgets import _STYLE
 
-        self.assertEqual(_STYLE, appearance.style_sheet(_STYLE, False))
+        self.assertTrue(appearance.style_sheet(_STYLE, False).startswith(_STYLE))
         light = appearance.style_sheet(_STYLE, True)
         self.assertNotIn("#111820", light)
         background, text = re.search(

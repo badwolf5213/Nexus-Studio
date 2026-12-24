@@ -159,7 +159,7 @@ class EditGizmos:
                 spot = self.canvas.window.line_tools.handle_at(self.canvas, point)
             except (ValueError, KeyError, ArithmeticError):
                 spot = None
-            if spot is not None or self.canvas.window.line_tools.adding:
+            if spot is not None or self.canvas.window.line_tools.clicking:
                 return ("line", spot) if spot else None
         for handle, spot, _world, _direction in self.canvas.window.shape_sizer.handles(self.canvas):
             if math.hypot(point.x() - spot[0], point.y() - spot[1]) <= _KNOB_GRAB:
@@ -284,7 +284,7 @@ class EditGizmos:
 
     def _plain_cursor(self):
         if (self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on
-                or self.canvas.window.drag_tools.tool or self.canvas.window.line_tools.adding
+                or self.canvas.window.drag_tools.tool or self.canvas.window.line_tools.clicking
                 or self.canvas.window.measuring.on):
             self.canvas.setCursor(Qt.CursorShape.CrossCursor)
         elif self.canvas.window.rotate_view_action.isChecked():

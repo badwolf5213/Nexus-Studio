@@ -384,8 +384,8 @@ class LineShapeWindowTests(unittest.TestCase):
     def test_dragging_the_square_rounds_the_corner_in_one_step(self):
         item, row, tools = self._square(), self.window.tool_row, self.window.drag_tools
         self._click((1, 1, 0))
-        self.assertFalse(row.pulls["fillet"].isHidden())
-        row.pulls["fillet"].click()
+        self.assertFalse(row.line_menu.isHidden())
+        row.line_actions["fillet"].trigger()
         self.assertEqual("fillet", tools.tool)
         self._paint()
         (what, spot, _foot, _world, _along), = tools.handles(self.canvas)
@@ -408,7 +408,7 @@ class LineShapeWindowTests(unittest.TestCase):
     def test_dragging_a_corner_itself_the_radius_box_and_limits(self):
         item, row, tools = self._square(), self.window.tool_row, self.window.drag_tools
         self._click((1, 1, 0))
-        row.pulls["fillet"].click()
+        row.line_actions["fillet"].trigger()
         spot = self._at((-1, 1, 0))
         self._drag(spot, (0, -4000))  # much too far: it stops at the next points
         self.assertEqual(3, len(self.scene.objects[item].spline["types"]))

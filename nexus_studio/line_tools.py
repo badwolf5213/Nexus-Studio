@@ -13,6 +13,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget
 
+from .line_cuts import can_break, crossings, piece_line, trimmed_range
 from .line_models import crosses_axis, ends_stay_open, is_flat
 from .shape_drawing import _START, _size
 from .soft_selection import local_points, selection_weights, transformed_points, world_points
@@ -32,6 +33,9 @@ _GRAB = 9.0
 _ADD_REACH = 10.0
 _COLOR, _CHOSEN = (238, 214, 120), (36, 209, 194)
 _LIT, _GRIP, _DARK = QColor("#ffe14d"), QColor("#62d178"), QColor("#101820")
+_GONE = QColor("#ff5a4f")  # what a click on it removes
+TRIM_TIP = "Click a piece that sticks out past another line. It is cut off where the lines cross"
+BREAK_TIP = "Cut the line at the selected points, so you can pull the ends apart"
 
 
 def line_weights(points, selected, soft):
@@ -45,8 +49,17 @@ class LineTools:
 
     def __init__(self, window):
         self.window = window
-        self.adding = False
+        self.clicking = None  # "add" or "trim" while clicks on a line do that
         self.drag = None
+        self._crossings = (None, {})  # what they were found for, and the places by line
+
+    @property
+    def adding(self) -> bool:
+        return self.clicking == "add"
+
+    @property
+    def trimming(self) -> bool:
+        return self.clicking == "trim"
 
     # -- what is selected ----------------------------------------------------
 
@@ -75,24 +88,45 @@ class LineTools:
             self.window.set_edit_level("vertex")
 
     def set_adding(self, on: bool):
-        if on and self.editing() is None:
-            on = False
-        if on == self.adding:
+        self.set_clicking("add" if on else None)
+
+    def set_clicking(self, what: str | None):
+        if self.editing() is None:
+            what = None
+        if what == self.clicking:
             return
-        self.adding = on
+        self.clicking = what
         for canvas in self.window._canvases.values():
             canvas._edit_gizmos.hover = None
             canvas._edit_gizmos._plain_cursor()
             canvas.update()
         self.window._refresh_tool_row()
-        self.window.statusBar().showMessage("Click on the line where you want a new point" if on else "", 8000)
+        self.window.statusBar().showMessage(
+            {"add": "Click on the line where you want a new point",
+             "trim": "Click the piece to cut off. It turns red first. Right-click to stop"}.get(what, ""), 8000)
 
     def toggle_adding(self):
-        wanted = not self.adding
+        self._toggle_clicking("add")
+
+    def toggle_trimming(self):
+        self._toggle_clicking("trim")
+
+    def _toggle_clicking(self, what: str):
+        wanted = self.clicking != what
         self.window._leave_view_tools()
         if wanted and self.editing() is None and self.chosen():
             self.window.set_edit_level("vertex")
-        self.set_adding(wanted)
+        self.set_clicking(what if wanted else None)
+
+    def break_points(self):
+        generation = self.window.engine.generation
+        self._points_operation("break_spline")
+        if self.window.engine.generation != generation:
+            self.window.statusBar().showMessage("The line is cut here. Drag the point to pull the ends apart.", 8000)
+
+    def can_break(self) -> bool:
+        obj = self.editing()
+        return obj is not None and bool(can_break(obj.spline, self.numbers()))
 
     def _points_operation(self, operation: str, **values):
         obj, numbers = self.editing(), self.numbers()
@@ -148,6 +182,8 @@ class LineTools:
         menu.addAction("Add Point", self.toggle_adding)
         menu.addAction("Delete Point", self.delete_points).setEnabled(bool(numbers))
         menu.addAction("Fillet", self.toggle_fillet).setEnabled(bool(numbers))
+        menu.addAction("Break", self.break_points).setEnabled(self.can_break())
+        menu.addAction("Trim", self.toggle_trimming)
         menu.addAction("Open Line" if self.is_closed() else "Close Line", self.toggle_closed)
         menu.addSeparator()
         menu.addAction("Stop Editing Points", self.toggle_points)
@@ -155,8 +191,8 @@ class LineTools:
 
     def refresh(self):
         """The scene or the selection changed."""
-        if self.adding and self.editing() is None:
-            self.set_adding(False)
+        if self.clicking and self.editing() is None:
+            self.set_clicking(None)
 
     # -- places on screen ----------------------------------------------------
 
@@ -180,11 +216,20 @@ class LineTools:
         return found
 
     def handle_at(self, canvas, point: QPointF):
-        """Return ("add", segment, amount), ("handle", point, side), ("point", point) or ``None``."""
+        """Return ("add", segment, amount), ("trim", object, segment, amount), ("handle", point, side), ("point", point) or ``None``."""
         obj = self.editing()
         if obj is None or obj.id in hidden_object_ids(self.window.scene):
             return None
         x, y = point.x(), point.y()
+        if self.trimming:
+            scene = self.window.scene
+            hidden, found = hidden_object_ids(scene), []
+            for line in scene.objects.values():  # any line in sight, not only the one being edited
+                if line.spline is not None and line.id not in hidden and (line is obj or is_flat(line)):
+                    spot = near_line(scene, line.id, canvas.state, *_size(canvas), x, y)
+                    if spot is not None and spot.distance <= _ADD_REACH:
+                        found.append((spot.distance, line.id, spot.segment, spot.amount))
+            return ("trim", *min(found)[1:]) if found else None
         if self.adding:
             spot = near_line(self.window.scene, obj.id, canvas.state, *_size(canvas), x, y)
             if spot is None or spot.distance > _ADD_REACH or not 0.0 < spot.amount < 1.0:
@@ -207,15 +252,38 @@ class LineTools:
                 for number, spot in enumerate(self._screen(canvas, obj, obj.mesh.vertices[::3])) if spot]
         return min(near)[2] if near and min(near)[0] <= _GRAB else None
 
+    def _trimmed(self, object_id: str, segment: int, amount: float):
+        """(line, from, to) of the piece a click would remove. Raises ``ValueError`` when there is none."""
+        window = self.window
+        obj = window.scene.objects[object_id]
+        part = part_with(obj.spline, segment)
+        key = window.engine.generation, id(window.scene), tuple(sorted(hidden_object_ids(window.scene)))
+        if self._crossings[0] != key:
+            self._crossings = key, {}
+        known, line = self._crossings[1], (object_id, part[0])
+        if line not in known:
+            known[line] = crossings(window.scene, object_id, part)
+        return part, *trimmed_range(part, known[line], segment - part[0] + amount)
+
     # -- dragging ------------------------------------------------------------
 
     def press(self, canvas, what, point: QPointF, *, free: bool = False) -> bool:
         window, scene, obj = self.window, self.window.scene, self.editing()
+        if what[0] == "trim":
+            obj = scene.objects[what[1]]
         if obj.id in scene.protected_components:
             window.statusBar().showMessage("This object is protected.", 3500)
             return False
         if what[0] == "add":
             window._run("insert_spline_point", {"object_id": obj.id, "segment": what[1], "amount": what[2]})
+            return True
+        if what[0] == "trim":
+            try:
+                self._trimmed(*what[1:])
+            except ValueError as exc:
+                window.statusBar().showMessage(str(exc), 6000)
+                return True
+            window._run("trim_spline", {"object_id": obj.id, "segment": what[2], "amount": what[3]})
             return True
         number = what[1]
         if what[0] == "point" and number not in self.numbers():
@@ -372,6 +440,8 @@ class LineTools:
                 painter.setPen(QPen(QColor("#ffb347"), 1.6))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(QRectF(spot[0] - size - 3, spot[1] - size - 3, 2 * size + 6, 2 * size + 6))
+        if lit and lit[0] == "trim" and lit[1] in self.window.scene.objects:
+            self._draw_trim(painter, canvas, lit)
         if lit and lit[0] == "add":
             place = place_on(obj.mesh.vertices, obj.spline, lit[1], lit[2])
             spot = self._screen(canvas, obj, [place])[0] if place is not None else None
@@ -380,8 +450,21 @@ class LineTools:
                 painter.setBrush(_LIT)
                 painter.drawEllipse(QPointF(*spot), 6, 6)
 
+    def _draw_trim(self, painter, canvas, lit):
+        """The piece that a click removes, in red."""
+        obj = self.window.scene.objects[lit[1]]
+        try:
+            spots = self._screen(canvas, obj, piece_line(obj.mesh.vertices, obj.spline, *self._trimmed(*lit[1:])))
+        except (ValueError, IndexError):  # it crosses nothing
+            return
+        painter.setPen(QPen(_GONE, 4.0))
+        for first, second in zip(spots, spots[1:]):
+            if first and second:
+                painter.drawLine(QPointF(*first), QPointF(*second))
+
     def tip(self, what) -> str:
-        return {"add": "Click to add a point here",
+        return {"trim": TRIM_TIP,
+                "add": "Click to add a point here",
                 "point": "Drag to move this point. The arrows move it in one direction",
                 "handle": "Drag to bend the line. Hold Shift to bend one side only"}[what[0]]
 
@@ -423,8 +506,11 @@ class LinePanel(QWidget):
         self.fillet.setCheckable(True)
         self.close_line = button("Close Line", "Join the last point to the first, or open the line there",
                                  tools.toggle_closed)
-        grid.addWidget(self.fillet, 3, 0)
-        grid.addWidget(self.close_line, 3, 1)
+        self.break_line = button("Break", BREAK_TIP, tools.break_points)
+        self.trim = button("Trim", TRIM_TIP, tools.toggle_trimming)
+        self.trim.setCheckable(True)
+        for index, made in enumerate((self.fillet, self.close_line, self.break_line, self.trim)):
+            grid.addWidget(made, 3 + index // 2, index % 2)
         layout.addLayout(grid)
         row = QHBoxLayout()
         row.addWidget(QLabel("Steps"))
@@ -492,6 +578,9 @@ class LinePanel(QWidget):
         self.add.setEnabled(obj is not None)
         self.add.setChecked(tools.adding)
         self.delete.setEnabled(bool(numbers))
+        self.break_line.setEnabled(tools.can_break())
+        self.trim.setEnabled(obj is not None)
+        self.trim.setChecked(tools.trimming)
         self.fillet.setEnabled(obj is not None)
         self.fillet.setChecked(self.window.drag_tools.tool == "fillet")
         self.close_line.setEnabled(obj is not None)
