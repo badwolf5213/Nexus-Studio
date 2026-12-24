@@ -1771,6 +1771,7 @@ class SceneObject:
     shape: dict[str, Any] | None = None  # size and segments it was made from, see shapes.py
     # Three matrix rows from the mesh's starting space to the present one, once the pivot moved.
     pivot: list[tuple[float, float, float, float]] | None = None
+    group: str | None = None  # "closed" or "open" for the head of a group, see groups.py
 
     @property
     def mirrored(self) -> bool:
@@ -1790,6 +1791,13 @@ class SceneObject:
         scale = _vector(self.scale, 3, "Object scale")
         if any(component == 0.0 for component in scale):
             raise SceneError("Object scale components must be non-zero")
+        if self.group is not None:
+            if self.group not in ("closed", "open"):
+                raise SceneError("Group state must be closed or open")
+            if (self.mesh.vertices or self.mesh.faces or self.modifiers or self.cloth_settings is not None
+                    or self.skin_binding is not None):
+                raise SceneError(f"{self.name} is a group and has no surface of its own. "
+                                 "Open the group and select an object in it")
         if self.pivot is not None and (
                 not isinstance(self.pivot, list) or len(self.pivot) != 3
                 or any(_vector(row, 4, "Object pivot") is None for row in self.pivot)):
@@ -1879,6 +1887,7 @@ class SceneObject:
             **({"collada_skin_controller": self.collada_skin_controller.to_dict()}
                if self.collada_skin_controller is not None else {}),
             **({"shape": copy.deepcopy(self.shape)} if self.shape is not None else {}),
+            **({"group": self.group} if self.group is not None else {}),
             **({"pivot": [list(row) for row in self.pivot]} if self.pivot is not None else {}),
         }
 
@@ -1908,6 +1917,7 @@ class SceneObject:
             shape=readable_record(data.get("shape")),
             pivot=([_vector(row, 4, "Object pivot") for row in data["pivot"]]
                    if isinstance(data.get("pivot"), (list, tuple)) else None),
+            group=data.get("group"),
         )
         obj.validate()
         return obj
@@ -3513,6 +3523,8 @@ class Scene:
         obj = self._object(object_id)
         candidate = [dict(item, parameters=dict(item.get("parameters", {}))) for item in modifiers]
         validate_modifiers(candidate)
+        if obj.group and candidate:
+            raise SceneError("A group has no surface of its own. Open the group and select an object in it")
         # Evaluate before changing persistent state so an invalid parameter or
         # topology failure cannot leave a broken modifier stack behind.
         obj.mesh.evaluated(candidate)
@@ -4255,7 +4267,8 @@ class Scene:
         angle = _number(angle, "Smoothing angle")
         if not 0.0 <= angle <= 180.0:
             raise SceneError("Smoothing angle must be from 0 to 180 degrees")
-        objects = [self._object(object_id) for object_id in dict.fromkeys(object_ids)]
+        from .groups import meshes_of
+        objects = [self._object(object_id) for object_id in meshes_of(self, dict.fromkeys(object_ids))]
         if not objects or not any(obj.mesh.faces for obj in objects):
             raise SceneError("Select something with polygons to smooth")
         if face_indices is not None and len(objects) != 1:
@@ -4344,10 +4357,14 @@ class Scene:
 
         "rotate" turns around the object's own axes, "rotate_world" around a world direction
         that is as long as the angle in degrees.
-        A copied child stays with the copy of its parent.
+        A copied child stays with the copy of its parent, and a group takes along what is in it.
         """
+        from .groups import with_members
         from .viewport_render import rotate_object_world, translate_object_world
-        sources = [self._object(object_id) for object_id in dict.fromkeys(object_ids)]
+        for object_id in object_ids:
+            self._object(object_id)
+        asked = dict.fromkeys(object_ids)
+        sources = [self.objects[object_id] for object_id in with_members(self, asked)]
         if not sources:
             raise SceneError("Select something to copy")
         if type(count) is not int or not 1 <= count <= 200:
@@ -4357,12 +4374,12 @@ class Scene:
         value = _vector(value, 3, "Copy step")
         if count * sum(len(obj.mesh.vertices) for obj in sources) > 2_000_000:
             raise SceneError("That many copies would be too heavy. Make fewer copies.")
-        names, made = {obj.name for obj in self.objects.values()}, []
+        names, made, chosen = {obj.name for obj in self.objects.values()}, [], []
         for step in range(1, count + 1):
             twins: dict[str, str] = {}
             for source in sources:
                 twin = self.duplicate_object(source.id, "Copy")
-                base = name if name and len(sources) == 1 else re.sub(r"_\d{1,6}$", "", source.name)
+                base = name if name and len(asked) == 1 and source.id in asked else re.sub(r"_\d{1,6}$", "", source.name)
                 number = 1
                 while f"{base[:500]}_{number:03}" in names:
                     number += 1
@@ -4385,7 +4402,8 @@ class Scene:
                 else:
                     self.scale_object(twin_id, tuple(part ** step for part in value))
             made.extend(twins.values())
-        self.set_object_selection(made, made[-1])
+            chosen.extend(twins[object_id] for object_id in asked)
+        self.set_object_selection(chosen, chosen[-1])
         return made
 
     def _add_object(self, name: str, mesh: MeshData, shape: tuple[str, dict] | None = None) -> SceneObject:
@@ -4497,6 +4515,18 @@ class Scene:
         obj = self._object(object_id)
         if object_id in self.protected_components:
             raise SceneError("Protected objects cannot be deleted")
+        from .groups import drop_empty, members
+        if obj.group:  # a group goes together with everything in it
+            inside = members(self, object_id)
+            if any(item in self.protected_components for item in inside):
+                raise SceneError("Something in this group is protected and cannot be deleted")
+            obj.group = "open"
+            for item in reversed(inside):
+                if item in self.objects:
+                    self.delete_object(item)
+            drop_empty(self)
+            self._select_after_delete()
+            return
         children = [obj.name for obj in self.objects.values() if obj.parent_id == object_id]
         if children:
             raise SceneError("Cannot delete an object that still has child objects")
@@ -4522,6 +4552,15 @@ class Scene:
             self.selected_vertex_indices = []
             self.selected_edges = []
             self.selected_face_indices = []
+        drop_empty(self)
+        self._select_after_delete()
+
+    def _select_after_delete(self) -> None:
+        """Never leave a part of a closed group selected on its own."""
+        from .groups import selection_target, selection_targets
+        if self.selection_mode == "object":
+            self.selected_object_ids = selection_targets(self, self.selected_object_ids)
+            self.active_object_id = selection_target(self, self.active_object_id)
 
     def move_object(self, object_id: str, delta: Vec3) -> None:
         obj = self._object(object_id)
@@ -5107,6 +5146,8 @@ class Scene:
         obj = self._object(object_id)
         if not isinstance(mode, str) or mode not in {"vertex", "edge", "face"}:
             raise SceneError("Component selection mode must be vertex, edge, or face")
+        if obj.group:
+            raise SceneError("A group has no points of its own. Open the group and select an object in it")
         if not isinstance(indices, list):
             raise SceneError("Component indices must be a list")
         vertices: list[int] = []

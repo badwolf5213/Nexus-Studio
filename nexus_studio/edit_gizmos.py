@@ -147,7 +147,7 @@ class EditGizmos:
         """Return what the pointer is on; the handles come first, then the ring's knob."""
         if self.canvas._view_controls.button_at(point) is not None:
             return None
-        if not self._editing() or self.canvas.window.shape_drawing.active:
+        if not self._editing() or self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on:
             return None
         for handle, spot, _world, _direction in self.canvas.window.shape_sizer.handles(self.canvas):
             if math.hypot(point.x() - spot[0], point.y() - spot[1]) <= _KNOB_GRAB:
@@ -218,7 +218,7 @@ class EditGizmos:
         return False
 
     def _plain_cursor(self):
-        if self.canvas.window.shape_drawing.active:
+        if self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on:
             self.canvas.setCursor(Qt.CursorShape.CrossCursor)
         elif self.canvas.window.rotate_view_action.isChecked():
             self.canvas.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -285,6 +285,10 @@ class EditGizmos:
                 self._pill(painter, QPointF((self.canvas.width() - width) / 2, self.canvas.height() - 28), text)
             painter.restore()
             return
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self.canvas.window.group_tools.draw(painter, self.canvas)
+        painter.restore()
         if not self._editing():
             return
         painter.save()

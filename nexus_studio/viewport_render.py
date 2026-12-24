@@ -223,6 +223,14 @@ def object_bounds(scene: Scene, object_id: str) -> tuple[Vec3, Vec3]:
     if object_id not in scene.objects:
         raise ViewportRenderError(f"Unknown object: {object_id}")
     obj = scene.objects[object_id]
+    if obj.group:
+        from .groups import meshes_of
+        boxes = [object_bounds(scene, item) for item in meshes_of(scene, [object_id])
+                 if scene.objects[item].mesh.vertices]
+        if not boxes:
+            raise ViewportRenderError(f"{obj.name} is empty")
+        return (tuple(min(box[0][axis] for box in boxes) for axis in range(3)),
+                tuple(max(box[1][axis] for box in boxes) for axis in range(3)))  # type: ignore[return-value]
     mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
     if not mesh.vertices:
         raise ViewportRenderError(f"{obj.name} has no vertices to align")
@@ -381,6 +389,25 @@ def translate_object_world(scene: Scene, object_id: str, delta: Vec3) -> None:
                               for index in range(4)]
     local_delta = tuple(augmented[row][3] for row in range(3))
     obj.position = tuple(obj.position[i] + local_delta[i] for i in range(3))
+
+
+def unlinked_copy(scene: Scene, object_id: str) -> SceneObject:
+    """A copy for exporters that cannot write links: the parents' transforms go into the mesh."""
+    import numpy as np
+
+    obj = SceneObject.from_dict(scene.objects[object_id].to_dict())
+    if obj.modifiers:
+        obj.mesh, obj.modifiers = obj.mesh.evaluated(obj.modifiers), []
+    if obj.parent_id is None:
+        return obj
+    matrix = np.array(_world_matrices(scene)[object_id])
+    points = np.array(obj.mesh.vertices, dtype=float).reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+    obj.parent_id, obj.position, obj.rotation_degrees, obj.scale = None, (0.0,) * 3, (0.0,) * 3, (1.0,) * 3
+    if np.linalg.det(matrix[:3, :3]) < 0.0:  # stay marked as mirrored, so the outside stays outside
+        points[:, 0] = -points[:, 0]
+        obj.scale = (-1.0, 1.0, 1.0)
+    obj.mesh.vertices = list(map(tuple, points.tolist()))
+    return obj
 
 
 def turned_in_world(scene: Scene, object_id: str, turn) -> Vec3:

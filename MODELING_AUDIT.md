@@ -459,9 +459,9 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Limited dissolve
 - [ ] Merge coplanar faces
 - [ ] Split faces
-- [ ] Detach faces
+- [x] Detach faces
 - [ ] Extract faces
-- [ ] Separate faces into new object
+- [x] Separate faces into new object
 - [x] Flip face normals
 - [ ] Make planar
 - [ ] Flatten faces
@@ -1172,12 +1172,12 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [ ] Copy object
 - [ ] Cut object
 - [ ] Paste object
-- [ ] Join objects
-- [ ] Separate by selection
+- [x] Join objects
+- [x] Separate by selection
 - [ ] Separate by material
-- [ ] Separate by loose parts
-- [ ] Group objects
-- [ ] Ungroup objects
+- [x] Separate by loose parts
+- [x] Group objects
+- [x] Ungroup objects
 - [x] Parent objects
 - [x] Unparent objects
 - [x] Preserve world transforms during parenting
@@ -1783,7 +1783,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 17 | Target weld | 🔴 | ❌ Missing |
 | 18 | Knife and multi-cut | 🔴 | 🟡 Partly: one polygon at a time |
 | 19 | Bisect and cap | 🟠 | ❌ Missing |
-| 20 | Separate by loose parts | 🔴 | ❌ Missing |
+| 20 | Separate by loose parts | 🔴 | ✅ Done |
 | 21 | Select linked geometry | 🔴 | ✅ Done |
 | 22 | Grow and shrink selection | 🔴 | ❌ Missing |
 | 23 | Shortest path selection | 🟠 | ❌ Missing |

@@ -55,7 +55,10 @@ from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_C
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
 from .shapes import SHAPES
+from .attach_tools import AttachTools
 from .axis_tools import AxisTools
+from .group_tools import GroupTools
+from .groups import meshes_of, selection_target, selection_targets, with_members
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
@@ -1013,6 +1016,10 @@ class ViewportCanvas(QOpenGLWidget):
             self.window._cancel_transform_drag(self)
             event.accept()
             return
+        if event.key() == Qt.Key.Key_Escape and self.window.attach_tools.on:
+            self.window.attach_tools.set_on(False)
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape and self.window.rotate_view_action.isChecked():
             self.window.rotate_view_action.setChecked(False)
             event.accept()
@@ -1093,6 +1100,11 @@ class ViewportCanvas(QOpenGLWidget):
             mode = self.window.selection_mode.currentData()
             hit = pick_scene(self.window.scene, self.state, max(1, self.width()), max(1, self.height()),
                              point.x(), point.y(), mode, validate_scene=False)
+            if mode == "object":
+                hit = selection_target(self.window.scene, hit)
+                if self.window.attach_tools.on:
+                    self.window.attach_tools.clicked(hit)
+                    return
             if mode in {"face", "vertex", "edge"}:
                 if hit is None:
                     if not additive:
@@ -1226,6 +1238,8 @@ class NexusMainWindow(QMainWindow):
         self.snapping = SnapTools(self)
         self.pivot_tools = PivotTools(self)
         self.axis_tools = AxisTools(self)
+        self.group_tools = GroupTools(self)
+        self.attach_tools = AttachTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -3640,6 +3654,7 @@ class NexusMainWindow(QMainWindow):
             edit_level_buttons.addWidget(button, index // 3, index % 3)
         edit_level_layout.addLayout(edit_level_buttons)
         layout.addWidget(CollapsibleSection("Edit Level", edit_level, expanded=True))
+        layout.addWidget(CollapsibleSection("Attach and Detach", self.attach_tools.panel(), expanded=True))
         self.smoothing_panel = SmoothingPanel(self)
         layout.addWidget(CollapsibleSection("Smoothing Groups", self.smoothing_panel, expanded=True))
         layout.addWidget(CollapsibleSection("Soft Selection", self._soft_selection_panel(), expanded=True))
@@ -4113,6 +4128,7 @@ class NexusMainWindow(QMainWindow):
     def _hierarchy_page(self):
         page, layout = self._page_layout("Object Relationships")
         layout.addWidget(CollapsibleSection.from_group(self.pivot_tools.panel(), expanded=True))
+        layout.addWidget(CollapsibleSection.from_group(self.group_tools.panel(), expanded=True))
         parent_group = QGroupBox("Parenting")
         parent_layout = QVBoxLayout(parent_group)
         parent_layout.addWidget(QLabel("Select one or more child objects in Scene Explorer, then select a parent."))
@@ -8858,6 +8874,9 @@ class NexusMainWindow(QMainWindow):
         edit_menu.addSeparator()
         preferences_action = edit_menu.addAction("Preferences…")
         preferences_action.triggered.connect(self.show_preferences)
+        group_menu = self.menuBar().addMenu("Group")
+        group_menu.setToolTipsVisible(True)
+        self.group_tools.menu_actions = self.group_tools.fill_menu(group_menu)
         view_menu = self.menuBar().addMenu("View")
         self.rotate_view_action = QAction("Rotate View", self)
         self.rotate_view_action.setCheckable(True)
@@ -9335,7 +9354,7 @@ class NexusMainWindow(QMainWindow):
                 or self.selection_mode.currentData() != self.scene.selection_mode
                 or self.scene.active_object_id not in self.scene.selected_object_ids):
             return None
-        if self.shape_sizer.on and self.shape_sizer.settings() is not None:
+        if self.attach_tools.on or self.shape_sizer.on and self.shape_sizer.settings() is not None:
             return None
         tool = self.transform_tool.currentData()
         if tool in {"move", "rotate", "scale"}:
@@ -9798,12 +9817,13 @@ class NexusMainWindow(QMainWindow):
     def _show_originals(self, drag):
         """While a copy is dragged, stand-ins show the originals where they were."""
         if not drag["stand_ins"]:
-            for object_id in self.scene.selected_object_ids:
+            ids = with_members(self.scene, self.scene.selected_object_ids)
+            for object_id in ids:
                 twin = copy.copy(self.scene.objects[object_id])
                 twin.id = str(uuid.uuid4())
                 twin.skin_binding = twin.unresolved_skin = twin.cloth_settings = twin.collada_skin_controller = None
                 drag["stand_ins"][twin.id] = twin
-            twins = dict(zip(self.scene.selected_object_ids, drag["stand_ins"]))
+            twins = dict(zip(ids, drag["stand_ins"]))
             for twin in drag["stand_ins"].values():
                 twin.parent_id = twins.get(twin.parent_id, twin.parent_id)
         self.scene.objects.update(drag["stand_ins"])
@@ -9854,6 +9874,7 @@ class NexusMainWindow(QMainWindow):
         except (ValueError, KeyError) as exc:
             self.report_error(str(exc))
             return
+        hits = selection_targets(self.scene, hits)
         selected = list(self.scene.selected_object_ids) if additive else []
         if additive == "remove":
             selected = [object_id for object_id in selected if object_id not in hits]
@@ -9963,7 +9984,9 @@ class NexusMainWindow(QMainWindow):
         selected = set(self.scene.selected_object_ids)
         for obj in self.scene.objects.values():
             item = self._explorer_items[obj.id]
-            label = f"{obj.name}  [Protected]" if obj.id in self.scene.protected_components else obj.name
+            label = obj.name if not obj.group else f"[{obj.name}]" + (" (open)" if obj.group == "open" else "")
+            if obj.id in self.scene.protected_components:
+                label += "  [Protected]"
             if item.text(0) != label:
                 item.setText(0, label)
             state = Qt.CheckState.Unchecked if obj.id in hidden else Qt.CheckState.Checked
@@ -10002,6 +10025,8 @@ class NexusMainWindow(QMainWindow):
         self.shape_panel.refresh()
         self.smoothing_panel.refresh()
         self.pivot_tools.refresh()
+        self.group_tools.refresh()
+        self.attach_tools.refresh()
         self._refresh_tool_row()
         self._refresh_modifier_controls(active)
         self._sync_display_controls()
@@ -10199,7 +10224,8 @@ class NexusMainWindow(QMainWindow):
         current = self.explorer.currentItem()
         current_id = current.data(0, Qt.ItemDataRole.UserRole) if current is not None else None
         active = current_id if current_id in ids else (ids[-1] if ids else None)
-        self.scene.set_object_selection(ids, active)
+        # Anything in a closed group stands for the whole group.
+        self.scene.set_object_selection(selection_targets(self.scene, ids), selection_target(self.scene, active))
         self.mark_dirty()
         self.refresh_scene()
 
@@ -10244,13 +10270,14 @@ class NexusMainWindow(QMainWindow):
                 ids = self.scene.selected_object_ids
                 active_id = self.scene.active_object_id
                 self.scene.set_object_selection(ids, active_id)
-            elif active is not None:
+            elif active is not None and not active.group:
                 self.scene.set_component_selection(active.id, mode, [])
             else:
                 blocker = QSignalBlocker(self.selection_mode)
                 self.selection_mode.setCurrentIndex(self.selection_mode.findData("object"))
                 del blocker
-                self.report_error("Select a mesh object before switching to component selection.")
+                self.report_error("Select a mesh object before switching to component selection." if active is None
+                                  else "Open the group and select one object in it to change its points or polygons.")
                 return
             self.mark_dirty()
             self.refresh_scene()
@@ -10393,6 +10420,9 @@ class NexusMainWindow(QMainWindow):
         if self.active_object() is None:
             self.report_error("Select a mesh object before entering component edit mode.")
             return
+        if self.active_object().group:
+            self.report_error("Open the group and select one object in it to change its points or polygons.")
+            return
         self.command_tabs.setCurrentIndex(1)
         if hasattr(self, "modify_scroll"):
             self.modify_scroll.verticalScrollBar().setValue(0)
@@ -10414,7 +10444,11 @@ class NexusMainWindow(QMainWindow):
         obj = self.scene.objects.get(object_id)
         if obj is None:
             return
-        if QMessageBox.question(self, "Delete Object", f"Delete {obj.name!r}?") == QMessageBox.StandardButton.Yes:
+        question = f"Delete {obj.name!r}?"
+        if obj.group:
+            count = len(meshes_of(self.scene, [object_id]))
+            question = f"Delete the group {obj.name!r} and the {count} object{'' if count == 1 else 's'} in it?"
+        if QMessageBox.question(self, "Delete Object", question) == QMessageBox.StandardButton.Yes:
             self._run("delete_object", {"object_id": object_id})
 
     def object_context_menu(self, object_id: str) -> QMenu:
@@ -10423,6 +10457,13 @@ class NexusMainWindow(QMainWindow):
         obj = self.scene.objects.get(object_id)
         if obj is None:
             return menu
+        if obj.group or len(self.scene.selected_object_ids) > 1 or self.group_tools.usable() - {"group"}:
+            self.group_tools.fill_menu(menu, only_usable=True)
+            if len(self.scene.selected_object_ids) > 1 and not obj.group:
+                menu.addAction("Attach Selected", self.attach_tools.attach_selected)
+            menu.addSeparator()
+        if obj.group:
+            return self._general_object_actions(menu, object_id)
         mesh = menu.addAction("Edit as Editable Mesh (Vertex Level)")
         mesh.setToolTip("Nexus stores geometry as an editable mesh; enter vertex-level editing.")
         mesh.triggered.connect(lambda: self.set_component_edit_mode("vertex", object_id))
@@ -10434,6 +10475,10 @@ class NexusMainWindow(QMainWindow):
         menu.addAction("Edit Polygons / Faces", lambda: self.set_component_edit_mode("face", object_id))
         menu.addAction("UV Mapping…", lambda: self._open_uv_editor_for_object(object_id))
         menu.addSeparator()
+        return self._general_object_actions(menu, object_id)
+
+    def _general_object_actions(self, menu: QMenu, object_id: str) -> QMenu:
+        """What every object offers, a group included."""
         menu.addAction("Save as Selection Set…", lambda: self.create_selection_set_for_object(object_id))
         menu.addAction("Hide Object", lambda: self._run("set_objects_hidden", {
             "object_ids": [object_id], "hidden": True,
@@ -10447,7 +10492,8 @@ class NexusMainWindow(QMainWindow):
         menu.addAction("Duplicate", lambda: self._duplicate_object_by_id(object_id))
         delete = menu.addAction("Delete Object", lambda: self.delete_object_by_id(object_id))
         delete.setEnabled(object_id not in self.scene.protected_components)
-        if any(item.parent_id == object_id for item in self.scene.objects.values()):
+        if (not self.scene.objects[object_id].group
+                and any(item.parent_id == object_id for item in self.scene.objects.values())):
             delete.setToolTip("Unparent or delete child objects before deleting this parent.")
         return menu
 
@@ -10474,7 +10520,8 @@ class NexusMainWindow(QMainWindow):
         object_id = item.data(0, Qt.ItemDataRole.UserRole)
         if object_id not in self.scene.objects:
             return
-        if self.scene.active_object_id != object_id:
+        object_id = selection_target(self.scene, object_id)
+        if object_id not in self.scene.selected_object_ids:
             self.scene.set_active(object_id)
             self.mark_dirty()
             self.refresh_scene()
@@ -10494,7 +10541,8 @@ class NexusMainWindow(QMainWindow):
             if active_id not in self.scene.selected_object_ids:
                 return
             object_id = active_id
-        if self.scene.active_object_id != object_id or self.scene.selection_mode != "object":
+        object_id = selection_target(self.scene, object_id)
+        if object_id not in self.scene.selected_object_ids or self.scene.selection_mode != "object":
             self.scene.set_active(object_id)
             self.mark_dirty()
             self.refresh_scene()
@@ -10980,6 +11028,7 @@ class NexusMainWindow(QMainWindow):
         """End drawing, resizing, copying and pivot placing before another tool starts."""
         if not keep_pivot:
             self.pivot_tools.set_on(False)
+        self.attach_tools.set_on(False)
         self.shape_drawing.stop()
         self.shape_sizer.cancel()
         self.shape_sizer.on = False
@@ -11130,8 +11179,8 @@ class NexusMainWindow(QMainWindow):
 
     def delete_active(self):
         obj = self.active_object()
-        if obj and QMessageBox.question(self, "Delete Object", f"Delete {obj.name!r}?") == QMessageBox.StandardButton.Yes:
-            self._run("delete_object", {"object_id": obj.id})
+        if obj:
+            self.delete_object_by_id(obj.id)
 
     def _selected_faces(self, *, require_disconnected: bool = True):
         obj = self.active_object()
@@ -11867,7 +11916,7 @@ class NexusMainWindow(QMainWindow):
                 or getattr(self, "_weight_preview_worker", None) is not None):
             self.statusBar().showMessage("An export is already in progress.", 4000)
             return
-        selected = tuple(self.scene.selected_object_ids) or None
+        selected = tuple(meshes_of(self.scene, self.scene.selected_object_ids)) or None
         if not selected:
             self.report_error("Select an object to export.")
             return

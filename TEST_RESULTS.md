@@ -1,5 +1,16 @@
 # Test results
 
+## Attach, Detach and groups (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **793 run, 793 passed, 0 failed, 0 skipped**. 20 tests are new, in `test_joining_and_groups.py`.
+- Attach keeps every object in its place, with its materials, UV maps and smoothing. Detach makes a new object, a copy, or a loose piece of the same object. Separate Pieces splits an object into its loose parts.
+- Grouping, opening, closing and ungrouping never move an object. A closed group is moved, copied, deleted, hidden and given a material as one. Undo works.
+- Not possible, with a message: joining or splitting objects attached to a skeleton, and cloth.
+- OBJ and STL exports now also hold objects that are linked to another object, in their right place.
+- The new boxes and the group brackets were checked by eye in hidden pictures.
+
+Nobody has tried these tools in the running app yet.
+
 ## World, Local, View and Parent axes (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **773 run, 773 passed, 0 failed, 0 skipped**. 10 tests are new, in `test_axes.py`.

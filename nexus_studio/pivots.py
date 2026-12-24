@@ -26,6 +26,21 @@ def pivot_matrix(obj: SceneObject) -> np.ndarray:
     return np.array([*(obj.pivot or np.eye(4)[:3].tolist()), (0.0, 0.0, 0.0, 1.0)])
 
 
+def own_points(scene: Scene, obj: SceneObject) -> np.ndarray:
+    """The points of an object, or of everything in a group, in the object's own space."""
+    if not obj.group:
+        mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
+        return np.array(mesh.vertices, dtype=float).reshape(-1, 3)
+    from .groups import meshes_of
+    matrices = _world_matrices(scene)
+    inverse, parts = np.linalg.inv(np.array(matrices[obj.id])), [np.zeros((0, 3))]
+    for item in meshes_of(scene, [obj.id]):
+        inside = scene.objects[item]
+        mesh = inside.mesh.evaluated(inside.modifiers) if inside.modifiers else inside.mesh
+        parts.append(world_points(inverse @ np.array(matrices[item]), mesh.vertices))
+    return np.concatenate(parts)
+
+
 def blocker(obj: SceneObject) -> str | None:
     """Why this object's pivot cannot be changed, in words for the user."""
     if obj.skin_binding is not None or obj.unresolved_skin is not None or obj.collada_skin_controller is not None:
@@ -36,6 +51,37 @@ def blocker(obj: SceneObject) -> str | None:
         return (f"{obj.name} has a Mirror modifier, which mirrors around the pivot. "
                 "Remove the modifier, place the pivot, then add it again")
     return None
+
+
+def settle(scene: Scene, obj: SceneObject, local) -> bool:
+    """Give an object this place below its parent.
+
+    When position, rotation and scale alone cannot express it, the rest goes into the mesh and
+    the linked objects, so nothing changes shape. Returns False when the object does not allow that.
+    """
+    position, rotation, scale, exact = closest_transform(local, obj.scale, obj.name)
+    obj.position, obj.rotation_degrees, obj.scale = position, rotation, scale
+    if exact:
+        return True
+    if blocker(obj) or obj.modifiers:
+        return False
+    rest = np.linalg.solve(np.array(_local_matrix(obj)), local)
+    rest[3] = (0.0, 0.0, 0.0, 1.0)
+    for child in [item for item in scene.objects.values() if item.parent_id == obj.id]:
+        if not settle(scene, child, rest @ np.array(_local_matrix(child))):
+            return False
+    _shift_mesh(scene, obj, rest)
+    return True
+
+
+def _shift_mesh(scene: Scene, obj: SceneObject, shift) -> None:
+    alive = scene.shape_settings(obj.id) is not None
+    obj.mesh.vertices = list(map(tuple, world_points(shift, obj.mesh.vertices).tolist()))
+    if alive:
+        obj.shape = {**obj.shape, "fingerprint": fingerprint(obj.mesh.vertices, obj.mesh.faces)}
+    total = shift @ pivot_matrix(obj)
+    size = max(1.0, float(np.abs(total[:3, 3]).max()))
+    obj.pivot = None if np.abs(total - np.eye(4)).max() <= 1e-9 * size else [tuple(row) for row in total[:3].tolist()]
 
 
 def set_pivot(scene: Scene, object_id: str, action: str, value=None) -> bool:
@@ -60,10 +106,9 @@ def set_pivot(scene: Scene, object_id: str, action: str, value=None) -> bool:
     if action == "move":
         return _place(scene, obj, local[:3, 3] + np.linalg.solve(parent[:3, :3], np.array(value, dtype=float)))
     if action == "center":
-        mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
-        if not mesh.vertices:
+        points = own_points(scene, obj)
+        if not len(points):
             raise SceneError(f"{obj.name} has no points to center on")
-        points = np.array(mesh.vertices, dtype=float)
         middle = (points.min(axis=0) + points.max(axis=0)) / 2.0
         return _place(scene, obj, local[:3, :3] @ middle + local[:3, 3])
     if action == "rotate":
@@ -123,11 +168,5 @@ def _place(scene: Scene, obj: SceneObject, position, rotation=None, scale=None) 
         linked.append((child, place))
     for child, place in linked:
         child.position, child.rotation_degrees, child.scale = place[:3]
-    alive = scene.shape_settings(obj.id) is not None
-    obj.mesh.vertices = list(map(tuple, world_points(shift, obj.mesh.vertices).tolist()))
-    if alive:
-        obj.shape = {**obj.shape, "fingerprint": fingerprint(obj.mesh.vertices, obj.mesh.faces)}
-    total = shift @ pivot_matrix(obj)
-    size = max(1.0, float(np.abs(total[:3, 3]).max()))
-    obj.pivot = None if np.abs(total - np.eye(4)).max() <= 1e-9 * size else [tuple(row) for row in total[:3].tolist()]
+    _shift_mesh(scene, obj, shift)
     return True

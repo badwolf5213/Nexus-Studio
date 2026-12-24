@@ -9,7 +9,9 @@ from pathlib import Path
 import struct
 import tempfile
 
+from .groups import meshes_of
 from .scene import MeshData, Scene, SceneError, SceneObject
+from .viewport_render import unlinked_copy
 from .task_control import ProgressCallback, check_cancelled, report_progress
 
 
@@ -214,7 +216,7 @@ def _world_point(obj: SceneObject, point):
 
 def export_stl(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str, ...] | None = None,
                *, cancel_event=None, progress: ProgressCallback | None = None) -> Path:
-    """Write selected, unparented geometry as binary STL with transforms applied."""
+    """Write selected geometry as binary STL with transforms applied."""
     try:
         scene.validate()
     except SceneError as exc:
@@ -226,15 +228,10 @@ def export_stl(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
         raise StlFormatError("Selected objects contain duplicate IDs")
     objects: list[SceneObject] = []
     triangle_count = 0
-    for object_id in selected:
+    for object_id in meshes_of(scene, selected):
         if object_id not in scene.objects:
             raise StlFormatError(f"Unknown scene object: {object_id}")
-        source_obj = scene.objects[object_id]
-        obj = SceneObject.from_dict(source_obj.to_dict())
-        if obj.modifiers:
-            obj.mesh = obj.mesh.evaluated(obj.modifiers)
-        if obj.parent_id is not None:
-            raise StlFormatError("STL export of parented objects is not supported yet")
+        obj = unlinked_copy(scene, object_id)
         triangle_count += sum(len(face) - 2 for face in obj.mesh.faces)
         objects.append(obj)
     if triangle_count <= 0 or triangle_count > MAX_STL_TRIANGLES:

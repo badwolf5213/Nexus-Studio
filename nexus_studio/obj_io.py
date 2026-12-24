@@ -15,8 +15,10 @@ import shlex
 from collections.abc import Iterable
 from typing import Mapping
 
+from .groups import meshes_of
 from .scene import Material, MeshData, Scene, SceneError, SceneObject
 from .smoothing import groups_from_normals, mesh_corner_normals
+from .viewport_render import unlinked_copy
 from .task_control import ProgressCallback, TaskCancelled, check_cancelled, report_progress
 
 
@@ -559,15 +561,10 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
     if len(set(selected)) != len(selected):
         raise ObjFormatError("Select at least one unique scene object to export")
     objects: list[SceneObject] = []
-    for object_id in selected:
+    for object_id in meshes_of(scene, selected):
         if object_id not in scene.objects:
             raise ObjFormatError(f"Unknown scene object: {object_id}")
-        source_obj = scene.objects[object_id]
-        obj = SceneObject.from_dict(source_obj.to_dict())
-        if obj.modifiers:
-            obj.mesh = obj.mesh.evaluated(obj.modifiers)
-        if obj.parent_id is not None:
-            raise ObjFormatError("OBJ export of parented objects is not supported yet; unparent or export the hierarchy later")
+        obj = unlinked_copy(scene, object_id)
         if any(ord(char) < 32 for char in obj.name):
             raise ObjFormatError(f"Object {object_id} has control characters in its name and cannot be written to OBJ")
         objects.append(obj)

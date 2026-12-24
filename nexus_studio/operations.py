@@ -20,6 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
+from . import groups, joining
 from .viewport_render import rotate_object_world, translate_object_world
 
 
@@ -391,6 +392,9 @@ def _preserve_compatible_selection(target: Scene, current: Scene) -> None:
             target.selected_edges,
             target.selected_face_indices,
         ) = original
+    if target.selection_mode == "object":  # a group that is back is selected as a whole
+        target.selected_object_ids = groups.selection_targets(target, target.selected_object_ids)
+        target.active_object_id = groups.selection_target(target, target.active_object_id)
 
 
 def _protected_fingerprint(scene: Scene) -> dict[str, tuple[str, bytes]]:
@@ -1000,6 +1004,38 @@ class OperationEngine:
                 raise OperationError("The turn needs three numbers")
             rotate_object_world(scene, args["object_id"], turn)
             return (), {"object_id": args["object_id"], "space": "world"}
+
+        def group_objects(scene: Scene, args: Mapping[str, Any]):
+            head = groups.group_objects(scene, args["object_ids"], args.get("name"))
+            return (head,), {"group_id": head}
+
+        def ungroup_objects(scene: Scene, args: Mapping[str, Any]):
+            return (), {"object_ids": groups.ungroup(scene, args["object_ids"])}
+
+        def set_group_open(scene: Scene, args: Mapping[str, Any]):
+            return (), {"group_ids": groups.set_open(scene, args["object_ids"], bool(args["open"]))}
+
+        def add_to_group(scene: Scene, args: Mapping[str, Any]):
+            return (), {"added": groups.add_to_group(scene, args["object_ids"], args["group_id"])}
+
+        def remove_from_group(scene: Scene, args: Mapping[str, Any]):
+            return (), {"object_ids": groups.remove_from_group(scene, args["object_ids"])}
+
+        def attach_objects(scene: Scene, args: Mapping[str, Any]):
+            for item in groups.meshes_of(scene, args["object_ids"]):
+                if item in scene.protected_components:
+                    raise OperationError(f"{scene.objects[item].name} is protected")
+            return (), {"attached": joining.attach(scene, args["target_id"], args["object_ids"])}
+
+        def detach_faces(scene: Scene, args: Mapping[str, Any]):
+            made = joining.detach(scene, args["object_id"], args["face_indices"], args.get("name"),
+                                  keep_original=bool(args.get("keep_original", False)),
+                                  to_element=bool(args.get("to_element", False)))
+            return (made,) if made else (), {"polygons": len(set(args["face_indices"]))}
+
+        def separate_pieces(scene: Scene, args: Mapping[str, Any]):
+            made = joining.separate(scene, args["object_id"])
+            return tuple(made), {"pieces": len(made) + 1}
 
         def change_pivot(scene: Scene, args: Mapping[str, Any]):
             from .pivots import set_pivot
@@ -1690,6 +1726,7 @@ class OperationEngine:
 
         def parent(scene: Scene, args: Mapping[str, Any]):
             exact = scene.set_parent(args["object_id"], args["parent_id"], keep_world=True)
+            groups.drop_empty(scene)
             return (), {"object_id": args["object_id"], "parent_id": args["parent_id"],
                         "shape_kept": exact}
 
@@ -1706,7 +1743,8 @@ class OperationEngine:
             material_id = args["material_id"]
             if material_id is not None and material_id not in scene.materials:
                 raise OperationError(f"Unknown material: {material_id}")
-            obj.material_id = material_id
+            for item in groups.meshes_of(scene, [obj.id]):  # a group passes it on to what is in it
+                scene.objects[item].material_id = material_id
             return (), {"object_id": obj.id, "material_id": material_id}
 
         def assign_face_material(scene: Scene, args: Mapping[str, Any]):
@@ -1720,6 +1758,11 @@ class OperationEngine:
             }
 
         def duplicate_object(scene: Scene, args: Mapping[str, Any]):
+            if scene._object(args["object_id"]).group:
+                made = scene.copy_objects([args["object_id"]], 1, "move", args.get("offset", (0, 0, 0)))
+                obj = scene.objects[scene.active_object_id]
+                obj.name = args["name"]
+                return tuple(made), {"source_object_id": args["object_id"], "object_name": obj.name}
             obj = scene.duplicate_object(args["object_id"], args["name"], args.get("offset", (0, 0, 0)))
             return (obj.id,), {"source_object_id": args["object_id"], "object_name": obj.name}
 
@@ -1748,7 +1791,7 @@ class OperationEngine:
                 raise OperationError("Isolate selection contains duplicate object IDs")
             for object_id in object_ids:
                 scene._object(object_id)
-            selected = set(object_ids)
+            selected = set(groups.with_members(scene, object_ids))
             for object_id in object_ids:
                 parent_id = scene.objects[object_id].parent_id
                 while parent_id is not None:
@@ -1887,6 +1930,15 @@ class OperationEngine:
             ("move_object_world", {"object_id", "delta"}, set(), move_world, ("object_id",)),
             ("rotate_object", {"object_id", "delta_degrees"}, {"local"}, rotate, ("object_id",)),
             ("rotate_object_world", {"object_id", "turn"}, set(), rotate_world, ("object_id",)),
+            ("group_objects", {"object_ids"}, {"name"}, group_objects, ()),
+            ("ungroup_objects", {"object_ids"}, set(), ungroup_objects, ("object_ids",)),
+            ("set_group_open", {"object_ids", "open"}, set(), set_group_open, ()),
+            ("add_to_group", {"object_ids", "group_id"}, set(), add_to_group, ()),
+            ("remove_from_group", {"object_ids"}, set(), remove_from_group, ()),
+            ("attach_objects", {"target_id", "object_ids"}, set(), attach_objects, ("target_id", "object_ids")),
+            ("detach_faces", {"object_id", "face_indices"}, {"name", "keep_original", "to_element"},
+             detach_faces, ("object_id",)),
+            ("separate_pieces", {"object_id"}, set(), separate_pieces, ("object_id",)),
             ("set_pivot", {"object_id", "action"}, {"value"}, change_pivot, ("object_id",)),
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
             ("set_object_modifiers", {"object_id", "modifiers"}, set(), set_modifiers, ("object_id",)),

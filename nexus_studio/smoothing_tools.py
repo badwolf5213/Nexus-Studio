@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from .groups import meshes_of
 from .smoothing import DEFAULT_ANGLE, auto_groups
 
 _LIVE_FACES = 60_000  # heavier selections update when the mouse button is released
@@ -31,7 +32,7 @@ class SmoothingTools:
             faces = list(scene.selected_face_indices)
             return ([obj.id], faces) if obj is not None and faces else None
         chosen = [item for item in scene.selected_object_ids if item in scene.objects]
-        return (chosen, None) if chosen else None
+        return (meshes_of(scene, chosen), None) if chosen else None
 
     def apply(self, mode: str):
         target = self.target()

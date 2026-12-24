@@ -124,8 +124,9 @@ class ToolRow(QWidget):
         self.smooth.setEnabled(chosen)
         self.angle.setChecked(window.angle_snap.isChecked())
         self.percent.setChecked(window.percent_snap.isChecked())
-        self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on)
+        self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on or window.attach_tools.on)
         self.done.setToolTip("Stop placing the pivot" if window.pivot_tools.on else
+                             "Stop joining objects" if window.attach_tools.on else
                              "Stop drawing shapes. A right click in the view does the same.")
         for canvas in window._canvases.values():
             canvas.update()

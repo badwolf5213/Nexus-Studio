@@ -30,8 +30,8 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Angle and percent snap
 - [x] Pivot tools in the Hierarchy tab: Affect Pivot Only with the Move and Rotate handles, Center, Align to Object or World, Reset; the pivot can snap to corners and edges
 - [x] World, Local, View and Parent axes: the Axes list beside Scale; each tool remembers its own choice
-- [ ] Attach and Detach
-- [ ] Group, Ungroup, open and close groups
+- [x] Attach and Detach in the Modify tab: Attach, Attach Selected, Detach (new object, copy or loose piece), Separate Pieces
+- [x] Group, Ungroup, open and close groups, add to and remove from a group: Hierarchy tab, Group menu and right-click
 - [ ] Mirror as a tool, not only as a modifier
 - [ ] Array and spacing along a path
 - [x] Align and distribute whole objects

@@ -16,6 +16,7 @@ import time
 from typing import Any, Mapping
 import uuid
 
+from .groups import meshes_of
 from .scene import MeshData, Scene, SceneError, SceneObject
 from .smoothing import mesh_corner_normals
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
@@ -71,8 +72,8 @@ def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
     """Copy selected meshes plus lightweight ancestors needed to bake transforms."""
     if scene.units != "meters":
         raise LiveMeshError("Live Mesh snapshots require scene dimensions in meters")
-    ids = list(dict.fromkeys(scene.selected_object_ids or
-                             ([scene.active_object_id] if scene.active_object_id else [])))
+    ids = meshes_of(scene, scene.selected_object_ids or
+                    ([scene.active_object_id] if scene.active_object_id else []))
     if not ids:
         raise LiveMeshError("Select at least one mesh object for Live Mesh preview")
     if len(ids) > MAX_OBJECTS:
@@ -151,7 +152,8 @@ def build_snapshot(
     material surfaces and embedded RGBA images from the desktop image decoder.
     Rig transfer remains outside this sender.
     """
-    ids = list(dict.fromkeys(selected_ids or scene.selected_object_ids or ([scene.active_object_id] if scene.active_object_id else [])))
+    ids = meshes_of(scene, selected_ids or scene.selected_object_ids
+                    or ([scene.active_object_id] if scene.active_object_id else []))
     if not ids:
         raise LiveMeshError("Select at least one mesh object for Live Mesh preview")
     if len(ids) > MAX_OBJECTS:
