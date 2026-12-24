@@ -1,5 +1,28 @@
 # Test results
 
+## Scene Explorer crash, editing speed and view rotation controls (2026-12-23)
+
+Build 0.1.58 crashed in `Qt6Widgets.dll` on Nikki's laptop after importing `Ruth2v4Dev.blend`. A hidden run of the same source and file crashed on the third click on a visibility checkbox: the Scene Explorer list was deleted and rebuilt while Qt was still handling the click. The list is now updated in place. The exact click made on the laptop was not recorded, so the match is based on the same file, module and error type.
+
+Hidden timing on the same laptop, software graphics, before and after:
+
+| Action | Before | After |
+| --- | --- | --- |
+| Click an object, 20,000-face sphere | 0.92 s | 0.11 s |
+| Move an object, 20,000-face sphere | 1.05 s | 0.21 s |
+| Edit step alone, 100,911-face avatar | 3.2 s | 0.4 s |
+| Undo step alone, 100,911-face avatar | 5.0 s | under 0.5 s |
+| Undo memory after three edits, avatar | 72 MB | 12 MB |
+| Click an object, rigged avatar (18 meshes, 128 bones) | 5 to 6 s | 0.4 s |
+| Move an object, rigged avatar | 7.5 s | 1.0 s |
+
+The rigged rows use `Ruth2v4Dev_PartialLindenSkeleton (1).blend`. Their "before" was measured after the other changes in this section, so it shows only the imported-skin part. The imported-skin reports and bone table matched the previous code in all 21 comparisons on that file, including after a move and an undo. Hidden runs clicked through the list, checkboxes, view, tabs and modes on both avatar files without a crash.
+
+- New and old drawing data were byte-for-byte equal, apart from edge order, for primitives, bent and concave polygons, modifiers, selections, textures, weights and fit colors.
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **635 run, 635 passed, 0 failed, 0 skipped**.
+
+These changes are not in a build yet. The new controls and the speed have not been checked in the running app.
+
 ## Light mode, garment list, cloth fitting and transfer export (2026-12-23)
 
 Validation ran on Windows 11 with Python 3.11.9 and no visible window. The full `tests/standalone` suite was split over 8 processes.

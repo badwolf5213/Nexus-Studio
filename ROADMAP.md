@@ -4,7 +4,7 @@ Dated 2026-12-23. This is a plan, not a record of finished work.
 
 The standalone app has a solid core in modeling, UVs, import and export, and rigging. Much of the longer wish list exists only partly, in the older Blender-based build, and still has to be built in the standalone app.
 
-This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The full test suite ran on Windows (Python 3.11) with no visible window: 616 tests, all passed. That does not show how the app looks or feels in use, or how anything behaves in-world. The newest test build is 0.1.57, and it is older than the ready-made weights, garment list, cloth fitting and light mode.
+This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The full test suite ran on Windows (Python 3.11) with no visible window: 616 tests, all passed. That does not show how the app looks or feels in use, or how anything behaves in-world. The newest test build is 0.1.58, and it is older than the Scene Explorer crash fix, the faster editing and the view rotation controls.
 
 ## What is built today
 

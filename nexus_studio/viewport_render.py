@@ -345,6 +345,20 @@ def _camera(viewport: ViewportState, width: int, height: int) -> _Camera:
     return _Camera(position, right, up, forward, False, scale, 0.0)
 
 
+def mesh_edge_array(corners, starts, counts):
+    """Return each edge once as a sorted (low, high) vertex pair, from flat face corners."""
+    import numpy as np
+
+    if not len(corners):
+        return np.zeros((0, 2), dtype=np.intp)
+    following = np.arange(1, len(corners) + 1)
+    following[starts + counts - 1] = starts
+    other = corners[following]
+    low, high = np.minimum(corners, other), np.maximum(corners, other)
+    size = int(high.max()) + 1
+    return np.column_stack(np.divmod(np.unique(low * size + high), size))
+
+
 def orbit_viewport(viewport: ViewportState, width: int, height: int,
                    dx: float, dy: float, pivot: Vec3 | None = None) -> bool:
     """Turn a perspective camera around ``pivot`` as if the model were dragged by the mouse.
@@ -352,16 +366,24 @@ def orbit_viewport(viewport: ViewportState, width: int, height: int,
     The pivot keeps its place on screen, so starting to turn never makes the view jump.
     Without a usable pivot the camera turns around its own target. Flat views do not turn.
     """
-    if viewport.view_type != "perspective":
-        return False
     if not all(math.isfinite(value) for value in (dx, dy)):
         raise ViewportRenderError("Viewport drag must be finite")
+    return turn_viewport(viewport, width, height, -dx * 0.5, dy * 0.5, pivot)
+
+
+def turn_viewport(viewport: ViewportState, width: int, height: int,
+                  around: float, over: float, pivot: Vec3 | None = None) -> bool:
+    """Turn a perspective camera by degrees: ``around`` the vertical axis and up ``over`` the model."""
+    if viewport.view_type != "perspective":
+        return False
+    if not all(math.isfinite(value) for value in (around, over)):
+        raise ViewportRenderError("Viewport turn must be finite")
     before = _camera(viewport, width, height)
     # Read the angles from the camera: a saved (0, 0) means the default three-quarter view.
     azimuth = math.degrees(math.atan2(-before.forward[1], -before.forward[0]))
     elevation = math.degrees(math.asin(max(-1.0, min(1.0, -before.forward[2]))))
-    azimuth = (azimuth - dx * 0.5 + 180.0) % 360.0 - 180.0
-    elevation = max(-89.0, min(89.0, elevation + dy * 0.5))
+    azimuth = (azimuth + around + 180.0) % 360.0 - 180.0
+    elevation = max(-89.0, min(89.0, elevation + over))
     if abs(azimuth) < 1e-6 and abs(elevation) < 1e-6:
         azimuth = 1e-6
     offset = None
@@ -914,6 +936,26 @@ def _pick_object_faces_numpy(obj, world_matrix, camera, width: int, height: int,
     return True, nearest
 
 
+def _project_vertices(vertices, world_matrix, camera, width: int, height: int):
+    """Project every vertex at once; return screen points, depths and which are in front."""
+    import numpy as np
+
+    matrix = np.asarray(world_matrix, dtype=np.float64)
+    world = np.asarray(vertices, dtype=np.float64) @ matrix[:3, :3].T + matrix[:3, 3]
+    relative = world - np.asarray(camera.position, dtype=np.float64)
+    depths = relative @ np.asarray(camera.forward, dtype=np.float64)
+    if camera.perspective:
+        usable = depths > 1e-5
+        factor = camera.focal_pixels / np.where(usable, depths, 1.0)
+    else:
+        usable = np.ones(len(depths), dtype=bool)
+        factor = camera.pixels_per_unit
+    screen = np.column_stack((
+        width * 0.5 + (relative @ np.asarray(camera.right, dtype=np.float64)) * factor,
+        height * 0.5 - (relative @ np.asarray(camera.up, dtype=np.float64)) * factor))
+    return screen, depths, usable
+
+
 def pick_scene(
     scene: Scene,
     viewport: ViewportState,
@@ -946,46 +988,43 @@ def pick_scene(
     hidden = hidden_object_ids(scene)
 
     if mode == "vertex":
+        import numpy as np
+
         object_id = scene.component_object_id
         obj = scene.objects.get(object_id) if object_id else None
-        if obj is None or obj.id in hidden or scene.selection_mode != "vertex":
+        if (obj is None or obj.id in hidden or scene.selection_mode != "vertex"
+                or not obj.mesh.vertices):
             return None
-        nearest = None
-        radius_squared = 9.0 * 9.0
-        for vertex_index, vertex in enumerate(obj.mesh.vertices):
-            projected = _project(_transform_point(matrices[obj.id], vertex), camera, width, height)
-            if projected is None:
-                continue
-            point, depth = projected
-            distance_squared = (point[0] - x) ** 2 + (point[1] - y) ** 2
-            candidate = (depth, distance_squared, obj.id, vertex_index)
-            if distance_squared <= radius_squared and (nearest is None or candidate[:2] < nearest[:2]):
-                nearest = candidate
-        return (nearest[2], nearest[3]) if nearest else None
+        screen, depths, usable = _project_vertices(obj.mesh.vertices, matrices[obj.id], camera, width, height)
+        distances = (screen[:, 0] - x) ** 2 + (screen[:, 1] - y) ** 2
+        close = np.flatnonzero(usable & (distances <= 9.0 * 9.0))
+        if not len(close):
+            return None
+        best = close[np.lexsort((distances[close], depths[close]))[0]]
+        return obj.id, int(best)
 
     if mode == "edge":
+        import numpy as np
+
         object_id = scene.component_object_id
         obj = scene.objects.get(object_id) if object_id and scene.selection_mode == "edge" else None
-        if obj is None or obj.id in hidden:
+        if obj is None or obj.id in hidden or not obj.mesh.faces:
             return None
-        nearest = None
-        radius_squared = 7.0 * 7.0
-        world = [_transform_point(matrices[obj.id], vertex) for vertex in obj.mesh.vertices]
-        for start_index, end_index in obj.mesh.edges:
-            first = _project(world[start_index], camera, width, height)
-            last = _project(world[end_index], camera, width, height)
-            if first is None or last is None:
-                continue
-            ax, ay = first[0]
-            bx, by = last[0]
-            dx, dy = bx - ax, by - ay
-            length_squared = dx * dx + dy * dy
-            amount = (0.0 if length_squared == 0 else
-                      max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / length_squared)))
-            distance_squared = (x - (ax + amount * dx)) ** 2 + (y - (ay + amount * dy)) ** 2
-            if distance_squared <= radius_squared and (nearest is None or distance_squared < nearest[0]):
-                nearest = (distance_squared, obj.id, (start_index, end_index))
-        return (nearest[1], nearest[2]) if nearest else None
+        screen, _depths, usable = _project_vertices(obj.mesh.vertices, matrices[obj.id], camera, width, height)
+        counts = np.fromiter(map(len, obj.mesh.faces), np.intp, len(obj.mesh.faces))
+        corners = np.fromiter((index for face in obj.mesh.faces for index in face), np.intp, int(counts.sum()))
+        edges = mesh_edge_array(corners, np.concatenate(([0], np.cumsum(counts)[:-1])).astype(np.intp), counts)
+        edges = edges[usable[edges].all(axis=1)]
+        if not len(edges):
+            return None
+        first, span = screen[edges[:, 0]], screen[edges[:, 1]] - screen[edges[:, 0]]
+        length_squared = (span ** 2).sum(axis=1)
+        along = ((x - first[:, 0]) * span[:, 0] + (y - first[:, 1]) * span[:, 1])
+        amount = np.clip(along / np.where(length_squared == 0, 1.0, length_squared), 0.0, 1.0)
+        nearest = first + amount[:, None] * span
+        distances = (x - nearest[:, 0]) ** 2 + (y - nearest[:, 1]) ** 2
+        best = int(np.argmin(distances))
+        return (obj.id, tuple(edges[best].tolist())) if distances[best] <= 7.0 * 7.0 else None
 
     nearest_face = None
     point = (x, y)

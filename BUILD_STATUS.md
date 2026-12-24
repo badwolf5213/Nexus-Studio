@@ -2,10 +2,11 @@
 
 ## Current status (2026-12-23)
 
-- Newest test build: portable **0.1.57**, a diagnostic build that skips the graphics card. It is a private draft release on GitHub and has a local copy in `Test Builds/Nexus-Studio-Test-Build-20261223-8-Safe-Graphics`.
-- Known problem in 0.1.57: a message box can hide behind the splash screen, so startup looks stuck. Fixed in the source (`62308d91`), not yet in a build.
-- Not in any build yet: the startup fix, ready-made weights, the garment list and cloth fitting, light mode, and DAE export after Controlled Weight Transfer.
-- The next test build will be 0.1.58. There is no installer; installers wait until features are finished.
+- Newest test build: portable **0.1.58**, a diagnostic build that skips the graphics card. It is a private draft release on GitHub and has a local copy in `Test Builds/Nexus-Studio-Test-Build-20261223-9-Safe-Graphics`. It opened normally on the Windows laptop.
+- Known problem in 0.1.58: clicking a visibility checkbox in the Scene Explorer can crash it. Fixed in the source, not yet in a build.
+- Not in any build yet: that crash fix, faster editing, and the view rotation arrows and rings.
+- GitHub Actions minutes are used up, so builds move to Jenkins or a Windows PC. See `build_files/standalone/JENKINS.md`.
+- The next test build will be 0.1.59. There is no installer; installers wait until features are finished.
 - A build that uses the graphics card still needs a careful check on Windows.
 
 Entries below are dated history. They describe the app as it was then, including the assistant under its earlier name, Alice.

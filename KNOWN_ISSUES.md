@@ -2,7 +2,9 @@
 
 ## Current issues (2026-12-23)
 
-- Test build 0.1.57 can look stuck at the splash screen because a message box is hidden behind it. Pressing **Enter** may get past it. Fixed in the source, not yet in a build.
+- Test build 0.1.58 can crash when a visibility checkbox in the Scene Explorer is clicked. Until the next build, use **Display > Hide Selected Objects** instead. Fixed in the source, not yet in a build.
+- Test build 0.1.58 is slow to respond with detailed models, and right-drag view rotation can flicker. Improved in the source, not yet in a build.
+- `Ruth2v4Dev.blend` contains no skeleton, so it imports as separate unrigged meshes.
 - The Windows laptop's screen went white while the first 2026-12-22 test build was open. The cause is not proven. Keep that build closed; later diagnostic builds skip the graphics card.
 - Fit Garment to Body: up to 20,000 points, neutral pose only, no fabric-to-fabric collision, and only the built-in Ruth2 and Roth2 bodies.
 - Ready-made weights and garment fitting have not been tried on real clothing, in a Viewer or in-world.

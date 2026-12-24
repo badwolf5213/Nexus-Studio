@@ -10,13 +10,19 @@ from __future__ import annotations
 
 from array import array
 from dataclasses import dataclass
+from itertools import chain
 import math
+from operator import is_
 from struct import iter_unpack, pack
 from typing import Mapping
 
+import numpy as np
+
 from .rigging import weight_color
 from .scene import Scene, Vec3
-from .viewport_render import _face_normal, _transform_point, _world_matrices, hidden_object_ids
+from .viewport_render import (
+    ViewportRenderError, _face_normal, _world_matrices, hidden_object_ids, mesh_edge_array,
+)
 from .viewport import ViewportState
 
 
@@ -135,17 +141,167 @@ def _triangulate(points: list[Vec3]) -> list[tuple[int, int, int]]:
     return result
 
 
-def _triangle_normal(first: Vec3, second: Vec3, third: Vec3) -> Vec3:
-    """Return the normalized face normal without allocating a polygon list."""
-    ab_x, ab_y, ab_z = second[0] - first[0], second[1] - first[1], second[2] - first[2]
-    ac_x, ac_y, ac_z = third[0] - first[0], third[1] - first[1], third[2] - first[2]
-    nx = ab_y * ac_z - ab_z * ac_y
-    ny = ab_z * ac_x - ab_x * ac_z
-    nz = ab_x * ac_y - ab_y * ac_x
-    length = math.sqrt(nx * nx + ny * ny + nz * nz)
-    if length <= 1e-15 or not math.isfinite(length):
-        return (0.0, 0.0, 1.0)
-    return (nx / length, ny / length, nz / length)
+def _same_items(first: list, second: list) -> bool:
+    """True when both lists hold the very same immutable items; far cheaper than comparing values."""
+    return len(first) == len(second) and all(map(is_, first, second))
+
+
+class _Topology:
+    """How a mesh's corners form triangles and edges; reusable until its faces change."""
+
+    def __init__(self, faces: list):
+        # A tuple cannot change in place, so holding the same tuples proves the faces are unchanged.
+        self.faces = list(faces) if all(type(face) is tuple for face in faces) else None
+        counts = np.fromiter(map(len, faces), np.intp, len(faces))
+        self.corners = np.fromiter(chain.from_iterable(faces), np.intp, int(counts.sum()))
+        self.starts = np.concatenate(([0], np.cumsum(counts)[:-1])).astype(np.intp)
+        self.triangle_faces = np.flatnonzero(counts == 3)
+        self.quad_faces = np.flatnonzero(counts == 4)
+        self.other_faces = np.flatnonzero((counts != 3) & (counts != 4))
+        self.counts = counts
+        self._edges = None
+
+    def matches(self, faces: list) -> bool:
+        return self.faces is not None and _same_items(self.faces, faces)
+
+    @property
+    def edges(self):
+        if self._edges is None:
+            self._edges = mesh_edge_array(self.corners, self.starts, self.counts)
+        return self._edges
+
+
+class MeshDisplayCache:
+    """Remembers face layouts and modifier results between redraws, one entry per object.
+
+    Every entry is checked against the mesh before use, so a stale entry is never drawn.
+    """
+
+    def __init__(self):
+        self._topology: dict[tuple[str, bool], _Topology] = {}
+        self._evaluated: dict[str, tuple] = {}
+
+    def keep_only(self, object_ids) -> None:
+        for key in [key for key in self._topology if key[0] not in object_ids]:
+            del self._topology[key]
+        for key in [key for key in self._evaluated if key not in object_ids]:
+            del self._evaluated[key]
+
+    def topology(self, object_id: str, faces: list, evaluated: bool) -> _Topology:
+        key = (object_id, evaluated)
+        found = self._topology.get(key)
+        if found is None or not found.matches(faces):
+            found = self._topology[key] = _Topology(faces)
+        return found
+
+    def evaluated(self, obj):
+        """Return the mesh after its modifiers, recomputing only when an input changed."""
+        mesh, found = obj.mesh, self._evaluated.get(obj.id)
+        inputs = (repr(obj.modifiers), mesh.active_uv_map, mesh.face_material_ids, mesh.uv_maps)
+        if (found is not None and found[2] == inputs
+                and _same_items(found[0], mesh.vertices) and _same_items(found[1], mesh.faces)):
+            return found[3]
+        result = mesh.evaluated(obj.modifiers)
+        if all(type(item) is tuple for item in chain(mesh.vertices, mesh.faces)):
+            uv_maps = {name: [list(face) for face in faces] for name, faces in mesh.uv_maps.items()}
+            self._evaluated[obj.id] = (
+                list(mesh.vertices), list(mesh.faces),
+                (inputs[0], inputs[1], list(inputs[2]), uv_maps), result)
+        else:
+            self._evaluated.pop(obj.id, None)
+        return result
+
+
+def _unit_normals(normals):
+    lengths = np.sqrt(normals[:, 0] * normals[:, 0] + normals[:, 1] * normals[:, 1]
+                      + normals[:, 2] * normals[:, 2])
+    flat = ~((lengths > 1e-15) & np.isfinite(lengths))
+    result = normals / np.where(flat, 1.0, lengths)[:, None]
+    result[flat] = (0.0, 0.0, 1.0)
+    return result
+
+
+def _surface_triangles(topology: _Topology, world):
+    """Return (corner positions in the flat corner list, face of each triangle, face normals)."""
+    starts, corners = topology.starts, topology.corners
+    normals = np.zeros((len(starts), 3))
+    picked, owners = [], []
+
+    chosen = topology.triangle_faces
+    if len(chosen):
+        first = starts[chosen]
+        a, b, c = (world[corners[first + offset]] for offset in range(3))
+        ab, ac = b - a, c - a
+        normals[chosen] = _unit_normals(np.column_stack((
+            ab[:, 1] * ac[:, 2] - ab[:, 2] * ac[:, 1],
+            ab[:, 2] * ac[:, 0] - ab[:, 0] * ac[:, 2],
+            ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0])))
+        picked.append(first[:, None] + np.arange(3))
+        owners.append(chosen)
+
+    slow = list(topology.other_faces)
+    chosen = topology.quad_faces
+    if len(chosen):
+        first = starts[chosen]
+        points = world[corners[first[:, None] + np.arange(4)]]
+        normal = np.zeros((len(chosen), 3))
+        for corner in range(4):
+            p, q = points[:, corner], points[:, (corner + 1) % 4]
+            normal[:, 0] += (p[:, 1] - q[:, 1]) * (p[:, 2] + q[:, 2])
+            normal[:, 1] += (p[:, 2] - q[:, 2]) * (p[:, 0] + q[:, 0])
+            normal[:, 2] += (p[:, 0] - q[:, 0]) * (p[:, 1] + q[:, 1])
+        normal = _unit_normals(normal)
+        normals[chosen] = normal
+        # The same first ear as _triangulate: drop the dominant axis, then try the first corner.
+        axis = np.argmax(np.abs(normal), axis=1)
+        rows = np.arange(len(chosen))
+        flat = np.stack((points[rows, :, np.where(axis == 0, 1, 0)],
+                         points[rows, :, np.where(axis == 2, 1, 2)]), axis=2)
+        area = np.zeros(len(chosen))
+        for corner in range(4):
+            p, q = flat[:, corner], flat[:, (corner + 1) % 4]
+            area += p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1]
+        winding = np.where(area > 0, 1.0, -1.0)
+
+        def cross(one, two, three):
+            a, b, c = flat[:, one], flat[:, two], flat[:, three]
+            return winding * ((b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1])
+                              - (b[:, 1] - a[:, 1]) * (c[:, 0] - a[:, 0]))
+
+        inside = np.minimum(np.minimum(cross(3, 0, 2), cross(0, 1, 2)), cross(1, 3, 2)) >= -1e-12
+        simple = (np.abs(area) > 1e-14) & (cross(3, 0, 1) > 1e-12) & ~inside
+        first = first[simple]
+        picked.append(np.stack((first[:, None] + (3, 0, 1), first[:, None] + (1, 2, 3)), axis=1).reshape(-1, 3))
+        owners.append(np.repeat(chosen[simple], 2))
+        slow.extend(chosen[~simple])
+
+    if slow:
+        many, whose = [], []
+        for face in slow:
+            start, count = int(starts[face]), int(topology.counts[face])
+            polygon = [tuple(point) for point in world[corners[start:start + count]].tolist()]
+            normals[face] = _face_normal(polygon)
+            for triangle in _triangulate(polygon):
+                many.append([start + corner for corner in triangle])
+                whose.append(face)
+        if many:
+            picked.append(np.array(many, dtype=np.intp))
+            owners.append(np.array(whose, dtype=np.intp))
+    if not picked:
+        return np.zeros((0, 3), dtype=np.intp), np.zeros(0, dtype=np.intp), normals
+    triangles, owner = np.concatenate(picked), np.concatenate(owners)
+    if len(picked) > 1:
+        order = np.argsort(owner, kind="stable")  # keep the drawing order of the faces
+        triangles, owner = triangles[order], owner[order]
+    return triangles, owner, normals
+
+
+_FIT_COLORS = {"crossing": (0.95, 0.12, 0.10, 1.0),
+               "inside_candidate": (1.0, 0.38, 0.08, 1.0),
+               "insufficient": (1.0, 0.38, 0.08, 1.0),
+               "near": (1.0, 0.82, 0.12, 1.0),
+               "clear": (0.18, 0.72, 0.30, 1.0),
+               "unknown": (0.48, 0.52, 0.56, 1.0)}
 
 
 def build_mesh_geometry(
@@ -154,6 +310,7 @@ def build_mesh_geometry(
     weight_visualization: tuple[str, str] | None = None,
     weight_values: Mapping[int, float] | None = None,
     fit_visualization: tuple[str, Mapping[int, str]] | None = None,
+    cache: MeshDisplayCache | None = None,
 ) -> GpuMeshGeometry:
     """Prepare world-space geometry streams independently from viewport grids.
 
@@ -161,133 +318,156 @@ def build_mesh_geometry(
     full-scene pass because scene loads and edits are validated at their
     transaction boundaries; repeating it for every viewport style would walk
     every high-poly vertex, face, and UV before building the display buffers.
+    With a ``cache``, work on unchanged faces is reused between redraws.
     """
     if validate_scene:
         scene.validate()
     viewport.validate()
-    triangles = array("f")
-    textured_triangles: dict[str, array] = {}
-    selected_edges = array("f")
-    regular_edges = array("f")
-    points = array("f")
+    cache = cache if cache is not None else MeshDisplayCache()
+    cache.keep_only(scene.objects)
+    triangles: list = []
+    textured: dict[str, list] = {}
+    selected_edges: list = []
+    regular_edges: list = []
+    points = np.zeros((0, 7), dtype=np.float32)
     matrices = _world_matrices(scene)
     hidden = hidden_object_ids(scene)
     selected_ids = set(scene.selected_object_ids)
     if scene.active_object_id:
         selected_ids.add(scene.active_object_id)
     selection = (0.14, 0.82, 0.76, 1.0)
-    edge_color = (0.10, 0.13, 0.17, 1.0)
-
-    def put_vertex(target: array, position: Vec3, normal: Vec3, color):
-        target.extend((*position, *normal, *color))
-
-    def put_edge(target: array, first: Vec3, second: Vec3):
-        target.extend((*first, *second))
 
     for obj in scene.objects.values():
         if obj.id in hidden:
             continue
-        mesh = (obj.mesh.evaluated(obj.modifiers)
-                if obj.modifiers and not (scene.component_object_id == obj.id
-                                          and scene.selection_mode in {"vertex", "edge", "face"})
-                else obj.mesh)
-        world = [_transform_point(matrices[obj.id], vertex) for vertex in mesh.vertices]
-        material = scene.materials.get(obj.material_id) if obj.material_id else None
-        base = material.diffuse_color if material else (0.58, 0.64, 0.72, 1.0)
-        uv_name = mesh.active_uv_map or next(iter(mesh.uv_maps), None)
-        uv_faces = mesh.uv_maps.get(uv_name, []) if uv_name else []
+        evaluated = bool(obj.modifiers) and not (
+            scene.component_object_id == obj.id
+            and scene.selection_mode in {"vertex", "edge", "face"})
+        mesh = cache.evaluated(obj) if evaluated else obj.mesh
+        topology = cache.topology(obj.id, mesh.faces, evaluated)
+        local = np.array(mesh.vertices, dtype=np.float64).reshape(-1, 3)
+        world = np.empty_like(local)
+        with np.errstate(all="ignore"):
+            for row in range(3):
+                x, y, z, offset = matrices[obj.id][row]
+                world[:, row] = x * local[:, 0] + y * local[:, 1] + z * local[:, 2] + offset
+        if not np.isfinite(world).all():
+            raise ViewportRenderError("Object transform produced non-finite geometry")
         selected = viewport.overlays_visible and obj.id in selected_ids
-        active_weight_view = (weight_visualization is not None
-                              and weight_visualization[0] == obj.id
-                              and (obj.skin_binding is not None or weight_values is not None))
-        active_fit_view = fit_visualization is not None and fit_visualization[0] == obj.id
-        weight_bone_id = weight_visualization[1] if active_weight_view else None
-        if viewport.shading != "wireframe":
-            for face_index, face in enumerate(mesh.faces):
-                face_material_id = (
-                    mesh.face_material_ids[face_index]
-                    if mesh.face_material_ids else None
-                ) or obj.material_id
-                face_material = scene.materials.get(face_material_id) if face_material_id else None
-                face_base = face_material.diffuse_color if face_material else base
-                asset_id = face_material.texture_maps.get("diffuse") if face_material else None
-                texture_available = (
-                    bool(asset_id and assets and asset_id in assets)
-                    and face_index < len(uv_faces)
-                    and not active_weight_view and not active_fit_view
-                    and not (viewport.overlays_visible
-                             and scene.component_object_id == obj.id
-                             and face_index in scene.selected_face_indices)
-                )
-                texture_stream = textured_triangles.setdefault(asset_id, array("f")) if texture_available else None
-                face_uvs = uv_faces[face_index] if texture_available else ()
-                tint = (selection if not active_weight_view and viewport.overlays_visible
-                        and scene.component_object_id == obj.id
-                        and face_index in scene.selected_face_indices else face_base)
-                tint_by_vertex = ({index: weight_color(
-                    weight_values[index] if weight_values is not None and index in weight_values
-                    else (obj.skin_binding.weights[index].get(weight_bone_id, 0.0)
-                          if obj.skin_binding is not None else 0.0)
-                ) for index in face} if active_weight_view else None)
-                if active_fit_view:
-                    states = fit_visualization[1]
-                    ramp = {"crossing": (0.95, 0.12, 0.10, 1.0),
-                            "inside_candidate": (1.0, 0.38, 0.08, 1.0),
-                            "insufficient": (1.0, 0.38, 0.08, 1.0),
-                            "near": (1.0, 0.82, 0.12, 1.0),
-                            "clear": (0.18, 0.72, 0.30, 1.0),
-                            "unknown": (0.48, 0.52, 0.56, 1.0)}
-                    tint_by_vertex = {index: ramp.get(states.get(index, "unknown"), ramp["unknown"])
-                                      for index in face}
-                if len(face) == 3:
-                    first, second, third = (world[index] for index in face)
-                    normal = _triangle_normal(first, second, third)
-                    # Most imported high-poly meshes are already triangulated.
-                    # Avoid allocating a polygon list, triangulation tuple list,
-                    # and three per-vertex intermediate tuples for every face.
-                    if texture_stream is None:
-                        if tint_by_vertex is None:
-                            triangles.extend((*first, *normal, *tint,
-                                              *second, *normal, *tint,
-                                              *third, *normal, *tint))
-                        else:
-                            triangles.extend((*first, *normal, *tint_by_vertex[face[0]],
-                                              *second, *normal, *tint_by_vertex[face[1]],
-                                              *third, *normal, *tint_by_vertex[face[2]]))
-                    else:
-                        for corner, vertex_index in enumerate(face):
-                            texture_stream.extend((*world[vertex_index], *normal, *face_base,
-                                                   *face_uvs[corner]))
-                    continue
-                polygon = [world[index] for index in face]
-                normal = _face_normal(polygon)
-                for tri in _triangulate(polygon):
-                    for index in tri:
-                        if texture_stream is None:
-                            source_index = face[index]
-                            put_vertex(triangles, polygon[index], normal,
-                                       tint_by_vertex[source_index] if tint_by_vertex is not None else tint)
-                        else:
-                            texture_stream.extend((*polygon[index], *normal, *face_base,
-                                                   *face_uvs[index]))
+        if viewport.shading != "wireframe" and mesh.faces:
+            _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
+                         weight_visualization, weight_values, fit_visualization,
+                         triangles, textured)
         if viewport.shading == "wireframe" or selected:
-            edge_stream = selected_edges if selected else regular_edges
-            for start, end in mesh.edges:
-                put_edge(edge_stream, world[start], world[end])
+            stream = selected_edges if selected else regular_edges
+            stream.append(world[topology.edges].reshape(-1, 3).astype(np.float32))
         if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
-            for index, point in enumerate(world):
-                tint = selection if index in scene.selected_vertex_indices else (0.88, 0.94, 0.96, 1.0)
-                points.extend((*point, *tint))
+            points = np.empty((len(world), 7), dtype=np.float32)
+            points[:, :3] = world
+            points[:, 3:] = (0.88, 0.94, 0.96, 1.0)
+            chosen = [index for index in scene.selected_vertex_indices if 0 <= index < len(world)]
+            points[chosen, 3:] = selection
 
-    edge_vertices = (len(selected_edges) + len(regular_edges)) // 3
-    texture_bytes = {asset_id: stream.tobytes()
-                     for asset_id, stream in textured_triangles.items()}
-    return GpuMeshGeometry(triangles.tobytes(), len(triangles) // 10,
-                           texture_bytes,
-                           {asset_id: len(payload) // (12 * 4)
-                            for asset_id, payload in texture_bytes.items()},
-                           selected_edges.tobytes(), regular_edges.tobytes(), edge_vertices,
-                           points.tobytes(), len(points) // 7)
+    def joined(parts) -> bytes:
+        return b"".join(part.tobytes() for part in parts)
+
+    return GpuMeshGeometry(
+        joined(triangles), sum(len(part) for part in triangles),
+        {asset_id: joined(parts) for asset_id, parts in textured.items()},
+        {asset_id: sum(len(part) for part in parts) for asset_id, parts in textured.items()},
+        joined(selected_edges), joined(regular_edges),
+        sum(len(part) for part in chain(selected_edges, regular_edges)),
+        points.tobytes(), len(points))
+
+
+def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
+                 weight_visualization, weight_values, fit_visualization, triangles, textured):
+    """Append one object's colored and textured triangles to the drawing streams."""
+    face_count = len(mesh.faces)
+    corners, owner, normals = _surface_triangles(topology, world)
+    vertices = topology.corners[corners]
+    weights = (weight_visualization is not None and weight_visualization[0] == obj.id
+               and (obj.skin_binding is not None or weight_values is not None))
+    fit = fit_visualization is not None and fit_visualization[0] == obj.id
+
+    # One color per face, from its own material or the object's.
+    ids = mesh.face_material_ids or [None]
+    slots: dict = {}
+    slot_of_face = np.fromiter((slots.setdefault(item or obj.material_id, len(slots)) for item in ids),
+                               np.intp, len(ids))
+    if not mesh.face_material_ids:
+        slot_of_face = np.zeros(face_count, dtype=np.intp)
+    own = scene.materials.get(obj.material_id) if obj.material_id else None
+    base = own.diffuse_color if own else (0.58, 0.64, 0.72, 1.0)
+    materials = [scene.materials.get(item) if item else None for item in slots]
+    colors = np.array([item.diffuse_color if item else base for item in materials], dtype=np.float64)
+    face_colors = colors[slot_of_face]
+
+    marked = np.zeros(face_count, dtype=bool)
+    if viewport.overlays_visible and scene.component_object_id == obj.id:
+        marked[[index for index in scene.selected_face_indices if 0 <= index < face_count]] = True
+
+    # Which faces show a picture, and which one.
+    uv_name = mesh.active_uv_map or next(iter(mesh.uv_maps), None)
+    uv_faces = mesh.uv_maps.get(uv_name, []) if uv_name else []
+    asset_ids: list[str] = []
+    asset_of_slot = np.full(len(materials), -1, dtype=np.intp)
+    if assets and uv_faces and not weights and not fit:
+        for slot, material in enumerate(materials):
+            asset_id = material.texture_maps.get("diffuse") if material else None
+            if asset_id and asset_id in assets:
+                if asset_id not in asset_ids:
+                    asset_ids.append(asset_id)
+                asset_of_slot[slot] = asset_ids.index(asset_id)
+    asset_of_face = asset_of_slot[slot_of_face]
+    asset_of_face[marked] = -1
+    asset_of_face[len(uv_faces):] = -1
+
+    def stream(chosen, width):
+        data = np.empty((len(chosen), 3, width), dtype=np.float32)
+        data[:, :, :3] = world[vertices[chosen]]
+        data[:, :, 3:6] = normals[owner[chosen]][:, None, :]
+        return data
+
+    asset_of_triangle = asset_of_face[owner]
+    plain = np.flatnonzero(asset_of_triangle < 0)
+    if len(plain):
+        data = stream(plain, 10)
+        if fit or weights:
+            vertex_colors = np.zeros((len(world), 4))
+            for index in np.unique(topology.corners).tolist():
+                if fit:
+                    vertex_colors[index] = _FIT_COLORS.get(
+                        fit_visualization[1].get(index, "unknown"), _FIT_COLORS["unknown"])
+                elif weight_values is not None and index in weight_values:
+                    vertex_colors[index] = weight_color(weight_values[index])
+                else:
+                    vertex_colors[index] = weight_color(
+                        obj.skin_binding.weights[index].get(weight_visualization[1], 0.0)
+                        if obj.skin_binding is not None else 0.0)
+            data[:, :, 6:10] = vertex_colors[vertices[plain]]
+        else:
+            face_colors[marked] = selection
+            data[:, :, 6:10] = face_colors[owner[plain]][:, None, :]
+        triangles.append(data.reshape(-1, 10))
+    if asset_ids:
+        # Only faces that show a picture need coordinates; others keep zeros.
+        uvs = np.zeros((len(topology.corners), 2))
+        shown = np.flatnonzero(asset_of_face >= 0)
+        lengths = topology.counts[shown]
+        total = int(lengths.sum())
+        if total:
+            places = np.repeat(topology.starts[shown] - np.concatenate(([0], np.cumsum(lengths)[:-1])),
+                               lengths) + np.arange(total)
+            uvs[places] = np.array([uv for index in shown.tolist() for uv in uv_faces[index]],
+                                   dtype=np.float64)
+        for number, asset_id in enumerate(asset_ids):
+            chosen = np.flatnonzero(asset_of_triangle == number)
+            if len(chosen):
+                data = stream(chosen, 12)
+                data[:, :, 6:10] = face_colors[owner[chosen]][:, None, :]
+                data[:, :, 10:12] = uvs[corners[chosen]]
+                textured.setdefault(asset_id, []).append(data.reshape(-1, 12))
 
 
 def build_grid_buffer(viewport: ViewportState,

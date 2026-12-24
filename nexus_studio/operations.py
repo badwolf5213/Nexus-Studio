@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import wraps
+import gc
 import hashlib
 import json
 import os
@@ -76,33 +79,81 @@ def _reject_nonfinite(value: str) -> None:
     raise OperationError(f"Invalid non-finite value in checkpoint: {value}")
 
 
-def _pack_history_state(state: Mapping[str, Any]) -> bytes:
-    """Store a deterministic, lossless scene snapshot using fast compression."""
-    return zlib.compress(_canonical_json(state), level=1)
+# Object data that can be large. Undo stores each of these separately and shares
+# it between steps, so moving an avatar does not store all of its geometry again.
+_HISTORY_PARTS = ("mesh", "skin_binding", "unresolved_skin", "collada_skin_controller")
 
 
-def _unpack_history_json(payload: bytes) -> bytes:
+@dataclass(frozen=True)
+class _HistoryState:
+    """One compressed scene snapshot; unchanged parts are the same bytes in every step."""
+
+    header: bytes
+    parts: Mapping[tuple[str, str], bytes]
+
+
+@contextmanager
+def _collector_paused():
+    """Snapshots allocate millions of small lists; scanning them for cycles only costs time."""
+    if not gc.isenabled():
+        yield
+        return
+    gc.disable()
     try:
-        return zlib.decompress(payload)
-    except zlib.error as exc:
-        raise OperationError(f"Undo history snapshot is corrupt: {exc}") from exc
+        yield
+    finally:
+        gc.enable()
 
 
-def _unpack_history_data(payload: bytes) -> dict[str, Any]:
+def _without_collector(method):
+    @wraps(method)
+    def run(*args, **kwargs):
+        with _collector_paused():
+            return method(*args, **kwargs)
+    return run
+
+
+def _pack_history_state(state: Mapping[str, Any], known: dict | None = None) -> _HistoryState:
+    """Store a lossless scene snapshot using fast compression.
+
+    ``known`` maps a part to its last (value, bytes) pair. An equal part reuses those bytes.
+    """
+    known = {} if known is None else known
+    parts, objects = {}, []
+    for item in state["objects"]:
+        objects.append({key: value for key, value in item.items() if key not in _HISTORY_PARTS})
+        for name in _HISTORY_PARTS:
+            if name not in item:
+                continue
+            key, value = (item["id"], name), item[name]
+            earlier = known.get(key)
+            packed = (earlier[1] if earlier is not None and earlier[0] == value
+                      else zlib.compress(_canonical_json(value), level=1))
+            known[key] = (value, packed)
+            parts[key] = packed
+    for key in known.keys() - parts.keys():
+        del known[key]
+    header = zlib.compress(_canonical_json({**state, "objects": objects}), level=1)
+    return _HistoryState(header, parts)
+
+
+def _unpack_history_json(payload: bytes) -> Any:
     try:
-        state = json.loads(_unpack_history_json(payload), parse_constant=_reject_nonfinite)
-        if not isinstance(state, dict):
-            raise TypeError("snapshot root must be an object")
-        return state
+        return json.loads(zlib.decompress(payload), parse_constant=_reject_nonfinite)
     except (zlib.error, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
         raise OperationError(f"Undo history snapshot is invalid: {exc}") from exc
 
 
-def _unpack_history_state(payload: bytes) -> Scene:
-    try:
-        return Scene.from_dict(_unpack_history_data(payload))
-    except (SceneError, TypeError, ValueError) as exc:
-        raise OperationError(f"Undo history snapshot is invalid: {exc}") from exc
+def _unpack_history_data(packed: _HistoryState, reuse: Callable | None = None) -> dict[str, Any]:
+    """Rebuild a snapshot. ``reuse(key, bytes)`` may supply a part without decompressing it."""
+    state = _unpack_history_json(packed.header)
+    if not isinstance(state, dict) or not isinstance(state.get("objects"), list):
+        raise OperationError("Undo history snapshot is invalid: snapshot root must be an object")
+    objects = {item["id"]: item for item in state["objects"]}
+    for key, payload in packed.parts.items():
+        value = reuse(key, payload) if reuse is not None else None
+        objects[key[0]][key[1]] = value if value is not None else _unpack_history_json(payload)
+    return state
 
 
 class RecoveryManager:
@@ -291,8 +342,8 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     target.units = source.units
 
 
-def _history_guard_state(state: Mapping[str, Any]) -> bytes:
-    """Fingerprint scene content without viewport selection, which is UI context.
+def _history_guard_state(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Return scene content without viewport selection, which is UI context.
 
     Selecting another object or component after an edit must not invalidate the
     edit's undo record. Geometry, materials, hierarchy, protection and named
@@ -301,7 +352,13 @@ def _history_guard_state(state: Mapping[str, Any]) -> bytes:
     state = dict(state)
     state.pop("selection", None)
     state.pop("active_object_id", None)
-    return _canonical_json(state)
+    return state
+
+
+def _same_history_content(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
+    first, second = _history_guard_state(first), _history_guard_state(second)
+    # Stored data went through JSON, which turns tuples into lists and keys into text.
+    return first == second or json.loads(_canonical_json(first)) == json.loads(_canonical_json(second))
 
 
 def _preserve_compatible_selection(target: Scene, current: Scene) -> None:
@@ -370,8 +427,10 @@ class OperationEngine:
         self.history_limit = history_limit
         self.generation = 0
         self._owner_thread_id = threading.get_ident()
-        self._undo: list[tuple[str, bytes, bytes]] = []
-        self._redo: list[tuple[str, bytes, bytes]] = []
+        self._undo: list[tuple[str, _HistoryState, _HistoryState]] = []
+        self._redo: list[tuple[str, _HistoryState, _HistoryState]] = []
+        # The newest value and stored bytes of every large part, to recognize what did not change.
+        self._known_parts: dict[tuple[str, str], tuple[Any, bytes]] = {}
         self._specs: dict[str, _OperationSpec] = {}
         self._register_builtins()
 
@@ -386,7 +445,9 @@ class OperationEngine:
     @property
     def undo_storage_bytes(self) -> int:
         """Approximate in-memory payload bytes retained by undo and redo history."""
-        return sum(len(before) + len(after) for _, before, after in (*self._undo, *self._redo))
+        states = [state for _, before, after in (*self._undo, *self._redo) for state in (before, after)]
+        shared = {id(part): len(part) for state in states for part in state.parts.values()}
+        return sum(len(state.header) for state in states) + sum(shared.values())
 
     def protect(self, component_id: str, label: str | None = None) -> None:
         self._require_owner_thread()
@@ -513,8 +574,8 @@ class OperationEngine:
             if _protected_fingerprint(self.scene) != protected_before:
                 raise OperationError("Import rejected because it changed a protected project component")
             after = self.scene.to_dict()
-            packed_before = _pack_history_state(before)
-            packed_after = _pack_history_state(after)
+            packed_before = _pack_history_state(before, self._known_parts)
+            packed_after = _pack_history_state(after, self._known_parts)
         except BaseException as exc:
             try:
                 _replace_scene(self.scene, Scene.from_dict(before))
@@ -556,8 +617,8 @@ class OperationEngine:
             if _protected_fingerprint(self.scene) != protected_before:
                 raise OperationError("Skeleton import attempted to change a protected project component")
             after = self.scene.to_dict()
-            packed_before = _pack_history_state(before)
-            packed_after = _pack_history_state(after)
+            packed_before = _pack_history_state(before, self._known_parts)
+            packed_after = _pack_history_state(after, self._known_parts)
         except BaseException as exc:
             try:
                 _replace_scene(self.scene, Scene.from_dict(before))
@@ -577,6 +638,7 @@ class OperationEngine:
             {"format": format_name, "skeleton_id": skeleton.id, "bone_count": len(skeleton.bones)},
         )
 
+    @_without_collector
     def execute_batch(
         self,
         requests: Iterable[OperationRequest],
@@ -630,8 +692,8 @@ class OperationEngine:
         after = self.scene.to_dict()
         if before != after:
             try:
-                packed_before = _pack_history_state(before)
-                packed_after = _pack_history_state(after)
+                packed_before = _pack_history_state(before, self._known_parts)
+                packed_after = _pack_history_state(after, self._known_parts)
             except Exception as exc:
                 try:
                     _replace_scene(self.scene, Scene.from_dict(before))
@@ -649,20 +711,38 @@ class OperationEngine:
             for item in results
         )
 
+    def _known_part(self, key: tuple[str, str], payload: bytes):
+        """Return a part's value for reading only, when these are its newest stored bytes."""
+        known = self._known_parts.get(key)
+        return known[0] if known is not None and known[1] is payload else None
+
+    def _restore_history(self, target: _HistoryState, current: _HistoryState, matches: bool) -> Scene:
+        """Rebuild ``target``; geometry equal in both states keeps its already checked mesh."""
+        def reuse(key, payload):
+            if matches and key[1] == "mesh" and current.parts.get(key) is payload:
+                return self.scene.objects[key[0]].mesh
+            return None
+
+        try:
+            return Scene.from_dict(_unpack_history_data(target, reuse))
+        except (SceneError, TypeError, ValueError) as exc:
+            raise OperationError(f"Undo history snapshot is invalid: {exc}") from exc
+
+    @_without_collector
     def undo(self) -> bool:
         self._require_owner_thread()
         if not self._undo:
             return False
         label, before, after = self._undo.pop()
         try:
-            after_state = _unpack_history_data(after)
+            after_state = _unpack_history_data(after, self._known_part)
             current_state = self.scene.to_dict()
-            matches = _history_guard_state(current_state) == _history_guard_state(after_state)
+            matches = _same_history_content(current_state, after_state)
             selection_changed_after_operation = (
                 current_state["selection"] != after_state["selection"]
                 or current_state["active_object_id"] != after_state["active_object_id"]
             )
-            restored = _unpack_history_state(before)
+            restored = self._restore_history(before, after, matches)
         except OperationError:
             self._undo.append((label, before, after))
             raise
@@ -676,20 +756,21 @@ class OperationEngine:
         self.generation += 1
         return True
 
+    @_without_collector
     def redo(self) -> bool:
         self._require_owner_thread()
         if not self._redo:
             return False
         label, before, after = self._redo.pop()
         try:
-            before_state = _unpack_history_data(before)
+            before_state = _unpack_history_data(before, self._known_part)
             current_state = self.scene.to_dict()
-            matches = _history_guard_state(current_state) == _history_guard_state(before_state)
+            matches = _same_history_content(current_state, before_state)
             selection_changed_after_undo = (
                 current_state["selection"] != before_state["selection"]
                 or current_state["active_object_id"] != before_state["active_object_id"]
             )
-            restored = _unpack_history_state(after)
+            restored = self._restore_history(after, before, matches)
         except OperationError:
             self._redo.append((label, before, after))
             raise
@@ -711,8 +792,8 @@ class OperationEngine:
         self.recovery.restore(self.scene, checkpoint_id)
         after = self.scene.to_dict()
         try:
-            packed_before = _pack_history_state(before)
-            packed_after = _pack_history_state(after)
+            packed_before = _pack_history_state(before, self._known_parts)
+            packed_after = _pack_history_state(after, self._known_parts)
         except Exception as exc:
             _replace_scene(self.scene, Scene.from_dict(before))
             raise OperationError(f"Checkpoint restore rolled back because undo history could not be stored: {exc}") from exc

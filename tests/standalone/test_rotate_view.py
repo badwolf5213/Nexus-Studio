@@ -197,6 +197,91 @@ class RotateViewWindowTests(unittest.TestCase):
                 self.assertAlmostEqual(x + 30.0, x2, places=4)
                 self.assertAlmostEqual(y - 20.0, y2, places=4)
 
+    def _mouse(self, kind, point, button, held):
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        return QMouseEvent(kind, QPointF(*point), QPointF(*point), button, held,
+                           Qt.KeyboardModifier.NoModifier)
+
+    def _click(self, point):
+        from PySide6.QtCore import QEvent, Qt
+        left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+        self.canvas.mousePressEvent(self._mouse(QEvent.Type.MouseButtonPress, point, left, left))
+        self.canvas.mouseReleaseEvent(self._mouse(QEvent.Type.MouseButtonRelease, point, left, none))
+
+    def test_corner_arrows_turn_the_view_and_reset_restores_it(self):
+        from nexus_studio.viewport_render import _camera
+        controls, state = self.canvas._view_controls, self.canvas.state
+        start = _camera(state, 500, 400).forward
+        for name, axis, change in (("left", 0, 15), ("right", 0, -15), ("up", 1, -15), ("down", 1, 15)):
+            with self.subTest(name), patch.object(self.canvas, "_select_at") as select:
+                state.orbit_degrees = (20.0, 10.0)
+                center = controls.button_rect(name).center()
+                self._click((center.x(), center.y()))
+                expected = [20.0, 10.0]
+                expected[axis] += change
+                for wanted, found in zip(expected, state.orbit_degrees):
+                    self.assertAlmostEqual(wanted, found, places=6)
+                self.assertFalse(controls._timer.isActive())
+                select.assert_not_called()
+        center = controls.button_rect("reset").center()
+        self._click((center.x(), center.y()))
+        for wanted, found in zip(start, _camera(state, 500, 400).forward):
+            self.assertAlmostEqual(wanted, found, places=6)
+        self.assertEqual(self.scene_before, self.window.scene.to_dict())
+
+    def test_held_arrow_keeps_turning_until_released_or_interrupted(self):
+        from PySide6.QtCore import QEvent, Qt
+        controls, state = self.canvas._view_controls, self.canvas.state
+        center = controls.button_rect("left").center()
+        left = Qt.MouseButton.LeftButton
+        with patch("nexus_studio.view_rotation_controls.time.monotonic") as clock, \
+                patch.object(self.canvas, "isVisible", return_value=True), \
+                patch.object(self.canvas, "grabMouse"):
+            clock.return_value = 10.0
+            state.orbit_degrees = (20.0, 10.0)
+            self.canvas.mousePressEvent(self._mouse(
+                QEvent.Type.MouseButtonPress, (center.x(), center.y()), left, left))
+            clock.return_value = 10.2
+            controls._keep_turning()
+            self.assertAlmostEqual(35.0, state.orbit_degrees[0], places=6)
+            clock.return_value = 10.4
+            controls._keep_turning()
+            self.assertAlmostEqual(53.0, state.orbit_degrees[0], places=6)
+        controls.stop()
+        self.assertFalse(controls._timer.isActive())
+
+    def test_rings_limit_the_drag_to_one_direction(self):
+        from PySide6.QtCore import QPointF, Qt
+        controls, state = self.canvas._view_controls, self.canvas.state
+        self.assertIsNone(controls.ring_at(QPointF(250 + 136, 200)))
+        self.window.rotate_view_action.setChecked(True)
+        for name, start, fixed in (("around", (250 + 136, 200), 1), ("over", (250, 200 + 136), 0)):
+            with self.subTest(name), patch.object(self.canvas, "_select_at") as select:
+                self.assertEqual(name, controls.ring_at(QPointF(*start)))
+                state.orbit_degrees = (20.0, 10.0)
+                from PySide6.QtCore import QEvent
+                left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+                self.canvas.mousePressEvent(self._mouse(QEvent.Type.MouseButtonPress, start, left, left))
+                self.canvas.mouseMoveEvent(self._mouse(
+                    QEvent.Type.MouseMove, (start[0] + 20, start[1] + 30), none, left))
+                self.canvas.mouseReleaseEvent(self._mouse(QEvent.Type.MouseButtonRelease, start, left, none))
+                self.assertAlmostEqual((20.0, 10.0)[fixed], state.orbit_degrees[fixed], places=6)
+                self.assertNotAlmostEqual((20.0, 10.0)[1 - fixed], state.orbit_degrees[1 - fixed])
+                select.assert_not_called()
+        self.assertIsNone(self._canvas("top")._view_controls.button_at(QPointF(450, 60)))
+
+    def test_pressing_a_view_does_not_rebuild_the_view_layout(self):
+        from PySide6.QtCore import Qt
+        for kind in ("top", "perspective"):
+            canvas = self._canvas(kind)
+            with patch.object(self.window, "refresh_viewports") as rebuild, \
+                    patch.object(self.window, "show_viewport_context_menu"):
+                self._drag(canvas, Qt.MouseButton.RightButton)
+                rebuild.assert_not_called()
+            self.assertEqual(canvas.state.viewport_id, self.window.layout.active_viewport_id)
+            self.assertEqual(kind, self.window.active_view_combo.currentData())
+
 
 if __name__ == "__main__":
     unittest.main()

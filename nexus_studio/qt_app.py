@@ -24,7 +24,7 @@ try:
         QStandardPaths, QThreadPool, Qt, QSignalBlocker, QTimer, Slot, qVersion,
     )
     from PySide6.QtGui import (
-        QAction, QBrush, QColor, QDesktopServices, QFont, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient,
+        QStandardItem, QStandardItemModel, QAction, QBrush, QColor, QDesktopServices, QFont, QIcon, QImage, QImageReader, QKeySequence, QLinearGradient,
         QMatrix4x4, QPainter,
         QPainterPath, QPen, QPixmap, QPolygonF, QShortcut, QSurfaceFormat, QTransform, QVector4D,
     )
@@ -53,6 +53,7 @@ from .appearance import style_color, style_sheet, view_color
 from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
+from .view_rotation_controls import ViewRotationControls
 from .uv_editor_canvas import UVEditorCanvas
 from .user_data_migration import copy_missing_settings, copy_missing_user_files
 from .anim_export import AnimExportError, export_sl_anim
@@ -117,7 +118,7 @@ from .weight_occlusion import (
 from .clothing_fit import ClothingFitBatchReport, fit_vertex_states, _fit_fingerprint
 from .clothing_fit_workers import _ClothingFitWorker, _GeometryFitWorker
 from .skin_mirror import match_mirrored_vertices
-from .gpu_viewport import _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
+from .gpu_viewport import MeshDisplayCache, _triangulate, build_grid_buffer, build_mesh_geometry, view_projection
 
 
 # How long the splash screen stays up once the main window is open.
@@ -210,6 +211,7 @@ class ViewportCanvas(QOpenGLWidget):
         self._press_additive = False
         self._right_press_point = None
         self._orbit = None
+        self._view_controls = ViewRotationControls(self)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._frame = None
         self._cpu_texture_note = None
@@ -474,6 +476,7 @@ class ViewportCanvas(QOpenGLWidget):
         self._draw_interaction_overlay(painter)
         self._draw_weight_legend(painter)
         self._draw_fit_legend(painter)
+        self._view_controls.draw(painter)
         painter.end()
 
     def _draw_weight_legend(self, painter):
@@ -611,6 +614,7 @@ class ViewportCanvas(QOpenGLWidget):
                 )
             painter.fillRect(108, 7, min(self.width() - 115, 510), 22, QColor(13, 20, 28, 218))
             painter.drawText(116, 23, banner)
+            self._view_controls.draw(painter)
         finally:
             painter.end()
 
@@ -680,6 +684,7 @@ class ViewportCanvas(QOpenGLWidget):
             self._draw_interaction_overlay(painter)
             self._draw_weight_legend(painter)
             self._draw_fit_legend(painter)
+            self._view_controls.draw(painter)
         except (ValueError, ArithmeticError, KeyError) as exc:
             painter.fillRect(self.rect(), QColor("#1b2028"))
             painter.setPen(QColor("#ffb98a"))
@@ -745,19 +750,21 @@ class ViewportCanvas(QOpenGLWidget):
 
     def mousePressEvent(self, event):  # noqa: N802
         self.setFocus(Qt.FocusReason.MouseFocusReason)
+        if self._view_controls.press(event):
+            return
         if self.window._viewer_morph_reference_preview is not None:
             self._press_point = None
             self._selection_rect = None
             self._right_press_point = None
             self._drag_button = event.button()
             self._last = event.position()
-            self._orbit = {"pivot": None, "moved": False} if self._is_orbit_press(event) else None
+            self._orbit = ({"pivot": None, "moved": False, "axis": self._ring_pressed(event)}
+                           if self._is_orbit_press(event) else None)
             if self.isVisible():
                 self.grabMouse()
             event.accept()
             return
-        self.window.layout.set_active(self.state.viewport_id)
-        self.window.refresh_viewports()
+        self.window.activate_viewport(self.state.viewport_id)
         # Recover cleanly if Windows or a dock transition swallowed a previous
         # release event instead of leaving a marquee stuck over the viewport.
         stale_drag = self.window._move_drag
@@ -793,9 +800,16 @@ class ViewportCanvas(QOpenGLWidget):
             or self.window.rotate_view_action.isChecked()
         )
 
+    def _ring_pressed(self, event) -> str | None:
+        """Return the turning ring a left press landed on; it limits the drag to one direction."""
+        if event.button() != Qt.MouseButton.LeftButton:
+            return None
+        return self._view_controls.ring_at(event.position())
+
     def _begin_orbit(self, event):
-        self._orbit = {"press": event.position(), "pivot": None, "moved": False,
-                       "click_selects": (event.button() == Qt.MouseButton.LeftButton
+        axis = self._ring_pressed(event)
+        self._orbit = {"press": event.position(), "pivot": None, "moved": False, "axis": axis,
+                       "click_selects": (event.button() == Qt.MouseButton.LeftButton and axis is None
                                          and not event.modifiers() & Qt.KeyboardModifier.AltModifier
                                          and not self.window._weight_paint_enabled),
                        "additive": bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)}
@@ -819,12 +833,15 @@ class ViewportCanvas(QOpenGLWidget):
         delta = position - self._last
         self._last = position
         if not orbit_viewport(self.state, max(1, self.width()), max(1, self.height()),
-                              delta.x(), delta.y(), orbit["pivot"]):
+                              0.0 if orbit["axis"] == "over" else delta.x(),
+                              0.0 if orbit["axis"] == "around" else delta.y(), orbit["pivot"]):
             return False
         self.window.mark_dirty()
         return True
 
     def mouseMoveEvent(self, event):  # noqa: N802
+        if self._view_controls.move(event):
+            return
         if self.window._viewer_morph_reference_preview is not None:
             state = self.window._viewer_reference_viewport(self.state.viewport_id)
             if state is None:
@@ -834,7 +851,10 @@ class ViewportCanvas(QOpenGLWidget):
                 self._pan(delta.x(), delta.y(), state=state)
             elif self._orbit is not None and state.view_type == "perspective":
                 delta = event.position() - self._last
-                orbit_viewport(state, max(1, self.width()), max(1, self.height()), delta.x(), delta.y())
+                axis = self._orbit["axis"]
+                orbit_viewport(state, max(1, self.width()), max(1, self.height()),
+                               0.0 if axis == "over" else delta.x(),
+                               0.0 if axis == "around" else delta.y())
             else:
                 return
             self._last = event.position()
@@ -890,6 +910,8 @@ class ViewportCanvas(QOpenGLWidget):
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         button = event.button()
+        if self._view_controls.release(event):
+            return
         if self.window._viewer_morph_reference_preview is not None:
             self._press_point = None
             self._selection_rect = None
@@ -997,7 +1019,12 @@ class ViewportCanvas(QOpenGLWidget):
         """Context menus are handled on right-button release to avoid platform ambiguity."""
         event.ignore()
 
+    def leaveEvent(self, event):  # noqa: N802
+        self._view_controls.leave()
+        super().leaveEvent(event)
+
     def focusOutEvent(self, event):  # noqa: N802
+        self._view_controls.stop()
         self._orbit = None
         if (self.window._weight_stroke is not None
                 and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
@@ -1207,6 +1234,7 @@ class NexusMainWindow(QMainWindow):
         self._alice_auth_status = None
         self._graphics_details_logged = False
         self._gpu_geometry_cache = {}
+        self._mesh_display_cache = MeshDisplayCache()
         # QOpenGLWidget contexts inside this top-level window share OpenGL
         # resources. Keep one set of scene buffers for all viewport canvases;
         # only grids and shader programs remain per viewport.
@@ -1575,7 +1603,7 @@ class NexusMainWindow(QMainWindow):
             geometry = build_mesh_geometry(
                 self.ready_made_weights.shown_scene(self.scene), viewport, validate_scene=False, assets=self._project_assets,
                 weight_visualization=weight_view, weight_values=weight_values,
-                fit_visualization=fit_view,
+                fit_visualization=fit_view, cache=self._mesh_display_cache,
             )
         self._gpu_geometry_cache[key] = geometry
         while len(self._gpu_geometry_cache) > 4:
@@ -2988,6 +3016,8 @@ class NexusMainWindow(QMainWindow):
 
     def _build_scene_explorer(self):
         self._docks = {}
+        self._explorer_items = {}
+        self._explorer_structure = None
         self.explorer = QTreeWidget()
         self.explorer.setHeaderLabels(["Scene Explorer"])
         self.explorer.setSelectionMode(QTreeWidget.SelectionMode.ExtendedSelection)
@@ -5753,7 +5783,7 @@ class NexusMainWindow(QMainWindow):
         self.rig_skeleton_combo.setCurrentIndex(index)
         del blocker
         self._refresh_rig_transform_provenance()
-        self._refresh_rig_bones()
+        self._refresh_rig_bones(refresh_map=False)  # _refresh_unresolved_skin_controls does it below
         active = self.scene.objects.get(self.scene.active_object_id)
         if active and active.skin_binding:
             self.rig_status.setText(
@@ -6559,6 +6589,41 @@ class NexusMainWindow(QMainWindow):
             )
             self._refresh_unresolved_skin_controls()
 
+    def _fill_unresolved_group_table(self, names, rig, used_indices):
+        """Show one row per source group, each set to the bone with the same name."""
+        table = self.unresolved_group_table
+        bones = [(bone.name, bone.id) for bone in rig.bones] if rig else []
+        contents = (list(names), bones)
+        if getattr(self, "_unresolved_group_contents", None) != contents:
+            table.clearContents()
+            table.setRowCount(0)
+            table.setRowCount(len(names))
+            # All rows offer the same bones, so they share one list.
+            choices = QStandardItemModel(table)
+            for label, bone_id in [("(unmapped)", None), *bones]:
+                item = QStandardItem(label)
+                item.setData(bone_id, Qt.ItemDataRole.UserRole)
+                choices.appendRow(item)
+            for row, source_name in enumerate(names):
+                table.setItem(row, 0, QTableWidgetItem(str(row)))
+                table.setItem(row, 1, QTableWidgetItem(source_name))
+                chooser = QComboBox()
+                chooser.setModel(choices)
+                table.setCellWidget(row, 2, chooser)
+            previous = getattr(self, "_unresolved_group_choices", None)
+            self._unresolved_group_choices, self._unresolved_group_contents = choices, contents
+            if previous is not None:
+                previous.deleteLater()
+            table.resizeColumnsToContents()
+        positions = {}
+        for position, (label, _bone_id) in enumerate(bones, start=1):
+            positions[label.casefold()] = position
+        for row, source_name in enumerate(names):
+            table.cellWidget(row, 2).setCurrentIndex(positions.get(source_name.casefold(), 0))
+            table.item(row, 1).setToolTip(
+                "" if row in used_indices else "This source group has no stored vertex weights on this mesh."
+            )
+
     def _refresh_unresolved_skin_map(self, *_args):
         if not hasattr(self, "unresolved_group_table"):
             return
@@ -6569,9 +6634,8 @@ class NexusMainWindow(QMainWindow):
         previous_map_index = self.unresolved_map_combo.currentData()
         map_blocker = QSignalBlocker(self.unresolved_map_combo)
         self.unresolved_map_combo.clear()
-        self.unresolved_group_table.clearContents()
-        self.unresolved_group_table.setRowCount(0)
         if unresolved is None:
+            self._fill_unresolved_group_table([], None, set())
             self.unresolved_map_combo.setEnabled(False)
             self.unresolved_group_table.setEnabled(False)
             self.unresolved_preview_button.setEnabled(False)
@@ -6629,22 +6693,7 @@ class NexusMainWindow(QMainWindow):
         used_indices = {index for row in unresolved.indexed_weights for index in row}
         target_ids = {bone.name.casefold(): bone.id for bone in rig.bones} if rig else {}
         matched = sum(name.casefold() in target_ids for name in names)
-        self.unresolved_group_table.setRowCount(len(names))
-        for row, source_name in enumerate(names):
-            self.unresolved_group_table.setItem(row, 0, QTableWidgetItem(str(row)))
-            self.unresolved_group_table.setItem(row, 1, QTableWidgetItem(source_name))
-            chooser = QComboBox()
-            chooser.addItem("(unmapped)", None)
-            if rig:
-                for bone in rig.bones:
-                    chooser.addItem(bone.name, bone.id)
-                exact = target_ids.get(source_name.casefold())
-                if exact:
-                    chooser.setCurrentIndex(chooser.findData(exact))
-            self.unresolved_group_table.setCellWidget(row, 2, chooser)
-            if row not in used_indices:
-                self.unresolved_group_table.item(row, 1).setToolTip("This source group has no stored vertex weights on this mesh.")
-        self.unresolved_group_table.resizeColumnsToContents()
+        self._fill_unresolved_group_table(names, rig, used_indices)
         weighted_vertices = sum(bool(row) for row in unresolved.indexed_weights)
         candidate = selected_candidate
         duplicate_warning = (" This candidate duplicates another detached map." if candidate
@@ -7159,7 +7208,7 @@ class NexusMainWindow(QMainWindow):
         if result:
             self._refresh_unresolved_skin_controls()
 
-    def _refresh_rig_bones(self, *_args):
+    def _refresh_rig_bones(self, *_args, refresh_map=True):
         if not hasattr(self, "rig_bone_combo"):
             return
         rig = self.scene.skeletons.get(self.rig_skeleton_combo.currentData())
@@ -7205,7 +7254,8 @@ class NexusMainWindow(QMainWindow):
                 add_tree_bone(root)
             self.rig_hierarchy_tree.expandAll()
             self._select_rig_bone_in_tree()
-        self._refresh_unresolved_skin_map()
+        if refresh_map:
+            self._refresh_unresolved_skin_map()
 
     def _select_rig_bone_from_tree(self):
         items = self.rig_hierarchy_tree.selectedItems()
@@ -8562,12 +8612,13 @@ class NexusMainWindow(QMainWindow):
 
     def _rotate_view_toggled(self, enabled: bool):
         for canvas in self._canvases.values():
+            canvas.update()
             canvas.setCursor(Qt.CursorShape.OpenHandCursor if enabled
                              else Qt.CursorShape.CrossCursor if self._weight_paint_enabled
                              else Qt.CursorShape.ArrowCursor)
         if enabled:
             self.statusBar().showMessage(
-                "Rotate View is on: drag in the Perspective view to look around your model.", 6000)
+                "Rotate View is on: drag a ring in the Perspective view, or drag anywhere to look around.", 6000)
 
     def orbit_pivot(self, canvas: ViewportCanvas):
         """Center of the selection, or of everything, when it is in sight; otherwise ``None``."""
@@ -8683,7 +8734,8 @@ class NexusMainWindow(QMainWindow):
         self.rotate_view_action.setCheckable(True)
         self.rotate_view_action.setToolTip(
             "Turn the camera around your model; the model itself does not move.\n"
-            "Click this, then drag in the Perspective view. Click it again or press Escape to stop.\n"
+            "Click this, then drag the blue ring to turn, the red ring to tilt, or anywhere else for both.\n"
+            "Click it again or press Escape to stop. The arrows in the Perspective view always work.\n"
             "Any time: drag with the right mouse button, or hold Alt and drag."
         )
         self.rotate_view_action.toggled.connect(self._rotate_view_toggled)
@@ -9047,6 +9099,22 @@ class NexusMainWindow(QMainWindow):
             self._redo_menu_action.setShortcut("Ctrl+Shift+Z")
             self._redo_menu_action.triggered.connect(self.redo)
         return self._redo_menu_action
+
+    def activate_viewport(self, viewport_id: str):
+        """Make a visible view the active one without rebuilding the view layout.
+
+        Rebuilding hides every 3D view for a moment, which flickers and takes
+        keyboard focus away in the middle of a click.
+        """
+        if self.layout.active_viewport_id == viewport_id:
+            return
+        self.layout.set_active(viewport_id)
+        for canvas in self._canvases.values():
+            canvas.update()
+        self.mark_dirty()
+        self.update_status()
+        self._sync_display_controls()
+        self._sync_active_view_control()
 
     def refresh_viewports(self):
         while self.viewport_grid.count():
@@ -9512,6 +9580,46 @@ class NexusMainWindow(QMainWindow):
         self.layout.restore_layout()
         self.refresh_viewports()
 
+    def _sync_scene_explorer(self):
+        """Match the object list to the scene.
+
+        Entries are only recreated when objects were added, removed, or moved to
+        another parent. A click on an entry leads here while Qt is still handling
+        that click, and deleting the entry at that moment crashes the program.
+        """
+        role = Qt.ItemDataRole.UserRole
+        hidden = hidden_object_ids(self.scene)
+        structure = [(obj.id, obj.parent_id) for obj in self.scene.objects.values()]
+        blocker = QSignalBlocker(self.explorer)
+        if structure != self._explorer_structure:
+            self.explorer.clear()
+            self._explorer_items = {}
+            for obj in self.scene.objects.values():
+                item = QTreeWidgetItem([obj.name])
+                item.setData(0, role, obj.id)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                self._explorer_items[obj.id] = item
+            for obj in self.scene.objects.values():
+                parent = self._explorer_items.get(obj.parent_id, self.explorer.invisibleRootItem())
+                parent.addChild(self._explorer_items[obj.id])
+            self.explorer.expandAll()
+            self._explorer_structure = structure
+        selected = set(self.scene.selected_object_ids)
+        for obj in self.scene.objects.values():
+            item = self._explorer_items[obj.id]
+            label = f"{obj.name}  [Protected]" if obj.id in self.scene.protected_components else obj.name
+            if item.text(0) != label:
+                item.setText(0, label)
+            state = Qt.CheckState.Unchecked if obj.id in hidden else Qt.CheckState.Checked
+            if item.data(0, Qt.ItemDataRole.CheckStateRole) is None or item.checkState(0) != state:
+                item.setCheckState(0, state)
+            tip = "Hidden because an ancestor object is hidden" if obj.id in hidden and not obj.hidden else ""
+            if item.toolTip(0) != tip:
+                item.setToolTip(0, tip)
+            if item.isSelected() != (obj.id in selected):
+                item.setSelected(obj.id in selected)
+        del blocker
+
     def refresh_scene(self):
         if self._suspend_refresh:
             return
@@ -9520,26 +9628,7 @@ class NexusMainWindow(QMainWindow):
             self._finish_weight_stroke(cancel=True)
         self._scene_generation += 1
         self._suspend_refresh = True
-        blocker = QSignalBlocker(self.explorer)
-        self.explorer.clear()
-        items = {}
-        effectively_hidden = hidden_object_ids(self.scene)
-        for obj in self.scene.objects.values():
-            item = QTreeWidgetItem([obj.name])
-            item.setData(0, Qt.ItemDataRole.UserRole, obj.id)
-            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            item.setCheckState(0, Qt.CheckState.Unchecked if obj.id in effectively_hidden else Qt.CheckState.Checked)
-            if obj.id in effectively_hidden and not obj.hidden:
-                item.setToolTip(0, "Hidden because an ancestor object is hidden")
-            items[obj.id] = item
-            item.setSelected(obj.id in self.scene.selected_object_ids)
-            if obj.id in self.scene.protected_components:
-                item.setText(0, f"{obj.name}  [Protected]")
-        for obj in self.scene.objects.values():
-            parent_item = items.get(obj.parent_id, self.explorer.invisibleRootItem())
-            parent_item.addChild(items[obj.id])
-        self.explorer.expandAll()
-        del blocker
+        self._sync_scene_explorer()
         active = self.scene.objects.get(self.scene.active_object_id)
         self.object_name.setText(active.name if active else "")
         mode = self.scene.selection_mode if self.scene.selection_mode in ("object", "vertex", "edge", "face") else "object"
@@ -9769,6 +9858,8 @@ class NexusMainWindow(QMainWindow):
                 parent_id = self.scene.objects[parent_id].parent_id
         if any(self.scene.objects[target].hidden != hidden for target in targets):
             self._run("set_objects_hidden", {"object_ids": targets, "hidden": hidden})
+        # Show the real state again when the change was refused or a parent keeps it hidden.
+        self._sync_scene_explorer()
 
     def set_selected_hidden(self, hidden: bool):
         object_ids = [item for item in self.scene.selected_object_ids if item in self.scene.objects]

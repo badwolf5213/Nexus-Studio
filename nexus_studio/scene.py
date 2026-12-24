@@ -7,8 +7,11 @@ import copy
 from collections import defaultdict
 from dataclasses import dataclass, field
 import hashlib
+from itertools import chain, zip_longest
 import json
 import math
+from math import isfinite
+from operator import is_
 from typing import Any, Mapping
 import uuid
 
@@ -36,6 +39,10 @@ def _topology_fingerprint(mesh: MeshData) -> str:
         separators=(",", ":"),
     ).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
+
+
+# Stands in for an item that could change in place and so must be checked every time.
+_UNCHECKED = object()
 
 
 def _number(value: Any, label: str) -> float:
@@ -267,16 +274,36 @@ class MeshData:
         self.active_uv_map = candidate.active_uv_map
         self.face_material_ids = candidate.face_material_ids
 
+    def __getstate__(self):
+        # Copies re-check themselves instead of carrying the record of checked items.
+        return {key: value for key, value in self.__dict__.items() if key != "_checked"}
+
     def validate(self) -> None:
-        for vertex_index, vertex in enumerate(self.vertices):
-            _vector(vertex, 3, f"Vertex {vertex_index}")
-        for face_index, face in enumerate(self.faces):
-            if len(face) < 3:
-                raise SceneError(f"Face {face_index} has fewer than three vertices")
-            if len(set(face)) != len(face):
-                raise SceneError(f"Face {face_index} repeats a vertex index")
-            if any(type(index) is not int or index < 0 or index >= len(self.vertices) for index in face):
-                raise SceneError(f"Face {face_index} references a missing vertex")
+        # Vertices and faces are tuples, which cannot change in place. Items that already
+        # passed are recognized by identity, so an edit only re-checks what it replaced.
+        known_vertices, known_faces, known_count, known_uvs = self.__dict__.get(
+            "_checked", ((), (), 0, {}))
+        checked_uvs = {}
+        if not (len(known_vertices) == len(self.vertices)
+                and all(map(is_, known_vertices, self.vertices))):
+            for vertex_index, (vertex, known) in enumerate(
+                    zip_longest(self.vertices, known_vertices[:len(self.vertices)])):
+                if vertex is not known or vertex is None:
+                    _vector(vertex, 3, f"Vertex {vertex_index}")
+        count = len(self.vertices)
+        if count < known_count:
+            known_faces = ()
+        if not (len(known_faces) == len(self.faces) and all(map(is_, known_faces, self.faces))):
+            for face_index, (face, known) in enumerate(
+                    zip_longest(self.faces, known_faces[:len(self.faces)])):
+                if face is known and face is not None:
+                    continue
+                if len(face) < 3:
+                    raise SceneError(f"Face {face_index} has fewer than three vertices")
+                if len(set(face)) != len(face):
+                    raise SceneError(f"Face {face_index} repeats a vertex index")
+                if any(type(index) is not int or index < 0 or index >= count for index in face):
+                    raise SceneError(f"Face {face_index} references a missing vertex")
         if not isinstance(self.uv_maps, dict):
             raise SceneError("Mesh UV maps must be a map")
         for name, face_uvs in self.uv_maps.items():
@@ -284,11 +311,21 @@ class MeshData:
                 raise SceneError("UV map names must contain 1-256 characters")
             if not isinstance(face_uvs, list) or len(face_uvs) != len(self.faces):
                 raise SceneError(f"UV map {name!r} must contain coordinates for every face")
+            regular = (set(map(type, face_uvs)) <= {list}
+                       and list(map(len, face_uvs)) == list(map(len, self.faces)))
+            corners = list(chain.from_iterable(face_uvs)) if regular else []
+            known = known_uvs.get(name, ())
+            if regular and len(known) == len(corners) and all(map(is_, known, corners)):
+                checked_uvs[name] = known
+                continue
             for face_index, (face, coordinates) in enumerate(zip(self.faces, face_uvs)):
                 if not isinstance(coordinates, list) or len(coordinates) != len(face):
                     raise SceneError(f"UV map {name!r} has an invalid loop count on face {face_index}")
                 for uv in coordinates:
-                    _vector(uv, 2, f"UV map {name!r} coordinate")
+                    if not (type(uv) is tuple and len(uv) == 2 and type(uv[0]) is float
+                            and type(uv[1]) is float and isfinite(uv[0]) and isfinite(uv[1])):
+                        _vector(uv, 2, f"UV map {name!r} coordinate")
+            checked_uvs[name] = [uv if type(uv) is tuple else _UNCHECKED for uv in corners]
         if self.active_uv_map is not None and (
             not isinstance(self.active_uv_map, str) or self.active_uv_map not in self.uv_maps
         ):
@@ -300,6 +337,9 @@ class MeshData:
         if any(value is not None and (not isinstance(value, str) or not value)
                for value in self.face_material_ids):
             raise SceneError("Face material assignments must be material IDs or null")
+        self.__dict__["_checked"] = (
+            [vertex if type(vertex) is tuple else _UNCHECKED for vertex in self.vertices],
+            [face if type(face) is tuple else _UNCHECKED for face in self.faces], count, checked_uvs)
 
     def solidify(self, thickness: float) -> None:
         """Add inner and outer surfaces, closing open boundaries with side walls."""
@@ -1574,7 +1614,9 @@ class MeshData:
         return result
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> MeshData:
+    def from_dict(cls, data: Mapping[str, Any] | MeshData) -> MeshData:
+        if isinstance(data, MeshData):
+            return data  # undo hands back geometry that an edit never touched
         if not isinstance(data, Mapping):
             raise SceneError("Mesh data must be an object")
         vertices = [_vector(v, 3, "Vertex") for v in data.get("vertices", [])]
@@ -2441,14 +2483,14 @@ class Scene:
         unresolved = obj.unresolved_skin
         if unresolved is None:
             raise SceneError("Selected mesh has no unresolved imported skin data")
-        used_indices = {index for row in unresolved.indexed_weights for index, value in row.items()
-                        if isinstance(value, (int, float)) and not isinstance(value, bool) and value != 0}
-        weighted_vertices = sum(bool(row) for row in unresolved.indexed_weights)
-        raw_rows = unresolved.raw_weight_records or [
-            [[index, weight] for index, weight in sorted(row.items())]
-            for row in unresolved.indexed_weights
-        ]
-        total_records = sum(len(row) for row in raw_rows)
+        weights = unresolved.weight_summary()
+        used_indices = weights["used_indices"]
+        weighted_vertices = weights["weighted_vertices"]
+        total_records = weights["total_records"]
+        nonfinite_weights = weights["nonfinite_weights"]
+        nonpositive_weights = weights["nonpositive_weights"]
+        duplicate_records = weights["duplicate_records"]
+        conflicting_duplicate_records = weights["conflicting_duplicate_records"]
         is_controller_instance = unresolved.source_linkage == "controller_instance"
         mesh_to_skeleton = ("authoritative_controller_linkage" if is_controller_instance else
                             "strong_non_authoritative" if unresolved.source_linkage != "missing"
@@ -2476,26 +2518,6 @@ class Scene:
             palette = sorted({target_names[group_map[group_index].casefold()].name
                               for group_index in weighted_groups
                               if group_map[group_index].casefold() in target_names})
-            nonfinite_weights = sum(1 for row in raw_rows for record in row
-                                    if isinstance(record, (list, tuple)) and len(record) == 2
-                                    and isinstance(record[1], (int, float))
-                                    and not math.isfinite(record[1]))
-            nonpositive_weights = sum(1 for row in unresolved.indexed_weights for weight in row.values()
-                                      if isinstance(weight, (int, float)) and not isinstance(weight, bool)
-                                      and weight <= 0)
-            duplicate_records = 0
-            conflicting_duplicate_records = 0
-            for raw_row in raw_rows:
-                values_by_index: dict[int, list[float]] = defaultdict(list)
-                for pair in raw_row:
-                    if isinstance(pair, (list, tuple)) and len(pair) == 2 and type(pair[0]) is int:
-                        values_by_index[pair[0]].append(pair[1])
-                duplicate_records += sum(max(0, len(values) - 1) for values in values_by_index.values())
-                conflicting_duplicate_records += sum(
-                    1 for values in values_by_index.values()
-                    if len(values) > 1 and any(not math.isclose(values[0], value, abs_tol=1e-12)
-                                               for value in values[1:])
-                )
             missing_weight_map_owner = unresolved.source_linkage not in {
                 "authoritative_group_map", "controller_instance"
             }
@@ -2584,7 +2606,7 @@ class Scene:
                 "nonpositive_weights": nonpositive_weights,
                 "duplicate_weight_records": duplicate_records,
                 "conflicting_duplicate_weight_records": conflicting_duplicate_records,
-                "uncovered_vertices": sum(not row for row in unresolved.indexed_weights),
+                "uncovered_vertices": weights["uncovered_vertices"],
                 "joint_palette_size": len(palette),
                 "joint_palette": palette,
                 "preview_valid": not invalid_indices and not duplicated_names and nonfinite_weights == 0
@@ -2624,7 +2646,7 @@ class Scene:
             "candidate_count": len(candidates),
             "unique_candidate_count": len({item["content_hash"] for item in candidates}),
             "weighted_vertices": weighted_vertices,
-            "uncovered_vertices": sum(not row for row in unresolved.indexed_weights),
+            "uncovered_vertices": weights["uncovered_vertices"],
             "raw_weight_records": total_records,
             "invalid_weight_indices": sorted(used_indices - set(range(max(map(len, unresolved.group_maps), default=0)))),
             "review_decisions": copy.deepcopy(unresolved.review_decisions),

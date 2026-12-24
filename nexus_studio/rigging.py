@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 from dataclasses import dataclass, field
 import math
+import operator
 from typing import Any, Mapping
 import uuid
 
@@ -995,26 +996,82 @@ class UnresolvedSkinData:
     source_armature_record_id: str | None = None
     group_map_record_ids: list[str] | None = None
 
-    def validate(self, vertex_count: int) -> None:
-        if (not isinstance(self.group_maps, list) or not 1 <= len(self.group_maps) <= 100
-                or not isinstance(self.indexed_weights, list) or len(self.indexed_weights) != vertex_count):
-            raise RiggingError("Unresolved skin maps and weight rows must be bounded and match the mesh")
-        maximum_groups = 0
-        for group_map in self.group_maps:
-            if not isinstance(group_map, list) or not 1 <= len(group_map) <= 4096:
-                raise RiggingError("Unresolved skin group map is empty or oversized")
-            names = set()
-            for name in group_map:
-                if not isinstance(name, str) or not name.strip() or len(name) > 128:
-                    raise RiggingError("Unresolved skin map contains an invalid source group name")
-                if name.casefold() in names:
-                    raise RiggingError("Unresolved skin map contains duplicate group names")
-                names.add(name.casefold())
-            maximum_groups = max(maximum_groups, len(group_map))
+    def __getstate__(self):
+        # Kept results belong to these exact rows; a copy works them out again.
+        return {name: value for name, value in self.__dict__.items() if not name.startswith("_kept_")}
+
+    def _rows(self) -> tuple:
+        return self.indexed_weights, self.raw_weight_records
+
+    def _is_kept_for_rows(self, kept) -> bool:
+        """Tell whether a kept result was made from the rows stored now.
+
+        Weight rows are replaced, never edited in place, so the same row objects mean
+        the same weights. Anything else is worked out again.
+        """
+        if kept is None:
+            return False
+        for before, now in zip(kept[0], self._rows()):
+            if before is None or now is None:
+                if before is not now:
+                    return False
+            elif len(before) != len(now) or not all(map(operator.is_, before, now)):
+                return False
+        return True
+
+    def _keep_for_rows(self, value) -> tuple:
+        return tuple(None if rows is None else tuple(rows) for rows in self._rows()), value
+
+    def weight_summary(self) -> dict[str, Any]:
+        """Count what the stored weights contain. Callers must not change the result."""
+        kept = self.__dict__.get("_kept_summary")
+        if self._is_kept_for_rows(kept):
+            return kept[1]
+        used_indices = {index for row in self.indexed_weights for index, value in row.items()
+                        if isinstance(value, (int, float)) and not isinstance(value, bool) and value != 0}
+        raw_rows = self.raw_weight_records or [
+            [[index, weight] for index, weight in sorted(row.items())]
+            for row in self.indexed_weights
+        ]
+        nonfinite_weights = sum(1 for row in raw_rows for record in row
+                                if isinstance(record, (list, tuple)) and len(record) == 2
+                                and isinstance(record[1], (int, float))
+                                and not math.isfinite(record[1]))
+        nonpositive_weights = sum(1 for row in self.indexed_weights for weight in row.values()
+                                  if isinstance(weight, (int, float)) and not isinstance(weight, bool)
+                                  and weight <= 0)
+        duplicate_records = 0
+        conflicting_duplicate_records = 0
+        for raw_row in raw_rows:
+            values_by_index: dict[int, list[float]] = {}
+            for pair in raw_row:
+                if isinstance(pair, (list, tuple)) and len(pair) == 2 and type(pair[0]) is int:
+                    values_by_index.setdefault(pair[0], []).append(pair[1])
+            duplicate_records += sum(max(0, len(values) - 1) for values in values_by_index.values())
+            conflicting_duplicate_records += sum(
+                1 for values in values_by_index.values()
+                if len(values) > 1 and any(not math.isclose(values[0], value, abs_tol=1e-12)
+                                           for value in values[1:])
+            )
+        summary = {
+            "used_indices": frozenset(used_indices),
+            "weighted_vertices": sum(bool(row) for row in self.indexed_weights),
+            "uncovered_vertices": sum(not row for row in self.indexed_weights),
+            "total_records": sum(len(row) for row in raw_rows),
+            "nonfinite_weights": nonfinite_weights,
+            "nonpositive_weights": nonpositive_weights,
+            "duplicate_records": duplicate_records,
+            "conflicting_duplicate_records": conflicting_duplicate_records,
+        }
+        self._kept_summary = self._keep_for_rows(summary)
+        return summary
+
+    def _validate_weights(self, maximum_groups: int) -> None:
+        kept = self.__dict__.get("_kept_check")
+        if self._is_kept_for_rows(kept) and kept[1] == maximum_groups:
+            return
         raw_totals = None
         if self.raw_weight_records is not None:
-            if not isinstance(self.raw_weight_records, list) or len(self.raw_weight_records) != vertex_count:
-                raise RiggingError("Raw imported weight records must match the mesh vertex count")
             raw_totals = []
             for vertex_index, records in enumerate(self.raw_weight_records):
                 if not isinstance(records, list) or len(records) > MAX_INFLUENCES:
@@ -1045,6 +1102,28 @@ class UnresolvedSkinData:
                         or weight > (raw_totals[vertex_index].get(index, 0.0)
                                      if raw_totals is not None else 1.0)):
                     raise RiggingError("Unresolved skin weight is invalid")
+        self._kept_check = self._keep_for_rows(maximum_groups)
+
+    def validate(self, vertex_count: int) -> None:
+        if (not isinstance(self.group_maps, list) or not 1 <= len(self.group_maps) <= 100
+                or not isinstance(self.indexed_weights, list) or len(self.indexed_weights) != vertex_count):
+            raise RiggingError("Unresolved skin maps and weight rows must be bounded and match the mesh")
+        maximum_groups = 0
+        for group_map in self.group_maps:
+            if not isinstance(group_map, list) or not 1 <= len(group_map) <= 4096:
+                raise RiggingError("Unresolved skin group map is empty or oversized")
+            names = set()
+            for name in group_map:
+                if not isinstance(name, str) or not name.strip() or len(name) > 128:
+                    raise RiggingError("Unresolved skin map contains an invalid source group name")
+                if name.casefold() in names:
+                    raise RiggingError("Unresolved skin map contains duplicate group names")
+                names.add(name.casefold())
+            maximum_groups = max(maximum_groups, len(group_map))
+        if self.raw_weight_records is not None and (
+                not isinstance(self.raw_weight_records, list) or len(self.raw_weight_records) != vertex_count):
+            raise RiggingError("Raw imported weight records must match the mesh vertex count")
+        self._validate_weights(maximum_groups)
         if not isinstance(self.reason, str) or not self.reason.strip() or len(self.reason) > 1024:
             raise RiggingError("Unresolved skin data must explain why its mapping needs review")
         if self.source_armature_name is not None and (
