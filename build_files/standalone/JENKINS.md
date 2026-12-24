@@ -32,6 +32,9 @@ zip and its SHA-256 checksum with the build. It does not publish a release or ma
 2. Press **Build with Parameters**. `SOFTWARE_GRAPHICS` makes a build whose 3D views skip the graphics card.
 3. Download the zip from the finished build.
 
+The build downloads only the files Nexus needs, about 8 MB, not the whole repository of about 1 GB. If that
+does not work, the log says `The small download did not work` and the build uses the normal, slower checkout.
+
 The build starts the finished app once with no visible window and checks its log. Nobody sees the app in
 that check, so it says nothing about how the app looks.
 
