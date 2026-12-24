@@ -134,8 +134,8 @@ class MeshData:
             elif kind == "subdivision":
                 for _level in range(params["levels"]):
                     result.subdivide_catmull_clark()
-            elif kind == "extrude":
-                raise SceneError("Extrude works on a line, and has to be its first modifier")
+            elif kind in ("extrude", "lathe"):
+                raise SceneError("Extrude and Lathe work on a line, and one of them has to be its first modifier")
             else:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
         return result
@@ -1715,6 +1715,8 @@ _MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
     "subdivision": {"levels": 1},
     "extrude": {"amount": 1.0, "segments": 1, "cap_start": True, "cap_end": True,  # lines only, see line_models.py
                 "direction": [0.0, 0.0, 1.0]},
+    "lathe": {"degrees": 360.0, "segments": 16, "cap_start": True, "cap_end": True, "flip": False,
+              "axis": [0.0, 0.0, 0.0], "direction": [0.0, 1.0, 0.0]},
 }
 
 
@@ -1757,17 +1759,11 @@ def validate_modifiers(modifiers: Any) -> None:
             levels = parameters["levels"]
             if type(levels) is not int or not 1 <= levels <= 3:
                 raise SceneError("Subdivision levels must be an integer from 1 to 3")
-        elif kind == "extrude":
-            from .line_models import LEAST, MAX_SEGMENTS, MOST
-            if not LEAST <= abs(_number(parameters["amount"], "Extrude amount")) <= MOST:
-                raise SceneError("Extrude needs a height other than zero, of at most 100,000 meters")
-            segments = parameters["segments"]
-            if type(segments) is not int or not 1 <= segments <= MAX_SEGMENTS:
-                raise SceneError(f"Extrude segments must be from 1 to {MAX_SEGMENTS}")
-            if type(parameters["cap_start"]) is not bool or type(parameters["cap_end"]) is not bool:
-                raise SceneError("Cap Start and Cap End must be on or off")
-            if math.hypot(*_vector(parameters["direction"], 3, "Extrude direction")) < 1e-9:
-                raise SceneError("Extrude needs a direction")
+        elif kind in ("extrude", "lathe"):
+            from .line_models import shape_problem
+            wrong = shape_problem(kind, parameters)
+            if wrong:
+                raise SceneError(wrong)
         elif _number(parameters["thickness"], "Shell thickness") <= 0:
             raise SceneError("Shell thickness must be greater than zero")
 

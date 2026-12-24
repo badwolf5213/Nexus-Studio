@@ -8,10 +8,11 @@ import uuid
 
 import numpy as np
 
-from .groups import drop_empty, relink, surfaces_of
+from .groups import contents_of, drop_empty, relink
 from .line_models import is_flat, to_editable_poly
 from .scene import MeshData, Scene, SceneError, SceneObject
 from .soft_selection import world_points
+from .splines import join_lines, parts_of, single
 
 MAX_PIECES = 500
 
@@ -32,10 +33,17 @@ def attach(scene: Scene, target_id: str, object_ids) -> int:
     from .viewport_render import _world_matrices
 
     target = scene._object(target_id)
+    others = [scene._object(item) for item in contents_of(scene, object_ids) if item != target_id]
+    if target.spline is not None and others and all(
+            other.spline is not None and (is_flat(other) or is_flat(target)) for other in others):
+        join_lines(scene, target_id, [other.id for other in others])
+        _take_in(scene, target_id, others)
+        return len(others)
     _check(target)
-    sources = [scene._object(item) for item in surfaces_of(scene, object_ids) if item != target_id]
+    sources = [other for other in others if not is_flat(other)]
     if not sources:
-        raise SceneError("Select at least one other object to attach")
+        raise SceneError("A line can only be attached to another line. Use Extrude on it first"
+                         if others else "Select at least one other object to attach")
     for source in sources:
         _check(source)
     if target.spline is not None:
@@ -86,6 +94,13 @@ def attach(scene: Scene, target_id: str, object_ids) -> int:
         smoothing if any(mesh.face_smoothing for mesh, _source, _flipped in parts) else [])
     candidate.validate()
     target.mesh = candidate
+    _take_in(scene, target_id, sources)
+    return len(sources)
+
+
+def _take_in(scene: Scene, target_id: str, sources) -> None:
+    """Remove objects that became part of another one, and pass on what was linked to them."""
+    target = scene.objects[target_id]
     gone = {source.id for source in sources}
     # An object linked below something that disappears moves up to the target.
     if _above(scene, target_id) & gone:
@@ -100,7 +115,6 @@ def attach(scene: Scene, target_id: str, object_ids) -> int:
         scene.protected_components.pop(item, None)
         del scene.objects[item]
     drop_empty(scene)
-    return len(gone)
 
 
 def _above(scene: Scene, object_id: str) -> set[str]:
@@ -195,6 +209,8 @@ def pieces(mesh: MeshData) -> list[list[int]]:
 def separate(scene: Scene, object_id: str) -> list[str]:
     """Turn every loose piece into its own object. The biggest one stays in the original."""
     obj = scene._object(object_id)
+    if obj.spline is not None and len(parts_of(obj.spline)) > 1:
+        return _separate_lines(scene, obj)
     _check(obj)
     parts = pieces(obj.mesh)
     if len(parts) < 2:
@@ -207,4 +223,20 @@ def separate(scene: Scene, object_id: str) -> list[str]:
         made.append(_new_object(scene, obj, _part(whole, part), _free_name(scene, base)).id)
     obj.mesh = _part(whole, parts[0])
     scene.set_object_selection([object_id, *made], object_id)
+    return made
+
+
+def _separate_lines(scene: Scene, obj: SceneObject) -> list[str]:
+    """Give every line of an object an object of its own. The first one stays."""
+    vertices, spline, made = obj.mesh.vertices, obj.spline, []
+    obj.shape = None
+    for number, part in enumerate(parts_of(spline)):
+        mesh = MeshData(vertices[3 * part[0]:3 * part[1]], [])
+        if number:
+            new = _new_object(scene, obj, mesh, _free_name(scene, obj.name))
+            new.spline = single(spline, part)
+            made.append(new.id)
+        else:
+            obj.mesh, obj.spline = mesh, single(spline, part)
+    scene.set_object_selection([obj.id, *made], obj.id)
     return made

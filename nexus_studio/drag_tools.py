@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude for a whole line.
+"""Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude and Lathe for a whole line.
 
 A drag only shows a preview. The scene changes once, as one undo step, when the mouse
 button is let go. Bevel has a second handle that reshapes the outline of the last bevel.
@@ -10,14 +10,15 @@ from __future__ import annotations
 from dataclasses import replace
 import math
 
+import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
 from .groups import selection_target
-from .line_models import LEAST, extrusion, with_extrusion
+from .line_models import LEAST, lathe_places, surface_maker, with_maker
 from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
 from .shape_drawing import _START, _size, _travel_along
-from .splines import curve
+from .splines import curves
 from .viewport_render import _transform_point, object_world_matrix, pick_scene, project_world_point
 
 GRAB = 11.0
@@ -35,9 +36,12 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
                 "Drag the orange square away from the edge, or drag any edge up."),
     "raise": ("Extrude", "object", "Give this line a height, so it becomes a model",
               "Drag the orange arrow. The line stays, so you can still change its points and size."),
+    "lathe": ("Lathe", "object", "Spin this line around an axis, for vases, glasses and table legs",
+              "Drag the Axis square to move the axis, or the Degrees square to turn less than all the way round."),
 }
+_FOR_LINES = ("raise", "lathe")
 _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer",
-          "amount": "Extrude"}
+          "amount": "Extrude", "axis": "Axis", "degrees": "Degrees"}
 _ARROWS = ("extrude", "height", "amount")
 
 
@@ -54,7 +58,7 @@ class DragTools:
     # -- choosing ---------------------------------------------------------
 
     def fits(self, tool: str) -> bool:
-        return self.window.scene.selection_mode == TOOLS[tool][1] and (tool != "raise" or self._line() is not None)
+        return self.window.scene.selection_mode == TOOLS[tool][1] and (tool not in _FOR_LINES or self._line() is not None)
 
     def _line(self):
         """The selected line, or ``None``."""
@@ -65,9 +69,20 @@ class DragTools:
     def toggle(self, tool: str):
         wanted = None if self.tool == tool else tool
         self.window._leave_view_tools()
-        if wanted == "raise" and self.window.scene.selection_mode != "object" and self._line() is not None:
-            self.window.set_edit_level("object")
+        line = self._line()
+        if wanted in _FOR_LINES and line is not None:
+            if self.window.scene.selection_mode != "object":
+                self.window.set_edit_level("object")
+            if wanted == "lathe" and not self._made(line, "lathe"):
+                if self.window._run("lathe_spline", {"object_id": line.id}) is None:
+                    return
         self.set_tool(wanted)
+
+    @staticmethod
+    def _made(obj, kind: str):
+        """The settings of a working Extrude or Lathe, or ``None``."""
+        found = surface_maker(obj, kind)
+        return found["parameters"] if found and found["enabled"] else None
 
     def set_tool(self, tool: str | None):
         if tool is not None and not self.fits(tool):
@@ -98,7 +113,7 @@ class DragTools:
 
     def _parts(self):
         """Return (object, selected polygons or edges)."""
-        if self.tool == "raise":
+        if self.tool in _FOR_LINES:
             return self._line(), [0]
         scene = self.window.scene
         obj = scene.objects.get(scene.component_object_id)
@@ -114,11 +129,16 @@ class DragTools:
             return []
         points, faces = obj.mesh.vertices, obj.mesh.faces
         if self.tool == "raise":  # in the middle of the end that moves
-            line, found = curve(points, obj.spline).points, extrusion(obj)
-            settings = found["parameters"] if found and found["enabled"] else {"amount": 0.0, "direction": (0, 0, 1)}
+            line = np.concatenate([part.points for part in curves(points, obj.spline)])
+            settings = self._made(obj, "extrude") or {"amount": 0.0, "direction": (0, 0, 1)}
             way = _unit(settings["direction"])
             middle = tuple(((line.min(axis=0) + line.max(axis=0)) / 2.0).tolist())
             return [("amount", _add(middle, way, settings["amount"]), way)]
+        if self.tool == "lathe":
+            if not self._made(obj, "lathe"):
+                return []
+            found = lathe_places(obj)
+            return [("axis", found["axis"], found["across"]), ("degrees", found["corner"], found["turn"])]
         if self.tool == "chamfer":
             edge = parts[-1]
             middle = tuple((points[edge[0]][i] + points[edge[1]][i]) / 2.0 for i in range(3))
@@ -219,10 +239,10 @@ class DragTools:
             return False
         if hit is None:
             return False
-        if self.tool == "raise":
+        if self.tool in _FOR_LINES:
             if selection_target(scene, hit) != selection_target(scene, scene.active_object_id):
                 canvas._select_at(point)
-            else:
+            elif self.tool == "raise":
                 self._begin(canvas, "amount", point, False)
             return True
         obj, parts = self._parts()
@@ -252,11 +272,11 @@ class DragTools:
         if what == "outline":
             base, parts, height = self._last["mesh"], self._last["parts"], self._last["height"]
         begin = self._last["outline"] if what == "outline" else 0.0
-        if what == "amount" and extrusion(obj) and extrusion(obj)["enabled"]:
-            begin = extrusion(obj)["parameters"]["amount"]
+        if what in ("amount", "degrees"):
+            begin = (self._made(obj, "extrude" if what == "amount" else "lathe") or {}).get(what, 0.0)
         self.drag = {"canvas": canvas, "what": what, "modifiers": obj.modifiers, "start": point, "world": found[3], "along": found[4],
                      "on_handle": on_handle, "object": obj, "shown": obj.mesh, "base": base, "parts": parts,
-                     "height": height, "value": begin if what == "amount" else 0.0, "begin": begin,
+                     "height": height, "value": begin if what in ("amount", "degrees") else 0.0, "begin": begin,
                      "edges": list(window.scene.selected_edges), "moving": False}
         return True
 
@@ -277,6 +297,10 @@ class DragTools:
         target = {"object_id": drag["object"].id}
         if what == "amount":
             return ("extrude_spline", {**target, "amount": value}) if abs(value) >= LEAST else None
+        if what == "degrees":
+            return "lathe_spline", {**target, "degrees": value}
+        if what == "axis":
+            return "lathe_spline", {**target, "axis": self._axis(value)}
         if what == "chamfer":
             return ("bevel_selected_edges", {**target, "edges": [list(edge) for edge in drag["parts"]], "width": value,
                                              "segments": self.window.bevel_segments.value()}) if value > 0.0 else None
@@ -285,6 +309,13 @@ class DragTools:
             return None
         return "bevel_faces", {**target, "face_indices": list(drag["parts"]), "height": height, "outline": outline,
                                "separate": self.separate}
+
+    def _axis(self, value: float) -> list[float]:
+        drag = self.drag
+        if "across" not in drag:
+            drag["across"] = lathe_places(drag["object"])["across"]
+        start = next(item for item in drag["modifiers"] if item["type"] == "lathe")["parameters"]["axis"]
+        return list(_add(start, drag["across"], value))
 
     def _build(self, value: float):
         """Return the mesh a value leads to, or ``None`` when it goes too far."""
@@ -312,13 +343,18 @@ class DragTools:
                 return
             drag["moving"] = True
         value = drag["begin"] + self._amount(point)
-        if window.snap_toggle.isChecked():
+        if drag["what"] == "degrees":
+            step = window.angle_step.value() if window.angle_snap.isChecked() else 1.0
+            value = min(360.0, max(1.0, round(value / step) * step))
+        elif window.snap_toggle.isChecked():
             value = window.snapping.step(value)
         if drag["what"] in ("inset", "chamfer"):
             value = max(0.0, value)
-        if drag["what"] == "amount":
+        if drag["what"] in ("amount", "axis", "degrees"):
             drag["value"] = value
-            drag["object"].modifiers = with_extrusion(drag["modifiers"], value)
+            kind = "extrude" if drag["what"] == "amount" else "lathe"
+            settings = {drag["what"]: self._axis(value) if drag["what"] == "axis" else value}
+            drag["object"].modifiers = with_maker(drag["modifiers"], kind, **settings)
             window._refresh_transform_preview()
             return
         mesh = self._build(value)
@@ -380,11 +416,25 @@ class DragTools:
         window, drag = self.window, self.drag
         if drag is None or not drag["moving"]:
             return ""
+        if drag["what"] == "degrees":
+            return f"Degrees {drag['value']:.0f}\u00b0"
         value = drag["value"] / window._unit_to_meters(window.display_unit)
         return f"{_WORDS[drag['what']]} {value:.3f} {window.display_unit}"
 
+    def _draw_axis(self, painter: QPainter, canvas):
+        obj = self._line() if self.tool == "lathe" else None
+        if obj is None or not self._made(obj, "lathe"):
+            return
+        matrix = object_world_matrix(self.window.scene, obj.id)
+        ends = [project_world_point(canvas.state, *_size(canvas), _transform_point(matrix, end))
+                for end in lathe_places(obj)["ends"]]
+        if None not in ends:
+            painter.setPen(QPen(_COLOR, 1.6, Qt.PenStyle.DashLine))
+            painter.drawLine(QPointF(*ends[0][0]), QPointF(*ends[1][0]))
+
     def draw(self, painter: QPainter, canvas, hover, pill):
         drag = self.drag
+        self._draw_axis(painter, canvas)
         if drag is not None:
             if drag["moving"] and drag["canvas"] is canvas:
                 spot = project_world_point(canvas.state, *_size(canvas), drag["world"])

@@ -4,6 +4,7 @@
 import importlib.util
 import json
 import math
+import random
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ import numpy as np
 
 from nexus_studio.collada_export import export_collada
 from nexus_studio.gpu_viewport import MeshDisplayCache, build_mesh_geometry
+from nexus_studio.line_models import DEFAULTS, _crosses, crosses_axis, extruded
 from nexus_studio.live_mesh import build_snapshot
 from nexus_studio.obj_io import export_obj
 from nexus_studio.operations import OperationEngine, OperationError
@@ -20,6 +22,7 @@ from nexus_studio.scene import Scene
 from nexus_studio.smoothing import mesh_corner_normals
 from nexus_studio.soft_selection import world_points
 from nexus_studio.snapping import SnapGeometry
+from nexus_studio.splines import record
 from nexus_studio.stl_io import export_stl
 from nexus_studio.viewport import ViewportState
 from nexus_studio.viewport_render import object_bounds, object_world_matrix, pick_scene, project_world_point
@@ -211,6 +214,176 @@ class LineModelTests(unittest.TestCase):
         spots = SnapGeometry(self.scene, MeshDisplayCache()).spots["vertex"]
         self.assertIn((1.0, 1.0, 3.0), set(map(tuple, spots.tolist())))
 
+    def _frame(self, holes=2):
+        """A 10 x 6 rectangle with 2 x 2 holes, one of them drawn the other way round."""
+        frame = self._shape(width=10.0, depth=6.0)
+        for index in range(holes):
+            spots = ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            hole = self._line(spots[::-1] if index % 2 else spots, name=f"Hole{index}")
+            self._run("move_object", object_id=hole, delta=(3.0 * index - 2.0, 0.0, 0.0))
+            self._run("attach_objects", target_id=frame, object_ids=[frame, hole])
+        return frame
+
+    def test_a_line_inside_another_becomes_a_hole(self):
+        frame = self._frame()
+        self.assertEqual([frame], list(self.scene.objects))
+        for amount in (2.0, -2.0):
+            for segments in (1, 2):
+                mesh = self._raise(frame, amount, segments=segments)
+                self.assertTrue(closed(mesh))
+                self.assertAlmostEqual((60.0 - 8.0) * 2.0, size(mesh))
+        self.assertIsNone(pick_scene(self.scene, *self._from_top(frame, (-2.0, 0.0))))
+        self.assertEqual(frame, pick_scene(self.scene, *self._from_top(frame, (-4.0, 0.0))))
+        island = self._shape("circle", radius=0.5)  # inside a hole it is solid again
+        self._run("move_object", object_id=island, delta=(-2.0, 0.0, 0.0))
+        self._raise(frame, 1.0)
+        self._run("attach_objects", target_id=frame, object_ids=[island])
+        mesh = self.scene.objects[frame].shown_mesh()
+        self.assertTrue(closed(mesh))
+        self.assertAlmostEqual(52.0 + math.pi / 4.0, size(mesh), delta=0.01)
+        again = Scene.from_dict(json.loads(json.dumps(self.scene.to_dict())))
+        self.assertEqual(mesh.to_dict(), again.objects[frame].shown_mesh().to_dict())
+
+    def _from_top(self, item, spot):
+        state = ViewportState(str(uuid.uuid4()), "top", "orthographic", distance=20.0)
+        return state, 500, 400, *project_world_point(state, 500, 400, (*spot, 0.0))[0]
+
+    def test_editing_a_line_with_holes(self):
+        frame = self._frame()
+        self._raise(frame, 1.0)
+        spline = self.scene.objects[frame].spline
+        self.assertEqual([[4, True]] * 3, spline["parts"])
+        self._run("insert_spline_point", object_id=frame, segment=7, amount=0.5)  # the last side of the first hole
+        self.assertEqual([[4, True], [5, True], [4, True]], self.scene.objects[frame].spline["parts"])
+        self.assertAlmostEqual(52.0, size(self.scene.objects[frame].shown_mesh()))
+        self._run("set_spline_point_type", object_id=frame, points=[4], type="smooth")
+        self._run("set_spline_closed", object_id=frame, closed=False, points=[10])
+        self.assertEqual([True, True, False], [part[1] for part in self.scene.objects[frame].spline["parts"]])
+        self.assertFalse(self.scene.objects[frame].spline["closed"])
+        with self.assertRaises(OperationError):
+            self._run("insert_spline_point", object_id=frame, segment=12, amount=0.5)  # the end of an open line
+        self._run("delete_spline_points", object_id=frame, points=[4, 5, 6, 7, 8])
+        self.assertEqual([[4, True], [4, False]], self.scene.objects[frame].spline["parts"])
+        self._run("delete_spline_points", object_id=frame, points=[4, 5, 6])
+        self.assertNotIn("parts", self.scene.objects[frame].spline)
+        self.assertAlmostEqual(60.0, size(self.scene.objects[frame].shown_mesh()))
+        spots = SnapGeometry(self.scene, MeshDisplayCache()).spots["midpoint"]
+        self.assertIn((0.0, -3.0, 0.0), set(map(tuple, spots.tolist())))
+
+    def test_attaching_keeps_places_heights_and_can_be_undone(self):
+        hole, frame = self._line(((0, 0), (1, 0), (1, 1), (0, 1)), name="Hole"), self._shape(width=8.0, depth=8.0)
+        self._run("rotate_object", object_id=hole, delta_degrees=(0.0, 0.0, 30.0))
+        self._raise(frame, 3.0)
+        self._run("attach_objects", target_id=hole, object_ids=[frame])  # the other way round
+        self.assertAlmostEqual(63.0 * 3.0, size(self.scene.objects[hole].shown_mesh()))
+        np.testing.assert_allclose(object_bounds(self.scene, hole), ((-4, -4, 0), (4, 4, 3)), atol=1e-9)
+        self.engine.undo()
+        self.assertEqual({hole, frame}, set(self.scene.objects))
+        self._run("attach_objects", target_id=frame, object_ids=[hole])
+        self._run("separate_pieces", object_id=frame)
+        sizes = sorted(size(obj.shown_mesh()) for obj in self.scene.objects.values())
+        np.testing.assert_allclose(sizes, (3.0, 192.0))
+        box = self._run("create_box", name="B", dimensions=(1, 1, 1)).created_object_ids[0]
+        flat = self._line(L_FORM)
+        for target, source in ((box, flat), (flat, box)):
+            with self.assertRaises(OperationError):
+                self._run("attach_objects", target_id=target, object_ids=[source])
+        across = self._shape(width=2.0, depth=20.0)
+        self._run("attach_objects", target_id=flat, object_ids=[across])  # outlines that cross
+        self.assertEqual(10, len(self._raise(flat).faces))
+
+    def test_random_holes_always_close(self):
+        chance = random.Random(7)
+
+        def ring(x, y, radius, count):
+            turns = sorted(chance.uniform(0.0, 2 * math.pi) for _corner in range(count))
+            return [(x + radius * chance.uniform(0.5, 1.0) * math.cos(turn),
+                     y + radius * chance.uniform(0.5, 1.0) * math.sin(turn), 0.0) for turn in turns]
+
+        def area(spots):
+            return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(spots, spots[1:] + spots[:1]))) / 2.0
+        checked = 0
+        while checked < 60:
+            outer = [(10.0 * math.cos(index / 12 * math.pi), 10.0 * math.sin(index / 12 * math.pi), 0.0)
+                     for index in range(24)]
+            rings = [outer] + [ring(3.0 * x, 3.0 * y, 1.4, chance.randint(3, 12))
+                               for x in (-1, 0, 1) for y in (-1, 0, 1) if chance.random() < 0.6]
+            if min(map(area, rings)) < 0.01 or any(_crosses([np.array(ring)[:, :2]]) for ring in rings):
+                continue
+            checked += 1
+            wanted = area(outer) - sum(map(area, rings[1:]))
+            chance.shuffle(rings)
+            types = ["corner"] * sum(map(len, rings))
+            mesh = extruded(tuple(spot for ring in rings for spot in ring for _part in range(3)),
+                            record(types, parts=[[len(ring), True] for ring in rings]), DEFAULTS["extrude"])
+            self.assertTrue(closed(mesh))
+            self.assertAlmostEqual(wanted, size(mesh))
+
+    def test_lathe_makes_round_models_facing_outward(self):
+        for spots, volume_all in ((((0, 0), (2, 0), (2, 1), (0, 1)), 4 * math.pi),
+                                  (((1, 0), (2, 0), (2, 1), (1, 1)), 3 * math.pi)):
+            for order in (spots, spots[::-1]):
+                for degrees in (360.0, 90.0):
+                    item = self._line(order)
+                    self._run("lathe_spline", object_id=item, degrees=degrees, segments=90, align="min",
+                              axis=(0.0, 0.0, 0.0))
+                    mesh = self.scene.objects[item].shown_mesh()
+                    self.assertTrue(closed(mesh))
+                    self.assertAlmostEqual(volume_all * degrees / 360.0, size(mesh), delta=0.02)
+                    self.assertEqual(len(mesh.vertices), len({index for face in mesh.faces for index in face}))
+        vase = self._line(((0, 0), (1, 0), (1.5, 1), (0.5, 2)), closed=False)  # half an outline
+        self._run("lathe_spline", object_id=vase)
+        mesh = self.scene.objects[vase].shown_mesh()
+        self.assertEqual(16 * 3, len(mesh.faces))
+        self.assertEqual(1, sum(1 for spot in mesh.vertices if spot[0] == spot[2] == 0.0))
+        self.assertGreater(size(mesh), 0.0)
+        self._run("lathe_spline", object_id=vase, flip=True)
+        self.assertLess(size(self.scene.objects[vase].shown_mesh()), 0.0)
+
+    def test_lathe_axis_choices_and_changes(self):
+        item = self._line(((0, 0), (-1, 0), (-1.5, 1), (0, 2)), closed=False)
+        self._run("lathe_spline", object_id=item)  # the axis goes where the line starts and ends
+        axis = lambda: self.scene.objects[item].modifiers[0]["parameters"]["axis"]
+        self.assertAlmostEqual(0.0, axis()[0])
+        for align, place in (("min", -1.5), ("center", -0.75), ("max", 0.0)):
+            self._run("lathe_spline", object_id=item, align=align)
+            self.assertAlmostEqual(place, axis()[0])
+            self.assertEqual(align == "center", crosses_axis(self.scene.objects[item]))
+        self._run("lathe_spline", object_id=item, direction="x", segments=8)
+        self.assertAlmostEqual(0.0, axis()[1])
+        self._run("lathe_spline", object_id=item, degrees=180.0)
+        self.assertEqual((8, 180.0), tuple(self.scene.objects[item].modifiers[0]["parameters"][key]
+                                           for key in ("segments", "degrees")))
+        self._raise(item)  # replaces it
+        self.assertEqual(["extrude"], [part["type"] for part in self.scene.objects[item].modifiers])
+        self._run("lathe_spline", object_id=item)
+        self.assertEqual(["lathe"], [part["type"] for part in self.scene.objects[item].modifiers])
+        for wrong in ({"degrees": 0.0}, {"segments": 2}, {"direction": "up"}, {"align": "top"}, {"flip": 3},
+                      {"axis": (0.0, 1.0)}):
+            with self.assertRaises(OperationError):
+                self._run("lathe_spline", object_id=item, **wrong)
+        straight = self._line(((0, 0), (0, 2)), closed=False)
+        with self.assertRaisesRegex(OperationError, "on the axis"):
+            self._run("lathe_spline", object_id=straight)
+        box = self._run("create_box", name="B", dimensions=(1, 1, 1)).created_object_ids[0]
+        with self.assertRaisesRegex(OperationError, "not a line"):
+            self._run("lathe_spline", object_id=box)
+
+    def test_lathe_survives_the_pivot_saving_and_holes(self):
+        item = self._frame()
+        self._run("lathe_spline", object_id=item, degrees=120.0, axis=(8.0, 0.0, 0.0))
+        mesh = self.scene.objects[item].shown_mesh()
+        self.assertTrue(closed(mesh))
+        self.assertGreater(size(mesh), 0.0)
+        self._run("rotate_object", object_id=item, delta_degrees=(30.0, 20.0, 10.0))
+        self._run("scale_object", object_id=item, factors=(2.0, 2.0, 2.0))
+        before = self._world(item)
+        for action, value in (("move", (1.0, 2.0, 3.0)), ("rotate", (40.0, 0.0, 25.0)), ("center", None), ("reset", None)):
+            self._run("set_pivot", object_id=item, action=action, value=value)
+            np.testing.assert_allclose(self._world(item), before, atol=1e-8)
+        again = Scene.from_dict(json.loads(json.dumps(self.scene.to_dict())))
+        self.assertEqual(self.scene.objects[item].shown_mesh().to_dict(), again.objects[item].shown_mesh().to_dict())
+
     def test_convert_attach_and_refusals(self):
         item, other = self._line(L_FORM), self._line(L_FORM, name="M")
         self._raise(item)
@@ -327,6 +500,77 @@ class LineModelWindowTests(unittest.TestCase):
         self.window.refresh_scene()
         self.assertIsNone(tools.tool)
         self.assertTrue(self.window.tool_row.pulls["raise"].isHidden())
+        self.assertEqual([], self.errors)
+
+    def _lathe(self, item):
+        return next(part["parameters"] for part in self.scene.objects[item].modifiers if part["type"] == "lathe")
+
+    def test_lathe_button_and_both_handles(self):
+        from PySide6.QtCore import QPointF
+        self._view("perspective")
+        item = self._flat_square()
+        row, tools = self.window.tool_row, self.window.drag_tools
+        steps = self.window.engine.generation
+        row.pulls["lathe"].click()
+        self.assertEqual(("lathe", steps + 1), (tools.tool, self.window.engine.generation))
+        self.assertAlmostEqual(-1.0, self._lathe(item)["axis"][0])
+        self._paint()
+        spots = {what: spot for what, spot, *_rest in tools.handles(self.canvas)}
+        self.assertEqual({"axis", "degrees"}, set(spots))
+        a, b = self._at((-1.0, 0.0, 0.0)), self._at((-2.0, 0.0, 0.0))
+        self._drag(spots["axis"], (b[0] - a[0], b[1] - a[1]))
+        self.assertAlmostEqual(-2.0, self._lathe(item)["axis"][0], delta=0.05)
+        self.assertEqual(steps + 2, self.window.engine.generation)
+        for travel in range(-400, 401, 50):  # all the way round and back never leaves 1 to 360
+            spot = {what: spot for what, spot, *_rest in tools.handles(self.canvas)}["degrees"]
+            tools.press(self.canvas, QPointF(*spot))
+            tools.move(QPointF(spot[0] + travel, spot[1] + travel))
+            self.assertTrue(1.0 <= self._lathe(item)["degrees"] <= 360.0)
+            if travel == -400:
+                self.assertIn("Degrees", tools.readout())
+            tools.cancel()
+        self.assertEqual(360.0, self._lathe(item)["degrees"])
+        self.window._run("lathe_spline", {"object_id": item, "degrees": 90.0})
+        spot = {what: spot for what, spot, *_rest in tools.handles(self.canvas)}["degrees"]
+        self._drag(spot, (25, 25))
+        self.assertNotEqual(90.0, self._lathe(item)["degrees"])
+        self._right_click()
+        self.assertIsNone(tools.tool)
+        window = self.window
+        window.modifier_stack.setCurrentIndex(0)
+        window.modifier_lathe_segments.setValue(24)
+        window.modifier_lathe_degrees.setValue(270.0)
+        window.apply_modifier_parameters()
+        self.assertEqual((24, 270.0), (self._lathe(item)["segments"], self._lathe(item)["degrees"]))
+        window.modifier_lathe_buttons["align"]["max"].click()
+        self.assertAlmostEqual(1.0, self._lathe(item)["axis"][0])
+        window.modifier_lathe_buttons["align"]["center"].click()
+        self.assertIn("runs across", window.line_panel.note.text())
+        window.modifier_lathe_buttons["direction"]["x"].click()
+        self.assertEqual([1.0, 0.0, 0.0], self._lathe(item)["direction"])
+        self.assertTrue(window.modifier_form.isRowVisible(window.modifier_lathe_segments))
+        self.assertFalse(window.modifier_form.isRowVisible(window.modifier_bevel_width))
+        self.assertEqual([], self.errors)
+
+    def test_attach_button_makes_a_hole(self):
+        self._view("top")
+        outer = self._flat_square()
+        inner = self.window._run("create_shape", {"kind": "circle", "name": "Hole", "settings": {"radius": 0.4}})
+        inner = inner.created_object_ids[0]
+        self.scene.set_object_selection([outer], outer)
+        self.window.refresh_scene()
+        self.assertFalse(self.window.tool_row.attach.isHidden())
+        self.window.tool_row.attach.click()
+        self._click((0.4, 0.0, 0.0))
+        self.assertNotIn(inner, self.scene.objects)
+        self.window._leave_view_tools()
+        self.window._run("extrude_spline", {"object_id": outer, "amount": 1.0})
+        self.assertAlmostEqual(4.0 - math.pi * 0.16, size(self.scene.objects[outer].shown_mesh()), delta=0.01)
+        self.window.tool_row.points.click()
+        self._paint()
+        self._pull((0.4, 0.0, 0.0), (0.7, 0.0, 0.0))
+        self.assertLess(size(self.scene.objects[outer].shown_mesh()), 4.0 - math.pi * 0.16 - 0.05)
+        self.assertEqual([[4, True], [4, True]], self.scene.objects[outer].spline["parts"])
         self.assertEqual([], self.errors)
 
     def test_points_can_still_be_dragged_and_modify_tab_works(self):

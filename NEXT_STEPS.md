@@ -31,7 +31,11 @@ Work through `MODELING_BASICS.md` in order. Every new tool needs a gizmo, or a b
 
 Create > Lines and Curves draws a Line, Rectangle, Circle or Arc. A line is an object without faces whose `spline` holds the point types, whether it is closed, and its steps. Its mesh keeps three vertices per point: the point, its incoming handle and its outgoing handle, so moving, pivots, undo and saving work as for any object. The math is in `splines.py`, drawing in `line_drawing.py`, and editing in `line_tools.py`. Tools that need a surface go through `groups.meshes_of`, which leaves lines out; `groups.contents_of` includes them. Lines are painted over the view, so models never hide them, and a line without Extrude cannot be exported.
 
-Extrude (`line_models.py`) is the first modifier of a line. The model is worked out from the line each time and remembered, so `SceneObject.shown_mesh()` is the one way to get what an object shows; never use `obj.mesh` for that. `groups.surfaces_of` lists everything with a surface, and `groups.meshes_of` only what has polygons to edit. The Extrude modifier keeps its direction, so the pivot can turn without changing the model. The arrow is the "raise" tool in `drag_tools.py`. Next: Lathe and Sweep, and holes from a second outline.
+Extrude (`line_models.py`) is the first modifier of a line. The model is worked out from the line each time and remembered, so `SceneObject.shown_mesh()` is the one way to get what an object shows; never use `obj.mesh` for that. `groups.surfaces_of` lists everything with a surface, and `groups.meshes_of` only what has polygons to edit. The Extrude modifier keeps its direction, so the pivot can turn without changing the model. The arrow is the "raise" tool in `drag_tools.py`.
+
+Lathe is the other first modifier; choosing one replaces the other. It spins the line around its own axis, which the "lathe" tool in `drag_tools.py` shows with two squares. Corners on the axis are always welded, so there is no Weld Core option. Without an Align choice, the axis goes on the side where an open line starts or ends.
+
+Attaching lines puts several lines in one object. `spline["parts"]` then lists the number of points and the closed state of each line; it is left out when there is only one. Go through `splines.curves`, `parts_of` and `next_point` rather than assuming one line. A closed line inside another is a hole, and one inside a hole is solid again. Lines that cross leave the ends open. Next: Sweep, then Loft.
 
 ## Icons in the top row (2026-12-24)
 

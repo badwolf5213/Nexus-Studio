@@ -14,7 +14,7 @@ from typing import Iterable
 from .rigging import weight_color
 from .scene import Scene, SceneObject, Vec3
 from .line_models import is_flat
-from .splines import curve, drawn_vertices
+from .splines import curves, drawn_vertices
 from .viewport import ViewportState
 
 
@@ -1184,8 +1184,9 @@ def _near_curve(line, matrix, camera, width: int, height: int, x: float, y: floa
 def near_line(scene: Scene, object_id: str, viewport: ViewportState, width: int, height: int,
               x: float, y: float) -> LineSpot | None:
     obj = scene.objects[object_id]
-    return _near_curve(curve(obj.mesh.vertices, obj.spline), _world_matrices(scene)[object_id],
-                       _camera(viewport, width, height), width, height, x, y)
+    matrix, camera = _world_matrices(scene)[object_id], _camera(viewport, width, height)
+    found = [_near_curve(line, matrix, camera, width, height, x, y) for line in curves(obj.mesh.vertices, obj.spline)]
+    return min((spot for spot in found if spot is not None), key=lambda spot: spot.distance, default=None)
 
 
 def pick_scene(
@@ -1263,8 +1264,8 @@ def pick_scene(
     if mode == "object":  # lines are drawn over everything else, so they are picked first
         lines = [(found.distance, obj.id) for obj in scene.objects.values()
                  if is_flat(obj) and obj.id not in hidden
-                 for found in (_near_curve(curve(obj.mesh.vertices, obj.spline), matrices[obj.id],
-                                           camera, width, height, x, y),)
+                 for line in curves(obj.mesh.vertices, obj.spline)
+                 for found in (_near_curve(line, matrices[obj.id], camera, width, height, x, y),)
                  if found is not None and found.distance <= LINE_REACH]
         if lines:
             return min(lines)[1]

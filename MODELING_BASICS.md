@@ -51,10 +51,11 @@ A checked box means the tool exists in the code and has automatic tests. It does
 ## Stage 4: Shapes and modifiers
 
 - [x] Draw splines in the views: Line (straight and curved), Rectangle, Circle, Arc; edit their points and curve handles by dragging
-- [ ] Ellipse, Polygon, Star, Helix and Text splines; Fillet, Attach, Break and Trim for splines
+- [ ] Ellipse, Polygon, Star, Helix and Text splines; Fillet, Break and Trim for splines
 - [x] Extrude a spline: button above the views and an arrow to drag; the line stays editable, and Convert to Editable Poly makes it an ordinary model
-- [ ] Holes in an extruded spline, from a second outline inside the first
-- [ ] Lathe a spline; Sweep and Loft along a path
+- [x] Attach splines to each other; a closed outline inside another one makes a hole
+- [x] Lathe a spline: button above the views, with squares to drag for the axis and the degrees
+- [ ] Sweep and Loft along a path
 - [ ] Modifier list to click through, with collapse
 - [x] Mirror, Bevel, Shell and Subdivision modifiers
 - [ ] Bend, Twist, Taper, Stretch, Noise, FFD boxes, Symmetry, Edit Poly

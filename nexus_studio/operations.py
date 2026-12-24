@@ -984,12 +984,17 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "deleted_points": count}
 
         def set_spline_closed(scene: Scene, args: Mapping[str, Any]):
-            splines.set_closed(scene, args["object_id"], bool(args["closed"]))
+            splines.set_closed(scene, args["object_id"], bool(args["closed"]), args.get("points"))
             return (), {"object_id": args["object_id"], "closed": bool(args["closed"])}
 
         def extrude_spline(scene: Scene, args: Mapping[str, Any]):
             line_models.extrude_line(scene, args["object_id"], args["amount"], args.get("segments"),
                                      args.get("cap_start"), args.get("cap_end"))
+            made = scene.objects[args["object_id"]].shown_mesh()
+            return (), {"object_id": args["object_id"], "polygons": len(made.faces)}
+
+        def lathe_spline(scene: Scene, args: Mapping[str, Any]):
+            line_models.lathe_line(scene, **args)
             made = scene.objects[args["object_id"]].shown_mesh()
             return (), {"object_id": args["object_id"], "polygons": len(made.faces)}
 
@@ -1064,7 +1069,7 @@ class OperationEngine:
             return (), {"object_ids": groups.remove_from_group(scene, args["object_ids"])}
 
         def attach_objects(scene: Scene, args: Mapping[str, Any]):
-            for item in groups.surfaces_of(scene, args["object_ids"]):
+            for item in groups.contents_of(scene, args["object_ids"]):
                 if item in scene.protected_components:
                     raise OperationError(f"{scene.objects[item].name} is protected")
             return (), {"attached": joining.attach(scene, args["target_id"], args["object_ids"])}
@@ -1968,10 +1973,12 @@ class OperationEngine:
              set_spline_handles, ("object_id",)),
             ("insert_spline_point", {"object_id", "segment", "amount"}, set(), insert_spline_point, ("object_id",)),
             ("delete_spline_points", {"object_id", "points"}, set(), delete_spline_points, ("object_id",)),
-            ("set_spline_closed", {"object_id", "closed"}, set(), set_spline_closed, ("object_id",)),
+            ("set_spline_closed", {"object_id", "closed"}, {"points"}, set_spline_closed, ("object_id",)),
             ("set_spline_steps", {"object_id", "steps"}, set(), set_spline_steps, ("object_id",)),
             ("extrude_spline", {"object_id", "amount"}, {"segments", "cap_start", "cap_end"},
              extrude_spline, ("object_id",)),
+            ("lathe_spline", {"object_id"}, {"degrees", "segments", "align", "direction", "axis", "flip",
+                                             "cap_start", "cap_end"}, lathe_spline, ("object_id",)),
             ("convert_to_editable_poly", {"object_id"}, set(), convert_to_editable_poly, ("object_id",)),
             ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
             ("set_smoothing", {"object_ids", "mode"}, {"angle", "face_indices"}, set_smoothing, ()),

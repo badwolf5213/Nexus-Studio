@@ -59,7 +59,7 @@ from .attach_tools import AttachTools
 from .axis_tools import AxisTools
 from .group_tools import GroupTools
 from .groups import contents_of, selection_target, selection_targets, surfaces_of, with_members
-from .line_models import extrusion, is_flat
+from .line_models import is_flat, surface_maker
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
@@ -1650,6 +1650,9 @@ class NexusMainWindow(QMainWindow):
             "modifier/extrude_segments": self.modifier_extrude_segments,
             "modifier/cap_start": self.modifier_cap_start,
             "modifier/cap_end": self.modifier_cap_end,
+            "modifier/lathe_degrees": self.modifier_lathe_degrees,
+            "modifier/lathe_segments": self.modifier_lathe_segments,
+            "modifier/lathe_flip": self.modifier_lathe_flip,
         }
         controls.update({f"create/dimension_{axis.lower()}": field
                          for axis, field in zip("XYZ", self.dimensions)})
@@ -3543,9 +3546,14 @@ class NexusMainWindow(QMainWindow):
             (self.modifier_shell_thickness, "shell"),
             (self.modifier_subdivision_levels, "subdivision"),
             (self.modifier_extrude_amount, "extrude"), (self.modifier_extrude_segments, "extrude"),
-            (self.modifier_cap_start, "extrude"), (self.modifier_cap_end, "extrude"),
+            (self.modifier_cap_start, "extrude lathe"), (self.modifier_cap_end, "extrude lathe"),
+            (self.modifier_lathe_degrees, "lathe"), (self.modifier_lathe_segments, "lathe"),
+            (self.modifier_lathe_flip, "lathe"),
         ):
-            widget.setEnabled(enabled and modifier["type"] == kind)
+            widget.setEnabled(enabled and modifier["type"] in kind.split())
+        for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
+            self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
+        self.modifier_apply.setVisible(enabled)
         if modifier is None:
             return
         params = modifier["parameters"]
@@ -3565,6 +3573,12 @@ class NexusMainWindow(QMainWindow):
             self.modifier_extrude_segments.setValue(params["segments"])
             self.modifier_cap_start.setChecked(params["cap_start"])
             self.modifier_cap_end.setChecked(params["cap_end"])
+        elif modifier["type"] == "lathe":
+            self.modifier_lathe_degrees.setValue(params["degrees"])
+            self.modifier_lathe_segments.setValue(params["segments"])
+            self.modifier_lathe_flip.setChecked(params["flip"])
+            self.modifier_cap_start.setChecked(params["cap_start"])
+            self.modifier_cap_end.setChecked(params["cap_end"])
 
     def add_modifier(self):
         obj = self.active_object()
@@ -3574,10 +3588,16 @@ class NexusMainWindow(QMainWindow):
         kind = self.modifier_type.currentData()
         factor = self._unit_to_meters(self.display_unit)
         if kind == "extrude":
-            if extrusion(obj) is None:
+            if surface_maker(obj, "extrude") is None:
                 self._run("extrude_spline", {"object_id": obj.id, "amount": factor})
             else:
                 self.report_error("This line already has Extrude. Choose it in the list above to change it.")
+            return
+        if kind == "lathe":
+            if surface_maker(obj, "lathe") is None:
+                self._run("lathe_spline", {"object_id": obj.id})
+            else:
+                self.report_error("This line already has Lathe. Choose it in the list above to change it.")
             return
         parameters = {
             "mirror": {"axis": "X", "merge_distance": 0.0001 * factor},
@@ -3614,6 +3634,11 @@ class NexusMainWindow(QMainWindow):
             selected["parameters"].update(
                 amount=self.modifier_extrude_amount.value() * factor, segments=self.modifier_extrude_segments.value(),
                 cap_start=self.modifier_cap_start.isChecked(), cap_end=self.modifier_cap_end.isChecked())
+        elif selected["type"] == "lathe":
+            selected["parameters"].update(
+                degrees=self.modifier_lathe_degrees.value(), segments=self.modifier_lathe_segments.value(),
+                flip=self.modifier_lathe_flip.isChecked(),
+                cap_start=self.modifier_cap_start.isChecked(), cap_end=self.modifier_cap_end.isChecked())
         self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
 
     def remove_modifier(self):
@@ -3622,6 +3647,11 @@ class NexusMainWindow(QMainWindow):
             modifiers = [dict(item, parameters=dict(item["parameters"]))
                          for item in obj.modifiers if item["id"] != modifier["id"]]
             self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
+
+    def _set_lathe(self, **values):
+        obj = self.active_object()
+        if obj is not None and surface_maker(obj, "lathe") is not None:
+            self._run("lathe_spline", {"object_id": obj.id, **values})
 
     def move_modifier(self, delta: int):
         obj, modifier = self._selected_modifier()
@@ -3657,7 +3687,8 @@ class NexusMainWindow(QMainWindow):
         add_row = QHBoxLayout()
         self.modifier_type = QComboBox()
         for label, value in (("Mirror", "mirror"), ("Bevel", "bevel"),
-                             ("Shell", "shell"), ("Subdivision", "subdivision"), ("Extrude (lines)", "extrude")):
+                             ("Shell", "shell"), ("Subdivision", "subdivision"), ("Extrude (lines)", "extrude"),
+                             ("Lathe (lines)", "lathe")):
             self.modifier_type.addItem(label, value)
         add_row.addWidget(self.modifier_type, 1)
         add_modifier = QPushButton("Add")
@@ -3714,9 +3745,44 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.modifier_distance_labels[3], self.modifier_extrude_amount)
         modifier_form.addRow("Extrude segments", self.modifier_extrude_segments)
         modifier_form.addRow(caps)
+        self.modifier_lathe_degrees = QDoubleSpinBox()
+        self.modifier_lathe_degrees.setRange(1.0, 360.0)
+        self.modifier_lathe_degrees.setDecimals(1)
+        self.modifier_lathe_degrees.setValue(360.0)
+        self.modifier_lathe_degrees.setToolTip("How far the line is spun. 360 goes all the way round")
+        self.modifier_lathe_segments = QSpinBox()
+        self.modifier_lathe_segments.setRange(3, 200)
+        self.modifier_lathe_segments.setValue(16)
+        self.modifier_lathe_segments.setToolTip("How many pieces there are around the axis. More looks rounder")
+        self.modifier_lathe_flip = QCheckBox("Flip Normals")
+        self.modifier_lathe_flip.setToolTip("Turn the surface inside out, when you see the wrong side")
+
+        def lathe_choices(setting, names, tip):
+            row, self.modifier_lathe_buttons[setting] = QHBoxLayout(), {}
+            for name in names:
+                made = QPushButton(name)
+                made.setToolTip(tip)
+                made.clicked.connect(lambda _checked=False, value=name.lower(): self._set_lathe(**{setting: value}))
+                self.modifier_lathe_buttons[setting][name.lower()] = made
+                row.addWidget(made)
+            return row
+
+        self.modifier_lathe_buttons = {}
+        modifier_form.addRow("Degrees", self.modifier_lathe_degrees)
+        modifier_form.addRow("Lathe segments", self.modifier_lathe_segments)
+        modifier_form.addRow("Direction", lathe_choices(
+            "direction", ("X", "Y", "Z"), "Which way the axis runs, along the line's own directions"))
+        modifier_form.addRow("Align", lathe_choices(
+            "align", ("Min", "Center", "Max"), "Put the axis at one side of the line, in its middle, or at the other side"))
+        modifier_form.addRow(self.modifier_lathe_flip)
+        self.modifier_form = modifier_form
+        kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
+                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5))
+        self.modifier_rows = tuple(enumerate(kinds))
         modifier_layout.addLayout(modifier_form)
         apply_modifier = QPushButton("Apply Modifier Settings")
         apply_modifier.clicked.connect(self.apply_modifier_parameters)
+        self.modifier_apply = apply_modifier
         modifier_layout.addWidget(apply_modifier)
         self.modifier_stack.currentIndexChanged.connect(self._load_modifier_controls)
         layout.addWidget(CollapsibleSection("Modifier Stack", modifier_content, expanded=True))
@@ -10596,7 +10662,10 @@ class NexusMainWindow(QMainWindow):
             menu.addAction("Edit Points", lambda: self.set_component_edit_mode("vertex", object_id))
             menu.addAction("Open Line" if obj.spline["closed"] else "Close Line", lambda: self._run(
                 "set_spline_closed", {"object_id": object_id, "closed": not obj.spline["closed"]}))
-            menu.addAction("Extrude", lambda: self._extrude_line(object_id))
+            menu.addAction("Extrude", lambda: self._line_tool(object_id, "raise"))
+            menu.addAction("Lathe", lambda: self._line_tool(object_id, "lathe"))
+            if "parts" in obj.spline:
+                menu.addAction("Separate Lines", lambda: self._run("separate_pieces", {"object_id": object_id}))
             if not is_flat(obj):
                 menu.addAction("Convert to Editable Poly", lambda: self._run(
                     "convert_to_editable_poly", {"object_id": object_id}))
@@ -10615,12 +10684,12 @@ class NexusMainWindow(QMainWindow):
         menu.addSeparator()
         return self._general_object_actions(menu, object_id)
 
-    def _extrude_line(self, object_id: str):
+    def _line_tool(self, object_id: str, tool: str):
         if self.scene.selection_mode != "object" or self.scene.active_object_id != object_id:
             self.scene.set_object_selection([object_id], object_id)
             self.refresh_scene()
-        if self.drag_tools.tool != "raise":
-            self.drag_tools.toggle("raise")
+        if self.drag_tools.tool != tool:
+            self.drag_tools.toggle(tool)
 
     def _general_object_actions(self, menu: QMenu, object_id: str) -> QMenu:
         """What every object offers, a group included."""

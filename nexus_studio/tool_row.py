@@ -112,6 +112,9 @@ class ToolRow(QWidget):
         self.add_point = button("Add Point", "Click on the line to add points. It keeps its form", lines.toggle_adding)
         self.delete_point = button("Delete Point", "Remove the selected points", lines.delete_points, checkable=False)
         self.close_line = button("Close Line", "Join the last point to the first", self._close_line, checkable=False)
+        self.attach = button("Attach", "Click other lines to make them part of this one. "
+                             "A closed line inside another one becomes a hole",
+                             lambda: window.attach_tools.set_on(not window.attach_tools.on))
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
                       for tool, (label, _mode, tip, todo) in TOOLS.items()}
         self.separate = QCheckBox("Each Polygon")
@@ -168,7 +171,7 @@ class ToolRow(QWidget):
             made.setEnabled(bool(lines.numbers()))
         self.close_line.setVisible(drawing or editing)
         self.close_line.setEnabled(pen.can_close() if drawing else True)
-        self.close_line.setText("Open Line" if editing and line and line.spline["closed"] else "Close Line")
+        self.close_line.setText("Open Line" if editing and lines.is_closed() else "Close Line")
         self.smooth.setVisible(line is None and not drawing)  # that button is about surfaces
         return drawing, editing
 
@@ -187,6 +190,9 @@ class ToolRow(QWidget):
             made.setVisible(window.drag_tools.tool is None and not drawing)
         if line_chosen:
             self.soft.setVisible(editing and not drawing)  # works on points
+            self.percent.setVisible(False)
+        self.attach.setVisible(line_chosen and whole and not drawing and window.drag_tools.tool is None)
+        self.attach.setChecked(window.attach_tools.on)
         if drawing or editing:  # the line's own buttons need the room; Snap Settings has these two as well
             self.angle.setVisible(drawing)
             self.percent.setVisible(False)

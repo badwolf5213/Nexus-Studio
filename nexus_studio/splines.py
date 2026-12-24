@@ -5,6 +5,10 @@ A line is a scene object without polygons. Its mesh holds three vertices per poi
 itself, its incoming handle and its outgoing handle. Whatever moves vertices (gizmos, pivots,
 links, copies) therefore works on lines too. ``SceneObject.spline`` holds the rest: the type of
 every point, whether the line is closed, and the steps drawn between two points.
+
+One object can hold several lines, such as an outline with holes. ``parts`` then lists how many
+points each has and whether it is closed. Points are numbered through, and a stretch has the
+number of the point it starts at.
 """
 
 from __future__ import annotations
@@ -22,13 +26,45 @@ MAX_POINTS = 4096
 _ROUND = 4.0 / 3.0 * (math.sqrt(2.0) - 1.0)  # handle length of a quarter circle
 
 
-def record(types, closed: bool = False, steps: int = STEPS) -> dict[str, Any]:
-    return {"types": list(types), "closed": bool(closed), "steps": int(steps)}
+MAX_PARTS = 256
+
+
+def record(types, closed: bool = False, steps: int = STEPS, parts=None) -> dict[str, Any]:
+    if parts is not None:
+        closed = all(item[1] for item in parts)
+    made = {"types": list(types), "closed": bool(closed), "steps": int(steps)}
+    if parts is not None and len(parts) > 1:
+        made["parts"] = [[int(count), bool(shut)] for count, shut in parts]
+    return made
+
+
+def parts_of(spline: Mapping[str, Any]) -> list[tuple[int, int, bool]]:
+    """(first point, one past its last point, closed) of every line in an object."""
+    found, start = [], 0
+    for count, closed in spline.get("parts") or [(len(spline["types"]), spline["closed"])]:
+        found.append((start, start + count, closed))
+        start += count
+    return found
+
+
+def part_with(spline: Mapping[str, Any], number: int) -> tuple[int, int, bool]:
+    return next(part for part in parts_of(spline) if part[0] <= number < part[1])
+
+
+def next_point(spline: Mapping[str, Any], number: int) -> int | None:
+    """The point a stretch leads to, or ``None`` at the end of an open line."""
+    start, stop, closed = part_with(spline, number)
+    return number + 1 if number + 1 < stop else start if closed else None
+
+
+def single(spline: Mapping[str, Any], part) -> dict[str, Any]:
+    """The data of one line on its own."""
+    return record(spline["types"][part[0]:part[1]], part[2], spline["steps"])
 
 
 def problem(spline: Any, vertex_count: int) -> str | None:
     """Why this data is not a usable line, or ``None``."""
-    if not isinstance(spline, dict) or set(spline) != {"types", "closed", "steps"}:
+    if not isinstance(spline, dict) or set(spline) - {"parts"} != {"types", "closed", "steps"}:
         return "Line data is incomplete"
     types = spline["types"]
     if not isinstance(types, list) or any(item not in TYPES for item in types):
@@ -39,6 +75,14 @@ def problem(spline: Any, vertex_count: int) -> str | None:
         return "Line closed state must be true or false"
     if type(spline["steps"]) is not int or not 0 <= spline["steps"] <= MAX_STEPS:
         return f"Line steps must be from 0 to {MAX_STEPS}"
+    if "parts" in spline:
+        parts = spline["parts"]
+        if (not isinstance(parts, list) or not 2 <= len(parts) <= MAX_PARTS
+                or any(not isinstance(item, (list, tuple)) or len(item) != 2 or type(item[0]) is not int
+                       or item[0] < 2 or type(item[1]) is not bool for item in parts)
+                or sum(item[0] for item in parts) != len(types)
+                or spline["closed"] is not all(item[1] for item in parts)):
+            return f"An object can hold at most {MAX_PARTS} lines, and each needs two points"
     if vertex_count != 3 * len(types):
         return "Line points and handles do not match"
     return None
@@ -93,12 +137,29 @@ def _bend(ends: np.ndarray, t):
 
 def place_on(vertices, spline: Mapping[str, Any], segment: int, amount: float) -> np.ndarray | None:
     """The spot part of the way along one stretch, or ``None`` when that stretch does not exist."""
-    ends = _segment_ends(handles(controls(vertices), spline["types"], spline["closed"]), spline["closed"])
-    return _bend(ends[segment], amount) if segment < len(ends) else None
+    if not 0 <= segment < len(spline["types"]):
+        return None
+    part = part_with(spline, segment)
+    ends = _part_ends(controls(vertices), spline, part)
+    return _bend(ends[segment - part[0]], amount) if segment - part[0] < len(ends) else None
+
+
+def _part_ends(points: np.ndarray, spline: Mapping[str, Any], part) -> np.ndarray:
+    start, stop, closed = part
+    return _segment_ends(handles(points[start:stop], spline["types"][start:stop], closed), closed)
+
+
+def curves(vertices, spline: Mapping[str, Any]) -> list[Curve]:
+    """Every line of an object as it is drawn."""
+    found = []
+    for part in parts_of(spline):
+        line = curve(vertices[3 * part[0]:3 * part[1]], single(spline, part))
+        found.append(Curve(line.points, line.segments + part[0], line.amounts))
+    return found
 
 
 def curve(vertices, spline: Mapping[str, Any]) -> Curve:
-    """The line as it is drawn. Straight stretches get no steps in between."""
+    """One line as it is drawn. Straight stretches get no steps in between."""
     ends = _segment_ends(handles(controls(vertices), spline["types"], spline["closed"]), spline["closed"])
     counts = np.where(_is_straight(ends), 1, spline["steps"] + 1)
     starts = np.concatenate(([0], np.cumsum(counts)[:-1]))
@@ -112,7 +173,7 @@ def drawn_vertices(obj) -> list:
     """What an object shows: the points along a line, or the vertices of its mesh after modifiers."""
     from .line_models import is_flat
     if is_flat(obj):
-        return list(map(tuple, curve(obj.mesh.vertices, obj.spline).points.tolist()))
+        return [tuple(spot) for line in curves(obj.mesh.vertices, obj.spline) for spot in line.points.tolist()]
     return obj.shown_mesh().vertices
 
 
@@ -188,11 +249,13 @@ def _numbers(obj, point_numbers) -> list[int]:
     return sorted(set(point_numbers))
 
 
-def _apply(scene, obj, points: np.ndarray, types, closed: bool, chosen=None) -> None:
-    """Store a changed line. ``chosen`` are the points to select when its points are being edited."""
+def _apply(scene, obj, points: np.ndarray, types, parts=None, chosen=None) -> None:
+    """Store a changed line. ``parts`` are [point count, closed] when they changed. ``chosen`` are the points to select when its points are being edited."""
     from .scene import MeshData
     obj.mesh = MeshData(list(map(tuple, points.reshape(-1, 3).tolist())), [])
-    obj.spline = record(types, closed, obj.spline["steps"])
+    if parts is None:
+        parts = [[stop - start, closed] for start, stop, closed in parts_of(obj.spline)]
+    obj.spline = record(types, steps=obj.spline["steps"], parts=parts)
     obj.shape = None  # changed by hand
     if chosen is not None and scene.component_object_id == obj.id:
         scene.set_component_selection(obj.id, "vertex", [3 * item for item in chosen])
@@ -224,9 +287,11 @@ def set_type(scene, object_id: str, point_numbers, kind: str) -> None:
     if kind not in TYPES:
         raise SceneError("Unknown point type")
     chosen = _numbers(obj, point_numbers)
-    points, types, closed = controls(obj.mesh.vertices), list(obj.spline["types"]), obj.spline["closed"]
-    ready, count = handles(points, types, closed), len(types)
+    points, types = controls(obj.mesh.vertices), list(obj.spline["types"])
+    ready = np.concatenate([handles(points[a:b], types[a:b], shut) for a, b, shut in parts_of(obj.spline)])
     for index in chosen:
+        start, stop, closed = part_with(obj.spline, index)
+        count, place = stop - start, index - start
         spot, old = points[index, 0].copy(), types[index]
         types[index] = kind
         if kind in ("corner", "smooth"):
@@ -235,8 +300,8 @@ def set_type(scene, object_id: str, point_numbers, kind: str) -> None:
         points[index] = ready[index]
         if old in ("bezier", "bezier_corner") and kind == "bezier_corner":
             continue
-        smooth = handles(points, ["smooth"] * count, closed)[index]
-        neighbors = [points[(index + way) % count, 0] if closed or 0 <= index + way < count else spot
+        smooth = handles(points[start:stop], ["smooth"] * count, closed)[place]
+        neighbors = [points[start + (place + way) % count, 0] if closed or 0 <= place + way < count else spot
                      for way in (-1, 1)]
         for side in (1, 2):
             if not np.linalg.norm(points[index, side] - spot) > 0.0:
@@ -246,7 +311,7 @@ def set_type(scene, object_id: str, point_numbers, kind: str) -> None:
                     points[index, side] = spot + (neighbors[side - 1] - spot) / 3.0
         if kind == "bezier":
             points[index, 1:] = in_line(points[index], 2)
-    _apply(scene, obj, points, types, closed, chosen)
+    _apply(scene, obj, points, types, None, chosen)
 
 
 def in_line(point: np.ndarray, held: int) -> np.ndarray:
@@ -272,30 +337,32 @@ def set_handles(scene, object_id: str, number: int, incoming, outgoing, free: bo
     points = controls(obj.mesh.vertices)
     points[index, 1] = _vector(incoming, 3, "Handle")
     points[index, 2] = _vector(outgoing, 3, "Handle")
-    _apply(scene, obj, points, types, obj.spline["closed"])
+    _apply(scene, obj, points, types)
 
 
 def insert_point(scene, object_id: str, segment: int, amount: float) -> int:
     """Add a point on the line without changing how the line runs. Returns its number."""
     from .scene import SceneError, _number
     obj = _line(scene, object_id)
-    types, closed = list(obj.spline["types"]), obj.spline["closed"]
-    points = controls(obj.mesh.vertices)
-    ready = handles(points, types, closed)
-    ends = _segment_ends(ready, closed)
+    types, points = list(obj.spline["types"]), controls(obj.mesh.vertices)
     amount = _number(amount, "Place on the line")
-    if type(segment) is not int or not 0 <= segment < len(ends) or not 0.0 < amount < 1.0:
+    if (type(segment) is not int or not 0 <= segment < len(types) or not 0.0 < amount < 1.0
+            or next_point(obj.spline, segment) is None):
         raise SceneError("Click on the line, between two of its points")
+    part = part_with(obj.spline, segment)
+    ready = handles(points[part[0]:part[1]], types[part[0]:part[1]], part[2])
+    ends = _part_ends(points, obj.spline, part)
     if len(types) >= MAX_POINTS:
         raise SceneError(f"A line can have at most {MAX_POINTS:,} points")
-    a, b, c, d = ends[segment]
-    after = (segment + 1) % len(types)
-    if _is_straight(ends[segment:segment + 1])[0]:
+    local = segment - part[0]
+    a, b, c, d = ends[local]
+    after = next_point(obj.spline, segment)
+    if _is_straight(ends[local:local + 1])[0]:
         new, kind = np.array([a + (d - a) * amount] * 3), "corner"
     else:
         for index in (segment, after):  # freeze the bend these points found for themselves
             if types[index] == "smooth":
-                types[index], points[index] = "bezier", ready[index]
+                types[index], points[index] = "bezier", ready[index - part[0]]
         ab, bc, cd = (p + (q - p) * amount for p, q in ((a, b), (b, c), (c, d)))
         before, behind = ab + (bc - ab) * amount, bc + (cd - bc) * amount
         new, kind = np.array([before + (behind - before) * amount, before, behind]), "bezier"
@@ -305,7 +372,8 @@ def insert_point(scene, object_id: str, segment: int, amount: float) -> int:
             points[after, 1] = cd
     points = np.insert(points, segment + 1, new, axis=0)
     types.insert(segment + 1, kind)
-    _apply(scene, obj, points, types, closed, [segment + 1])
+    _apply(scene, obj, points, types, [[stop - start + (start == part[0]), closed]
+                                       for start, stop, closed in parts_of(obj.spline)], [segment + 1])
     return segment + 1
 
 
@@ -313,20 +381,56 @@ def delete_points(scene, object_id: str, point_numbers) -> int:
     from .scene import SceneError
     obj = _line(scene, object_id)
     gone = set(_numbers(obj, point_numbers))
-    keep = [index for index in range(len(obj.spline["types"])) if index not in gone]
-    if len(keep) < 2:
+    keep, parts = [], []
+    for start, stop, closed in parts_of(obj.spline):
+        left = [index for index in range(start, stop) if index not in gone]
+        if len(left) >= 2:  # one of several lines disappears with its second to last point
+            keep += left
+            parts.append([len(left), closed and len(left) > 2])
+    if not keep:
         raise SceneError("A line needs at least two points. Delete the whole object instead")
-    _apply(scene, obj, controls(obj.mesh.vertices)[keep], [obj.spline["types"][index] for index in keep],
-           obj.spline["closed"] and len(keep) > 2, [])
-    return len(gone)
+    before = len(obj.spline["types"])
+    _apply(scene, obj, controls(obj.mesh.vertices)[keep], [obj.spline["types"][index] for index in keep], parts, [])
+    return before - len(keep)
 
 
-def set_closed(scene, object_id: str, closed: bool) -> None:
+def set_closed(scene, object_id: str, closed: bool, point_numbers=None) -> None:
+    """Close or open every line of an object, or only those with one of these points."""
     from .scene import SceneError
     obj = _line(scene, object_id)
-    if closed and len(obj.spline["types"]) < 3:
+    chosen = _numbers(obj, point_numbers) if point_numbers else range(len(obj.spline["types"]))
+    parts, changed = [], False
+    for start, stop, shut in parts_of(obj.spline):
+        wanted = any(start <= index < stop for index in chosen) and not (closed and stop - start < 3)
+        changed |= wanted
+        parts.append([stop - start, closed if wanted else shut])
+    if not changed:
         raise SceneError("A closed line needs at least three points")
-    _apply(scene, obj, controls(obj.mesh.vertices), obj.spline["types"], closed)
+    _apply(scene, obj, controls(obj.mesh.vertices), obj.spline["types"], parts)
+
+
+def join_lines(scene, target_id: str, source_ids) -> int:
+    """Make other lines part of one object. They stay in place; inside a closed line they become holes."""
+    from .line_models import shifted
+    from .scene import SceneError
+    from .soft_selection import world_points
+    from .viewport_render import _world_matrices
+    target, matrices = _line(scene, target_id), _world_matrices(scene)
+    points, types = [controls(target.mesh.vertices)], list(target.spline["types"])
+    parts = [[stop - start, closed] for start, stop, closed in parts_of(target.spline)]
+    inverse = np.linalg.inv(np.array(matrices[target_id]))
+    for item in source_ids:
+        source = _line(scene, item)
+        relative = inverse @ np.array(matrices[item])
+        points.append(controls(world_points(relative, source.mesh.vertices)))
+        types += source.spline["types"]
+        parts += [[stop - start, closed] for start, stop, closed in parts_of(source.spline)]
+        if not target.modifiers and source.modifiers[:1] and source.modifiers[0]["type"] in ("extrude", "lathe"):
+            target.modifiers = shifted(source.modifiers[:1], relative)  # the height of the outline is not lost
+    if len(parts) > MAX_PARTS or len(types) > MAX_POINTS:
+        raise SceneError(f"One object can hold at most {MAX_PARTS} lines and {MAX_POINTS:,} points")
+    _apply(scene, target, np.concatenate(points), types, parts)
+    return len(parts)
 
 
 def set_steps(scene, object_id: str, steps: int) -> None:

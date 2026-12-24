@@ -13,10 +13,10 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget
 
-from .line_models import ends_stay_open, is_flat
+from .line_models import crosses_axis, ends_stay_open, is_flat
 from .shape_drawing import _START, _size
 from .soft_selection import local_points, selection_weights, transformed_points, world_points
-from .splines import MAX_STEPS, controls, curve, in_line, place_on
+from .splines import MAX_STEPS, controls, curves, in_line, part_with, parts_of, place_on
 from .viewport_render import (
     _camera, _project_vertices, _world_matrices, drawing_point, hidden_object_ids, near_line, object_world_matrix,
     view_axes, viewport_drag_delta,
@@ -105,10 +105,19 @@ class LineTools:
     def delete_points(self):
         self._points_operation("delete_spline_points")
 
+    def is_closed(self) -> bool:
+        """Of several lines in one object, the one with the selected point counts."""
+        obj, numbers = self.chosen(), self.numbers()
+        if obj is None:
+            return False
+        return part_with(obj.spline, numbers[-1])[2] if numbers else obj.spline["closed"]
+
     def toggle_closed(self):
         obj = self.chosen()
         if obj is not None:
-            self.window._run("set_spline_closed", {"object_id": obj.id, "closed": not obj.spline["closed"]})
+            numbers = self.numbers()
+            self.window._run("set_spline_closed", {"object_id": obj.id, "closed": not self.is_closed(),
+                                                   **({"points": numbers} if numbers else {})})
 
     def set_steps(self, steps: int):
         obj = self.chosen()
@@ -133,7 +142,7 @@ class LineTools:
         menu.addSeparator()
         menu.addAction("Add Point", self.toggle_adding)
         menu.addAction("Delete Point", self.delete_points).setEnabled(bool(numbers))
-        menu.addAction("Open Line" if self.editing().spline["closed"] else "Close Line", self.toggle_closed)
+        menu.addAction("Open Line" if self.is_closed() else "Close Line", self.toggle_closed)
         menu.addSeparator()
         menu.addAction("Stop Editing Points", self.toggle_points)
         return menu
@@ -153,12 +162,13 @@ class LineTools:
 
     def _handles(self, obj):
         """[(point number, 1 for incoming or 2 for outgoing)] of the selected Bezier points."""
-        types, vertices, count = obj.spline["types"], obj.mesh.vertices, len(obj.spline["types"])
+        types, vertices = obj.spline["types"], obj.mesh.vertices
         found = []
         for number in self.numbers():
             if types[number] in ("bezier", "bezier_corner"):
+                start, stop, closed = part_with(obj.spline, number)
                 for side in (1, 2):
-                    outside = not obj.spline["closed"] and number == (0 if side == 1 else count - 1)
+                    outside = not closed and number == (start if side == 1 else stop - 1)
                     if not outside and vertices[3 * number + side] != vertices[3 * number]:
                         found.append((number, side))
         return found
@@ -317,16 +327,16 @@ class LineTools:
         for obj in lines:
             if obj.id in hidden:
                 continue
-            spots, _depths, usable = _project_vertices(
-                curve(obj.mesh.vertices, obj.spline).points, matrices[obj.id], camera, width, height)
             chosen = obj.id in scene.selected_object_ids and canvas.state.overlays_visible
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(canvas._view_color(*(_CHOSEN if chosen else _COLOR)), 2.2 if chosen else 1.6))
-            if usable.all():
-                painter.drawPolyline(QPolygonF([QPointF(*spot) for spot in spots.tolist()]))
-            else:
-                for index in np.flatnonzero(usable[:-1] & usable[1:]):
-                    painter.drawLine(QPointF(*spots[index]), QPointF(*spots[index + 1]))
+            for line in curves(obj.mesh.vertices, obj.spline):
+                spots, _depths, usable = _project_vertices(line.points, matrices[obj.id], camera, width, height)
+                if usable.all():
+                    painter.drawPolyline(QPolygonF([QPointF(*spot) for spot in spots.tolist()]))
+                else:
+                    for index in np.flatnonzero(usable[:-1] & usable[1:]):
+                        painter.drawLine(QPointF(*spots[index]), QPointF(*spots[index + 1]))
         if editing is not None and editing.id not in hidden:
             self._draw_points(painter, canvas, editing, lit)
 
@@ -340,6 +350,7 @@ class LineTools:
                 painter.setPen(QPen(_DARK, 1.4))
                 painter.setBrush(_LIT if lit == ("handle", number, side) else _GRIP)
                 painter.drawEllipse(QPointF(*grip), 5, 5)
+        firsts = {part[0] for part in parts_of(obj.spline)}
         for number, spot in enumerate(spots[::3]):
             if spot is None:
                 continue
@@ -348,7 +359,7 @@ class LineTools:
             painter.setBrush(_LIT if lit == ("point", number) else QColor(*_CHOSEN) if number in selected
                              else QColor("#e6f7f7"))
             painter.drawRect(QRectF(spot[0] - size, spot[1] - size, 2 * size, 2 * size))
-            if number == 0:  # where the line starts, as 3ds Max marks it
+            if number in firsts:  # where the line starts, as 3ds Max marks it
                 painter.setPen(QPen(QColor("#ffb347"), 1.6))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(QRectF(spot[0] - size - 3, spot[1] - size - 3, 2 * size + 6, 2 * size + 6))
@@ -416,7 +427,13 @@ class LinePanel(QWidget):
         self.extrude.setCheckable(True)
         self.to_poly = button("Convert to Editable Poly", "Keep the model and drop the line, so you can edit its "
                               "polygons, edges and vertices", tools.to_poly)
-        layout.addWidget(self.extrude)
+        self.lathe = button("Lathe", "Spin the line around an axis, for vases, glasses and table legs",
+                            lambda: window.drag_tools.toggle("lathe"))
+        self.lathe.setCheckable(True)
+        makers = QHBoxLayout()
+        makers.addWidget(self.extrude)
+        makers.addWidget(self.lathe)
+        layout.addLayout(makers)
         layout.addWidget(self.to_poly)
         self.refresh()
 
@@ -429,9 +446,14 @@ class LinePanel(QWidget):
             "Click a point to choose how the line bends there." if not numbers else
             f"{len(numbers)} of {len(obj.spline['types'])} points selected.")
         if obj is not None and ends_stay_open(obj):
-            self.note.setText(self.note.text() + " The line crosses itself, so the ends of the model stay open.")
+            self.note.setText(self.note.text() + " A line crosses itself or another one, so the ends of the model stay open.")
+        if obj is not None and crosses_axis(obj):
+            self.note.setText(self.note.text() + " The line runs across the Lathe axis, so the model goes through "
+                              "itself. Drag the Axis square, or use Align.")
         self.extrude.setEnabled(obj is not None)
         self.extrude.setChecked(self.window.drag_tools.tool == "raise")
+        self.lathe.setEnabled(obj is not None)
+        self.lathe.setChecked(self.window.drag_tools.tool == "lathe")
         self.to_poly.setEnabled(obj is not None and not is_flat(obj))
         self.points.setEnabled(obj is not None)
         self.points.setChecked(editing is not None)
@@ -442,7 +464,7 @@ class LinePanel(QWidget):
         self.add.setChecked(tools.adding)
         self.delete.setEnabled(bool(numbers))
         self.close_line.setEnabled(obj is not None)
-        self.close_line.setText("Open Line" if obj is not None and obj.spline["closed"] else "Close Line")
+        self.close_line.setText("Open Line" if tools.is_closed() else "Close Line")
         self.steps.setEnabled(obj is not None)
         if obj is not None:
             blocked = self.steps.blockSignals(True)

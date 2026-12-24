@@ -1,5 +1,16 @@
 # Test results
 
+## Holes and Lathe for lines (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **862 run, 862 passed, 0 failed, 0 skipped**. 9 tests are new, in `test_line_models.py`.
+- Holes: attached outlines became closed models of the exact size, also with several holes and with a solid piece inside a hole. Separately, 7,641 random outlines with holes all closed without gaps.
+- Lathe: whole and partial turns became closed models, facing outward, whichever way the line was drawn. The size approaches that of a perfectly round model as segments are added.
+- Both survived saving and moving or turning the pivot, and followed changes to the points.
+- Simulated clicks on Attach and Lathe, drags of the Axis and Degrees squares, and changes in the Modify tab. The result was checked by eye in hidden pictures.
+- When attached lines cross each other, the ends stay open, and the Modify tab says so.
+
+Nobody has tried this in the running app yet.
+
 ## Extrude for lines (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **853 run, 853 passed, 0 failed, 0 skipped**. 13 tests are new, in `test_line_models.py`.
@@ -7,7 +18,7 @@
 - The model followed changes to points, size and steps, and survived saving, copying, undo and moving or turning the pivot. DAE, OBJ and STL files and Live Mesh data were written from it.
 - Simulated drags of the orange arrow in the Perspective, Top and Front views. The result was checked by eye in hidden pictures.
 - When a line crosses itself, the ends stay open, and the Modify tab says so.
-- Not possible yet: holes, such as a window frame from two outlines.
+- Not possible in that version: holes, such as a window frame from two outlines.
 
 Nobody has tried this in the running app yet.
 
