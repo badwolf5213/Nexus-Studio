@@ -4,7 +4,7 @@ Dated 2026-12-23. This is a plan, not a record of finished work.
 
 The standalone app has a solid core in modeling, UVs, import and export, and rigging. Much of the longer wish list exists only partly, in the older Blender-based build, and still has to be built in the standalone app.
 
-This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The full test suite ran on Windows (Python 3.11) with no visible window: 616 tests, all passed. That does not show how the app looks or feels in use, or how anything behaves in-world. The newest test build is 0.1.58, and it is older than the Scene Explorer crash fix, the faster editing and the view rotation controls.
+This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The full test suite ran on Windows (Python 3.11) with no visible window: 616 tests, all passed. That does not show how the app looks or feels in use, or how anything behaves in-world. The newest test build is 0.1.60.
 
 ## What is built today
 
@@ -12,7 +12,7 @@ This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The f
 | --- | --- | --- |
 | Workspace | Scene Explorer, command tabs, assistant panel, one to four viewports, open-and-close sections, dark and light modes, preferences | Desktop visual review of recent work |
 | Projects and recovery | `.nexus` files, undo and redo, automatic recovery, protected parts | Version timeline, named snapshots, comparisons |
-| Modeling | Primitives, mesh editing, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | Selective bevel, pivot and alignment tools, fuller 3ds Max workflow |
+| Modeling | Primitives, mesh editing, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | Smoothing groups, splines, pivots, snapping, attach and detach, more modifiers; see `MODELING_BASICS.md` |
 | UVs and materials | UV editor, projections, island packing, five classic map types | Seam-aware unwrap |
 | Import | BLEND, DAE, glTF/GLB, OBJ, STL, 3DS, Maya ASCII, each with limits | FBX, MAX, Maya binary, STEP, USD |
 | Export | DAE (static and rigged), OBJ, STL, BVH, `.anim` | FBX; `.anim` has not been tried in a viewer |
@@ -46,6 +46,15 @@ Phases run in order, and each one ends with a check you can do yourself. No date
 - [ ] Faster mirrored weight painting on high-poly meshes
 
 **Done when:** you can fit one of your own garments to a body, export it, and see it move correctly in-world.
+
+### 3D modeling basics (current priority)
+
+The tools a 3ds Max user expects, in five stages. The full checklist is in `MODELING_BASICS.md`.
+
+- [x] Dragging parts of a mesh, Soft Selection, 3ds Max keys and mouse, view cube
+- [ ] The rest of stage 1, then stages 2 to 5
+
+**Done when:** you can model a piece of furniture from start to finish using your 3ds Max habits.
 
 ### Phase 2: Protect and organize your work
 

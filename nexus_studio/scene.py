@@ -4365,6 +4365,13 @@ class Scene:
         if obj.skin_binding is not None:
             obj.skin_binding.rest_vertices = list(candidate)
 
+    def set_component_positions(self, object_id: str, vertex_indices: list[int], positions) -> None:
+        """Place edited vertices, for a drag in a view. A posed mesh must be returned to rest first."""
+        binding = self._object(object_id).skin_binding
+        if binding is not None and list(binding.rest_vertices) != list(self._object(object_id).mesh.vertices):
+            raise SceneError("Reset the pose to its rest position before editing this rigged mesh")
+        self.set_vertex_positions(object_id, vertex_indices, positions)
+
     def move_edges(self, object_id: str, edges: list[tuple[int, int]], delta: Vec3) -> None:
         obj = self._object(object_id)
         if not isinstance(edges, list) or not edges:

@@ -241,6 +241,13 @@ def object_world_origin(scene: Scene, object_id: str) -> Vec3:
     return matrix[0][3], matrix[1][3], matrix[2][3]
 
 
+def object_world_matrix(scene: Scene, object_id: str):
+    """Return the 4x4 matrix that places an object's local points in the world."""
+    if object_id not in scene.objects:
+        raise ViewportRenderError(f"Unknown object: {object_id}")
+    return _world_matrices(scene)[object_id]
+
+
 def object_world_axes(scene: Scene, object_id: str) -> tuple[Vec3, Vec3, Vec3]:
     """Return normalized world-space local axes, including parent transforms."""
     if object_id not in scene.objects:
@@ -318,10 +325,10 @@ def _camera(viewport: ViewportState, width: int, height: int) -> _Camera:
         right, up, forward = (-1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, -1.0, 0.0)
         position = (target[0], target[1] + viewport.distance, target[2])
     elif viewport.view_type == "left":
-        right, up, forward = (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)
+        right, up, forward = (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (1.0, 0.0, 0.0)
         position = (target[0] - viewport.distance, target[1], target[2])
     elif viewport.view_type == "right":
-        right, up, forward = (0.0, -1.0, 0.0), (0.0, 0.0, 1.0), (-1.0, 0.0, 0.0)
+        right, up, forward = (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (-1.0, 0.0, 0.0)
         position = (target[0] + viewport.distance, target[1], target[2])
     elif viewport.view_type == "perspective":
         azimuth, elevation = (math.radians(value) for value in viewport.orbit_degrees)
@@ -399,6 +406,12 @@ def turn_viewport(viewport: ViewportState, width: int, height: int,
             for axis in range(3)
         )
     return True
+
+
+def view_axes(viewport: ViewportState) -> tuple[Vec3, Vec3, Vec3]:
+    """Return the camera's right, up and forward directions in the world."""
+    camera = _camera(viewport, 100, 100)
+    return camera.right, camera.up, camera.forward
 
 
 def _project(point: Vec3, camera: _Camera, width: int, height: int):

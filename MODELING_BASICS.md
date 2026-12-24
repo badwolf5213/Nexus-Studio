@@ -1,0 +1,60 @@
+# 3D modeling basics
+
+Nexus Studio should cover the basics a 3ds Max user expects when building homes, cars, furniture, clothing and avatars for virtual worlds. This list came from reading the standalone app's code on 2026-12-23, not from older status notes. New tools follow the 3ds Max way of working unless there is a clear reason not to.
+
+A checked box means the tool exists in the code and has automatic tests. It does not mean someone has tried it in the running app.
+
+## Stage 1: Hands-on editing
+
+- [x] Move, Rotate and Scale handles on vertices, edges, borders, polygons and elements
+- [x] Soft Selection: Falloff, Pinch, Bubble, Edge Distance, Affect Backfacing, color display
+- [x] Keys Q W E R, 1 to 6, T B F L P, Z, G, S, F3, F4, Alt+W
+- [x] Alt + middle-drag to rotate the view, Ctrl to add, Alt to remove
+- [x] View cube in every view
+- [ ] Shift + drag to copy, with a number of copies
+- [ ] Draw primitives by dragging in a view
+- [ ] Change a primitive's size and segments after making it
+- [ ] Segments for boxes and planes; sides and rings for round shapes
+- [ ] Right-click menu with the tools for the current edit level
+- [ ] Exact values for the selected part (Transform Type-In)
+
+## Stage 2: Accuracy and organizing
+
+- [ ] Snap to vertex, edge, midpoint, face and pivot (today only grid steps for Move)
+- [ ] Angle and percent snap
+- [ ] Pivot tools: move, center, align, reset
+- [ ] World, Local, View and Parent axes
+- [ ] Attach and Detach
+- [ ] Group, Ungroup, open and close groups
+- [ ] Mirror as a tool, not only as a modifier
+- [ ] Array and spacing along a path
+- [x] Align and distribute whole objects
+- [ ] Freeze, and layers
+- [ ] Measure distance
+
+## Stage 3: Polygon tools
+
+- [ ] Smoothing groups and Auto Smooth, kept on import and export (today every face looks flat)
+- [x] Extrude, inset, bevel edges, bridge, cap, weld, loop cut, edge loop
+- [ ] Extrude, inset, bevel and chamfer by dragging, with a live preview
+- [ ] Cut freely across several polygons (today one polygon at a time)
+- [ ] Connect, Ring, Grow, Shrink, Target Weld, Collapse, Relax, Make Planar
+- [ ] Paint to push, pull and smooth a surface
+
+## Stage 4: Shapes and modifiers
+
+- [ ] Draw splines: line, curve, rectangle, circle, arc (today only a straight tube from typed numbers)
+- [ ] Extrude and Lathe a spline; Sweep and Loft along a path
+- [ ] Modifier list to click through, with collapse
+- [x] Mirror, Bevel, Shell and Subdivision modifiers
+- [ ] Bend, Twist, Taper, Stretch, Noise, FFD boxes, Symmetry, Edit Poly
+- [ ] Tube, Pyramid, Prism, Wedge and Rounded Box primitives
+
+## Stage 5: Finishing for virtual worlds
+
+- [x] UV projections, UV editor, island packing, material per face
+- [ ] Unwrap with seams, Relax, Stitch
+- [ ] Reference pictures in the views, for cars and avatars
+- [ ] LOD models, physics shapes and a land impact estimate
+- [ ] Walls, doors, windows, stairs, roofs and railings
+- [ ] FBX import and export

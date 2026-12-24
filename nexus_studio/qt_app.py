@@ -53,6 +53,9 @@ from .appearance import style_color, style_sheet, view_color
 from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_COLORS
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
+from .soft_selection import (
+    SoftSelection, component_vertices, local_points, selection_weights, transformed_points, world_points,
+)
 from .view_rotation_controls import ViewRotationControls
 from .uv_editor_canvas import UVEditorCanvas
 from .user_data_migration import copy_missing_settings, copy_missing_user_files
@@ -94,7 +97,8 @@ from .text_geometry import create_text_mesh
 from .build_version import full_version
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
-    ViewportRenderError, _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_origin,
+    ViewportRenderError, _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_matrix,
+    object_world_origin,
     pick_scene, project_reference_surface, project_reference_surfaces, project_scene, project_world_point,
     hidden_object_ids, orbit_viewport, projected_components_in_rect, projected_object_rects, project_mesh_preview_edges,
     scene_bounds, viewport_drag_delta,
@@ -395,13 +399,15 @@ class ViewportCanvas(QOpenGLWidget):
             if self._geometry.point_vertices:
                 # QOpenGLFunctions has no glPointSize; the shader sets the size.
                 self._gl.glEnable(0x8642)  # GL_PROGRAM_POINT_SIZE
+                count = self._geometry.point_vertices
+                point_size = 7.0 if count <= 1000 else 4.0 if count <= 4000 else 2.0  # keep dense meshes visible
                 if self.window.light_mode:
                     # Pale points need a dark rim on a pale background.
                     self._gl.glDepthFunc(0x0203)
-                    self._program.setUniformValue1f("u_point_size", 10.0)
+                    self._program.setUniformValue1f("u_point_size", point_size + 3.0 if point_size > 4.0 else point_size + 1.0)
                     self._draw(point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 0,
                                (0.05, 0.08, 0.11, 1.0))
-                self._program.setUniformValue1f("u_point_size", 7.0)
+                self._program.setUniformValue1f("u_point_size", point_size)
                 self._draw(point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 3)
                 self._gl.glDepthFunc(0x0201)
             self._program.release()
@@ -517,7 +523,7 @@ class ViewportCanvas(QOpenGLWidget):
             painter.drawRect(rectangle)
         if (getattr(self.window, "transform_tool", None) is None
                 or self.window.transform_tool.currentData() not in {"move", "rotate", "scale"}
-                or self.window.scene.selection_mode != "object"):
+                or self.window.selection_mode.currentData() != self.window.scene.selection_mode):
             return
         object_id = self.window.scene.active_object_id
         if object_id not in self.window.scene.selected_object_ids:
@@ -784,7 +790,7 @@ class ViewportCanvas(QOpenGLWidget):
                 self._press_point = None
             else:
                 self._press_point = event.position()
-                self._press_additive = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                self._press_additive = self._selection_change(event)
                 if self.window._begin_transform_drag(self, event.position()):
                     self._press_point = None
         if self.isVisible():
@@ -792,13 +798,19 @@ class ViewportCanvas(QOpenGLWidget):
         event.accept()
 
     def _is_orbit_press(self, event) -> bool:
-        """Right-drag, Alt + left-drag, or left-drag while Rotate View is switched on."""
+        """Alt + middle-drag as in 3ds Max, right-drag, or left-drag while Rotate View is on."""
         if event.button() == Qt.MouseButton.RightButton:
             return True
-        return event.button() == Qt.MouseButton.LeftButton and (
-            bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
-            or self.window.rotate_view_action.isChecked()
-        )
+        if event.button() == Qt.MouseButton.MiddleButton:
+            return bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
+        return event.button() == Qt.MouseButton.LeftButton and self.window.rotate_view_action.isChecked()
+
+    @staticmethod
+    def _selection_change(event):
+        """Ctrl adds or takes away one by one, Alt only takes away. Shift still adds."""
+        if event.modifiers() & Qt.KeyboardModifier.AltModifier:
+            return "remove"
+        return bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier))
 
     def _ring_pressed(self, event) -> str | None:
         """Return the turning ring a left press landed on; it limits the drag to one direction."""
@@ -810,9 +822,8 @@ class ViewportCanvas(QOpenGLWidget):
         axis = self._ring_pressed(event)
         self._orbit = {"press": event.position(), "pivot": None, "moved": False, "axis": axis,
                        "click_selects": (event.button() == Qt.MouseButton.LeftButton and axis is None
-                                         and not event.modifiers() & Qt.KeyboardModifier.AltModifier
                                          and not self.window._weight_paint_enabled),
-                       "additive": bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)}
+                       "additive": self._selection_change(event)}
         if event.button() == Qt.MouseButton.RightButton:
             self._right_press_point = event.position()
 
@@ -827,7 +838,7 @@ class ViewportCanvas(QOpenGLWidget):
             if self.state.view_type != "perspective":
                 self.window.statusBar().showMessage(
                     f"{self.state.view_type.title()} is a flat view and stays still. "
-                    "Rotate the view in Perspective.", 5000)
+                    "Drag the view cube in its corner to turn it.", 5000)
             else:
                 orbit["pivot"] = self.window.orbit_pivot(self)
         delta = position - self._last
@@ -1062,15 +1073,20 @@ class ViewportCanvas(QOpenGLWidget):
         self.update()
         event.accept()
 
-    def _select_at(self, point, additive: bool = False):
+    def _select_at(self, point, additive=False):
+        """Select what is under the pointer. ``additive`` is False, True or "remove"."""
         try:
             mode = self.window.selection_mode.currentData()
             hit = pick_scene(self.window.scene, self.state, max(1, self.width()), max(1, self.height()),
                              point.x(), point.y(), mode, validate_scene=False)
             if mode in {"face", "vertex", "edge"}:
                 if hit is None:
-                    self.window.scene.set_object_selection([], None)
+                    if not additive:
+                        self.window.scene.set_component_selection(
+                            self.window.scene.component_object_id or self.window.scene.active_object_id, mode, [])
                 else:
+                    parts = (self.window.whole_part(*hit) if self.window._whole_part is not None
+                             and mode in {"face", "edge"} else [hit[1]])
                     if (additive and self.window.scene.component_object_id == hit[0]
                             and self.window.scene.selection_mode == mode):
                         current = {
@@ -1079,12 +1095,14 @@ class ViewportCanvas(QOpenGLWidget):
                             "face": self.window.scene.selected_face_indices,
                         }[mode]
                         combined = list(current)
-                        if hit[1] in combined:
-                            combined.remove(hit[1])
+                        if additive == "remove" or (parts and hit[1] in combined):
+                            taken = set(parts)
+                            combined = [item for item in combined if item not in taken]
                         else:
-                            combined.append(hit[1])
+                            present = set(combined)
+                            combined.extend(item for item in parts if item not in present)
                     else:
-                        combined = [hit[1]]
+                        combined = [] if additive == "remove" else list(parts)
                     self.window.scene.set_component_selection(hit[0], mode, combined)
                     self.window.scene.active_object_id = hit[0]
                     self.window.scene.selected_object_ids = [hit[0]]
@@ -1095,7 +1113,7 @@ class ViewportCanvas(QOpenGLWidget):
                         pass
                     elif hit in selected:
                         selected.remove(hit)
-                    else:
+                    elif additive != "remove":
                         selected.append(hit)
                     active = hit if hit in selected else (selected[-1] if selected else None)
                     self.window.scene.set_object_selection(selected, active)
@@ -1118,7 +1136,7 @@ class ViewportCanvas(QOpenGLWidget):
             state.target = (tx - dx * units_per_pixel, ty, tz + dy * units_per_pixel)
         elif state.view_type == "left":
             tx, ty, tz = state.target
-            state.target = (tx, ty - dx * units_per_pixel, tz + dy * units_per_pixel)
+            state.target = (tx, ty + dx * units_per_pixel, tz + dy * units_per_pixel)
         elif state.view_type == "bottom":
             tx, ty, tz = state.target
             state.target = (tx + dx * units_per_pixel, ty + dy * units_per_pixel, tz)
@@ -1127,7 +1145,7 @@ class ViewportCanvas(QOpenGLWidget):
             state.target = (tx + dx * units_per_pixel, ty, tz + dy * units_per_pixel)
         elif state.view_type == "right":
             tx, ty, tz = state.target
-            state.target = (tx, ty + dx * units_per_pixel, tz + dy * units_per_pixel)
+            state.target = (tx, ty - dx * units_per_pixel, tz + dy * units_per_pixel)
         else:
             # Slide along the screen, whichever way the camera has been turned.
             move = viewport_drag_delta(state, max(1, self.width()), max(1, self.height()),
@@ -1184,6 +1202,9 @@ class NexusMainWindow(QMainWindow):
             self.display_unit = "m"
         self.light_mode = self.settings.value("standalone/appearance", "dark") == "light"
         self._scene_generation = 0
+        self._component_weight_cache = (None, None)
+        self._edged_faces = False
+        self._whole_part = None  # "border" or "element" when a click takes all of it
         self._move_drag = None
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -1255,6 +1276,7 @@ class NexusMainWindow(QMainWindow):
         self._build_alice_panel()
         self._build_menus()
         self._build_quick_access_toolbar()
+        self._build_view_keys()
         self.resizeDocks([self.command_dock], [300], Qt.Orientation.Horizontal)
         self._default_workspace_state = self.saveState(1)
         self._live_mesh_pool = QThreadPool(self)
@@ -1518,6 +1540,13 @@ class NexusMainWindow(QMainWindow):
             "text/font": self.font_path,
             "text/height": self.text_height,
             "text/depth": self.text_depth,
+            "soft/enabled": self.soft_enabled,
+            "soft/falloff": self.soft_falloff,
+            "soft/pinch": self.soft_pinch,
+            "soft/bubble": self.soft_bubble,
+            "soft/use_edges": self.soft_use_edges,
+            "soft/edge_distance": self.soft_edge_distance,
+            "soft/backfacing": self.soft_backfacing,
             "modifier/type": self.modifier_type,
             "modifier/axis": self.modifier_axis,
             "modifier/mirror_merge": self.modifier_mirror_merge,
@@ -1586,12 +1615,14 @@ class NexusMainWindow(QMainWindow):
         transfer_view = self._active_transfer_weight_visualization()
         weight_view = transfer_view[:2] if transfer_view is not None else self._active_weight_visualization()
         fit_view = self._active_fit_visualization()
+        soft_view = self._soft_selection_view()
         weight_values = (transfer_view[2] if transfer_view is not None else
                          (self._weight_stroke.get("preview_values")
                           if self._weight_stroke and weight_view
                           and self._weight_stroke["object_id"] == weight_view[0] else None))
         key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature,
-               weight_view, fit_view, self._weight_preview_generation)
+               weight_view, fit_view, self._weight_preview_generation,
+               self._soft_selection_key(), self._edged_faces)
         geometry = self._gpu_geometry_cache.pop(key, None)
         if geometry is None:
             for old_key in tuple(self._gpu_geometry_cache):
@@ -1604,11 +1635,62 @@ class NexusMainWindow(QMainWindow):
                 self.ready_made_weights.shown_scene(self.scene), viewport, validate_scene=False, assets=self._project_assets,
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view, cache=self._mesh_display_cache,
+                soft_weights=soft_view, edged_faces=self._edged_faces,
             )
         self._gpu_geometry_cache[key] = geometry
         while len(self._gpu_geometry_cache) > 4:
             self._gpu_geometry_cache.pop(next(iter(self._gpu_geometry_cache)))
         return key, geometry
+
+    def _soft_settings(self) -> SoftSelection | None:
+        if not hasattr(self, "soft_enabled") or not self.soft_enabled.isChecked():
+            return None
+        return SoftSelection(
+            self.soft_falloff.value(), self.soft_pinch.value(), self.soft_bubble.value(),
+            self.soft_edge_distance.value() if self.soft_use_edges.isChecked() else None,
+            self.soft_backfacing.isChecked())
+
+    def _soft_selection_key(self):
+        scene = self.scene
+        if scene.selection_mode == "object" or self._soft_settings() is None:
+            return None
+        return (self._soft_settings(), scene.component_object_id, scene.selection_mode,
+                tuple(scene.selected_vertex_indices), tuple(scene.selected_edges),
+                tuple(scene.selected_face_indices))
+
+    def _component_weights(self):
+        """Return (world matrix, world points, moved vertices, strengths) for the component selection."""
+        scene = self.scene
+        obj = scene.objects.get(scene.component_object_id)
+        selected = component_vertices(scene)
+        if obj is None or not selected:
+            return None
+        key = (self._scene_generation, scene.component_object_id, self._soft_settings(), tuple(selected))
+        if self._component_weight_cache[0] != key:
+            matrix = object_world_matrix(scene, obj.id)
+            points = world_points(matrix, obj.mesh.vertices)
+            self._component_weight_cache = (key, (matrix, points, *selection_weights(
+                points, obj.mesh.faces, selected, self._soft_settings())))
+        return self._component_weight_cache[1]
+
+    def _soft_selection_view(self):
+        if self._soft_selection_key() is None:
+            return None
+        part = self._move_drag.get("component") if self._move_drag else None
+        try:
+            _matrix, _points, indices, weights = part or self._component_weights() or (None, None, (), ())
+        except ValueError:
+            return None
+        return (self.scene.component_object_id, indices, weights) if len(indices) else None
+
+    def _soft_selection_changed(self, *_args):
+        on = self.soft_enabled.isChecked()
+        for widget in (self.soft_falloff, self.soft_pinch, self.soft_bubble, self.soft_use_edges,
+                       self.soft_backfacing):
+            widget.setEnabled(on)
+        self.soft_edge_distance.setEnabled(on and self.soft_use_edges.isChecked())
+        for canvas in self._canvases.values():
+            canvas.update()
 
     def _active_weight_visualization(self):
         if not self._weight_visualization_enabled or not hasattr(self, "rig_bone_combo"):
@@ -3509,13 +3591,17 @@ class NexusMainWindow(QMainWindow):
         self.selection_mode.currentIndexChanged.connect(self._set_selection_mode)
         mode_row.addWidget(self.selection_mode, 1)
         edit_level_layout.addLayout(mode_row)
-        edit_level_buttons = QHBoxLayout()
-        for label, mode in (("Vertices", "vertex"), ("Edges", "edge"), ("Polygons", "face")):
+        edit_level_buttons = QGridLayout()
+        for index, (label, level, key) in enumerate((
+                ("Vertex", "vertex", "1"), ("Edge", "edge", "2"), ("Border", "border", "3"),
+                ("Polygon", "face", "4"), ("Element", "element", "5"), ("Object", "object", "6"))):
             button = QPushButton(label)
-            button.clicked.connect(lambda checked=False, selected_mode=mode: self.set_component_edit_mode(selected_mode))
-            edit_level_buttons.addWidget(button)
+            button.setToolTip(f"{label} level (key {key})")
+            button.clicked.connect(lambda checked=False, chosen=level: self.set_edit_level(chosen))
+            edit_level_buttons.addWidget(button, index // 3, index % 3)
         edit_level_layout.addLayout(edit_level_buttons)
         layout.addWidget(CollapsibleSection("Edit Level", edit_level, expanded=True))
+        layout.addWidget(CollapsibleSection("Soft Selection", self._soft_selection_panel(), expanded=True))
         self.transform_fields: dict[str, list[QDoubleSpinBox]] = {}
         self.transform_unit_boxes: list[QGroupBox] = []
         transform_content = QWidget()
@@ -8597,6 +8683,9 @@ class NexusMainWindow(QMainWindow):
         self.grid_display_action = self.display_menu.addAction("Show Grid")
         self.grid_display_action.setCheckable(True)
         self.grid_display_action.toggled.connect(self._set_grid_visible)
+        self.edged_faces_action = self.display_menu.addAction("Edged Faces (F4)")
+        self.edged_faces_action.setCheckable(True)
+        self.edged_faces_action.toggled.connect(self._toggle_edged_faces)
         self.overlay_display_action = self.display_menu.addAction("Show Selection Overlays")
         self.overlay_display_action.setCheckable(True)
         self.overlay_display_action.toggled.connect(self._set_overlays_visible)
@@ -8618,7 +8707,7 @@ class NexusMainWindow(QMainWindow):
                              else Qt.CursorShape.ArrowCursor)
         if enabled:
             self.statusBar().showMessage(
-                "Rotate View is on: drag a ring in the Perspective view, or drag anywhere to look around.", 6000)
+                "Rotate View is on: drag a ring in the Perspective view, or drag anywhere to look around. The view cube always works.", 6000)
 
     def orbit_pivot(self, canvas: ViewportCanvas):
         """Center of the selection, or of everything, when it is in sight; otherwise ``None``."""
@@ -8660,8 +8749,6 @@ class NexusMainWindow(QMainWindow):
         if mode:
             self._sync_transform_tool_actions(mode)
             self._stop_rotate_view()
-            if mode != "select" and self.selection_mode.currentData() != "object":
-                self.selection_mode.setCurrentIndex(0)
             for canvas in self._canvases.values():
                 canvas.update()
 
@@ -8684,8 +8771,6 @@ class NexusMainWindow(QMainWindow):
         self._sync_transform_tool_actions(mode)
         self._stop_rotate_view()
         self._schedule_session_save()
-        if mode != "select" and self.selection_mode.currentData() != "object":
-            self.selection_mode.setCurrentIndex(0)
         for canvas in self._canvases.values():
             canvas.update()
 
@@ -8735,8 +8820,8 @@ class NexusMainWindow(QMainWindow):
         self.rotate_view_action.setToolTip(
             "Turn the camera around your model; the model itself does not move.\n"
             "Click this, then drag the blue ring to turn, the red ring to tilt, or anywhere else for both.\n"
-            "Click it again or press Escape to stop. The arrows in the Perspective view always work.\n"
-            "Any time: drag with the right mouse button, or hold Alt and drag."
+            "Click it again or press Escape to stop. The cube in the corner of each view always works.\n"
+            "Any time: hold Alt and drag with the middle button, or drag with the right button."
         )
         self.rotate_view_action.toggled.connect(self._rotate_view_toggled)
         view_menu.addAction(self.rotate_view_action)
@@ -9116,6 +9201,11 @@ class NexusMainWindow(QMainWindow):
         self._sync_display_controls()
         self._sync_active_view_control()
 
+    def set_view_type(self, viewport_id: str, view_type: str):
+        """Show another side, or Perspective, in one view and make it the active view."""
+        self.activate_viewport(viewport_id)
+        self.active_view_combo.setCurrentIndex(self.active_view_combo.findData(view_type))
+
     def refresh_viewports(self):
         while self.viewport_grid.count():
             self.viewport_grid.takeAt(0)
@@ -9175,11 +9265,24 @@ class NexusMainWindow(QMainWindow):
         )
         return projected[0] if projected is not None else None
 
+    def _gizmo_origin(self, object_id: str):
+        """The object's pivot, or the middle of the selected points, edges or polygons."""
+        if self.scene.selection_mode == "object" or self.scene.component_object_id != object_id:
+            return object_world_origin(self.scene, object_id)
+        if self._move_drag and "component" in self._move_drag and self._move_drag["tool"] != "move":
+            return self._move_drag["origin"]
+        selected = component_vertices(self.scene)
+        if not selected:
+            raise ValueError("Nothing is selected")
+        vertices = self.scene.objects[object_id].mesh.vertices
+        middle = tuple(sum(vertices[index][axis] for index in selected) / len(selected) for axis in range(3))
+        return tuple(float(value) for value in world_points(object_world_matrix(self.scene, object_id), [middle])[0])
+
     def _transform_gizmo(self, canvas: ViewportCanvas):
         object_id = self.scene.active_object_id
         if object_id not in self.scene.objects:
             return None, ()
-        origin = object_world_origin(self.scene, object_id)
+        origin = self._gizmo_origin(object_id)
         projected = project_world_point(
             canvas.state, max(1, canvas.width()), max(1, canvas.height()), origin,
         )
@@ -9210,7 +9313,7 @@ class NexusMainWindow(QMainWindow):
         object_id = self.scene.active_object_id
         if object_id not in self.scene.objects:
             return ()
-        origin = object_world_origin(self.scene, object_id)
+        origin = self._gizmo_origin(object_id)
         basis = object_world_axes(self.scene, object_id)
         center_projection = project_world_point(
             canvas.state, max(1, canvas.width()), max(1, canvas.height()), origin,
@@ -9254,11 +9357,14 @@ class NexusMainWindow(QMainWindow):
 
     def _begin_transform_drag(self, canvas: ViewportCanvas, point: QPointF) -> bool:
         tool = self.transform_tool.currentData()
-        if (tool not in {"move", "rotate", "scale"} or self.selection_mode.currentData() != "object"
+        if (tool not in {"move", "rotate", "scale"} or self.selection_mode.currentData() != self.scene.selection_mode
                 or self.scene.active_object_id not in self.scene.selected_object_ids):
             return False
         object_id = self.scene.active_object_id
-        object_ids = self._selected_transform_roots()
+        component = self.scene.selection_mode != "object"
+        if component and (self.scene.component_object_id != object_id or not component_vertices(self.scene)):
+            return False
+        object_ids = [object_id] if component else self._selected_transform_roots()
         if any(target in self.scene.protected_components for target in object_ids):
             self.statusBar().showMessage("A selected object is protected; transform cancelled.", 3500)
             return False
@@ -9313,7 +9419,7 @@ class NexusMainWindow(QMainWindow):
             "axis_index": axis_index,
             "start": point,
             "center": center,
-            "origin": object_world_origin(self.scene, object_id),
+            "origin": self._gizmo_origin(object_id),
             "axes": axes,
             "start_angle": start_angle,
             "last_pointer_angle": start_angle,
@@ -9327,7 +9433,32 @@ class NexusMainWindow(QMainWindow):
             "dirty_before": self.dirty,
             "previewed": False,
         }
+        if component:
+            obj = self.scene.objects[object_id]
+            if (obj.skin_binding is not None
+                    and list(obj.skin_binding.rest_vertices) != list(obj.mesh.vertices)):
+                self._move_drag = None
+                self.statusBar().showMessage(
+                    "Reset the pose to its rest position before editing this rigged mesh.", 5000)
+                return False
+            try:
+                self._move_drag["component"] = self._component_weights()
+            except ValueError as exc:
+                self._move_drag = None
+                self.report_error(str(exc))
+                return False
+            self._move_drag["original_vertices"] = obj.mesh.vertices
         return True
+
+    def _component_positions(self, drag, operation_id: str, parameters: dict):
+        """Turn an object-style drag into new positions for the selected part of the mesh."""
+        matrix, points, indices, weights = drag["component"]
+        tool, value = {"move_object_world": ("move", parameters.get("delta")),
+                       "rotate_object": ("rotate", parameters.get("delta_degrees")),
+                       "scale_object": ("scale", parameters.get("factors"))}[operation_id]
+        moved = transformed_points(points[indices], weights, drag["origin"],
+                                   [axis[1] for axis in drag["axes"]], tool, value)
+        return indices.tolist(), local_points(matrix, moved)
 
     def _selected_transform_roots(self):
         """Return selected objects without descendants of selected parents."""
@@ -9370,7 +9501,12 @@ class NexusMainWindow(QMainWindow):
             self._accumulate_rotation_drag(drag, point)
             operation_id, parameters = self._transform_operation(drag, canvas, point)
             self._restore_transform_drag(drag)
-            if parameters is not None:
+            if parameters is not None and "component" in drag:
+                indices, positions = self._component_positions(drag, operation_id, parameters)
+                if self._run("set_component_positions", {
+                        "object_id": drag["object_id"], "vertex_indices": indices, "positions": positions}):
+                    self.statusBar().showMessage(f"Moved {len(indices):,} points", 3000)
+            elif parameters is not None:
                 self._run_transform_batch(operation_id, parameters)
         except (ValueError, KeyError) as exc:
             self._restore_transform_drag(drag)
@@ -9433,6 +9569,8 @@ class NexusMainWindow(QMainWindow):
             obj = self.scene.objects.get(object_id)
             if obj is not None:
                 obj.position, obj.rotation_degrees, obj.scale = state
+                if "original_vertices" in drag:
+                    obj.mesh.vertices = drag["original_vertices"]
         self.dirty = drag["dirty_before"]
         self._update_window_title()
 
@@ -9444,7 +9582,12 @@ class NexusMainWindow(QMainWindow):
             self._accumulate_rotation_drag(drag, point)
             operation_id, parameters = self._transform_operation(drag, canvas, point)
             self._restore_transform_drag(drag)
-            if parameters is not None:
+            if parameters is not None and "component" in drag:
+                vertices = list(drag["original_vertices"])
+                for index, position in zip(*self._component_positions(drag, operation_id, parameters)):
+                    vertices[index] = position
+                self.scene.objects[drag["object_id"]].mesh.vertices = vertices
+            elif parameters is not None:
                 for object_id in drag["object_ids"]:
                     if operation_id == "move_object_world":
                         translate_object_world(self.scene, object_id, parameters["delta"])
@@ -9503,6 +9646,9 @@ class NexusMainWindow(QMainWindow):
             self.report_error(str(exc))
             return
         selected = list(self.scene.selected_object_ids) if additive else []
+        if additive == "remove":
+            selected = [object_id for object_id in selected if object_id not in hits]
+            hits = []
         selected.extend(object_id for object_id in hits if object_id not in selected)
         active = self.scene.active_object_id if self.scene.active_object_id in selected else (
             hits[-1] if hits else (selected[-1] if selected else None)
@@ -9529,10 +9675,11 @@ class NexusMainWindow(QMainWindow):
                     "edge": self.scene.selected_edges,
                     "face": self.scene.selected_face_indices,
                 }[mode]
-                combined = list(current)
-                combined.extend(item for item in hits if item not in combined)
+                known, found = set(current), set(hits)
+                combined = ([item for item in current if item not in found] if additive == "remove"
+                            else [*current, *(item for item in hits if item not in known)])
             else:
-                combined = hits
+                combined = [] if additive == "remove" else hits
             self.scene.set_component_selection(object_id, mode, combined)
         except (ValueError, KeyError) as exc:
             self.report_error(str(exc))
@@ -9876,6 +10023,7 @@ class NexusMainWindow(QMainWindow):
         self._run("isolate_objects", {"object_ids": object_ids})
 
     def _set_selection_mode(self, index: int):
+        self._whole_part = None
         mode = self.selection_mode.itemData(index)
         if self.scene.selection_mode != mode:
             active = self.active_object()
@@ -9894,7 +10042,133 @@ class NexusMainWindow(QMainWindow):
             self.mark_dirty()
             self.refresh_scene()
 
+    def _soft_selection_panel(self) -> QWidget:
+        panel = QWidget()
+        form = QFormLayout(panel)
+        form.setContentsMargins(0, 0, 0, 0)
+        self.soft_enabled = QCheckBox("Use Soft Selection")
+        self.soft_enabled.setToolTip("Points near the selection follow it, less and less with distance.\n"
+                                     "Red moves fully, blue barely moves.")
+        self.soft_falloff = self._number(0.25, 0.0001, 100_000.0)
+        self.soft_falloff.setPrefix("m ")
+        self.soft_falloff.setSingleStep(0.05)
+        self.soft_falloff.setToolTip("How far the effect reaches from the selection, in meters")
+        self.soft_pinch = self._number(0.0, -10.0, 10.0)
+        self.soft_pinch.setSingleStep(0.1)
+        self.soft_pinch.setToolTip("Sharpens the top into a point")
+        self.soft_bubble = self._number(0.0, -10.0, 10.0)
+        self.soft_bubble.setSingleStep(0.1)
+        self.soft_bubble.setToolTip("Swells the sides outward")
+        self.soft_use_edges = QCheckBox("Edge Distance")
+        self.soft_use_edges.setToolTip("Only reach points this many edges away, so a hand never pulls the hip")
+        self.soft_edge_distance = QSpinBox()
+        self.soft_edge_distance.setRange(1, 10_000)
+        self.soft_edge_distance.setValue(5)
+        self.soft_backfacing = QCheckBox("Affect Backfacing")
+        self.soft_backfacing.setChecked(True)
+        self.soft_backfacing.setToolTip("Off: points facing away from the selection stay where they are")
+        form.addRow(self.soft_enabled)
+        form.addRow("Falloff", self.soft_falloff)
+        form.addRow("Pinch", self.soft_pinch)
+        form.addRow("Bubble", self.soft_bubble)
+        form.addRow(self.soft_use_edges, self.soft_edge_distance)
+        form.addRow(self.soft_backfacing)
+        for box in (self.soft_enabled, self.soft_use_edges, self.soft_backfacing):
+            box.toggled.connect(self._soft_selection_changed)
+        for field in (self.soft_falloff, self.soft_pinch, self.soft_bubble, self.soft_edge_distance):
+            field.valueChanged.connect(self._soft_selection_changed)
+        self._soft_selection_changed()
+        return panel
+
+    def set_edit_level(self, level: str):
+        """Object, or one of 3ds Max's five parts of a mesh."""
+        if level == "object":
+            self._whole_part = None
+            self.selection_mode.setCurrentIndex(0)
+            return
+        self.set_component_edit_mode({"border": "edge", "element": "face"}.get(level, level))
+        if level in {"border", "element"} and self.scene.active_object_id is not None:
+            self._whole_part = level
+            self.statusBar().showMessage(
+                "Border: click an open edge to select its whole border." if level == "border" else
+                "Element: click a polygon to select everything connected to it.", 5000)
+
+    def whole_part(self, object_id: str, hit):
+        """Return every edge of a clicked border, or every polygon of a clicked element."""
+        faces = self.scene.objects[object_id].mesh.faces
+        if self._whole_part == "border":
+            uses: dict[tuple[int, int], int] = {}
+            for face in faces:
+                for first, second in zip(face, (*face[1:], face[0])):
+                    edge = (min(first, second), max(first, second))
+                    uses[edge] = uses.get(edge, 0) + 1
+            links: dict[int, list] = {}
+            for edge, count in uses.items():
+                if count == 1:
+                    for vertex in edge:
+                        links.setdefault(vertex, []).append(edge)
+            if uses.get(hit) != 1:
+                self.statusBar().showMessage("That edge is not on an open border.", 4000)
+                return []
+            found, waiting = {hit}, [hit]
+            while waiting:
+                for vertex in waiting.pop():
+                    for edge in links[vertex]:
+                        if edge not in found:
+                            found.add(edge)
+                            waiting.append(edge)
+            return sorted(found)
+        owners: dict[int, list[int]] = {}
+        for index, face in enumerate(faces):
+            for vertex in face:
+                owners.setdefault(vertex, []).append(index)
+        found, waiting = {hit}, [hit]
+        while waiting:
+            for vertex in faces[waiting.pop()]:
+                for index in owners.pop(vertex, ()):
+                    if index not in found:
+                        found.add(index)
+                        waiting.append(index)
+        return sorted(found)
+
+    def _build_view_keys(self):
+        """The keys 3ds Max users expect. Typing in a field still types."""
+        def view(kind):
+            return lambda: self.set_view_type(self.layout.active_viewport_id, kind)
+
+        def shade():
+            value = "solid" if self.shading.currentData() == "wireframe" else "wireframe"
+            self.shading.setCurrentIndex(self.shading.findData(value))
+
+        keys = {
+            "Q": lambda: self._set_transform_tool("select"), "W": lambda: self._set_transform_tool("move"),
+            "E": lambda: self._set_transform_tool("rotate"), "R": lambda: self._set_transform_tool("scale"),
+            "T": view("top"), "B": view("bottom"), "F": view("front"), "L": view("left"), "P": view("perspective"),
+            "Z": self.frame_selected_or_all, "Alt+W": self.maximize_active, "F3": shade,
+            "F4": lambda: self.edged_faces_action.toggle(), "G": lambda: self.grid_display_action.toggle(),
+            "S": lambda: self.snap_toggle.toggle(), "Ctrl+Y": self._redo_action().trigger,
+        }
+        for key, level in zip("123456", ("vertex", "edge", "border", "face", "element", "object")):
+            keys[key] = lambda chosen=level: self.set_edit_level(chosen)
+        self._view_keys = {}
+        for key, action in keys.items():
+            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut.activated.connect(action)
+            self._view_keys[key] = shortcut
+
+    def frame_selected_or_all(self):
+        if self.scene.selected_object_ids:
+            self.frame_selected()
+        else:
+            self.frame_all()
+
+    def _toggle_edged_faces(self, shown: bool):
+        self._edged_faces = shown
+        for canvas in self._canvases.values():
+            canvas.update()
+
     def set_component_edit_mode(self, mode: str, object_id: str | None = None):
+        self._whole_part = None
         if mode not in {"vertex", "edge", "face"}:
             self.report_error("Choose vertex, edge, or polygon editing mode.")
             return

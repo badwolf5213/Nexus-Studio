@@ -304,6 +304,15 @@ _FIT_COLORS = {"crossing": (0.95, 0.12, 0.10, 1.0),
                "unknown": (0.48, 0.52, 0.56, 1.0)}
 
 
+def _soft_colors(strength) -> np.ndarray:
+    """Red moves fully, then orange, yellow and green; blue barely moves."""
+    stops = np.array((0.0, 0.25, 0.5, 0.75, 1.0))
+    colors = np.array(((0.10, 0.25, 1.0), (0.0, 0.85, 0.75), (0.35, 0.9, 0.1), (1.0, 0.75, 0.0), (1.0, 0.1, 0.05)))
+    value = np.clip(strength, 0.0, 1.0)
+    return np.column_stack([np.interp(value, stops, colors[:, channel]) for channel in range(3)]
+                           + [np.ones(len(value))])
+
+
 def build_mesh_geometry(
     scene: Scene, viewport: ViewportState, *, validate_scene: bool = True,
     assets: Mapping[str, bytes] | None = None,
@@ -311,6 +320,8 @@ def build_mesh_geometry(
     weight_values: Mapping[int, float] | None = None,
     fit_visualization: tuple[str, Mapping[int, str]] | None = None,
     cache: MeshDisplayCache | None = None,
+    soft_weights: tuple[str, np.ndarray, np.ndarray] | None = None,
+    edged_faces: bool = False,
 ) -> GpuMeshGeometry:
     """Prepare world-space geometry streams independently from viewport grids.
 
@@ -318,6 +329,7 @@ def build_mesh_geometry(
     full-scene pass because scene loads and edits are validated at their
     transaction boundaries; repeating it for every viewport style would walk
     every high-poly vertex, face, and UV before building the display buffers.
+    ``soft_weights`` is an object ID with vertex indices and their soft selection strength.
     With a ``cache``, work on unchanged faces is reused between redraws.
     """
     if validate_scene:
@@ -358,7 +370,7 @@ def build_mesh_geometry(
             _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
                          weight_visualization, weight_values, fit_visualization,
                          triangles, textured)
-        if viewport.shading == "wireframe" or selected:
+        if viewport.shading == "wireframe" or selected or edged_faces:
             stream = selected_edges if selected else regular_edges
             stream.append(world[topology.edges].reshape(-1, 3).astype(np.float32))
         if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
@@ -367,6 +379,14 @@ def build_mesh_geometry(
             points[:, 3:] = (0.88, 0.94, 0.96, 1.0)
             chosen = [index for index in scene.selected_vertex_indices if 0 <= index < len(world)]
             points[chosen, 3:] = selection
+        if soft_weights is not None and soft_weights[0] == obj.id:
+            _object_id, indices, strength = soft_weights
+            if len(points) != len(world):
+                points = np.zeros((len(world), 7), dtype=np.float32)
+                points[:, :3] = world
+            points[indices, 3:] = _soft_colors(strength)
+            if scene.selection_mode != "vertex":
+                points = points[indices]
 
     def joined(parts) -> bytes:
         return b"".join(part.tobytes() for part in parts)

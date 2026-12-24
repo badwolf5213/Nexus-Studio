@@ -1,5 +1,14 @@
 # Test results
 
+## Part dragging, Soft Selection, 3ds Max keys and view cube (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **657 run, 657 passed, 0 failed, 0 skipped**.
+- Soft Selection was tried hidden on the 6,227-vertex body in `Ruth2v4Dev_PartialLindenSkeleton (1).blend`: each drag step with drawing took 0.16 to 0.18 s with software graphics; letting go took 0.9 s and undo 1.1 s.
+- The Left and Right views were mirrored. A new test checks that no view is.
+- Five hidden click-through runs on the two Ruth2 `.blend` files did not crash.
+
+In test build 0.1.60. Nobody has tried these tools in the running app yet.
+
 ## Scene Explorer crash, editing speed and view rotation controls (2026-12-23)
 
 Build 0.1.58 crashed in `Qt6Widgets.dll` on Nikki's laptop after importing `Ruth2v4Dev.blend`. A hidden run of the same source and file crashed on the third click on a visibility checkbox: the Scene Explorer list was deleted and rebuilt while Qt was still handling the click. The list is now updated in place. The exact click made on the laptop was not recorded, so the match is based on the same file, module and error type.
@@ -21,7 +30,7 @@ The rigged rows use `Ruth2v4Dev_PartialLindenSkeleton (1).blend`. Their "before"
 - New and old drawing data were byte-for-byte equal, apart from edge order, for primitives, bent and concave polygons, modifiers, selections, textures, weights and fit colors.
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **637 run, 637 passed, 0 failed, 0 skipped**.
 
-These changes are not in a build yet. The new controls and the speed have not been checked in the running app.
+These changes are in test build 0.1.59.14f5a728.
 
 ## Light mode, garment list, cloth fitting and transfer export (2026-12-23)
 

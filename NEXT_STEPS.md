@@ -23,9 +23,13 @@ Each result applies only to its listed file. It does not establish broad Avastar
 Pinned avatar-shape status (2026-12-21): the catalog contains 672 IDs and 359 driver edges; the 42 runtime effect records still mark imported-mesh surface morph support false. Seven LOD 0 assets and five explicit face-only assets per LOD 1-3 are byte-verified. Single-mesh raw preview remains the default. Optional temporary assembly supports the six weighted LOD 0 meshes and two separately placed eye instances, or five weighted meshes at LOD 1-3. Eye attachment translations derive from the pinned skeleton hierarchy and Viewer mesh-parent/draw path. Exact morph and driver payloads use pinned IDs and ranges; neutral palette skinning remains opt-in for weighted meshes only. Eye LOD 1-3 remain unavailable. Mask-dependent morphs, imported-mesh morphing, mesh parity, and broad Viewer/in-world claims remain unavailable. See `nexus_studio/data/viewer/reference_mesh_catalog.json` and `TEST_RESULTS.md`.
 
 
+## 3ds Max style editing (2026-12-23)
+
+Work through `MODELING_BASICS.md` in order. Part dragging and Soft Selection share one path: `nexus_studio/soft_selection.py` works out strengths and new positions, the drag previews them, and `set_component_positions` saves exactly the same positions as one undo step. A rigged mesh must be at its rest pose. The Left and Right views were mirrored and are now correct.
+
 ## View rotation and editing speed (2026-12-23)
 
-The Perspective view has arrow buttons that turn the camera 15 degrees per click, or keep turning while held, and a center button that restores the starting angle (`nexus_studio/view_rotation_controls.py`). Rotate View also shows a blue ring for turning and a red ring for tilting. Right-drag and Alt + drag still work.
+Every view has a labelled cube (`nexus_studio/view_rotation_controls.py`). Drag it to turn the view, or click a side to look straight at it. Its arrows turn 15 degrees per click in Perspective and step to the next side in flat views; **Home** restores the starting angle. Rotate View also shows a blue ring for turning and a red ring for tilting. Right-drag and Alt + middle-drag work too.
 
 Drawing data is built with NumPy and reuses face layouts through `MeshDisplayCache`, mesh checks skip items that already passed, and undo stores each object's geometry once and shares it between steps. Vertices and faces must stay tuples: anything that can change in place is always checked and built again. Imported skin weights are checked and counted once per mesh: weight rows must be replaced, not edited in place, or `UnresolvedSkinData` will not notice. The Scene Explorer list must never be cleared from one of its own events; `_sync_scene_explorer` updates it in place.
 

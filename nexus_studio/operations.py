@@ -996,6 +996,11 @@ class OperationEngine:
             scene.set_vertex_positions(object_id, indices, args["positions"])
             return (), {"object_id": object_id, "fitted_vertices": len(indices)}
 
+        def set_component_positions(scene: Scene, args: Mapping[str, Any]):
+            indices = args["vertex_indices"]
+            scene.set_component_positions(args["object_id"], indices, args["positions"])
+            return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
+
         def move_edges(scene: Scene, args: Mapping[str, Any]):
             edges = args["edges"]
             scene.move_edges(args["object_id"], edges, args["delta"])
@@ -1840,6 +1845,8 @@ class OperationEngine:
             ("move_vertices", {"object_id", "vertex_indices", "delta"}, set(), move_vertices, ("object_id",)),
             ("apply_clothing_fit_geometry", {"object_id", "vertex_indices", "positions", "expected_fingerprint"},
              {"reference_body_id"}, apply_clothing_fit_geometry, ("object_id", "reference_body_id")),
+            ("set_component_positions", {"object_id", "vertex_indices", "positions"}, set(),
+             set_component_positions, ("object_id",)),
             ("move_edges", {"object_id", "edges", "delta"}, set(), move_edges, ("object_id",)),
             ("transform_vertices", {"object_id", "vertex_indices"},
              {"scale_factors", "rotation_degrees"}, transform_vertices, ("object_id",)),

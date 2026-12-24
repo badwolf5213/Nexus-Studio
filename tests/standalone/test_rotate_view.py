@@ -64,6 +64,13 @@ class OrbitCameraTests(unittest.TestCase):
         self.assertAlmostEqual(0.0, _camera(state, *SIZE).forward[1], places=5)
         self.assertAlmostEqual(-1.0, _camera(state, *SIZE).forward[0], places=5)
 
+    def test_no_view_is_mirrored(self):
+        for name in ("top", "bottom", "front", "back", "left", "right", "perspective"):
+            camera = _camera(_view(name), *SIZE)
+            a, b = camera.right, camera.up
+            toward = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+            self.assertAlmostEqual(-1.0, sum(x * y for x, y in zip(toward, camera.forward)), msg=name)
+
     def test_flat_views_stay_still(self):
         for name in ("top", "bottom", "front", "back", "left", "right"):
             state = _view(name)
@@ -126,7 +133,7 @@ class RotateViewWindowTests(unittest.TestCase):
         from PySide6.QtCore import Qt
         ways = {
             "right": (Qt.MouseButton.RightButton, None, False),
-            "alt": (Qt.MouseButton.LeftButton, Qt.KeyboardModifier.AltModifier, False),
+            "alt": (Qt.MouseButton.MiddleButton, Qt.KeyboardModifier.AltModifier, False),
             "button": (Qt.MouseButton.LeftButton, None, True),
         }
         for name, (button, modifiers, switched_on) in ways.items():
@@ -186,6 +193,18 @@ class RotateViewWindowTests(unittest.TestCase):
             select.assert_called_once()
         self.assertEqual(angles, self.canvas.state.orbit_degrees)
 
+    def test_sliding_a_flat_view_moves_the_picture_with_the_mouse(self):
+        canvas = self._canvas("top")
+        canvas.resize(500, 400)
+        for name in ("top", "bottom", "front", "back", "left", "right"):
+            canvas.state.view_type = name
+            x, y = project_world_point(canvas.state, 500, 400, (0.0, 0.0, 0.0))[0]
+            canvas._pan(30.0, -20.0)
+            x2, y2 = project_world_point(canvas.state, 500, 400, (0.0, 0.0, 0.0))[0]
+            self.assertAlmostEqual(x + 30.0, x2, places=4, msg=name)
+            self.assertAlmostEqual(y - 20.0, y2, places=4, msg=name)
+        canvas.state.view_type = "top"
+
     def test_sliding_a_turned_view_moves_the_picture_with_the_mouse(self):
         for angles in ((-90.0, 10.0), (0.0, 30.0), (135.0, -40.0)):
             with self.subTest(angles):
@@ -203,11 +222,53 @@ class RotateViewWindowTests(unittest.TestCase):
         return QMouseEvent(kind, QPointF(*point), QPointF(*point), button, held,
                            Qt.KeyboardModifier.NoModifier)
 
-    def _click(self, point):
+    def _click(self, point, canvas=None, drag=None):
         from PySide6.QtCore import QEvent, Qt
-        left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
-        self.canvas.mousePressEvent(self._mouse(QEvent.Type.MouseButtonPress, point, left, left))
-        self.canvas.mouseReleaseEvent(self._mouse(QEvent.Type.MouseButtonRelease, point, left, none))
+        left, none, canvas = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, canvas or self.canvas
+        canvas.mousePressEvent(self._mouse(QEvent.Type.MouseButtonPress, point, left, left))
+        if drag is not None:
+            point = (point[0] + drag[0], point[1] + drag[1])
+            canvas.mouseMoveEvent(self._mouse(QEvent.Type.MouseMove, point, none, left))
+        canvas.mouseReleaseEvent(self._mouse(QEvent.Type.MouseButtonRelease, point, left, none))
+
+    def test_view_cube_sides_and_drag_work_in_every_view(self):
+        from nexus_studio.view_rotation_controls import _SIDES
+        for kind in ("top", "front", "left", "perspective"):
+            canvas = self._canvas(kind)
+            canvas.resize(500, 400)
+            center = canvas._view_controls.cube_center()
+            with patch.object(canvas, "_select_at") as select:
+                self._click((center.x(), center.y()), canvas, drag=(40, 10))
+                self.assertEqual("perspective", canvas.state.view_type)
+                self.assertEqual(canvas.state.viewport_id, self.window.layout.active_viewport_id)
+                for side in _SIDES:
+                    # Turn until the side is in sight, then click it: the camera must face it.
+                    direction, angles = _SIDES[side][0], _SIDES[side][3]
+                    canvas.state.orbit_degrees = (angles[0] + 20.0, max(-80.0, min(80.0, angles[1] + 20.0)))
+                    corners = canvas._view_controls.cube_sides()[side]
+                    middle = (corners.at(0) + corners.at(2)) / 2
+                    self.assertEqual(f"side:{side}", canvas._view_controls.button_at(middle))
+                    self._click((middle.x(), middle.y()), canvas)
+                    forward = _camera(canvas.state, 500, 400).forward
+                    self.assertGreater(-sum(a * b for a, b in zip(direction, forward)), 0.999)
+                select.assert_not_called()
+            self.window.set_view_type(canvas.state.viewport_id, kind)
+        self.assertEqual(self.scene_before, self.window.scene.to_dict())
+
+    def test_arrows_step_a_flat_view_to_the_next_side_and_home_returns(self):
+        front = self._canvas("front")
+        front.resize(500, 400)
+        for arrow, side in (("left", "right"), ("right", "left"), ("up", "bottom"), ("down", "top")):
+            self.window.set_view_type(front.state.viewport_id, "front")
+            center = front._view_controls.button_rect(arrow).center()
+            self._click((center.x(), center.y()), front)
+            self.assertEqual((side, "orthographic"), (front.state.view_type, front.state.projection))
+            self.assertEqual(side, self.window.active_view_combo.currentData())
+        center = front._view_controls.button_rect("reset").center()
+        self._click((center.x(), center.y()), front)
+        self.assertEqual("perspective", front.state.view_type)
+        for wanted, found in zip((-45.0, 30.0), front.state.orbit_degrees):
+            self.assertAlmostEqual(wanted, found, places=6)
 
     def test_corner_arrows_turn_the_view_and_reset_restores_it(self):
         from nexus_studio.viewport_render import _camera
@@ -269,7 +330,6 @@ class RotateViewWindowTests(unittest.TestCase):
                 self.assertAlmostEqual((20.0, 10.0)[fixed], state.orbit_degrees[fixed], places=6)
                 self.assertNotAlmostEqual((20.0, 10.0)[1 - fixed], state.orbit_degrees[1 - fixed])
                 select.assert_not_called()
-        self.assertIsNone(self._canvas("top")._view_controls.button_at(QPointF(450, 60)))
 
     def test_pressing_a_view_does_not_rebuild_the_view_layout(self):
         from PySide6.QtCore import Qt

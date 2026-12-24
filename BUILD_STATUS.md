@@ -2,11 +2,10 @@
 
 ## Current status (2026-12-23)
 
-- Newest test build: portable **0.1.58**, a diagnostic build that skips the graphics card. It is a private draft release on GitHub and has a local copy in `Test Builds/Nexus-Studio-Test-Build-20261223-9-Safe-Graphics`. It opened normally on the Windows laptop.
-- Known problem in 0.1.58: clicking a visibility checkbox in the Scene Explorer can crash it. Fixed in the source, not yet in a build.
-- Not in any build yet: that crash fix, faster editing, and the view rotation arrows and rings.
+- Test builds are made on the Windows laptop with `build_files/standalone/make-portable.ps1`. **0.1.59.14f5a728** has the Scene Explorer crash fix and faster editing. **0.1.60** adds part dragging, Soft Selection, 3ds Max keys and the view cube. Both skip the graphics card.
+- Older build 0.1.58 can crash when a visibility checkbox in the Scene Explorer is clicked.
 - GitHub Actions minutes are used up, so builds move to Jenkins or a Windows PC. See `build_files/standalone/JENKINS.md`.
-- The next test build will be 0.1.59 plus its Git commit ID, for example `0.1.59.5fbf3808`. Versions are `release.feature.bugfix.commit`; the finished foundation becomes 1.0.0. There is no installer; installers wait until features are finished.
+- Each version ends in its Git commit ID. Versions are `release.feature.bugfix.commit`; the finished foundation becomes 1.0.0. There is no installer; installers wait until features are finished.
 - A build that uses the graphics card still needs a careful check on Windows.
 
 Entries below are dated history. They describe the app as it was then, including the assistant under its earlier name, Alice.
