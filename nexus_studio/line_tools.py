@@ -107,6 +107,9 @@ class LineTools:
     def delete_points(self):
         self._points_operation("delete_spline_points")
 
+    def toggle_fillet(self):
+        self.window.drag_tools.toggle("fillet")
+
     def is_closed(self) -> bool:
         """Of several lines in one object, the one with the selected point counts."""
         obj, numbers = self.chosen(), self.numbers()
@@ -144,6 +147,7 @@ class LineTools:
         menu.addSeparator()
         menu.addAction("Add Point", self.toggle_adding)
         menu.addAction("Delete Point", self.delete_points).setEnabled(bool(numbers))
+        menu.addAction("Fillet", self.toggle_fillet).setEnabled(bool(numbers))
         menu.addAction("Open Line" if self.is_closed() else "Close Line", self.toggle_closed)
         menu.addSeparator()
         menu.addAction("Stop Editing Points", self.toggle_points)
@@ -193,12 +197,15 @@ class LineTools:
             return "handle", *min(grips)[1:]
         if self.window._gizmo_tool() not in ("move", None):
             return None
+        number = self.point_at(canvas, obj, point)
+        return None if number is None else ("point", number)
+
+    def point_at(self, canvas, obj, point: QPointF) -> int | None:
+        """The point of the line under the mouse; a selected one first."""
         selected = set(self.numbers())
-        near = [(math.hypot(spot[0] - x, spot[1] - y), number not in selected, number)
-                for number, spot in enumerate(spots[::3]) if spot]
-        if near and min(near)[0] <= _GRAB:
-            return "point", min(near)[2]
-        return None
+        near = [(math.hypot(spot[0] - point.x(), spot[1] - point.y()), number not in selected, number)
+                for number, spot in enumerate(self._screen(canvas, obj, obj.mesh.vertices[::3])) if spot]
+        return min(near)[2] if near and min(near)[0] <= _GRAB else None
 
     # -- dragging ------------------------------------------------------------
 
@@ -411,10 +418,14 @@ class LinePanel(QWidget):
         self.delete = button("Delete Point", "Remove the selected points", tools.delete_points)
         grid.addWidget(self.add, 2, 0)
         grid.addWidget(self.delete, 2, 1)
-        layout.addLayout(grid)
+        self.fillet = button("Fillet", "Round off the selected corners by dragging an orange square in the view",
+                             tools.toggle_fillet)
+        self.fillet.setCheckable(True)
         self.close_line = button("Close Line", "Join the last point to the first, or open the line there",
                                  tools.toggle_closed)
-        layout.addWidget(self.close_line)
+        grid.addWidget(self.fillet, 3, 0)
+        grid.addWidget(self.close_line, 3, 1)
+        layout.addLayout(grid)
         row = QHBoxLayout()
         row.addWidget(QLabel("Steps"))
         self.steps = QSpinBox()
@@ -449,7 +460,7 @@ class LinePanel(QWidget):
         tools = self.window.line_tools
         obj, editing, numbers = tools.chosen(), tools.editing(), tools.numbers()
         self.note.setText(
-            "Select a line, rectangle, circle or arc to shape it." if obj is None else
+            "Select a line or a line shape, such as a circle, to change it." if obj is None else
             "Click Edit Points, then drag the points." if editing is None else
             "Click a point to choose how the line bends there." if not numbers else
             f"{len(numbers)} of {len(obj.spline['types'])} points selected.")
@@ -481,6 +492,8 @@ class LinePanel(QWidget):
         self.add.setEnabled(obj is not None)
         self.add.setChecked(tools.adding)
         self.delete.setEnabled(bool(numbers))
+        self.fillet.setEnabled(obj is not None)
+        self.fillet.setChecked(self.window.drag_tools.tool == "fillet")
         self.close_line.setEnabled(obj is not None)
         self.close_line.setText("Open Line" if tools.is_closed() else "Close Line")
         self.steps.setEnabled(obj is not None)

@@ -11,16 +11,17 @@ import math
 
 import numpy as np
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QPen, QPolygonF
+from PySide6.QtGui import QColor, QFont, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QFormLayout, QLabel, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox, QFormLayout, QLabel, QLineEdit, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from .line_drawing import LinePen
 from .pivots import pivot_matrix
 from .scene import Scene
 from .shapes import LINE_SHAPES, SHAPES, default_settings, fitted_settings, shape_name, size_handles
-from .splines import drawn_vertices
+from .line_shapes import text_width
+from .splines import curves
 from .viewport_render import (
     _transform_point, drawing_point, object_world_matrix, project_world_point, view_axes,
 )
@@ -31,13 +32,16 @@ _SMALLEST = 0.001
 _SECOND = {"box": ("height", "height"), "cylinder": ("height", "height"), "cone": ("height", "height"),
            "capsule": ("height", "height"), "torus": ("minor_radius", "tube thickness"),
            "tube": ("height", "height"), "pyramid": ("height", "height"), "prism": ("height", "height"),
-           "wedge": ("height", "height"), "rounded_box": ("height", "height"), "arc": ("radius", "bend")}
-_CORNERED = ("box", "plane", "rectangle", "pyramid", "prism", "wedge", "rounded_box")  # drawn from corner to corner
-_LATER = ("corner_radius", "top_radius", "inner_radius", "rounding")  # not set by drawing
-_FLAT = ("torus", "arc")  # their second size is not a height
+           "wedge": ("height", "height"), "rounded_box": ("height", "height"), "arc": ("radius", "bend"),
+           "star": ("inner_radius", "inner corners"), "helix": ("height", "height")}
+_CORNERED = ("box", "plane", "rectangle", "pyramid", "prism", "wedge", "rounded_box",
+             "ellipse")  # drawn from corner to corner
+_LATER = ("corner_radius", "top_radius", "inner_radius", "rounding", "tip_rounding", "inner_rounding")  # not set by drawing
+_FLAT = ("torus", "arc", "star")  # their second size is not a height
 _FIRST = {"box": "base", "plane": "sheet", "torus": "ring", "pyramid": "base", "prism": "base",
           "wedge": "base", "rounded_box": "base", "rectangle": "corners", "circle": "radius",
-          "arc": "line from end to end"}
+          "arc": "line from end to end", "ellipse": "corners around it", "polygon": "radius", "star": "tips",
+          "helix": "bottom circle", "text": "size from its middle"}
 # Turns that make a shape stand on the drawing plane of a flat view.
 _TURNS = {"front": (90.0, 0.0, 0.0), "back": (90.0, 0.0, 180.0), "left": (90.0, 0.0, -90.0),
           "right": (90.0, 0.0, 90.0), "bottom": (0.0, 180.0, 0.0)}
@@ -98,6 +102,16 @@ class ShapeDrawing:
     def start(self, kind: str):
         window = self.window
         window._leave_view_tools()
+        if kind == "text":
+            settings = self._first_settings(kind)
+            if not settings["text"].strip():
+                window.report_error("Type the words in the Text box below the buttons first.")
+                return
+            try:
+                text_width(settings)
+            except ValueError as exc:
+                window.report_error(str(exc))
+                return
         self.kind = kind
         self.pen.reset()
         self._reset()
@@ -106,6 +120,12 @@ class ShapeDrawing:
             canvas.update()
         window._refresh_tool_row()
         window.statusBar().showMessage(self.hint())
+
+    def _first_settings(self, kind: str) -> dict:
+        found = default_settings(kind)
+        if kind == "text":
+            found.update(text=self.window.line_text.text(), font=self.window.line_font.currentFont().family())
+        return found
 
     def stop(self):
         """End drawing. A line that already has two points is kept."""
@@ -220,7 +240,7 @@ class ShapeDrawing:
         if spot is None:
             return False
         dx, dy = spot[0] - self._anchor[0], spot[1] - self._anchor[1]
-        settings = {**default_settings(self.kind)}
+        settings = self._first_settings(self.kind)
         if self.kind == "arc":
             if math.hypot(dx, dy) <= _SMALLEST:
                 return False
@@ -233,6 +253,9 @@ class ShapeDrawing:
                 dx, dy = math.copysign(side, dx), math.copysign(side, dy)
             settings["width"], settings["depth"] = max(_SMALLEST, abs(dx)), max(_SMALLEST, abs(dy))
             self._base = (self._anchor[0] + dx / 2, self._anchor[1] + dy / 2)
+        elif self.kind == "text":  # the words reach as far as the mouse
+            self._base = self._anchor
+            settings["size"] = max(_SMALLEST, 2.0 * abs(dy), 2.0 * abs(dx) / text_width(settings))
         else:
             radius = max(_SMALLEST, math.hypot(dx, dy))
             settings["major_radius" if self.kind == "torus" else "radius"] = radius
@@ -241,6 +264,10 @@ class ShapeDrawing:
                 settings["minor_radius"] = radius * 0.1
             elif self.kind == "tube":
                 settings["inner_radius"] = radius * 0.8
+            elif self.kind == "star":
+                settings["inner_radius"] = radius * 0.5
+            elif self.kind == "helix":
+                settings["top_radius"] = radius
         if self.kind in _SECOND and self.kind not in _FLAT:
             settings["height"] = _SMALLEST
         self._apply(settings, 0.0 if self.kind != "capsule" else 2 * settings["radius"])
@@ -266,6 +293,13 @@ class ShapeDrawing:
                 return False
             (ax, ay), (bx, by) = self._chord
             self._bend_arc(((bx - ax) * (spot[1] - ay) - (by - ay) * (spot[0] - ax)) / math.hypot(bx - ax, by - ay))
+            return True
+        if self.kind == "star":
+            spot = self._spot(self.canvas, point)
+            if spot is None:
+                return False
+            away = math.hypot(spot[0] - self._base[0], spot[1] - self._base[1])
+            self._apply({**self.settings, "inner_radius": max(_SMALLEST, away)}, 0.0)
             return True
         right, up, normal, _turn = drawing_frame(self.canvas.state)
         base = tuple(right[i] * self._base[0] + up[i] * self._base[1] for i in range(3))
@@ -326,10 +360,9 @@ class ShapeDrawing:
         if self.settings is None:
             return ""
         factor = self.window._unit_to_meters(self.window.display_unit)
-        keys = [setting for setting in SHAPES[self.kind] if not setting.is_count and not setting.is_angle
-                and setting.key not in _LATER
-                and not (setting.key == _SECOND.get(self.kind, ("",))[0]
-                         and not self.second)]
+        second = _SECOND.get(self.kind, ("",))[0]
+        keys = [setting for setting in SHAPES[self.kind] if setting.is_length
+                and (self.second if setting.key == second else setting.key not in _LATER)]
         return "   ".join(f"{item.label} {self.settings[item.key] / factor:.2f}" for item in keys) + (
             f" {self.window.display_unit}")
 
@@ -344,20 +377,28 @@ class ShapeDrawing:
                           ("hemisphere_rings", 4)):
             if key in light:
                 light[key] = min(light[key], most)
-        shown = next(iter(_preview_scene(self.kind, light).objects.values()))
+        try:
+            shown = next(iter(_preview_scene(self.kind, light).objects.values()))
+        except ValueError:  # a font without these letters; finishing says so
+            return
         right, up, normal, _turn = drawing_frame(self.canvas.state)
-        points = []
-        for vertex in drawn_vertices(shown):
-            spot = project_world_point(canvas.state, *_size(canvas), tuple(
-                self.position[i] + vertex[0] * right[i] + vertex[1] * up[i] + vertex[2] * normal[i]
-                for i in range(3)))
-            points.append(QPointF(*spot[0]) if spot else None)
+
+        def seen(vertices):
+            for vertex in vertices:
+                spot = project_world_point(canvas.state, *_size(canvas), tuple(
+                    self.position[i] + vertex[0] * right[i] + vertex[1] * up[i] + vertex[2] * normal[i]
+                    for i in range(3)))
+                yield QPointF(*spot[0]) if spot else None
+
         if self.kind in LINE_SHAPES:
             painter.setPen(QPen(QColor("#ffe14d"), 2.0))
-            for first, second in zip(points, points[1:]):
-                if first is not None and second is not None:
-                    painter.drawLine(first, second)
+            for line in curves(shown.mesh.vertices, shown.spline):
+                points = list(seen(line.points.tolist()))
+                for first, second in zip(points, points[1:]):
+                    if first is not None and second is not None:
+                        painter.drawLine(first, second)
             return
+        points = list(seen(shown.mesh.vertices))
         painter.setPen(QPen(QColor("#ffe14d"), 1.2))
         painter.setBrush(QColor(57, 201, 183, 38))
         for face in shown.mesh.faces:
@@ -508,7 +549,13 @@ class ShapeSettingsPanel(QWidget):
         for setting in SHAPES[kind]:
             label, field = self.fields[setting.key]
             blocked = field.blockSignals(True)
-            if setting.is_count or setting.is_angle:
+            if setting.is_flag:
+                field.setChecked(settings[setting.key])
+            elif setting.key == "font":
+                field.setCurrentFont(QFont(settings["font"]))
+            elif setting.is_text:
+                field.setText(settings[setting.key])
+            elif not setting.is_length:
                 field.setValue(settings[setting.key])
             else:
                 label.setText(f"{setting.label} ({window.display_unit})")
@@ -523,13 +570,19 @@ class ShapeSettingsPanel(QWidget):
             self.form.removeRow(0)
         self.kind, self.fields = kind, {}
         for setting in SHAPES.get(kind, ()):
+            if setting.is_flag or setting.is_text:
+                field = self._other_field(setting)
+                label = QLabel("" if setting.is_flag else setting.label)
+                self.form.addRow(label, field)
+                self.fields[setting.key] = (label, field)
+                continue
             if setting.is_count:
                 field = QSpinBox()
                 field.setRange(setting.low, setting.high)
             elif setting.is_angle:
                 field = QDoubleSpinBox()
                 field.setDecimals(1)
-                field.setSingleStep(5.0)
+                field.setSingleStep(0.5 if setting.key == "turns" else 5.0)
                 field.setRange(setting.low, setting.high)
             else:
                 field = QDoubleSpinBox()
@@ -537,15 +590,44 @@ class ShapeSettingsPanel(QWidget):
                 field.setSingleStep(0.1)
                 field.setRange(0.0, 1e9)
             field.setKeyboardTracking(False)
-            field.valueChanged.connect(lambda value, key=setting.key, count=setting.is_count or setting.is_angle:
+            field.valueChanged.connect(lambda value, key=setting.key, count=not setting.is_length:
                                        self._changed(key, value, count))
             label = QLabel(setting.label)
             self.form.addRow(label, field)
             self.fields[setting.key] = (label, field)
 
+    def _other_field(self, setting):
+        """A box for words, a font or on and off."""
+        key = setting.key
+        if setting.is_flag:
+            field = QCheckBox(setting.label)
+            field.toggled.connect(lambda on: self._changed(key, on, True))
+        elif key == "font":
+            field = font_box()
+            field.activated.connect(lambda _index: self._changed(key, field.currentFont().family(), True))
+        else:
+            field = QLineEdit()
+            field.setMaxLength(int(setting.high))
+            field.editingFinished.connect(lambda: self._typed(key, field.text()))
+        return field
+
+    def _typed(self, key, text):
+        shown = self.window.shape_sizer.settings()
+        if shown is not None and shown[1].get(key) != text:  # also called when the box is only left
+            self._changed(key, text, True)
+
     def _changed(self, key, value, count):
         self.window.apply_shape_setting(
             key, value if count else value * self.window._unit_to_meters(self.window.display_unit))
+
+
+def font_box() -> QFontComboBox:
+    """The fonts of this computer, narrow enough for the side panels."""
+    box = QFontComboBox()
+    box.setEditable(False)
+    box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    box.setMinimumContentsLength(8)
+    return box
 
 
 def draw_in_view_box() -> QCheckBox:

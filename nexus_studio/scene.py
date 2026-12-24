@@ -4302,6 +4302,9 @@ class Scene:
             raise SceneError(str(exc)) from exc
         if kind in LINE_SHAPES:
             from .splines import shape_line
+            if kind == "text" and not s["font"]:
+                from .line_shapes import usual_font
+                s["font"] = usual_font()
             vertices, spline = shape_line(kind, s)
             obj = self._add_object(name, MeshData(vertices, []))
             obj.spline, obj.shape = spline, shape_record(kind, s, vertices, [])

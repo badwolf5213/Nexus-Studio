@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, deforms, groups, joining, line_models, lofts, mirrors, poly_tools, splines, sweeps, symmetry
+from . import arrays, deforms, groups, joining, line_corners, line_models, lofts, mirrors, poly_tools, splines, sweeps, symmetry
 from .viewport_render import rotate_object_world, translate_object_world
 
 
@@ -982,6 +982,10 @@ class OperationEngine:
         def delete_spline_points(scene: Scene, args: Mapping[str, Any]):
             count = splines.delete_points(scene, args["object_id"], args["points"])
             return (), {"object_id": args["object_id"], "deleted_points": count}
+
+        def fillet_spline_points(scene: Scene, args: Mapping[str, Any]):
+            count = line_corners.fillet_points(scene, args["object_id"], args["points"], args["radius"])
+            return (), {"object_id": args["object_id"], "rounded_corners": count}
 
         def set_spline_closed(scene: Scene, args: Mapping[str, Any]):
             splines.set_closed(scene, args["object_id"], bool(args["closed"]), args.get("points"))
@@ -2059,6 +2063,7 @@ class OperationEngine:
              set_spline_handles, ("object_id",)),
             ("insert_spline_point", {"object_id", "segment", "amount"}, set(), insert_spline_point, ("object_id",)),
             ("delete_spline_points", {"object_id", "points"}, set(), delete_spline_points, ("object_id",)),
+            ("fillet_spline_points", {"object_id", "points", "radius"}, set(), fillet_spline_points, ("object_id",)),
             ("set_spline_closed", {"object_id", "closed"}, {"points"}, set_spline_closed, ("object_id",)),
             ("set_spline_steps", {"object_id", "steps"}, set(), set_spline_steps, ("object_id",)),
             ("extrude_spline", {"object_id", "amount"}, {"segments", "cap_start", "cap_end"},

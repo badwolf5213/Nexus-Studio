@@ -109,7 +109,7 @@ class ToolRow(QWidget):
         self.points = button("Edit Points", "Show the points of this line, to select and drag them",
                              lines.toggle_points)
         self.point_type = QToolButton()
-        self.point_type.setText("Point Type")
+        self.point_type.setText("Type")
         self.point_type.setToolTip("Choose how the line bends at the selected points")
         self.point_type.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.point_type)
@@ -118,7 +118,7 @@ class ToolRow(QWidget):
             menu.addAction(label, lambda chosen=kind: lines.set_type(chosen)).setToolTip(tip)
         self.point_type.setMenu(menu)
         layout.addWidget(self.point_type)
-        self.add_point = button("Add Point", "Click on the line to add points. It keeps its form", lines.toggle_adding)
+        self.add_point = button("Add", "Click on the line to add points. It keeps its form", lines.toggle_adding)
         self.delete_point = button("Delete", "Remove the selected points", lines.delete_points, checkable=False)
         self.close_line = button("Close Line", "Join the last point to the first", self._close_line, checkable=False)
         self.attach = button("Attach", "Click other lines to make them part of this one. "
@@ -212,6 +212,15 @@ class ToolRow(QWidget):
         self.part_exact = panel_button("Exact Values", "Type the position, turn or size of the selected part",
                                        self.part_panel)
         layout.addWidget(self.part_exact)
+        self.fillet_radius = QDoubleSpinBox()
+        self.fillet_radius.setPrefix("Radius ")
+        self.fillet_radius.setDecimals(3)
+        self.fillet_radius.setKeyboardTracking(False)
+        self.fillet_radius.setToolTip("How round Round Off makes the selected corners. Dragging fills this in")
+        self.fillet_radius.valueChanged.connect(self._fillet_radius)
+        layout.addWidget(self.fillet_radius)
+        self.round_off = button("Round Off", "Give the selected corners this radius",
+                                window.drag_tools.round_off, checkable=False)
         self.connect_segments = QSpinBox()
         self.connect_segments.setRange(1, 64)
         self.connect_segments.setPrefix("Segments ")
@@ -369,6 +378,26 @@ class ToolRow(QWidget):
         for panel in (self.select, self.tidy):
             panel.menu().actions()[0].defaultWidget().refresh()
 
+    def _fillet_radius(self, value: float):
+        if not self._loading:
+            self.window.drag_tools.radius = value * self.window._unit_to_meters(self.window.display_unit)
+
+    def _refresh_fillet(self, window):
+        tools = window.drag_tools
+        for made in (self.fillet_radius, self.round_off):
+            made.setVisible(tools.tool == "fillet")
+        if tools.tool != "fillet":
+            return
+        factor, self._loading = window._unit_to_meters(window.display_unit), True
+        self.fillet_radius.setRange(0.001, 100_000.0 / factor)
+        self.fillet_radius.setSingleStep(0.05 / factor)
+        self.fillet_radius.setSuffix(f" {window.display_unit}")
+        self.fillet_radius.setValue(tools.radius / factor)
+        self._loading = False
+        self.round_off.setEnabled(bool(tools._parts()[1]))
+        for made in (self.points, self.point_type, self.add_point, self.delete_point, self.close_line):
+            made.setVisible(False)
+
     def _deform(self, tool: str):
         if self.window.drag_tools.tool != tool:
             self.window.drag_tools.toggle(tool)
@@ -512,6 +541,7 @@ class ToolRow(QWidget):
         name = maker["parameters"]["section"] if maker else ""
         self.section.setText(f"Section: {SECTIONS[name][0] if name in SECTIONS else 'Your Own'}")
         self._refresh_parts(window, whole, line_chosen)
+        self._refresh_fillet(window)
         deforming = self._refresh_deform(window, whole, line_chosen)
         deforming = self._refresh_mirror(window, whole, chosen) or deforming
         deforming = self._refresh_array(window, whole, chosen) or deforming
@@ -522,7 +552,7 @@ class ToolRow(QWidget):
         if whole:
             self.soft.setVisible(False)  # works on points, edges and polygons
         if line_chosen:
-            self.soft.setVisible(editing and not drawing)  # works on points
+            self.soft.setVisible(editing and not drawing and window.drag_tools.tool is None)  # works on points
             self.percent.setVisible(False)
             self.angle.setVisible(False)  # also in Snap Settings; the line tools need the room
         for made in (window.snap_toggle, window.snap_spacing):

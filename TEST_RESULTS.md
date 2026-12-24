@@ -1,5 +1,16 @@
 # Test results
 
+## Ellipse, Polygon, Star, Helix and Text lines, and Fillet (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,048 run, 1,048 passed, 0 failed, 0 skipped**. 21 tests are new, in `test_line_shapes.py`.
+- Form and size of every shape, rounded corners, a Helix that turns both ways and narrows, and saving. A Sweep along the Helix and extruded shapes and letters are closed; the hole of an O stays open.
+- Fillet: exact arcs, sharp and tilted corners, several corners at once, a radius that is too large, open lines, and several lines in one object, with undo.
+- Simulated drawing in five views, and dragging Fillet, the Radius box, the right-click menu, the panel settings, a missing font and Cancel.
+- Found and fixed: a Helix with much Bias dipped slightly, and the row of buttons became too wide.
+- The shapes, a spring, solid letters, a Fillet drag and the panels were checked by eye in hidden pictures.
+
+Nobody has tried these in the running app yet.
+
 ## Tube, Pyramid, Prism, Wedge and Rounded Box (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,027 run, 1,027 passed, 0 failed, 0 skipped**. 6 tests are new, in `test_shapes.py` and `test_shape_drawing.py`.

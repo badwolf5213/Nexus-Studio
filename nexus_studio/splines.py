@@ -201,7 +201,11 @@ def _arc(radius: float, start: float, sweep: float) -> list:
 
 
 def shape_line(kind: str, s: Mapping[str, float]) -> tuple[list, dict[str, Any]]:
-    """Return (vertices, line data) of a rectangle, circle or arc lying flat around its middle."""
+    """Return (vertices, line data) of a line shape around its middle. All but the Helix lie flat."""
+    if kind not in ("rectangle", "circle", "arc"):
+        from .line_shapes import points_of
+        points, spline = points_of(kind, s)
+        return list(map(tuple, points.reshape(-1, 3).tolist())), spline
     if kind == "circle":
         found = _arc(s["radius"], 0.0, 2 * math.pi)
         found = [(found[0][0], found[-1][1], found[0][2]), *found[1:-1]]

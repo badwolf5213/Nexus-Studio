@@ -33,7 +33,7 @@ The mesh work is in `poly_tools.py` (no Qt); the buttons, the Polygon Tools box 
 
 ## Lines and curves (2026-12-24)
 
-Create > Lines and Curves draws a Line, Rectangle, Circle or Arc. A line is an object without faces whose `spline` holds the point types, whether it is closed, and its steps. Its mesh keeps three vertices per point: the point, its incoming handle and its outgoing handle, so moving, pivots, undo and saving work as for any object. The math is in `splines.py`, drawing in `line_drawing.py`, and editing in `line_tools.py`. Tools that need a surface go through `groups.meshes_of`, which leaves lines out; `groups.contents_of` includes them. Lines are painted over the view, so models never hide them, and a line without Extrude cannot be exported.
+Create > Lines and Curves draws a Line, Rectangle, Circle, Arc, Ellipse, Polygon, Star, Helix or Text. A line is an object without faces whose `spline` holds the point types, whether it is closed, and its steps. Its mesh keeps three vertices per point: the point, its incoming handle and its outgoing handle, so moving, pivots, undo and saving work as for any object. The math is in `splines.py`, drawing in `line_drawing.py`, and editing in `line_tools.py`. Tools that need a surface go through `groups.meshes_of`, which leaves lines out; `groups.contents_of` includes them. Lines are painted over the view, so models never hide them, and a line without Extrude cannot be exported.
 
 Extrude (`line_models.py`) is the first modifier of a line. The model is worked out from the line each time and remembered, so `SceneObject.shown_mesh()` is the one way to get what an object shows; never use `obj.mesh` for that. `groups.surfaces_of` lists everything with a surface, and `groups.meshes_of` only what has polygons to edit. The Extrude modifier keeps its direction, so the pivot can turn without changing the model. The arrow is the "raise" tool in `drag_tools.py`.
 
@@ -46,6 +46,14 @@ Sweep is the third first modifier. The math is in `sweeps.py`, the Modify tab se
 Finished line models are remembered up to a total number of polygons (`_Remembered` in `line_models.py`), because every edit checks all of them.
 
 Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab settings in `loft_tools.py`, and the handles are the "loft" tool in `drag_tools.py`. The line is the path, and `shapes` holds copies of the picked lines, each with a place in percent, a size and an angle, always in the order of the path. Shapes with equally many hard corners are matched corner to corner; others by the way around, turned so they twist least. The polygons along the path come from `_skin` in `sweeps.py`, which Sweep uses too. Levels near a tight corner are left out, so the model does not fold there. Differences from 3ds Max: the path is always selected first (no Get Path), new shapes find their own place (start, end, then the largest gap), shapes line up by themselves, and the Scale, Twist, Teeter, Bevel and Fit curves, Contour off, and shapes moved off the path are missing.
+
+## Ellipse, Polygon, Star, Helix and Text lines, and Fillet (2026-12-24)
+
+The points of the shapes come from `line_shapes.py`; settings, drawing, the Size squares and saving work as for the other line shapes. `Setting` in `shapes.py` can now also be on/off or words. Fillet is in `line_corners.py`, and the Polygon and Star use the same math for their rounding. Its handle is the "fillet" tool in `drag_tools.py`.
+
+Differences from 3ds Max: the Polygon stands on a flat side and a Star points up. The Helix sits around its middle, not on its base point, and starts with three turns. Its Bias is a percentage. The size of Text is the height of its capital letters. Text is one line; there is no underline, line spacing or alignment. Fillet shows its Radius, stops when it reaches the next point, and leaves corners next to a curve alone. A rounding cannot be changed afterward except with Undo.
+
+Text needs its font only when it is changed. On a computer without that font the letters stay as they are, and changing them asks for another font. Projects with these shapes open in older versions as ordinary lines. The 3D Text box still makes a finished model from a font file.
 
 ## Tube, Pyramid, Prism, Wedge and Rounded Box (2026-12-24)
 

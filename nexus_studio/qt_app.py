@@ -75,7 +75,7 @@ from .mirror_tools import SymmetryPanel
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
 from .line_tools import LinePanel, LineTools, line_weights
-from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box
+from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box, font_box
 from .soft_selection import (
     SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
 )
@@ -1653,6 +1653,7 @@ class NexusMainWindow(QMainWindow):
             "create/name": self.create_name,
             "create/draw_in_view": self.draw_in_view,
             "line/click_type": self.line_click_type,
+            "line/text": self.line_text,
             "line/radius": self.line_radius,
             "line/sides": self.line_sides,
             "text/content": self.text_content,
@@ -3406,7 +3407,13 @@ class NexusMainWindow(QMainWindow):
                 ("Line", "line", "Click for corners, press and drag for curves. Click the first point to close it"),
                 ("Rectangle", "rectangle", "Drag from corner to corner. Ctrl makes a square"),
                 ("Circle", "circle", "Drag from the middle outward"),
-                ("Arc", "arc", "Drag from end to end, then move the mouse to bend it and click"))):
+                ("Arc", "arc", "Drag from end to end, then move the mouse to bend it and click"),
+                ("Ellipse", "ellipse", "An oval. Drag from corner to corner"),
+                ("Polygon", "polygon", "Drag from the middle outward. The Modify tab sets how many sides it has"),
+                ("Star", "star", "Drag from the middle to a tip, then move the mouse for the inner corners and click"),
+                ("Helix", "helix", "A spiral for springs and spiral stairs. Drag the bottom circle, then move the "
+                                   "mouse up and click. Sweep turns it into a model"),
+                ("Text", "text", "Letters as lines, for signs. Drag from the middle outward. Extrude makes them solid"))):
             button = QPushButton(label)
             button.setToolTip(tip)
             button.clicked.connect(lambda checked=False, chosen=kind: self.shape_drawing.start(chosen))
@@ -3415,8 +3422,17 @@ class NexusMainWindow(QMainWindow):
         self.line_click_type.addItem("Corner", "corner")
         self.line_click_type.addItem("Smooth", "smooth")
         self.line_click_type.setToolTip("What a click makes while drawing a Line. Dragging always makes a curve")
-        spline_grid.addWidget(QLabel("A click makes"), 2, 0)
-        spline_grid.addWidget(self.line_click_type, 2, 1)
+        spline_grid.addWidget(QLabel("A click makes"), 5, 0)
+        spline_grid.addWidget(self.line_click_type, 5, 1)
+        self.line_text = QLineEdit("Text")
+        self.line_text.setMaxLength(256)
+        self.line_text.setToolTip("What the Text button writes. You can change it later in the Modify tab")
+        self.line_font = font_box()
+        self.line_font.setToolTip("The font of the Text button. You can change it later in the Modify tab")
+        spline_grid.addWidget(QLabel("Text"), 6, 0)
+        spline_grid.addWidget(self.line_text, 6, 1)
+        spline_grid.addWidget(QLabel("Font"), 7, 0)
+        spline_grid.addWidget(self.line_font, 7, 1)
         layout.addWidget(CollapsibleSection.from_group(splines, expanded=True))
         line_group = QGroupBox("Straight Tube")
         line_form = QFormLayout(line_group)

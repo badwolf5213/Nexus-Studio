@@ -23,14 +23,26 @@ _LONGEST = 100_000.0
 class Setting:
     key: str
     label: str
-    default: float | int
-    low: float | int = 0.0001
+    default: float | int | bool | str
+    low: float | int = 0.0001  # for words: the fewest and most letters
     high: float | int = _LONGEST
-    is_angle: bool = False  # degrees, or percent, instead of meters
+    is_angle: bool = False  # degrees, percent or turns, instead of meters
+
+    @property
+    def is_flag(self) -> bool:
+        return isinstance(self.default, bool)
+
+    @property
+    def is_text(self) -> bool:
+        return isinstance(self.default, str)
 
     @property
     def is_count(self) -> bool:
-        return isinstance(self.default, int)
+        return isinstance(self.default, int) and not self.is_flag
+
+    @property
+    def is_length(self) -> bool:
+        return isinstance(self.default, float) and not self.is_angle
 
 
 def _count(key, label, default, low, high):
@@ -82,8 +94,21 @@ SHAPES: dict[str, tuple[Setting, ...]] = {
     "circle": (Setting("radius", "Radius", 0.5),),
     "arc": (Setting("radius", "Radius", 0.5), Setting("start", "From (\u00b0)", 0.0, 0.0, 360.0, True),
             Setting("end", "To (\u00b0)", 180.0, 0.0, 360.0, True)),
+    "ellipse": (Setting("width", "Width", 1.0), Setting("depth", "Length", 0.6)),
+    "polygon": (Setting("radius", "Radius", 0.5), _count("sides", "Sides", 6, 3, 100),
+                Setting("corner_radius", "Corner radius", 0.0, 0.0)),
+    "star": (Setting("radius", "Tip radius", 0.5), Setting("inner_radius", "Inner radius", 0.25),
+             _count("points", "Points", 5, 3, 100), Setting("twist", "Twist (\u00b0)", 0.0, -180.0, 180.0, True),
+             Setting("tip_rounding", "Tip rounding", 0.0, 0.0), Setting("inner_rounding", "Inner rounding", 0.0, 0.0)),
+    "helix": (Setting("radius", "Bottom radius", 0.5), Setting("top_radius", "Top radius", 0.5, 0.0),
+              Setting("height", "Height", 1.0, 0.0), Setting("turns", "Turns", 3.0, 0.05, 100.0, True),
+              Setting("bias", "Bias (%)", 0.0, -100.0, 100.0, True), Setting("clockwise", "Clockwise", False)),
+    # ``size`` is the height of a capital letter; without a font the one of the program is used
+    "text": (Setting("text", "Text", "Text", 1, 256), Setting("font", "Font", "", 0, 256),
+             Setting("size", "Letter height", 0.5), Setting("spacing", "Spacing (%)", 100.0, 50.0, 400.0, True),
+             Setting("bold", "Bold", False), Setting("italic", "Italic", False)),
 }
-LINE_SHAPES = ("rectangle", "circle", "arc")  # these are lines without polygons, see splines.py
+LINE_SHAPES = ("rectangle", "circle", "arc", "ellipse", "polygon", "star", "helix", "text")  # these are lines without polygons, see splines.py
 
 
 def shape_name(kind: str) -> str:
@@ -105,6 +130,18 @@ def fitted_settings(kind: str, values: Mapping[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for setting in SHAPES[kind]:
         value = values.get(setting.key, setting.default)
+        if setting.is_flag:
+            if type(value) is not bool:
+                raise ValueError(f"{setting.label} must be on or off")
+            result[setting.key] = value
+            continue
+        if setting.is_text:
+            if not isinstance(value, str) or not value.isprintable():
+                raise ValueError(f"{setting.label} must be one line of ordinary characters")
+            if not setting.low <= len(value.strip()) or len(value) > setting.high:
+                raise ValueError(f"{setting.label} needs from {setting.low} to {setting.high} characters")
+            result[setting.key] = value
+            continue
         if setting.is_count:
             if type(value) is not int:
                 raise ValueError(f"{setting.label} must be a whole number")
@@ -123,6 +160,9 @@ def fitted_settings(kind: str, values: Mapping[str, Any]) -> dict[str, Any]:
         result["rounding"] = min(result["rounding"], 0.49 * min(result[key] for key in ("width", "depth", "height")))
     elif kind == "rectangle":
         result["corner_radius"] = min(result["corner_radius"], result["width"] / 2, result["depth"] / 2)
+    elif kind in ("polygon", "star"):
+        from .line_shapes import fit_rounding
+        fit_rounding(kind, result)
     if _face_count(kind, result) > MAX_FACES:
         raise ValueError(f"That many segments would make more than {MAX_FACES:,} polygons. Use fewer.")
     return result
@@ -333,6 +373,26 @@ def size_handles(kind: str, s: Mapping[str, Any]) -> tuple[SizeHandle, ...]:
                 SizeHandle("depth", "Length", (0.0, -s["depth"] / 2, 0.0), front, 2.0),
                 SizeHandle("corner_radius", "Corner radius", (s["width"] / 2 - s["corner_radius"], s["depth"] / 2, 0.0),
                            (-1.0, 0.0, 0.0), 1.0))
+    if kind == "ellipse":
+        return (SizeHandle("width", "Width", (s["width"] / 2, 0.0, 0.0), x, 2.0),
+                SizeHandle("depth", "Length", (0.0, -s["depth"] / 2, 0.0), front, 2.0))
+    if kind == "polygon":  # a corner, and where the rounding of the next one along the bottom starts
+        half = math.pi / s["sides"]
+        low, reach = -s["radius"] * math.cos(half), math.tan(half)
+        out = (math.sin(half), -math.cos(half), 0.0)
+        return (SizeHandle("radius", "Radius", (s["radius"] * out[0], low, 0.0), out, 1.0),
+                SizeHandle("corner_radius", "Corner radius", (s["corner_radius"] * reach - s["radius"] * out[0], low, 0.0),
+                           x, 1.0 / reach))
+    if kind == "star":
+        turn = math.pi / 2.0 - math.pi / s["points"] + math.radians(s["twist"])  # the inner corner right of the top
+        out = (math.cos(turn), math.sin(turn), 0.0)
+        return (SizeHandle("radius", "Tip radius", (0.0, s["radius"], 0.0), (0.0, 1.0, 0.0), 1.0),
+                SizeHandle("inner_radius", "Inner radius", tuple(s["inner_radius"] * part for part in out), out, 1.0))
+    if kind == "helix":
+        return (SizeHandle("radius", "Bottom radius", (s["radius"], 0.0, -s["height"] / 2), x, 1.0),
+                SizeHandle("top_radius", "Top radius", (0.0, -s["top_radius"], s["height"] / 2), front, 1.0), _top(s))
+    if kind == "text":
+        return (SizeHandle("size", "Letter height", (0.0, s["size"] / 2, 0.0), (0.0, 1.0, 0.0), 2.0),)
     if kind == "arc":  # in the middle of the arc
         middle = math.radians(s["start"] + ((s["end"] - s["start"]) % 360.0 or 360.0) / 2.0)
         out = (math.cos(middle), math.sin(middle), 0.0)

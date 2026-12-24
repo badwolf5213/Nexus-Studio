@@ -153,7 +153,7 @@ class ShapeTests(unittest.TestCase):
         self.assertIsNone(Scene.from_dict(data).objects[capsule.id].shape)
 
     def test_size_handles_sit_on_the_surface(self):
-        for kind in SHAPES:
+        for kind in set(SHAPES) - {"text"}:  # that one needs the window; see test_line_shapes.py
             scene = Scene()
             obj = scene.add_shape(kind, "Shape", {})
             low, high = object_bounds(scene, obj.id)

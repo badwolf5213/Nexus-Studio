@@ -20,6 +20,7 @@ from .array_tools import TIP as ARRAY_TIP, ArrayTool
 from .deform_tools import TIPS as DEFORM_TIPS, WORDS as DEFORM_WORDS, DeformHandles
 from .deforms import NAMES as DEFORMS
 from .groups import selection_target
+from .line_corners import corners, largest, round_corners
 from .line_models import LEAST, lathe_places, surface_maker, with_maker
 from .loft_tools import nearest_place
 from .lofts import MAX_ANGLE, changed, loft_places, loft_track, room
@@ -28,7 +29,7 @@ from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
 from .poly_tool_panels import TargetWeld
 from .poly_tools import connect_edges, edge_places, slide_room
 from .shape_drawing import _START, _size, _travel_along
-from .splines import curves
+from .splines import controls, curves, record
 from .sweeps import CUSTOM, measure, resized, sweep_places
 from .viewport_render import _transform_point, object_world_matrix, pick_scene, project_world_point
 
@@ -48,6 +49,8 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
     "connect": ("Connect", "edge", "Put new edges between the selected ones. Ring selects edges that fit together",
                 "Drag the orange square to slide the new edges. Segments sets how many there are."),
     "target": ("Target Weld", "vertex", "Join two points", "Drag a point onto another one, or click one and then the other."),
+    "fillet": ("Fillet", "vertex", "Round off the selected corners of this line",
+               "Drag the orange square away from the corner, or drag any corner up. Ctrl + click selects more corners."),
     "raise": ("Extrude", "object", "Give this line a height, so it becomes a model",
               "Drag the orange arrow. The line stays, so you can still change its points and size."),
     "lathe": ("Lathe", "object", "Spin this line around an axis, for vases, glasses and table legs",
@@ -75,7 +78,7 @@ _MAKERS = {"amount": "extrude", "axis": "lathe", "degrees": "lathe", "size": "sw
 _LOFT = {"place": "place", "loft_size": "scale", "loft_angle": "angle"}  # handle -> setting of a shape
 _KEPT = ("amount", "degrees", "size", "angle", "slide", *_LOFT)  # these start from the value they have
 _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer",
-          "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide",
+          "fillet": "Radius", "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide",
           "offset": "Offset", "plane": "Mirror",
           "place": "Place", "loft_size": "Size", "loft_angle": "Angle"}
 _ARROWS = ("extrude", "height", "amount")
@@ -93,6 +96,7 @@ class DragTools:
         self.drag = None
         self._last = None  # the newest Bevel or Connect, while it can still be changed
         self.segments, self.pinch = 1, 0.0  # of Connect
+        self.radius = 0.1  # of Fillet, in meters
         self.weld = TargetWeld(window)
         self.deforms = DeformHandles(window)
         self.mirror = MirrorTool(window)
@@ -105,9 +109,9 @@ class DragTools:
         scene = self.window.scene
         if scene.selection_mode != TOOLS[tool][1]:
             return False
-        if tool == "target":  # lines have points of their own kind
+        if tool in ("target", "fillet"):  # lines have points of their own kind
             obj = scene.objects.get(scene.component_object_id)
-            return obj is not None and obj.spline is None
+            return obj is not None and (obj.spline is None) == (tool == "target")
         if tool in ("mirror", "array"):
             return bool(self.mirror.selected())
         if tool in DEFORMS or tool == "symmetry":
@@ -139,6 +143,8 @@ class DragTools:
                 self.set_tool("mirror")
             return
         line = self._line()
+        if wanted == "fillet" and line is not None and self.window.scene.selection_mode != "vertex":
+            self.window.set_edit_level("vertex")
         if wanted in _FOR_LINES and line is not None:
             if self.window.scene.selection_mode != "object":
                 self.window.set_edit_level("object")
@@ -252,6 +258,27 @@ class DragTools:
             self._connect(self.window.scene.objects[obj.id], last["mesh"], last["parts"], last["slide"])
             self.window._refresh_transform_preview()
 
+    # -- Fillet --------------------------------------------------------------
+
+    def round_off(self):
+        """The button: give the selected corners the typed radius."""
+        obj, parts = self._parts()
+        if self.tool == "fillet" and parts:
+            self.window._run("fillet_spline_points", {"object_id": obj.id, "points": parts, "radius": self.radius})
+
+    def _corner_at(self, canvas, point: QPointF) -> bool:
+        """Select the point of the line under the mouse, unless it is one of the selected ones."""
+        window, lines = self.window, self.window.line_tools
+        obj = lines.editing()
+        number = lines.point_at(canvas, obj, point)
+        if number is None:
+            return False
+        if number not in lines.numbers():
+            window.scene.set_component_selection(obj.id, "vertex", [3 * number])
+            window.mark_dirty()
+            window.refresh_scene()
+        return True
+
     # -- the section of Sweep ----------------------------------------------
 
     def set_section(self, name: str):
@@ -343,7 +370,7 @@ class DragTools:
             return
         line, other = self._line(), self.window.scene.objects.get(object_id)
         if other is None or other.spline is None or other is line:
-            self.window.statusBar().showMessage("Click another line, rectangle, circle or arc.", 6000)
+            self.window.statusBar().showMessage("Click another line or line shape.", 6000)
             return
         if self.tool == "loft":
             self._shape_picked(line, object_id)
@@ -416,6 +443,8 @@ class DragTools:
         obj = scene.objects.get(scene.component_object_id)
         if obj is None or self.tool is None or not self.fits(self.tool):
             return None, []
+        if self.tool == "fillet":
+            return obj, list(corners(controls(obj.mesh.vertices), obj.spline, self.window.line_tools.numbers()))
         return obj, list(scene.selected_edges if TOOLS[self.tool][1] == "edge" else scene.selected_face_indices)
 
     def _places(self):
@@ -431,6 +460,10 @@ class DragTools:
         if self.tool in MIRRORS:
             return self.mirror.places() if self.tool == "mirror" else self.symmetry.places()
         points, faces = obj.mesh.vertices, obj.mesh.faces
+        if self.tool == "fillet":  # on the last selected corner, along the stretch after it
+            corner = corners(controls(points), obj.spline, parts)[parts[-1]]
+            return [("fillet", tuple(corner.spot.tolist()), tuple((corner.ahead * corner.reach).tolist())),
+                    ("fillet", tuple(corner.spot.tolist()), tuple((corner.back * corner.reach).tolist()))]
         if self.tool == "raise":  # in the middle of the end that moves
             line = np.concatenate([part.points for part in curves(points, obj.spline)])
             settings = self._made(obj, "extrude") or {"amount": 0.0, "direction": (0, 0, 1)}
@@ -540,9 +573,9 @@ class DragTools:
                     if length < 1e-6:
                         dx, dy, length = (1.0, 0.0, 1.0) if what.endswith("size") else (0.0, -1.0, 1.0)
                     spot = (middle[0][0] + least * dx / length, middle[0][1] + least * dy / length)
-            elif what == "chamfer" and found:
+            elif what in ("chamfer", "fillet") and found:
                 continue  # one of the two sides is enough
-            elif what == "chamfer" and _travel_along(canvas, world, along, QPointF(), QPointF(1, 1)) is None:
+            elif what in ("chamfer", "fillet") and _travel_along(canvas, world, along, QPointF(), QPointF(1, 1)) is None:
                 if (what, place, direction) != places[-1]:
                     continue  # the other side is easier to see
             found.append((what, spot, foot, world, along))
@@ -567,6 +600,14 @@ class DragTools:
         what = None if self.picking else self.handle_at(canvas, point)
         if what is not None:
             self._begin(canvas, what, point, True)
+            return True
+        if self.tool == "fillet":
+            if not self._corner_at(canvas, point):
+                return False
+            if self.window.line_tools.numbers()[-1] not in self._parts()[1]:
+                self.window.statusBar().showMessage(
+                    "Fillet needs a corner with a straight piece on both sides.", 6000)
+            self._begin(canvas, "fillet", point, False)
             return True
         scene, mode = self.window.scene, TOOLS[self.tool][1]
         try:
@@ -625,11 +666,14 @@ class DragTools:
             settings = self._made(obj, _MAKERS[what]) or {}
             begin = (settings[measure(settings)] if what == "size" else
                      settings["shapes"][self.loft_shape][_LOFT[what]] if what in _LOFT else settings.get(what, 0.0))
-        self.drag = {"canvas": canvas, "what": what, "modifiers": obj.modifiers, "start": point, "world": found[3], "along": found[4],
+        self.drag = {"canvas": canvas, "what": what, "spline": obj.spline,
+                     "points": list(window.scene.selected_vertex_indices), "modifiers": obj.modifiers, "start": point, "world": found[3], "along": found[4],
                      "on_handle": on_handle, "object": obj, "shown": obj.mesh, "base": base, "parts": parts,
                      "height": height, "value": begin if what in _KEPT else 0.0, "begin": begin,
                      "edges": list(window.scene.selected_edges), "moving": False}
-        if what == "deform":
+        if what == "fillet":
+            self.drag["most"] = largest(controls(base.vertices), obj.spline, parts)
+        elif what == "deform":
             self.deforms.begin(self.drag, part)
         elif what == "array":
             self.array.begin(self.drag, part)
@@ -672,6 +716,8 @@ class DragTools:
         if what == "slide":
             return "connect_edges", {**target, "edges": [list(edge) for edge in drag["parts"]],
                                      "segments": self.segments, "pinch": self.pinch, "slide": value}
+        if what == "fillet":
+            return ("fillet_spline_points", {**target, "points": drag["parts"], "radius": value}) if value > 0.0 else None
         if what == "chamfer":
             return ("bevel_selected_edges", {**target, "edges": [list(edge) for edge in drag["parts"]], "width": value,
                                              "segments": self.window.bevel_segments.value()}) if value > 0.0 else None
@@ -776,8 +822,13 @@ class DragTools:
             return
         if drag["what"] in ("size", "loft_size"):  # never thinner than a tenth of a millimeter, or one percent
             value = max(0.01 if self._in_percent() else 0.0001, value)
-        if drag["what"] in ("inset", "chamfer"):
+        if drag["what"] in ("inset", "chamfer", "fillet"):
             value = max(0.0, value)
+        if drag["what"] == "fillet":
+            drag["value"] = min(value, drag["most"])
+            self._preview_fillet(drag)
+            window._refresh_transform_preview()
+            return
         if drag["what"] in _MAKERS:
             drag["value"] = value
             settings = ({"shapes": changed(self._loft_shapes(), self.loft_shape, **{_LOFT[drag["what"]]: value})}
@@ -806,6 +857,16 @@ class DragTools:
             window.scene.selected_edges = []  # their numbers do not fit the preview
         window._refresh_transform_preview()
 
+    def _preview_fillet(self, drag):
+        obj, scene = drag["object"], self.window.scene
+        self._restore()
+        if drag["value"] > 0.0:
+            points, types, parts, fresh = round_corners(controls(drag["base"].vertices), drag["spline"],
+                                                        dict.fromkeys(drag["parts"], drag["value"]))
+            obj.mesh = replace(drag["base"], vertices=list(map(tuple, points.reshape(-1, 3).tolist())))
+            obj.spline = record(types, steps=drag["spline"]["steps"], parts=parts)
+            scene.selected_vertex_indices = [3 * number for number in fresh]
+
     def _in_percent(self) -> bool:
         """Whether the size of a picked section is being dragged."""
         if self.drag["what"] != "size":
@@ -814,7 +875,9 @@ class DragTools:
 
     def _restore(self):
         self.drag["object"].mesh, self.drag["object"].modifiers = self.drag["shown"], self.drag["modifiers"]
+        self.drag["object"].spline = self.drag["spline"]
         self.window.scene.selected_edges = self.drag["edges"]
+        self.window.scene.selected_vertex_indices = list(self.drag["points"])
         if self.drag["what"] == "offset":
             self.mirror.restore(self.drag)
         if self.drag["what"] == "array":
@@ -850,6 +913,8 @@ class DragTools:
             self._connect(window.scene.objects[drag["object"].id], drag["base"], drag["parts"], drag["value"])
             window._refresh_transform_preview()
             return
+        if drag["what"] == "fillet":
+            self.radius = drag["value"]
         base = replace(drag["base"])  # the operation changes the mesh object itself
         if drag["what"] == "outline":  # the same bevel again, so take back the first one
             window.engine.undo()
