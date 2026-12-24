@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, and drawing lines in 0.1.72. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, and Extrude for lines in 0.1.73. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 439 |
+| Done | 443 |
 | 🟡 Partly | 115 |
 | 🟠 Wrong | 0 |
-| Missing | 852 |
+| Missing | 848 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -625,7 +625,7 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] Tube creation from edges
 - [ ] Wireframe geometry generation
 - [ ] Convert edges to curves
-- [ ] Convert curves to mesh
+- [x] Convert curves to mesh
 - [x] Convert text to mesh
 - [ ] Surface from boundary curves
 - [ ] Patch creation
@@ -1011,16 +1011,16 @@ This is one of the most commonly underestimated areas of modeling software.
 
 ### Curve geometry
 
-- [ ] Curve extrusion
+- [x] Curve extrusion
 - [ ] Curve bevel
 - [ ] Custom bevel profile
 - [ ] Taper object
 - [ ] Fill closed curve
-- [ ] Cap curve ends
+- [x] Cap curve ends
 - [ ] Sweep along curve
 - [ ] Loft curves
 - [ ] Revolve curves
-- [ ] Convert curve to mesh
+- [x] Convert curve to mesh
 - [ ] Convert mesh edges to curve
 
 ---

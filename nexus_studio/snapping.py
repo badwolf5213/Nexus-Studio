@@ -12,6 +12,7 @@ import numpy as np
 
 from .gpu_viewport import MeshDisplayCache, _surface_triangles
 from .soft_selection import world_points
+from .line_models import is_flat
 from .splines import curve
 from .viewport_render import _camera, _world_matrices, hidden_object_ids
 
@@ -43,10 +44,15 @@ class SnapGeometry:
             allowed = True if usable is None else usable.get(obj.id)
             if obj.id in hidden or allowed is None and not whole_surfaces:
                 continue
-            evaluated = bool(obj.modifiers) and not (
-                scene.component_object_id == obj.id and scene.selection_mode in {"vertex", "edge", "face"})
-            mesh = cache.evaluated(obj) if evaluated else obj.mesh
             if obj.spline is not None:
+                # While its own points move, a model made from a line only offers the line.
+                evaluated, by_point = True, allowed is not None and allowed is not True
+            else:
+                evaluated, by_point = bool(obj.modifiers) and not (
+                    scene.component_object_id == obj.id
+                    and scene.selection_mode in {"vertex", "edge", "face"}), False
+            mesh = cache.evaluated(obj) if evaluated else obj.mesh
+            if is_flat(obj) or by_point:
                 self._add_line(obj, matrices[obj.id], allowed, spots, edges)
                 continue
             points = world_points(matrices[obj.id], mesh.vertices)

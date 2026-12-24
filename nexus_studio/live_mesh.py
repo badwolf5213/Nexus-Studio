@@ -16,7 +16,7 @@ import time
 from typing import Any, Mapping
 import uuid
 
-from .groups import meshes_of
+from .groups import surfaces_of
 from .scene import MeshData, Scene, SceneError, SceneObject
 from .smoothing import mesh_corner_normals
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
@@ -72,7 +72,7 @@ def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
     """Copy selected meshes plus lightweight ancestors needed to bake transforms."""
     if scene.units != "meters":
         raise LiveMeshError("Live Mesh snapshots require scene dimensions in meters")
-    ids = meshes_of(scene, scene.selected_object_ids or
+    ids = surfaces_of(scene, scene.selected_object_ids or
                     ([scene.active_object_id] if scene.active_object_id else []))
     if not ids:
         raise LiveMeshError("Select at least one mesh object for Live Mesh preview")
@@ -113,6 +113,7 @@ def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
                 item = ancestor.to_dict()
                 item["mesh"] = MeshData([], []).to_dict()
                 item.pop("spline", None)  # a line only passes its place on to what is linked to it
+                item["modifiers"] = []
                 item["material_id"] = None
                 objects.append(item)
                 copied_ids.add(ancestor_id)
@@ -153,7 +154,7 @@ def build_snapshot(
     material surfaces and embedded RGBA images from the desktop image decoder.
     Rig transfer remains outside this sender.
     """
-    ids = meshes_of(scene, selected_ids or scene.selected_object_ids
+    ids = surfaces_of(scene, selected_ids or scene.selected_object_ids
                     or ([scene.active_object_id] if scene.active_object_id else []))
     if not ids:
         raise LiveMeshError("Select at least one mesh object for Live Mesh preview")
@@ -219,7 +220,7 @@ def build_snapshot(
 
     for obj in objects:
         check_cancelled()
-        mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
+        mesh = obj.shown_mesh()
         matrix = world_matrices[obj.id]
         world_origin = world_origins[obj.id]
         transformed = []

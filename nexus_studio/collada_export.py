@@ -17,7 +17,7 @@ from typing import Mapping
 from .avatar_rig import CLASSIC_JOINTS, CLASSIC_PROFILE_ID, MAX_CLASSIC_JOINTS
 from .avatar_shape import REFERENCE_ID as AVATAR_SHAPE_REFERENCE_ID
 from .avatar_shape import evaluate_parameter_drivers, parameter_map, parameter_catalog
-from .groups import meshes_of
+from .groups import surfaces_of
 from .scene import Scene, SceneError, SceneObject
 from .rigging import SkinBinding
 from .smoothing import mesh_corner_normals
@@ -833,7 +833,7 @@ def export_collada(
     if target_profile not in EXPORT_PROFILES:
         raise ColladaExportError(f"Unknown rigged COLLADA target profile: {target_profile!r}")
     objects = []
-    for object_id in meshes_of(scene, selected):
+    for object_id in surfaces_of(scene, selected):
         if not isinstance(object_id, str) or object_id not in scene.objects:
             raise ColladaExportError(f"Unknown scene object: {object_id}")
         source_obj = scene.objects[object_id]
@@ -857,7 +857,9 @@ def export_collada(
             # Export the immutable bind shape, not a temporary preview pose.
             obj.mesh.vertices = list(obj.skin_binding.rest_vertices)
         if obj.modifiers:
-            obj.mesh = obj.mesh.evaluated(obj.modifiers)
+            obj.mesh = obj.shown_mesh()
+            if obj.spline is not None:  # from here on it is an ordinary mesh
+                obj.modifiers, obj.spline, obj.shape = [], None, None
         if any(len(face) > NLG_COLLADA_MAX_POLYGON_CORNERS for face in obj.mesh.faces):
             raise ColladaExportError(
                 "NLG Viewer cannot import a COLLADA polygon with more than "

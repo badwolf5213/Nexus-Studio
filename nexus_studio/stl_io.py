@@ -9,7 +9,7 @@ from pathlib import Path
 import struct
 import tempfile
 
-from .groups import meshes_of
+from .groups import surfaces_of
 from .scene import MeshData, Scene, SceneError, SceneObject
 from .viewport_render import unlinked_copy
 from .task_control import ProgressCallback, check_cancelled, report_progress
@@ -228,7 +228,7 @@ def export_stl(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
         raise StlFormatError("Selected objects contain duplicate IDs")
     objects: list[SceneObject] = []
     triangle_count = 0
-    for object_id in meshes_of(scene, selected):
+    for object_id in surfaces_of(scene, selected):
         if object_id not in scene.objects:
             raise StlFormatError(f"Unknown scene object: {object_id}")
         obj = unlinked_copy(scene, object_id)

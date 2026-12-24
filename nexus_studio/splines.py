@@ -110,9 +110,10 @@ def curve(vertices, spline: Mapping[str, Any]) -> Curve:
 
 def drawn_vertices(obj) -> list:
     """What an object shows: the points along a line, or the vertices of its mesh after modifiers."""
-    if obj.spline is not None:
+    from .line_models import is_flat
+    if is_flat(obj):
         return list(map(tuple, curve(obj.mesh.vertices, obj.spline).points.tolist()))
-    return (obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh).vertices
+    return obj.shown_mesh().vertices
 
 
 def with_handles(vertex_indices) -> list[int]:

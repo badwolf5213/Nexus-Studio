@@ -13,6 +13,7 @@ from typing import Iterable
 
 from .rigging import weight_color
 from .scene import Scene, SceneObject, Vec3
+from .line_models import is_flat
 from .splines import curve, drawn_vertices
 from .viewport import ViewportState
 
@@ -397,7 +398,9 @@ def unlinked_copy(scene: Scene, object_id: str) -> SceneObject:
 
     obj = SceneObject.from_dict(scene.objects[object_id].to_dict())
     if obj.modifiers:
-        obj.mesh, obj.modifiers = obj.mesh.evaluated(obj.modifiers), []
+        obj.mesh, obj.modifiers = obj.shown_mesh(), []
+        if obj.spline is not None:
+            obj.spline, obj.shape = None, None
     if obj.parent_id is None:
         return obj
     matrix = np.array(_world_matrices(scene)[object_id])
@@ -790,17 +793,17 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
     if scene.active_object_id is not None:
         selected_objects.add(scene.active_object_id)
     for obj in scene.objects.values():
-        if obj.id in hidden or obj.spline is not None:  # lines are painted on top, see line_tools.py
+        if obj.id in hidden or is_flat(obj):  # lines are painted on top, see line_tools.py
             continue
         if obj.id in scene.protected_components:
             # Protection changes edit permissions, not rendering visibility.
             pass
-        mesh = (obj.mesh.evaluated(obj.modifiers)
-                if obj.modifiers and not (scene.component_object_id == obj.id
-                                          and scene.selection_mode in {"vertex", "edge", "face"})
+        mesh = (obj.shown_mesh()
+                if obj.spline is not None or not (scene.component_object_id == obj.id
+                                                  and scene.selection_mode in {"vertex", "edge", "face"})
                 else obj.mesh)
         world_vertices = [_transform_point(matrices[obj.id], point) for point in mesh.vertices]
-        if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
+        if scene.selection_mode == "vertex" and scene.component_object_id == obj.id and obj.spline is None:
             for vertex_index, world_point in enumerate(world_vertices):
                 projected = _project(world_point, camera, width, height)
                 if projected is not None:
@@ -1259,7 +1262,7 @@ def pick_scene(
 
     if mode == "object":  # lines are drawn over everything else, so they are picked first
         lines = [(found.distance, obj.id) for obj in scene.objects.values()
-                 if obj.spline is not None and obj.id not in hidden
+                 if is_flat(obj) and obj.id not in hidden
                  for found in (_near_curve(curve(obj.mesh.vertices, obj.spline), matrices[obj.id],
                                            camera, width, height, x, y),)
                  if found is not None and found.distance <= LINE_REACH]
@@ -1270,7 +1273,7 @@ def pick_scene(
     for obj in scene.objects.values():
         if obj.id in hidden:
             continue
-        mesh = obj.mesh.evaluated(obj.modifiers) if mode == "object" and obj.modifiers else obj.mesh
+        mesh = obj.shown_mesh() if mode == "object" else obj.mesh
         numpy_available, candidate = _pick_object_faces_numpy(
             obj, matrices[obj.id], camera, width, height, x, y, mesh
         )

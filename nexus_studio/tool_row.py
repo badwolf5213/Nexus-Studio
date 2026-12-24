@@ -176,14 +176,17 @@ class ToolRow(QWidget):
         window, scene = self.window, self.window.scene
         whole = scene.selection_mode == "object"
         drawing, editing = self._refresh_lines(window)
+        line_chosen = window.line_tools.chosen() is not None
         chosen = any(item in scene.objects for item in scene.selected_object_ids)
         for tool, made in self.pulls.items():  # each level shows its own tools, so the row stays short
-            made.setVisible(window.drag_tools.fits(tool))
+            made.setVisible(window.drag_tools.fits(tool) and not window.shape_drawing.active)
             made.setChecked(window.drag_tools.tool == tool)
         self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
         self.segments.setVisible(window.drag_tools.tool == "chamfer")
         for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
             made.setVisible(window.drag_tools.tool is None and not drawing)
+        if line_chosen:
+            self.soft.setVisible(editing and not drawing)  # works on points
         if drawing or editing:  # the line's own buttons need the room; Snap Settings has these two as well
             self.angle.setVisible(drawing)
             self.percent.setVisible(False)

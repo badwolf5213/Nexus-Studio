@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .line_models import only_extruded, shifted
 from .scene import Scene, SceneError, SceneObject
 from .shapes import fingerprint
 from .soft_selection import world_points
@@ -61,7 +62,7 @@ def settle(scene: Scene, obj: SceneObject, local) -> bool:
     obj.position, obj.rotation_degrees, obj.scale = position, rotation, scale
     if exact:
         return True
-    if blocker(obj) or obj.modifiers:
+    if blocker(obj) or not only_extruded(obj):
         return False
     rest = np.linalg.solve(np.array(_local_matrix(obj)), local)
     rest[3] = (0.0, 0.0, 0.0, 1.0)
@@ -75,6 +76,7 @@ def settle(scene: Scene, obj: SceneObject, local) -> bool:
 def _shift_mesh(scene: Scene, obj: SceneObject, shift) -> None:
     alive = scene.shape_settings(obj.id) is not None
     obj.mesh.vertices = list(map(tuple, world_points(shift, obj.mesh.vertices).tolist()))
+    obj.modifiers = shifted(obj.modifiers, shift)
     if alive:
         obj.shape = {**obj.shape, "fingerprint": fingerprint(obj.mesh.vertices, obj.mesh.faces)}
     total = shift @ pivot_matrix(obj)
@@ -142,7 +144,7 @@ def _place(scene: Scene, obj: SceneObject, position, rotation=None, scale=None) 
         scale, rescaled = tuple(obj.scale), False
     if not turned and not rescaled and np.array_equal(position, obj.position):
         return False
-    if rescaled and obj.modifiers:
+    if rescaled and not only_extruded(obj):
         raise SceneError(f"{obj.name} is scaled unevenly and has modifiers, whose sizes would change. "
                          "Move its pivot without turning it, or remove the modifiers first")
     old = obj.position, obj.rotation_degrees, obj.scale

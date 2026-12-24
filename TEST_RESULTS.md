@@ -1,5 +1,16 @@
 # Test results
 
+## Extrude for lines (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **853 run, 853 passed, 0 failed, 0 skipped**. 13 tests are new, in `test_line_models.py`.
+- Closed lines became closed models of the exact size, facing outward, whichever way the line was drawn or pulled. Open lines became walls.
+- The model followed changes to points, size and steps, and survived saving, copying, undo and moving or turning the pivot. DAE, OBJ and STL files and Live Mesh data were written from it.
+- Simulated drags of the orange arrow in the Perspective, Top and Front views. The result was checked by eye in hidden pictures.
+- When a line crosses itself, the ends stay open, and the Modify tab says so.
+- Not possible yet: holes, such as a window frame from two outlines.
+
+Nobody has tried this in the running app yet.
+
 ## Lines and curves (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **840 run, 840 passed, 0 failed, 0 skipped**. 18 tests are new, in `test_splines.py`.

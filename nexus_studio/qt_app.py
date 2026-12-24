@@ -58,7 +58,8 @@ from .shapes import SHAPES
 from .attach_tools import AttachTools
 from .axis_tools import AxisTools
 from .group_tools import GroupTools
-from .groups import contents_of, meshes_of, selection_target, selection_targets, with_members
+from .groups import contents_of, selection_target, selection_targets, surfaces_of, with_members
+from .line_models import extrusion, is_flat
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
@@ -688,9 +689,9 @@ class ViewportCanvas(QOpenGLWidget):
             obj = scene.objects.get(projected_face.object_id)
             if obj is None:
                 continue
-            mesh = (obj.mesh.evaluated(obj.modifiers)
-                    if obj.modifiers and not (scene.component_object_id == obj.id
-                                              and scene.selection_mode in {"vertex", "edge", "face"})
+            mesh = (obj.shown_mesh()
+                    if obj.spline is not None or not (scene.component_object_id == obj.id
+                                                      and scene.selection_mode in {"vertex", "edge", "face"})
                     else obj.mesh)
             face_index = projected_face.face_index
             if face_index >= len(mesh.faces):
@@ -1214,6 +1215,8 @@ class ViewportCanvas(QOpenGLWidget):
 
 
 _LINE_HAS_POINTS = "A line has points, but no edges or polygons. Choose Vertex, or click Edit Points."
+_MADE_FROM_LINE = ("This model is made from a line, so its polygons and edges are not editable yet. "
+                   "Right-click it and choose Convert to Editable Poly first.")
 
 
 class NexusMainWindow(QMainWindow):
@@ -1643,6 +1646,10 @@ class NexusMainWindow(QMainWindow):
             "modifier/bevel_segments": self.modifier_bevel_segments,
             "modifier/shell_thickness": self.modifier_shell_thickness,
             "modifier/subdivision_levels": self.modifier_subdivision_levels,
+            "modifier/extrude_amount": self.modifier_extrude_amount,
+            "modifier/extrude_segments": self.modifier_extrude_segments,
+            "modifier/cap_start": self.modifier_cap_start,
+            "modifier/cap_end": self.modifier_cap_end,
         }
         controls.update({f"create/dimension_{axis.lower()}": field
                          for axis, field in zip("XYZ", self.dimensions)})
@@ -3465,7 +3472,7 @@ class NexusMainWindow(QMainWindow):
             self.rig_pose_translation_label.setText(f"Bone translation offset ({new_unit})")
         if hasattr(self, "modifier_distance_labels"):
             for label, name in zip(self.modifier_distance_labels,
-                                   ("Merge distance", "Bevel width", "Shell thickness")):
+                                   ("Merge distance", "Bevel width", "Shell thickness", "Extrude amount")):
                 label.setText(f"{name} ({new_unit})")
         for group in self.transform_unit_boxes:
             group.setTitle(f"Position ({new_unit})")
@@ -3488,6 +3495,8 @@ class NexusMainWindow(QMainWindow):
             if field is not None:
                 field.setRange(0.0 if field is getattr(self, "modifier_mirror_merge", None)
                                else 0.000001 / factor, 100_000.0 / factor)
+        if hasattr(self, "modifier_extrude_amount"):
+            self.modifier_extrude_amount.setRange(-100_000.0 / factor, 100_000.0 / factor)
         for field in getattr(self, "vertex_delta_fields", []):
             field.setRange(-100_000.0 / factor, 100_000.0 / factor)
         for field in (getattr(self, "rig_bone_head", []) + getattr(self, "rig_bone_tail", [])
@@ -3533,6 +3542,8 @@ class NexusMainWindow(QMainWindow):
             (self.modifier_bevel_width, "bevel"), (self.modifier_bevel_segments, "bevel"),
             (self.modifier_shell_thickness, "shell"),
             (self.modifier_subdivision_levels, "subdivision"),
+            (self.modifier_extrude_amount, "extrude"), (self.modifier_extrude_segments, "extrude"),
+            (self.modifier_cap_start, "extrude"), (self.modifier_cap_end, "extrude"),
         ):
             widget.setEnabled(enabled and modifier["type"] == kind)
         if modifier is None:
@@ -3549,6 +3560,11 @@ class NexusMainWindow(QMainWindow):
             self.modifier_shell_thickness.setValue(params["thickness"] / factor)
         elif modifier["type"] == "subdivision":
             self.modifier_subdivision_levels.setValue(params["levels"])
+        elif modifier["type"] == "extrude":
+            self.modifier_extrude_amount.setValue(params["amount"] / factor)
+            self.modifier_extrude_segments.setValue(params["segments"])
+            self.modifier_cap_start.setChecked(params["cap_start"])
+            self.modifier_cap_end.setChecked(params["cap_end"])
 
     def add_modifier(self):
         obj = self.active_object()
@@ -3557,6 +3573,12 @@ class NexusMainWindow(QMainWindow):
             return
         kind = self.modifier_type.currentData()
         factor = self._unit_to_meters(self.display_unit)
+        if kind == "extrude":
+            if extrusion(obj) is None:
+                self._run("extrude_spline", {"object_id": obj.id, "amount": factor})
+            else:
+                self.report_error("This line already has Extrude. Choose it in the list above to change it.")
+            return
         parameters = {
             "mirror": {"axis": "X", "merge_distance": 0.0001 * factor},
             "bevel": {"width": 0.05 * factor, "segments": 1},
@@ -3588,6 +3610,10 @@ class NexusMainWindow(QMainWindow):
             selected["parameters"] = {"thickness": self.modifier_shell_thickness.value() * factor}
         elif selected["type"] == "subdivision":
             selected["parameters"] = {"levels": self.modifier_subdivision_levels.value()}
+        elif selected["type"] == "extrude":
+            selected["parameters"].update(
+                amount=self.modifier_extrude_amount.value() * factor, segments=self.modifier_extrude_segments.value(),
+                cap_start=self.modifier_cap_start.isChecked(), cap_end=self.modifier_cap_end.isChecked())
         self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
 
     def remove_modifier(self):
@@ -3631,7 +3657,7 @@ class NexusMainWindow(QMainWindow):
         add_row = QHBoxLayout()
         self.modifier_type = QComboBox()
         for label, value in (("Mirror", "mirror"), ("Bevel", "bevel"),
-                             ("Shell", "shell"), ("Subdivision", "subdivision")):
+                             ("Shell", "shell"), ("Subdivision", "subdivision"), ("Extrude (lines)", "extrude")):
             self.modifier_type.addItem(label, value)
         add_row.addWidget(self.modifier_type, 1)
         add_modifier = QPushButton("Add")
@@ -3666,12 +3692,28 @@ class NexusMainWindow(QMainWindow):
         modifier_form = QFormLayout()
         modifier_form.addRow("Mirror axis", self.modifier_axis)
         self.modifier_distance_labels = [QLabel(f"{label} ({self.display_unit})")
-                                         for label in ("Merge distance", "Bevel width", "Shell thickness")]
+                                         for label in ("Merge distance", "Bevel width", "Shell thickness",
+                                                       "Extrude amount")]
         modifier_form.addRow(self.modifier_distance_labels[0], self.modifier_mirror_merge)
         modifier_form.addRow(self.modifier_distance_labels[1], self.modifier_bevel_width)
         modifier_form.addRow("Bevel segments", self.modifier_bevel_segments)
         modifier_form.addRow(self.modifier_distance_labels[2], self.modifier_shell_thickness)
         modifier_form.addRow("Subdivision levels", self.modifier_subdivision_levels)
+        self.modifier_extrude_amount = self._number(1.0, -100_000.0, 100_000.0)
+        self.modifier_extrude_amount.setToolTip("How far the line is pulled. Below zero pulls it the other way")
+        self.modifier_extrude_segments = QSpinBox()
+        self.modifier_extrude_segments.setRange(1, 200)
+        self.modifier_extrude_segments.setToolTip("How many rows of polygons the sides get")
+        self.modifier_cap_start, self.modifier_cap_end = QCheckBox("Cap Start"), QCheckBox("Cap End")
+        for box, end in ((self.modifier_cap_start, "where the line is"), (self.modifier_cap_end, "at the far end")):
+            box.setChecked(True)
+            box.setToolTip(f"Close the model {end}. Only a closed line can be filled")
+        caps = QHBoxLayout()
+        caps.addWidget(self.modifier_cap_start)
+        caps.addWidget(self.modifier_cap_end)
+        modifier_form.addRow(self.modifier_distance_labels[3], self.modifier_extrude_amount)
+        modifier_form.addRow("Extrude segments", self.modifier_extrude_segments)
+        modifier_form.addRow(caps)
         modifier_layout.addLayout(modifier_form)
         apply_modifier = QPushButton("Apply Modifier Settings")
         apply_modifier.clicked.connect(self.apply_modifier_parameters)
@@ -10358,7 +10400,8 @@ class NexusMainWindow(QMainWindow):
                 self.selection_mode.setCurrentIndex(self.selection_mode.findData(self.scene.selection_mode))
                 del blocker
                 self.report_error("Select a mesh object before switching to component selection." if active is None
-                                  else _LINE_HAS_POINTS if active.spline is not None
+                                  else (_LINE_HAS_POINTS if is_flat(active) else _MADE_FROM_LINE)
+                                  if active.spline is not None
                                   else "Open the group and select one object in it to change its points or polygons.")
                 return
             self.mark_dirty()
@@ -10506,7 +10549,7 @@ class NexusMainWindow(QMainWindow):
             self.report_error("Open the group and select one object in it to change its points or polygons.")
             return
         if self.active_object().spline is not None and mode != "vertex":
-            self.report_error(_LINE_HAS_POINTS)
+            self.report_error(_LINE_HAS_POINTS if is_flat(self.active_object()) else _MADE_FROM_LINE)
             return
         self.command_tabs.setCurrentIndex(1)
         if hasattr(self, "modify_scroll"):
@@ -10553,6 +10596,10 @@ class NexusMainWindow(QMainWindow):
             menu.addAction("Edit Points", lambda: self.set_component_edit_mode("vertex", object_id))
             menu.addAction("Open Line" if obj.spline["closed"] else "Close Line", lambda: self._run(
                 "set_spline_closed", {"object_id": object_id, "closed": not obj.spline["closed"]}))
+            menu.addAction("Extrude", lambda: self._extrude_line(object_id))
+            if not is_flat(obj):
+                menu.addAction("Convert to Editable Poly", lambda: self._run(
+                    "convert_to_editable_poly", {"object_id": object_id}))
             menu.addSeparator()
             return self._general_object_actions(menu, object_id)
         mesh = menu.addAction("Edit as Editable Mesh (Vertex Level)")
@@ -10567,6 +10614,13 @@ class NexusMainWindow(QMainWindow):
         menu.addAction("UV Mapping…", lambda: self._open_uv_editor_for_object(object_id))
         menu.addSeparator()
         return self._general_object_actions(menu, object_id)
+
+    def _extrude_line(self, object_id: str):
+        if self.scene.selection_mode != "object" or self.scene.active_object_id != object_id:
+            self.scene.set_object_selection([object_id], object_id)
+            self.refresh_scene()
+        if self.drag_tools.tool != "raise":
+            self.drag_tools.toggle("raise")
 
     def _general_object_actions(self, menu: QMenu, object_id: str) -> QMenu:
         """What every object offers, a group included."""
@@ -11998,9 +12052,9 @@ class NexusMainWindow(QMainWindow):
                 or getattr(self, "_weight_preview_worker", None) is not None):
             self.statusBar().showMessage("An export is already in progress.", 4000)
             return
-        selected = tuple(meshes_of(self.scene, self.scene.selected_object_ids)) or None
+        selected = tuple(surfaces_of(self.scene, self.scene.selected_object_ids)) or None
         if not selected:
-            self.report_error("Select an object with a surface to export. Lines have none."
+            self.report_error("Select an object with a surface to export. A line gets one with Extrude."
                               if self.scene.selected_object_ids else "Select an object to export.")
             return
         path, _ = QFileDialog.getSaveFileName(self, f"Export {extension.upper()}", "",

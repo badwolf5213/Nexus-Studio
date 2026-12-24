@@ -46,9 +46,16 @@ def contents_of(scene: Scene, object_ids) -> list[str]:
 
 
 def meshes_of(scene: Scene, object_ids) -> list[str]:
-    """The objects with a surface among these: like ``contents_of``, but without lines."""
+    """The objects whose polygons can be edited: like ``contents_of``, but without lines."""
     return [item for item in contents_of(scene, object_ids)
             if item not in scene.objects or scene.objects[item].spline is None]
+
+
+def surfaces_of(scene: Scene, object_ids) -> list[str]:
+    """The objects that show a surface, models made from a line included."""
+    from .line_models import is_flat
+    return [item for item in contents_of(scene, object_ids)
+            if item not in scene.objects or not is_flat(scene.objects[item])]
 
 
 def selection_target(scene: Scene, object_id: str | None) -> str | None:

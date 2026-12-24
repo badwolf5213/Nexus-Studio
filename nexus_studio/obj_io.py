@@ -15,7 +15,7 @@ import shlex
 from collections.abc import Iterable
 from typing import Mapping
 
-from .groups import meshes_of
+from .groups import surfaces_of
 from .scene import Material, MeshData, Scene, SceneError, SceneObject
 from .smoothing import groups_from_normals, mesh_corner_normals
 from .viewport_render import unlinked_copy
@@ -561,7 +561,7 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
     if len(set(selected)) != len(selected):
         raise ObjFormatError("Select at least one unique scene object to export")
     objects: list[SceneObject] = []
-    for object_id in meshes_of(scene, selected):
+    for object_id in surfaces_of(scene, selected):
         if object_id not in scene.objects:
             raise ObjFormatError(f"Unknown scene object: {object_id}")
         obj = unlinked_copy(scene, object_id)

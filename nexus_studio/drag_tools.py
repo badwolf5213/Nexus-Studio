@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Extrude, Inset, Bevel and Chamfer by dragging in a view.
+"""Extrude, Inset, Bevel and Chamfer by dragging in a view, and Extrude for a whole line.
 
 A drag only shows a preview. The scene changes once, as one undo step, when the mouse
 button is let go. Bevel has a second handle that reshapes the outline of the last bevel.
@@ -13,8 +13,11 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
+from .groups import selection_target
+from .line_models import LEAST, extrusion, with_extrusion
 from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
 from .shape_drawing import _START, _size, _travel_along
+from .splines import curve
 from .viewport_render import _transform_point, object_world_matrix, pick_scene, project_world_point
 
 GRAB = 11.0
@@ -30,8 +33,12 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
               "Drag the orange arrow for the height. Then drag the orange square to make the end smaller or larger."),
     "chamfer": ("Chamfer", "edge", "Cut off or round the selected edges",
                 "Drag the orange square away from the edge, or drag any edge up."),
+    "raise": ("Extrude", "object", "Give this line a height, so it becomes a model",
+              "Drag the orange arrow. The line stays, so you can still change its points and size."),
 }
-_WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer"}
+_WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer",
+          "amount": "Extrude"}
+_ARROWS = ("extrude", "height", "amount")
 
 
 class DragTools:
@@ -47,11 +54,19 @@ class DragTools:
     # -- choosing ---------------------------------------------------------
 
     def fits(self, tool: str) -> bool:
-        return self.window.scene.selection_mode == TOOLS[tool][1]
+        return self.window.scene.selection_mode == TOOLS[tool][1] and (tool != "raise" or self._line() is not None)
+
+    def _line(self):
+        """The selected line, or ``None``."""
+        scene = self.window.scene
+        obj = scene.objects.get(scene.active_object_id)
+        return obj if obj is not None and obj.spline is not None and obj.id in scene.selected_object_ids else None
 
     def toggle(self, tool: str):
         wanted = None if self.tool == tool else tool
         self.window._leave_view_tools()
+        if wanted == "raise" and self.window.scene.selection_mode != "object" and self._line() is not None:
+            self.window.set_edit_level("object")
         self.set_tool(wanted)
 
     def set_tool(self, tool: str | None):
@@ -83,6 +98,8 @@ class DragTools:
 
     def _parts(self):
         """Return (object, selected polygons or edges)."""
+        if self.tool == "raise":
+            return self._line(), [0]
         scene = self.window.scene
         obj = scene.objects.get(scene.component_object_id)
         if obj is None or self.tool is None or not self.fits(self.tool):
@@ -96,6 +113,12 @@ class DragTools:
         if not parts:
             return []
         points, faces = obj.mesh.vertices, obj.mesh.faces
+        if self.tool == "raise":  # in the middle of the end that moves
+            line, found = curve(points, obj.spline).points, extrusion(obj)
+            settings = found["parameters"] if found and found["enabled"] else {"amount": 0.0, "direction": (0, 0, 1)}
+            way = _unit(settings["direction"])
+            middle = tuple(((line.min(axis=0) + line.max(axis=0)) / 2.0).tolist())
+            return [("amount", _add(middle, way, settings["amount"]), way)]
         if self.tool == "chamfer":
             edge = parts[-1]
             middle = tuple((points[edge[0]][i] + points[edge[1]][i]) / 2.0 for i in range(3))
@@ -159,7 +182,7 @@ class DragTools:
             if foot is None:
                 continue
             foot = spot = foot[0]
-            if what in ("extrude", "height"):
+            if what in _ARROWS:
                 step = canvas.state.distance / 1000.0 / max(1e-9, math.sqrt(_dot3(along, along)))
                 tip = project_world_point(canvas.state, *_size(canvas), _add(world, along, step))
                 dx, dy = (0.0, 0.0) if tip is None else (tip[0][0] - foot[0], tip[0][1] - foot[1])
@@ -196,6 +219,12 @@ class DragTools:
             return False
         if hit is None:
             return False
+        if self.tool == "raise":
+            if selection_target(scene, hit) != selection_target(scene, scene.active_object_id):
+                canvas._select_at(point)
+            else:
+                self._begin(canvas, "amount", point, False)
+            return True
         obj, parts = self._parts()
         if obj is None or hit[0] != obj.id or hit[1] not in parts:
             canvas._select_at(point)
@@ -222,16 +251,19 @@ class DragTools:
         base, height = obj.mesh, 0.0
         if what == "outline":
             base, parts, height = self._last["mesh"], self._last["parts"], self._last["height"]
-        self.drag = {"canvas": canvas, "what": what, "start": point, "world": found[3], "along": found[4],
+        begin = self._last["outline"] if what == "outline" else 0.0
+        if what == "amount" and extrusion(obj) and extrusion(obj)["enabled"]:
+            begin = extrusion(obj)["parameters"]["amount"]
+        self.drag = {"canvas": canvas, "what": what, "modifiers": obj.modifiers, "start": point, "world": found[3], "along": found[4],
                      "on_handle": on_handle, "object": obj, "shown": obj.mesh, "base": base, "parts": parts,
-                     "height": height, "value": 0.0, "begin": self._last["outline"] if what == "outline" else 0.0,
+                     "height": height, "value": begin if what == "amount" else 0.0, "begin": begin,
                      "edges": list(window.scene.selected_edges), "moving": False}
         return True
 
     def _amount(self, point: QPointF) -> float:
         drag = self.drag
         canvas, start = drag["canvas"], drag["start"]
-        if drag["on_handle"] or drag["what"] in ("extrude", "height"):
+        if drag["on_handle"] or drag["what"] in _ARROWS:
             travel = _travel_along(canvas, drag["world"], drag["along"], start, point)
             if travel is not None:
                 return travel
@@ -243,6 +275,8 @@ class DragTools:
         """Return (operation, settings) for a value, or ``None`` when it changes nothing."""
         drag, what = self.drag, self.drag["what"]
         target = {"object_id": drag["object"].id}
+        if what == "amount":
+            return ("extrude_spline", {**target, "amount": value}) if abs(value) >= LEAST else None
         if what == "chamfer":
             return ("bevel_selected_edges", {**target, "edges": [list(edge) for edge in drag["parts"]], "width": value,
                                              "segments": self.window.bevel_segments.value()}) if value > 0.0 else None
@@ -282,6 +316,11 @@ class DragTools:
             value = window.snapping.step(value)
         if drag["what"] in ("inset", "chamfer"):
             value = max(0.0, value)
+        if drag["what"] == "amount":
+            drag["value"] = value
+            drag["object"].modifiers = with_extrusion(drag["modifiers"], value)
+            window._refresh_transform_preview()
+            return
         mesh = self._build(value)
         if mesh is None and len(drag["base"].faces) <= 20_000:  # go as far as the shape allows
             near, far = drag["value"] if drag["value"] * value > 0.0 else 0.0, value
@@ -303,7 +342,7 @@ class DragTools:
         window._refresh_transform_preview()
 
     def _restore(self):
-        self.drag["object"].mesh = self.drag["shown"]
+        self.drag["object"].mesh, self.drag["object"].modifiers = self.drag["shown"], self.drag["modifiers"]
         self.window.scene.selected_edges = self.drag["edges"]
 
     def finish(self):
@@ -355,7 +394,7 @@ class DragTools:
         for what, spot, foot, _world, _along in self.handles(canvas):
             color = _LIT if hover == what else _COLOR
             tip = QPointF(*spot)
-            if what in ("extrude", "height"):
+            if what in _ARROWS:
                 dx, dy = (spot[0] - foot[0]) / _ARROW, (spot[1] - foot[1]) / _ARROW
                 painter.setPen(QPen(color, 4 if hover == what else 3))
                 painter.drawLine(QPointF(*foot), tip)

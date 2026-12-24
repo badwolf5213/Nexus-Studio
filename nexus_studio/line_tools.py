@@ -13,6 +13,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget
 
+from .line_models import ends_stay_open, is_flat
 from .shape_drawing import _START, _size
 from .soft_selection import local_points, selection_weights, transformed_points, world_points
 from .splines import MAX_STEPS, controls, curve, in_line, place_on
@@ -113,6 +114,12 @@ class LineTools:
         obj = self.chosen()
         if obj is not None and steps != obj.spline["steps"]:
             self.window._run("set_spline_steps", {"object_id": obj.id, "steps": steps})
+
+    def to_poly(self):
+        obj = self.chosen()
+        if obj is not None and self.window._run("convert_to_editable_poly", {"object_id": obj.id}) is not None:
+            self.window.statusBar().showMessage(
+                "This is an ordinary model now. Choose Polygon, Edge or Vertex to edit it.", 6000)
 
     def fill_menu(self, menu: QMenu) -> QMenu:
         """The right-click menu while points are being edited."""
@@ -299,12 +306,14 @@ class LineTools:
 
     def draw(self, painter, canvas, lit=None):
         scene = self.window.scene
-        lines = [obj for obj in scene.objects.values() if obj.spline is not None]
+        editing = self.editing()  # a model made from a line shows that line only while it is edited
+        lines = [obj for obj in scene.objects.values()
+                 if obj.spline is not None and (is_flat(obj) or obj is editing)]
         if not lines:
             return
         hidden, matrices = hidden_object_ids(scene), _world_matrices(scene)
         width, height = _size(canvas)
-        camera, editing = _camera(canvas.state, width, height), self.editing()
+        camera = _camera(canvas.state, width, height)
         for obj in lines:
             if obj.id in hidden:
                 continue
@@ -402,6 +411,13 @@ class LinePanel(QWidget):
         self.steps.valueChanged.connect(tools.set_steps)
         row.addWidget(self.steps, 1)
         layout.addLayout(row)
+        self.extrude = button("Extrude", "Give the line a height by dragging an arrow in the view",
+                              lambda: window.drag_tools.toggle("raise"))
+        self.extrude.setCheckable(True)
+        self.to_poly = button("Convert to Editable Poly", "Keep the model and drop the line, so you can edit its "
+                              "polygons, edges and vertices", tools.to_poly)
+        layout.addWidget(self.extrude)
+        layout.addWidget(self.to_poly)
         self.refresh()
 
     def refresh(self):
@@ -412,6 +428,11 @@ class LinePanel(QWidget):
             "Click Edit Points, then drag the points." if editing is None else
             "Click a point to choose how the line bends there." if not numbers else
             f"{len(numbers)} of {len(obj.spline['types'])} points selected.")
+        if obj is not None and ends_stay_open(obj):
+            self.note.setText(self.note.text() + " The line crosses itself, so the ends of the model stay open.")
+        self.extrude.setEnabled(obj is not None)
+        self.extrude.setChecked(self.window.drag_tools.tool == "raise")
+        self.to_poly.setEnabled(obj is not None and not is_flat(obj))
         self.points.setEnabled(obj is not None)
         self.points.setChecked(editing is not None)
         for kind, made in self.types.items():

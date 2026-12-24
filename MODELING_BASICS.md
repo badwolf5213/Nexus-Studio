@@ -52,7 +52,9 @@ A checked box means the tool exists in the code and has automatic tests. It does
 
 - [x] Draw splines in the views: Line (straight and curved), Rectangle, Circle, Arc; edit their points and curve handles by dragging
 - [ ] Ellipse, Polygon, Star, Helix and Text splines; Fillet, Attach, Break and Trim for splines
-- [ ] Extrude and Lathe a spline; Sweep and Loft along a path
+- [x] Extrude a spline: button above the views and an arrow to drag; the line stays editable, and Convert to Editable Poly makes it an ordinary model
+- [ ] Holes in an extruded spline, from a second outline inside the first
+- [ ] Lathe a spline; Sweep and Loft along a path
 - [ ] Modifier list to click through, with collapse
 - [x] Mirror, Bevel, Shell and Subdivision modifiers
 - [ ] Bend, Twist, Taper, Stretch, Noise, FFD boxes, Symmetry, Edit Poly

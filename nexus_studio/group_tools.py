@@ -116,7 +116,7 @@ class GroupTools:
             inverse, low, high = np.linalg.inv(np.array(matrices[head_id])), [], []
             for item in contents_of(scene, [head_id]):
                 obj = scene.objects[item]
-                vertices = (window._mesh_display_cache.evaluated(obj).vertices if obj.modifiers
+                vertices = (window._mesh_display_cache.evaluated(obj).vertices if obj.modifiers and obj.spline is None
                             else drawn_vertices(obj))
                 if vertices:
                     points = world_points(inverse @ np.array(matrices[item]), vertices)

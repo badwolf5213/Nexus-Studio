@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import copy
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 from itertools import chain, zip_longest
 import json
@@ -134,6 +134,8 @@ class MeshData:
             elif kind == "subdivision":
                 for _level in range(params["levels"]):
                     result.subdivide_catmull_clark()
+            elif kind == "extrude":
+                raise SceneError("Extrude works on a line, and has to be its first modifier")
             else:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
         return result
@@ -1711,6 +1713,8 @@ _MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
     "bevel": {"width": 0.05, "segments": 1},
     "shell": {"thickness": 0.05},
     "subdivision": {"levels": 1},
+    "extrude": {"amount": 1.0, "segments": 1, "cap_start": True, "cap_end": True,  # lines only, see line_models.py
+                "direction": [0.0, 0.0, 1.0]},
 }
 
 
@@ -1753,6 +1757,17 @@ def validate_modifiers(modifiers: Any) -> None:
             levels = parameters["levels"]
             if type(levels) is not int or not 1 <= levels <= 3:
                 raise SceneError("Subdivision levels must be an integer from 1 to 3")
+        elif kind == "extrude":
+            from .line_models import LEAST, MAX_SEGMENTS, MOST
+            if not LEAST <= abs(_number(parameters["amount"], "Extrude amount")) <= MOST:
+                raise SceneError("Extrude needs a height other than zero, of at most 100,000 meters")
+            segments = parameters["segments"]
+            if type(segments) is not int or not 1 <= segments <= MAX_SEGMENTS:
+                raise SceneError(f"Extrude segments must be from 1 to {MAX_SEGMENTS}")
+            if type(parameters["cap_start"]) is not bool or type(parameters["cap_end"]) is not bool:
+                raise SceneError("Cap Start and Cap End must be on or off")
+            if math.hypot(*_vector(parameters["direction"], 3, "Extrude direction")) < 1e-9:
+                raise SceneError("Extrude needs a direction")
         elif _number(parameters["thickness"], "Shell thickness") <= 0:
             raise SceneError("Shell thickness must be greater than zero")
 
@@ -1779,6 +1794,13 @@ class SceneObject:
     pivot: list[tuple[float, float, float, float]] | None = None
     group: str | None = None  # "closed" or "open" for the head of a group, see groups.py
     spline: dict[str, Any] | None = None  # point types, closed and steps of a line, see splines.py
+
+    def shown_mesh(self) -> MeshData:
+        """The surface to draw, pick and export: the mesh after its modifiers."""
+        if self.spline is not None:
+            from .line_models import shown_mesh
+            return shown_mesh(self)
+        return self.mesh.evaluated(self.modifiers) if self.modifiers else self.mesh
 
     @property
     def mirrored(self) -> bool:
@@ -1807,9 +1829,11 @@ class SceneObject:
                                  "Open the group and select an object in it")
         if self.spline is not None:
             from .splines import problem
-            if (self.group is not None or self.mesh.faces or self.modifiers or self.cloth_settings is not None
+            if (self.group is not None or self.mesh.faces or self.cloth_settings is not None
                     or self.skin_binding is not None or len(self.mesh.vertices) % 3):
-                raise SceneError(f"{self.name} is a line and has no surface, so this does not work on it")
+                raise SceneError(f"{self.name} is a line and has no surface, so this does not work on it"
+                                 if not self.modifiers else f"{self.name} is made from a line. "
+                                 "Right-click it and choose Convert to Editable Poly first")
             wrong = problem(self.spline, len(self.mesh.vertices))
             if wrong:
                 raise SceneError(wrong)
@@ -1859,6 +1883,11 @@ class SceneObject:
                         or controller.review_status != "ready_for_creator_review"):
                     raise SceneError("COLLADA controller review data has no matching parsed source palette")
         validate_modifiers(self.modifiers)
+        if self.modifiers:
+            from .line_models import problem as misfit
+            wrong = misfit(self)
+            if wrong:
+                raise SceneError(wrong)
         if self.cloth_settings is not None:
             settings = self.cloth_settings
             if not isinstance(settings, dict) or set(settings) != {
@@ -3544,7 +3573,13 @@ class Scene:
             raise SceneError("A group has no surface of its own. Open the group and select an object in it")
         # Evaluate before changing persistent state so an invalid parameter or
         # topology failure cannot leave a broken modifier stack behind.
-        obj.mesh.evaluated(candidate)
+        trial = replace(obj, modifiers=candidate)
+        if candidate:
+            from .line_models import problem
+            wrong = problem(trial)
+            if wrong:
+                raise SceneError(wrong)
+        trial.shown_mesh()
         obj.modifiers = candidate
 
     def make_cloth(
@@ -5188,7 +5223,8 @@ class Scene:
         if obj.group:
             raise SceneError("A group has no points of its own. Open the group and select an object in it")
         if obj.spline is not None and mode != "vertex":
-            raise SceneError(f"{obj.name} is a line. It has points, but no edges or polygons")
+            raise SceneError(f"{obj.name} is a line. It has points, but no edges or polygons" if not obj.modifiers else
+                             f"{obj.name} is made from a line. Right-click it and choose Convert to Editable Poly first")
         if not isinstance(indices, list):
             raise SceneError("Component indices must be a list")
         vertices: list[int] = []

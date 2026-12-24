@@ -8,7 +8,8 @@ import uuid
 
 import numpy as np
 
-from .groups import drop_empty, meshes_of, relink
+from .groups import drop_empty, relink, surfaces_of
+from .line_models import is_flat, to_editable_poly
 from .scene import MeshData, Scene, SceneError, SceneObject
 from .soft_selection import world_points
 
@@ -20,7 +21,7 @@ def _check(obj: SceneObject) -> None:
         raise SceneError(f"{obj.name} is attached to a skeleton. Joining or splitting it would lose its weights")
     if obj.cloth_settings is not None:
         raise SceneError(f"{obj.name} is cloth. Join or split objects before turning them into cloth")
-    if obj.spline is not None:
+    if is_flat(obj):
         raise SceneError(f"{obj.name} is a line. Attach and Detach work on objects with a surface")
     if obj.group:
         raise SceneError("Open the group and select an object in it first")
@@ -32,16 +33,18 @@ def attach(scene: Scene, target_id: str, object_ids) -> int:
 
     target = scene._object(target_id)
     _check(target)
-    sources = [scene._object(item) for item in meshes_of(scene, object_ids) if item != target_id]
+    sources = [scene._object(item) for item in surfaces_of(scene, object_ids) if item != target_id]
     if not sources:
         raise SceneError("Select at least one other object to attach")
     for source in sources:
         _check(source)
+    if target.spline is not None:
+        to_editable_poly(scene, target_id)
     matrices = _world_matrices(scene)
     inverse = np.linalg.inv(np.array(matrices[target_id]))
     parts = [(target.mesh, None, False)]
     for source in sources:
-        mesh = source.mesh.evaluated(source.modifiers) if source.modifiers else source.mesh
+        mesh = source.shown_mesh()
         relative = inverse @ np.array(matrices[source.id])
         points = list(map(tuple, world_points(relative, mesh.vertices).tolist()))
         parts.append((mesh, (source, points), bool(np.linalg.det(relative[:3, :3]) < 0.0)))

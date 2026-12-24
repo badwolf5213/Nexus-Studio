@@ -12,7 +12,7 @@ This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The f
 | --- | --- | --- |
 | Workspace | Scene Explorer, command tabs, assistant panel, one to four viewports, open-and-close sections, dark and light modes, preferences | Desktop visual review of recent work |
 | Projects and recovery | `.nexus` files, undo and redo, automatic recovery, protected parts | Version timeline, named snapshots, comparisons |
-| Modeling | Primitives, lines and curves, mesh editing, smoothing groups, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | Turning splines into models (Extrude, Lathe, Sweep), more modifiers; see `MODELING_BASICS.md` |
+| Modeling | Primitives, lines and curves, mesh editing, smoothing groups, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | Lathe and Sweep for splines, more modifiers; see `MODELING_BASICS.md` |
 | UVs and materials | UV editor, projections, island packing, five classic map types | Seam-aware unwrap |
 | Import | BLEND, DAE, glTF/GLB, OBJ, STL, 3DS, Maya ASCII, each with limits | FBX, MAX, Maya binary, STEP, USD |
 | Export | DAE (static and rigged), OBJ, STL, BVH, `.anim` | FBX; `.anim` has not been tried in a viewer |

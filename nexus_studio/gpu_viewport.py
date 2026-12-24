@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from array import array
 from dataclasses import dataclass
+from functools import lru_cache
 from itertools import chain
 import math
 from operator import is_
@@ -18,6 +19,7 @@ from typing import Mapping
 
 import numpy as np
 
+from .line_models import is_flat
 from .rigging import weight_color
 from .scene import Scene, Vec3
 from .smoothing import corner_normals
@@ -142,6 +144,23 @@ def _triangulate(points: list[Vec3]) -> list[tuple[int, int, int]]:
     return result
 
 
+_MANY_CORNERS = 32
+
+
+@lru_cache(maxsize=128)
+def _known_triangles(corners: bytes) -> tuple[tuple[int, int, int], ...]:
+    return tuple(_triangulate(list(map(tuple, np.frombuffer(corners).reshape(-1, 3).tolist()))))
+
+
+def _polygon_triangles(points):
+    """``_triangulate`` that remembers large polygons, which are slow to cut, wherever they are moved."""
+    if len(points) < _MANY_CORNERS:
+        return _triangulate([tuple(point) for point in points.tolist()])
+    away = points - points[0]
+    size = float(np.abs(away).max())
+    return _known_triangles((np.round(away / size, 10) + 0.0 if size > 0.0 else away).tobytes())
+
+
 def _same_items(first: list, second: list) -> bool:
     """True when both lists hold the very same immutable items; far cheaper than comparing values."""
     return len(first) == len(second) and all(map(is_, first, second))
@@ -209,6 +228,8 @@ class MeshDisplayCache:
 
     def evaluated(self, obj):
         """Return the mesh after its modifiers, recomputing only when an input changed."""
+        if obj.spline is not None:
+            return obj.shown_mesh()  # remembers its own results
         mesh, found = obj.mesh, self._evaluated.get(obj.id)
         inputs = (repr(obj.modifiers), mesh.active_uv_map, mesh.face_material_ids, mesh.uv_maps,
                   mesh.face_smoothing)
@@ -295,7 +316,7 @@ def _surface_triangles(topology: _Topology, world):
             start, count = int(starts[face]), int(topology.counts[face])
             polygon = [tuple(point) for point in world[corners[start:start + count]].tolist()]
             normals[face] = _face_normal(polygon)
-            for triangle in _triangulate(polygon):
+            for triangle in _polygon_triangles(world[corners[start:start + count]]):
                 many.append([start + corner for corner in triangle])
                 whose.append(face)
         if many:
@@ -364,11 +385,12 @@ def build_mesh_geometry(
     selection = (0.14, 0.82, 0.76, 1.0)
 
     for obj in scene.objects.values():
-        if obj.id in hidden or obj.spline is not None:  # lines are painted on top, see line_tools.py
+        if obj.id in hidden or is_flat(obj):  # lines are painted on top, see line_tools.py
             continue
-        evaluated = bool(obj.modifiers) and not (
+        from_line = obj.spline is not None  # keeps showing its surface while the line is edited
+        evaluated = bool(obj.modifiers) and (from_line or not (
             scene.component_object_id == obj.id
-            and scene.selection_mode in {"vertex", "edge", "face"})
+            and scene.selection_mode in {"vertex", "edge", "face"}))
         mesh = cache.evaluated(obj) if evaluated else obj.mesh
         topology = cache.topology(obj.id, mesh.faces, evaluated)
         local = np.array(mesh.vertices, dtype=np.float64).reshape(-1, 3)
@@ -387,13 +409,13 @@ def build_mesh_geometry(
         if viewport.shading == "wireframe" or selected or edged_faces:
             stream = selected_edges if selected else regular_edges
             stream.append(world[topology.edges].reshape(-1, 3).astype(np.float32))
-        if scene.selection_mode == "vertex" and scene.component_object_id == obj.id:
+        if scene.selection_mode == "vertex" and scene.component_object_id == obj.id and not from_line:
             points = np.empty((len(world), 7), dtype=np.float32)
             points[:, :3] = world
             points[:, 3:] = (0.88, 0.94, 0.96, 1.0)
             chosen = [index for index in scene.selected_vertex_indices if 0 <= index < len(world)]
             points[chosen, 3:] = selection
-        if soft_weights is not None and soft_weights[0] == obj.id:
+        if soft_weights is not None and soft_weights[0] == obj.id and not from_line:
             _object_id, indices, strength = soft_weights
             if len(points) != len(world):
                 points = np.zeros((len(world), 7), dtype=np.float32)

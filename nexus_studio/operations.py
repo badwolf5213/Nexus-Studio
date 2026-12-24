@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import groups, joining, splines
+from . import groups, joining, line_models, splines
 from .viewport_render import rotate_object_world, translate_object_world
 
 
@@ -987,6 +987,16 @@ class OperationEngine:
             splines.set_closed(scene, args["object_id"], bool(args["closed"]))
             return (), {"object_id": args["object_id"], "closed": bool(args["closed"])}
 
+        def extrude_spline(scene: Scene, args: Mapping[str, Any]):
+            line_models.extrude_line(scene, args["object_id"], args["amount"], args.get("segments"),
+                                     args.get("cap_start"), args.get("cap_end"))
+            made = scene.objects[args["object_id"]].shown_mesh()
+            return (), {"object_id": args["object_id"], "polygons": len(made.faces)}
+
+        def convert_to_editable_poly(scene: Scene, args: Mapping[str, Any]):
+            line_models.to_editable_poly(scene, args["object_id"])
+            return (), {"object_id": args["object_id"], "polygons": len(scene.objects[args["object_id"]].mesh.faces)}
+
         def set_spline_steps(scene: Scene, args: Mapping[str, Any]):
             splines.set_steps(scene, args["object_id"], args["steps"])
             return (), {"object_id": args["object_id"], "steps": args["steps"]}
@@ -1054,7 +1064,7 @@ class OperationEngine:
             return (), {"object_ids": groups.remove_from_group(scene, args["object_ids"])}
 
         def attach_objects(scene: Scene, args: Mapping[str, Any]):
-            for item in groups.meshes_of(scene, args["object_ids"]):
+            for item in groups.surfaces_of(scene, args["object_ids"]):
                 if item in scene.protected_components:
                     raise OperationError(f"{scene.objects[item].name} is protected")
             return (), {"attached": joining.attach(scene, args["target_id"], args["object_ids"])}
@@ -1081,7 +1091,7 @@ class OperationEngine:
         def set_modifiers(scene: Scene, args: Mapping[str, Any]):
             scene.set_object_modifiers(args["object_id"], args["modifiers"])
             obj = scene.objects[args["object_id"]]
-            evaluated = obj.mesh.evaluated(obj.modifiers)
+            evaluated = obj.shown_mesh()
             return (), {"object_id": obj.id, "modifier_count": len(obj.modifiers),
                         "evaluated_vertices": len(evaluated.vertices),
                         "evaluated_faces": len(evaluated.faces)}
@@ -1782,7 +1792,7 @@ class OperationEngine:
             material_id = args["material_id"]
             if material_id is not None and material_id not in scene.materials:
                 raise OperationError(f"Unknown material: {material_id}")
-            for item in groups.meshes_of(scene, [obj.id]):  # a group passes it on to what is in it
+            for item in groups.contents_of(scene, [obj.id]):  # a group passes it on to what is in it
                 scene.objects[item].material_id = material_id
             return (), {"object_id": obj.id, "material_id": material_id}
 
@@ -1960,6 +1970,9 @@ class OperationEngine:
             ("delete_spline_points", {"object_id", "points"}, set(), delete_spline_points, ("object_id",)),
             ("set_spline_closed", {"object_id", "closed"}, set(), set_spline_closed, ("object_id",)),
             ("set_spline_steps", {"object_id", "steps"}, set(), set_spline_steps, ("object_id",)),
+            ("extrude_spline", {"object_id", "amount"}, {"segments", "cap_start", "cap_end"},
+             extrude_spline, ("object_id",)),
+            ("convert_to_editable_poly", {"object_id"}, set(), convert_to_editable_poly, ("object_id",)),
             ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
             ("set_smoothing", {"object_ids", "mode"}, {"angle", "face_indices"}, set_smoothing, ()),
             ("toggle_smoothing_group", {"object_id", "face_indices", "group", "on"}, set(),
