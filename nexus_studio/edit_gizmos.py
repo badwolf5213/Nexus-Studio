@@ -35,6 +35,10 @@ _SOFT = ("soft", "Soft Selection", "Nearby points follow the selection, less and
 _DIALS = (("falloff", "Falloff", "Drag left or right: how far the effect reaches"),
           ("pinch", "Pinch", "Drag left or right: sharpens the top into a point"),
           ("bubble", "Bubble", "Drag left or right: swells the sides outward"))
+_COPY = ("copy", "Copy", "Click, then drag an arrow, ring or box to place a copy. "
+         "Shift + drag does the same.")
+_RESIZE = ("size", "Size", "Drag the orange squares to change the size of this shape")
+_DONE = ("done", "Done Drawing", "Stop drawing shapes")
 _KNOB_TIP = "Drag to make the soft area bigger or smaller"
 
 
@@ -107,7 +111,7 @@ class EditGizmos:
 
     def __init__(self, canvas):
         self.canvas = canvas
-        self.hover = None  # ("bar", name), ("knob",) or ("handle", part)
+        self.hover = None  # ("bar", name), ("knob",), ("size", setting) or ("handle", part)
         self.held = None
         self._start = QPointF()
         self._start_value = 0.0
@@ -127,12 +131,19 @@ class EditGizmos:
     def bar_items(self) -> dict[str, tuple[QRectF, str]]:
         """Return the place and text of every control in the bar, wrapped to the view's width."""
         canvas, window = self.canvas, self.canvas.window
-        if (not self._editing() or window.layout.active_viewport_id != canvas.state.viewport_id
+        drawing = window.shape_drawing.active
+        if (not (drawing or self._editing()) or window.layout.active_viewport_id != canvas.state.viewport_id
                 or canvas.width() < 300 or canvas.height() < 270):
             return {}
         metrics = QFontMetricsF(_font(12))
         rows = [[(name, label, label) for name, label, _tip in _TOOLS]]
-        if self._part_level():
+        if drawing:
+            rows = [[(_DONE[0], _DONE[1], _DONE[1])]]
+        elif not self._part_level():
+            if window.shape_sizer.settings() is not None:
+                rows[0].append((_RESIZE[0], _RESIZE[1], _RESIZE[1]))
+            rows[0].append((_COPY[0], _COPY[1], _COPY[1]))
+        else:
             rows[0].append((_SOFT[0], _SOFT[1], _SOFT[1]))
             if window.soft_enabled.isChecked():
                 rows.append([(name, f"{label} {self._dial(name).value():.2f}", f"{label} -000.00")
@@ -191,11 +202,16 @@ class EditGizmos:
 
     def at(self, point: QPointF):
         """Return what the pointer is on; the bar comes first, then the handles, then the ring's knob."""
-        if not self._editing() or self.canvas._view_controls.button_at(point) is not None:
+        if self.canvas._view_controls.button_at(point) is not None:
             return None
         for name, (rect, _text) in self.bar_items().items():
             if rect.contains(point):
                 return ("bar", name)
+        if not self._editing() or self.canvas.window.shape_drawing.active:
+            return None
+        for handle, spot, _world, _direction in self.canvas.window.shape_sizer.handles(self.canvas):
+            if math.hypot(point.x() - spot[0], point.y() - spot[1]) <= _KNOB_GRAB:
+                return ("size", handle.key)
         if not self.canvas.window.rotate_view_action.isChecked():
             part = self.canvas.window._gizmo_handle_at(self.canvas, point)
             if part is not None:
@@ -211,10 +227,12 @@ class EditGizmos:
             return ""
         if self.hover[0] == "knob":
             return _KNOB_TIP
+        if self.hover[0] == "size":
+            return _RESIZE[2]
         if self.hover[0] == "handle":
             tool = self.canvas.window._gizmo_tool()
             return next((tip for name, _label, tip in _TOOLS if name == tool), "")
-        return next(tip for name, _label, tip in (*_TOOLS, _SOFT, *_DIALS) if name == self.hover[1])
+        return next(tip for name, _label, tip in (*_TOOLS, _SOFT, *_DIALS, _COPY, _RESIZE, _DONE) if name == self.hover[1])
 
     # -- mouse ------------------------------------------------------------
 
@@ -228,8 +246,12 @@ class EditGizmos:
             return False
         window = self.canvas.window
         window.activate_viewport(self.canvas.state.viewport_id)
+        if found[0] == "size" and not window.shape_sizer.begin(self.canvas, found[1], event.position()):
+            return False
         self.held, self._start = found, event.position()
-        if found[0] == "knob":
+        if found[0] == "size":
+            pass
+        elif found[0] == "knob":
             center, _radius, knob, scale = self.soft_ring()
             self._start_value = window.soft_falloff.value()
             self._start_distance = math.hypot(knob[0] - center[0], knob[1] - center[1])
@@ -238,6 +260,12 @@ class EditGizmos:
             self._start_value = self._dial(found[1]).value()
         elif found[1] == "soft":
             window.soft_enabled.toggle()
+        elif found[1] == "copy":
+            window.toggle_copy_next()
+        elif found[1] == "size":
+            window.shape_sizer.toggle()
+        elif found[1] == "done":
+            window.shape_drawing.stop()
         else:
             window._set_transform_tool(found[1])
         event.accept()
@@ -262,7 +290,9 @@ class EditGizmos:
         return False
 
     def _plain_cursor(self):
-        if self.canvas.window.rotate_view_action.isChecked():
+        if self.canvas.window.shape_drawing.active:
+            self.canvas.setCursor(Qt.CursorShape.CrossCursor)
+        elif self.canvas.window.rotate_view_action.isChecked():
             self.canvas.setCursor(Qt.CursorShape.OpenHandCursor)
         elif not self.canvas.window._weight_paint_enabled:  # painting sets its own cursor
             self.canvas.unsetCursor()
@@ -270,7 +300,9 @@ class EditGizmos:
     def _drag(self, position: QPointF):
         window = self.canvas.window
         travel = position - self._start
-        if self.held[0] == "knob":
+        if self.held[0] == "size":
+            window.shape_sizer.move(position)
+        elif self.held[0] == "knob":
             start = self._start - QPointF(*self._center)
             now = position - QPointF(*self._center)
             change = math.hypot(now.x(), now.y()) - math.hypot(start.x(), start.y())
@@ -285,6 +317,9 @@ class EditGizmos:
         if self.held is None:
             return False
         if event.button() == Qt.MouseButton.LeftButton:
+            if self.held[0] == "size":
+                self.held = None
+                self.canvas.window.shape_sizer.finish()
             self.stop()
         event.accept()
         return True
@@ -308,16 +343,33 @@ class EditGizmos:
 
     def stop(self):
         if self.held is not None:
+            if self.held[0] == "size":
+                self.canvas.window.shape_sizer.cancel()
             self.held = None
             self.canvas.update()
 
     # -- drawing ----------------------------------------------------------
 
     def draw(self, painter: QPainter):
+        drawing = self.canvas.window.shape_drawing
+        if drawing.active:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            drawing.draw(painter, self.canvas)
+            self._draw_bar(painter)
+            items = self.bar_items()
+            if items:  # what to do next, right above the button
+                text = drawing.readout() or drawing.hint()
+                painter.setFont(_font(12))
+                width = QFontMetricsF(painter.font()).horizontalAdvance(text) + 14
+                self._pill(painter, QPointF((self.canvas.width() - width) / 2, items["done"][0].top() - 26), text)
+            painter.restore()
+            return
         if not self._editing():
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        self._draw_size_handles(painter)
         self._draw_soft_ring(painter)
         try:
             self._draw_handles(painter)
@@ -331,7 +383,9 @@ class EditGizmos:
         painter.setFont(_font(12))
         for name, (rect, text) in self.bar_items().items():
             here = ("bar", name) in (self.hover, self.held)
-            on = window.soft_enabled.isChecked() if name == "soft" else name == window.transform_tool.currentData()
+            on = {"soft": window.soft_enabled.isChecked(), "copy": window._copy_next,
+                  "size": window.shape_sizer.on}.get(name, name == window.transform_tool.currentData()
+                                                     and not window.shape_sizer.on)
             painter.setPen(QPen(QColor("#ffffff") if here else QColor("#39c9b7"), 1.2))
             painter.setBrush(QColor("#1f9a8e") if on else QColor("#1f5f66") if here else QColor("#14343b"))
             painter.drawRoundedRect(rect, 5, 5)
@@ -344,6 +398,18 @@ class EditGizmos:
                 for tip, back in ((rect.left() + 4, rect.left() + 9), (rect.right() - 4, rect.right() - 9)):
                     painter.drawPolygon(QPolygonF([QPointF(tip, middle), QPointF(back, middle - 4),
                                                    QPointF(back, middle + 4)]))
+
+    def _draw_size_handles(self, painter: QPainter):
+        window = self.canvas.window
+        shown = window.shape_sizer.settings()
+        factor = window._unit_to_meters(window.display_unit)
+        for handle, spot, _world, _direction in window.shape_sizer.handles(self.canvas):
+            lit = ("size", handle.key) in (self.hover, self.held)
+            painter.setPen(QPen(QColor("#101820"), 1.6))
+            painter.setBrush(_LIT if lit else _KNOB_COLOR)
+            painter.drawRect(QRectF(spot[0] - 6, spot[1] - 6, 12, 12))
+            self._pill(painter, QPointF(spot[0] + 12, spot[1] - 10),
+                       f"{handle.label} {shown[1][handle.key] / factor:.2f} {window.display_unit}")
 
     def _draw_soft_ring(self, painter: QPainter):
         ring = self.soft_ring()

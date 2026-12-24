@@ -1,0 +1,452 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Draw starter shapes by dragging in a view, and resize them by dragging their sides.
+
+Both only show a preview while the mouse is busy. The scene changes once, as one
+undo step, when the shape is finished.
+"""
+
+from __future__ import annotations
+
+import math
+
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QPen, QPolygonF
+from PySide6.QtWidgets import (
+    QCheckBox, QDoubleSpinBox, QFormLayout, QLabel, QSpinBox, QVBoxLayout, QWidget,
+)
+
+from .scene import Scene
+from .shapes import SHAPES, default_settings, fitted_settings, size_handles
+from .viewport_render import (
+    _transform_point, drawing_point, object_world_matrix, project_world_point, view_axes,
+)
+
+_START = 4.0  # pixels of travel before a drag counts
+_SMALLEST = 0.001
+# The second size of each shape: (setting, what to tell the user)
+_SECOND = {"box": ("height", "height"), "cylinder": ("height", "height"), "cone": ("height", "height"),
+           "capsule": ("height", "height"), "torus": ("minor_radius", "tube thickness")}
+_FIRST = {"box": "base", "plane": "sheet", "torus": "ring"}
+# Turns that make a shape stand on the drawing plane of a flat view.
+_TURNS = {"front": (90.0, 0.0, 0.0), "back": (90.0, 0.0, 180.0), "left": (90.0, 0.0, -90.0),
+          "right": (90.0, 0.0, 90.0), "bottom": (0.0, 180.0, 0.0)}
+
+
+def drawing_frame(state):
+    """Return (right, up, toward the viewer, rotation) of the plane shapes are drawn on."""
+    if state.view_type in ("perspective", "top"):
+        return (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), (0.0, 0.0, 0.0)
+    right, up, forward = view_axes(state)
+    return right, up, tuple(-value for value in forward), _TURNS[state.view_type]
+
+
+def _size(canvas):
+    return max(1, canvas.width()), max(1, canvas.height())
+
+
+def _travel_along(canvas, origin, direction, start: QPointF, now: QPointF) -> float | None:
+    """Turn a mouse move into meters along a world direction, or ``None`` if it points at the viewer."""
+    size = _size(canvas)
+    step = canvas.state.distance / 100.0
+    first = project_world_point(canvas.state, *size, origin)
+    second = project_world_point(canvas.state, *size, tuple(origin[i] + step * direction[i] for i in range(3)))
+    right = view_axes(canvas.state)[0]
+    flat = project_world_point(canvas.state, *size, tuple(origin[i] + step * right[i] for i in range(3)))
+    if first is None or second is None or flat is None:
+        return None
+    x, y = second[0][0] - first[0][0], second[0][1] - first[0][1]
+    full = math.hypot(flat[0][0] - first[0][0], flat[0][1] - first[0][1])
+    if math.hypot(x, y) < 0.16 * full:
+        return None
+    return step * ((now.x() - start.x()) * x + (now.y() - start.y()) * y) / (x * x + y * y)
+
+
+class ShapeDrawing:
+    """One per window. Press and drag the first size, then move and click for the second."""
+
+    def __init__(self, window):
+        self.window = window
+        self.kind = None
+        self._reset()
+
+    def _reset(self):
+        self.canvas = None
+        self.settings = None
+        self.position = (0.0, 0.0, 0.0)
+        self.second = False  # waiting for the click that sets the second size
+        self._press = self._pivot = QPointF()
+        self._anchor = (0.0, 0.0)
+        self._base = (0.0, 0.0)
+
+    @property
+    def active(self) -> bool:
+        return self.kind is not None
+
+    def start(self, kind: str):
+        window = self.window
+        window._leave_view_tools()
+        self.kind = kind
+        self._reset()
+        for canvas in window._canvases.values():
+            canvas.setCursor(Qt.CursorShape.CrossCursor)
+            canvas.update()
+        window.statusBar().showMessage(self.hint())
+
+    def stop(self):
+        if self.kind is None:
+            return
+        self.kind = None
+        self._reset()
+        for canvas in self.window._canvases.values():
+            canvas.unsetCursor()
+            canvas.update()
+        self.window.statusBar().clearMessage()
+
+    def step_back(self):
+        """Escape or a right click drops the unfinished shape first, then ends drawing."""
+        if self.canvas is not None:
+            self._reset()
+            self._show()
+        else:
+            self.stop()
+
+    def hint(self) -> str:
+        name = self.kind.title()
+        if self.second:
+            return f"{name}: move the mouse to set the {_SECOND[self.kind][1]}, then click"
+        return f"{name}: press and drag the {_FIRST.get(self.kind, 'width')} in any view"
+
+    # -- mouse; positions are view pixels ----------------------------------
+
+    def press(self, canvas, point: QPointF, *, square: bool = False):
+        if self.second and canvas is self.canvas:
+            self.move(canvas, point, square=square)
+            self._finish()
+            return
+        spot = self._spot(canvas, point)
+        self._reset()
+        if spot is None:
+            self.window.statusBar().showMessage("Start on the floor grid, below the horizon.", 5000)
+            return
+        self.canvas, self._press, self._anchor = canvas, point, spot
+
+    def move(self, canvas, point: QPointF, *, square: bool = False):
+        if canvas is not self.canvas:
+            return
+        try:
+            changed = self._measure_second(point) if self.second else self._measure_first(point, square)
+        except ValueError:
+            return
+        if changed:
+            self._show()
+
+    def release(self, canvas, point: QPointF, *, square: bool = False):
+        if canvas is not self.canvas or self.second:
+            return
+        self.move(canvas, point, square=square)
+        if self.settings is None:  # only a click
+            self._reset()
+            self.window.statusBar().showMessage(self.hint(), 5000)
+        elif self.kind in _SECOND:
+            self.second, self._pivot = True, point
+            self.window.statusBar().showMessage(self.hint())
+        else:
+            self._finish()
+        self._show()
+
+    def _spot(self, canvas, point):
+        """Return where the pointer meets the drawing plane, along its right and up directions."""
+        right, up, normal, _turn = drawing_frame(canvas.state)
+        world = drawing_point(canvas.state, *_size(canvas), point.x(), point.y(), normal)
+        if world is None:
+            return None
+        spot = [sum(world[i] * axis[i] for i in range(3)) for axis in (right, up)]
+        if self.window.snap_toggle.isChecked():
+            step = self.window.snap_spacing.value()
+            spot = [round(value / step) * step for value in spot]
+        return tuple(spot)
+
+    def _measure_first(self, point, square) -> bool:
+        travel = point - self._press
+        if self.settings is None and math.hypot(travel.x(), travel.y()) < _START:
+            return False
+        spot = self._spot(self.canvas, point)
+        if spot is None:
+            return False
+        dx, dy = spot[0] - self._anchor[0], spot[1] - self._anchor[1]
+        settings = {**default_settings(self.kind)}
+        if self.kind in ("box", "plane"):
+            if square:
+                side = max(abs(dx), abs(dy))
+                dx, dy = math.copysign(side, dx), math.copysign(side, dy)
+            settings["width"], settings["depth"] = max(_SMALLEST, abs(dx)), max(_SMALLEST, abs(dy))
+            self._base = (self._anchor[0] + dx / 2, self._anchor[1] + dy / 2)
+        else:
+            radius = max(_SMALLEST, math.hypot(dx, dy))
+            settings["major_radius" if self.kind == "torus" else "radius"] = radius
+            self._base = self._anchor
+            if self.kind == "torus":
+                settings["minor_radius"] = radius * 0.1
+        if self.kind in _SECOND and self.kind != "torus":
+            settings["height"] = _SMALLEST
+        self._apply(settings, 0.0 if self.kind != "capsule" else 2 * settings["radius"])
+        return True
+
+    def _measure_second(self, point) -> bool:
+        right, up, normal, _turn = drawing_frame(self.canvas.state)
+        base = tuple(right[i] * self._base[0] + up[i] * self._base[1] for i in range(3))
+        upward = QPointF(0.0, self._pivot.y() - point.y())
+        amount = _travel_along(self.canvas, base, normal, self._pivot, point) if self.kind != "torus" else None
+        if amount is None:  # the plane faces the viewer, or this size has no direction: use up and down
+            toward = _travel_along(self.canvas, base, view_axes(self.canvas.state)[1], QPointF(),
+                                   QPointF(0.0, -upward.y()))
+            amount = toward or 0.0
+        if self.window.snap_toggle.isChecked():
+            step = self.window.snap_spacing.value()
+            amount = round(amount / step) * step
+        settings = dict(self.settings)
+        if self.kind == "torus":
+            settings["minor_radius"] = max(_SMALLEST, 0.1 * settings["major_radius"] + amount)
+            self._apply(settings, 0.0)
+            return True
+        lowest = 2 * settings["radius"] if self.kind == "capsule" else _SMALLEST
+        settings["height"] = max(lowest, abs(amount))
+        self._apply(settings, math.copysign(settings["height"], amount))
+        return True
+
+    def _apply(self, settings, rise: float):
+        """Keep the settings; ``rise`` lifts the middle so the base stays on the plane."""
+        self.settings = fitted_settings(self.kind, settings)
+        right, up, normal, _turn = drawing_frame(self.canvas.state)
+        self.position = tuple(right[i] * self._base[0] + up[i] * self._base[1] + normal[i] * rise / 2
+                              for i in range(3))
+
+    def _finish(self):
+        kind, settings, position = self.kind, self.settings, self.position
+        too_flat = kind in _SECOND and kind != "torus" and settings["height"] <= _SMALLEST
+        if too_flat:
+            self.window.statusBar().showMessage(self.hint(), 5000)
+            return
+        turn = drawing_frame(self.canvas.state)[3]
+        self._reset()
+        name, generated = self.window._new_shape_name(kind)
+        result = self.window._run("create_shape", {
+            "kind": kind, "name": name, "settings": settings, "position": position, "rotation_degrees": turn})
+        if result and generated:
+            self.window._advance_shape_name(kind)
+        self._show()
+
+    def _show(self):
+        for canvas in self.window._canvases.values():
+            canvas.update()
+
+    # -- preview -----------------------------------------------------------
+
+    def readout(self) -> str:
+        if self.settings is None:
+            return ""
+        factor = self.window._unit_to_meters(self.window.display_unit)
+        keys = [setting for setting in SHAPES[self.kind] if not setting.is_count
+                and not (setting.key == "top_radius" or setting.key == _SECOND.get(self.kind, ("",))[0]
+                         and not self.second)]
+        return "   ".join(f"{item.label} {self.settings[item.key] / factor:.2f}" for item in keys) + (
+            f" {self.window.display_unit}")
+
+    def draw(self, painter, canvas):
+        if self.settings is None:
+            return
+        light = dict(self.settings)  # fewer sides keep the preview quick
+        for key, most in (("segments", 24), ("rings", 10), ("major_segments", 32), ("minor_segments", 8),
+                          ("hemisphere_rings", 4)):
+            if key in light:
+                light[key] = min(light[key], most)
+        mesh = next(iter(_preview_scene(self.kind, light).objects.values())).mesh
+        right, up, normal, _turn = drawing_frame(self.canvas.state)
+        points = []
+        for vertex in mesh.vertices:
+            spot = project_world_point(canvas.state, *_size(canvas), tuple(
+                self.position[i] + vertex[0] * right[i] + vertex[1] * up[i] + vertex[2] * normal[i]
+                for i in range(3)))
+            points.append(QPointF(*spot[0]) if spot else None)
+        painter.setPen(QPen(QColor("#ffe14d"), 1.2))
+        painter.setBrush(QColor(57, 201, 183, 38))
+        for face in mesh.faces:
+            corners = [points[index] for index in face]
+            if None not in corners:
+                painter.drawPolygon(QPolygonF(corners))
+
+
+def _preview_scene(kind, settings) -> Scene:
+    scene = Scene()
+    scene.add_shape(kind, "Preview", settings)
+    return scene
+
+
+class ShapeSizer:
+    """Drag the sides of a finished starter shape to resize it."""
+
+    def __init__(self, window):
+        self.window = window
+        self.on = False
+        self._known = (None, None, None, None)
+        self.drag = None
+
+    def settings(self):
+        """Return (kind, settings) of the selected shape, or ``None`` when it cannot be resized."""
+        scene = self.window.scene
+        obj = scene.objects.get(scene.active_object_id)
+        if obj is None or obj.shape is None or scene.selection_mode != "object" or obj.id not in scene.selected_object_ids:
+            return None
+        if self._known[0] is not obj.shape or self._known[1] is not obj.mesh or self._known[2] is not obj.mesh.vertices:
+            self._known = (obj.shape, obj.mesh, obj.mesh.vertices, scene.shape_settings(obj.id))
+        return self._known[3]
+
+    def toggle(self):
+        turn_on = not self.on
+        self.window._leave_view_tools()
+        self.on = turn_on
+
+    def handles(self, canvas):
+        """Return [(handle, screen spot, world direction)] for every size in sight."""
+        shown = self.settings() if self.on else None
+        if shown is None:
+            return []
+        matrix = object_world_matrix(self.window.scene, self.window.scene.active_object_id)
+        found = []
+        for handle in size_handles(*shown):
+            world = _transform_point(matrix, handle.place)
+            spot = project_world_point(canvas.state, *_size(canvas), world)
+            direction = tuple(sum(matrix[row][column] * handle.direction[column] for column in range(3))
+                              for row in range(3))
+            if spot is not None and _travel_along(canvas, world, direction, QPointF(), QPointF(1, 1)) is not None:
+                found.append((handle, spot[0], world, direction))
+        return found
+
+    def begin(self, canvas, key: str, point: QPointF) -> bool:
+        window = self.window
+        obj = window.scene.objects[window.scene.active_object_id]
+        if obj.id in window.scene.protected_components:
+            window.statusBar().showMessage("This object is protected.", 3500)
+            return False
+        handle, _spot, world, direction = next(item for item in self.handles(canvas) if item[0].key == key)
+        self.drag = {"canvas": canvas, "handle": handle, "world": world, "direction": direction, "start": point,
+                     "object": obj, "before": (obj.mesh, obj.shape, obj.position), "settings": self.settings()[1],
+                     "dirty": window.dirty, "new": None}
+        return True
+
+    def move(self, point: QPointF):
+        drag, window = self.drag, self.window
+        travel = _travel_along(drag["canvas"], drag["world"], drag["direction"], drag["start"], point)
+        if travel is None:
+            return
+        handle = drag["handle"]
+        value = drag["settings"][handle.key] + travel * handle.ratio
+        if window.snap_toggle.isChecked():
+            step = window.snap_spacing.value()
+            value = max(step, round(value / step) * step)
+        value = max(_SMALLEST, value)
+        self._restore()
+        try:
+            window.scene.set_shape(drag["object"].id, {handle.key: value})
+        except ValueError:
+            return
+        drag["new"] = value
+        window._refresh_transform_preview()
+
+    def _restore(self):
+        obj = self.drag["object"]
+        obj.mesh, obj.shape, obj.position = self.drag["before"]
+
+    def finish(self):
+        drag = self.drag
+        self._restore()
+        self.drag = None
+        if drag["new"] is not None and drag["new"] != drag["settings"][drag["handle"].key]:
+            self.window.apply_shape_setting(drag["handle"].key, drag["new"])
+        self.window._refresh_transform_preview()
+
+    def cancel(self):
+        if self.drag is not None:
+            self._restore()
+            self.drag = None
+            self.window._refresh_transform_preview()
+
+
+class ShapeSettingsPanel(QWidget):
+    """Size and segment fields for the selected starter shape."""
+
+    def __init__(self, window):
+        super().__init__()
+        self.window = window
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        self.form = QFormLayout()
+        layout.addLayout(self.form)
+        self.kind = None
+        self.fields = {}
+
+    def refresh(self):
+        window = self.window
+        shown = window.shape_sizer.settings() if window.shape_sizer.drag is None else None
+        obj = window.scene.objects.get(window.scene.active_object_id)
+        if shown is None:
+            self._build(None)
+            self.note.setText(
+                "Select a box, sphere or other starter shape to change its size and segments."
+                if obj is None or obj.shape is None else
+                "Go back to the Object level to change the size and segments." if window.scene.selection_mode != "object"
+                else "This shape was edited by hand, so its starting size and segments are locked. "
+                     "Use Scale to resize it.")
+            self.note.show()
+            return
+        self.note.hide()
+        kind, settings = shown
+        self._build(kind)
+        factor = window._unit_to_meters(window.display_unit)
+        for setting in SHAPES[kind]:
+            label, field = self.fields[setting.key]
+            blocked = field.blockSignals(True)
+            if setting.is_count:
+                field.setValue(settings[setting.key])
+            else:
+                label.setText(f"{setting.label} ({window.display_unit})")
+                field.setRange(max(setting.low, 0.0) / factor, setting.high / factor)
+                field.setValue(settings[setting.key] / factor)
+            field.blockSignals(blocked)
+
+    def _build(self, kind):
+        if kind == self.kind:
+            return
+        while self.form.rowCount():
+            self.form.removeRow(0)
+        self.kind, self.fields = kind, {}
+        for setting in SHAPES.get(kind, ()):
+            if setting.is_count:
+                field = QSpinBox()
+                field.setRange(setting.low, setting.high)
+            else:
+                field = QDoubleSpinBox()
+                field.setDecimals(4)
+                field.setSingleStep(0.1)
+                field.setRange(0.0, 1e9)
+            field.setKeyboardTracking(False)
+            field.valueChanged.connect(lambda value, key=setting.key, count=setting.is_count:
+                                       self._changed(key, value, count))
+            label = QLabel(setting.label)
+            self.form.addRow(label, field)
+            self.fields[setting.key] = (label, field)
+
+    def _changed(self, key, value, count):
+        self.window.apply_shape_setting(
+            key, value if count else value * self.window._unit_to_meters(self.window.display_unit))
+
+
+def draw_in_view_box() -> QCheckBox:
+    box = QCheckBox("Draw in the view")
+    box.setChecked(True)
+    box.setToolTip("On: click a shape, then drag in a view to draw it.\n"
+                   "Off: the shape appears at once with the dimensions above.")
+    return box

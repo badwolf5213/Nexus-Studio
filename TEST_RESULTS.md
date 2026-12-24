@@ -1,5 +1,14 @@
 # Test results
 
+## Drawing shapes, resizing them later, and copying by dragging (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **690 run, 690 passed, 0 failed, 0 skipped**. 23 tests are new, in `test_shapes.py` and `test_shape_drawing.py`.
+- Simulated mouse events drew all seven shapes in all seven view types.
+- Hidden pictures of drawing a box, the Size handles, a copy drag and the Modify tab were checked by eye, drawn with software graphics.
+- Shapes saved by older versions have no stored settings, so they cannot be resized this way.
+
+Nobody has tried these tools in the running app yet.
+
 ## On-screen gizmos (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **667 run, 667 passed, 0 failed, 0 skipped**. Ten tests are new, in `test_edit_gizmos.py`.

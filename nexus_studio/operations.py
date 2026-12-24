@@ -954,6 +954,21 @@ class OperationEngine:
             return (obj.id,), {"object_name": obj.name, "vertices": len(obj.mesh.vertices),
                                "faces": len(obj.mesh.faces), "control_points": len(args["points"])}
 
+        def create_shape(scene: Scene, args: Mapping[str, Any]):
+            obj = scene.add_shape(args["kind"], args["name"], args["settings"])
+            obj.position = tuple(args.get("position", obj.position))
+            obj.rotation_degrees = tuple(args.get("rotation_degrees", obj.rotation_degrees))
+            return (obj.id,), {"object_name": obj.name}
+
+        def set_shape(scene: Scene, args: Mapping[str, Any]):
+            cleared = scene.set_shape(args["object_id"], args["settings"])
+            return (), {"object_id": args["object_id"], "uv_map_cleared": cleared}
+
+        def copy_objects(scene: Scene, args: Mapping[str, Any]):
+            made = scene.copy_objects(list(args["object_ids"]), args["count"], args.get("change", "move"),
+                                      args.get("value", (0.0, 0.0, 0.0)), args.get("name"))
+            return tuple(made), {"copies": len(made)}
+
         def move(scene: Scene, args: Mapping[str, Any]):
             scene.move_object(args["object_id"], args["delta"])
             return (), {"object_id": args["object_id"]}
@@ -1827,6 +1842,9 @@ class OperationEngine:
         for operation_id, required, optional, handler, targets in (
             ("create_box", {"name", "dimensions"}, set(), create_box, ()),
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
+            ("create_shape", {"kind", "name", "settings"}, {"position", "rotation_degrees"}, create_shape, ()),
+            ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
+            ("copy_objects", {"object_ids", "count"}, {"change", "value", "name"}, copy_objects, ()),
             ("create_cloth_sheet", {"name", "width", "depth"}, {"segments", "height"}, create_cloth_sheet, ()),
             ("create_cylinder", {"name", "radius", "depth"}, {"segments"}, create_cylinder, ()),
             ("create_cone", {"name", "radius", "depth"}, {"segments"}, create_cone, ()),

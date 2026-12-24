@@ -12,6 +12,7 @@ import json
 import math
 from math import isfinite
 from operator import is_
+import re
 from typing import Any, Mapping
 import uuid
 
@@ -21,6 +22,9 @@ from .rigging import (
 )
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
+from .shapes import (
+    box_geometry, fingerprint, fitted_settings, plane_geometry, readable_record, shape_record,
+)
 
 
 Vec3 = tuple[float, float, float]
@@ -1761,6 +1765,7 @@ class SceneObject:
     unresolved_skin: UnresolvedSkinData | None = None
     source_metadata: dict[str, Any] | None = None
     collada_skin_controller: ColladaSkinControllerData | None = None
+    shape: dict[str, Any] | None = None  # size and segments it was made from, see shapes.py
 
     def validate(self) -> None:
         try:
@@ -1859,6 +1864,7 @@ class SceneObject:
             **({"source_metadata": self.source_metadata} if self.source_metadata is not None else {}),
             **({"collada_skin_controller": self.collada_skin_controller.to_dict()}
                if self.collada_skin_controller is not None else {}),
+            **({"shape": copy.deepcopy(self.shape)} if self.shape is not None else {}),
         }
 
     @classmethod
@@ -1884,9 +1890,19 @@ class SceneObject:
             source_metadata=data.get("source_metadata"),
             collada_skin_controller=(ColladaSkinControllerData.from_dict(data["collada_skin_controller"])
                                      if data.get("collada_skin_controller") is not None else None),
+            shape=readable_record(data.get("shape")),
         )
         obj.validate()
         return obj
+
+
+def _shape_settings(kind: str, **settings) -> tuple[str, dict[str, Any]] | None:
+    """Settings to remember, or ``None`` for sizes outside what the shape editor offers."""
+    try:
+        fitted = fitted_settings(kind, settings)
+    except ValueError:
+        return None
+    return (kind, fitted) if all(fitted[key] == value for key, value in settings.items()) else None
 
 
 @dataclass
@@ -3916,12 +3932,16 @@ class Scene:
         return {"island_count": len(islands), "face_indices": transformed_faces,
                 "scale": low, "rotated_islands": rotated_count}
 
-    def add_box(self, name: str, dimensions: Vec3) -> SceneObject:
+    def add_box(self, name: str, dimensions: Vec3, *, segments: tuple[int, int, int] = (1, 1, 1)) -> SceneObject:
         width, depth, height = _vector(dimensions, 3, "Box dimensions")
         if not isinstance(name, str) or not name or len(name) > 512:
             raise SceneError("Object name must contain 1-512 characters")
         if any(component <= 0.0 for component in (width, depth, height)):
             raise SceneError("Box dimensions must be greater than zero")
+        settings = _shape_settings("box", width=width, depth=depth, height=height, width_segments=segments[0],
+                                   depth_segments=segments[1], height_segments=segments[2])
+        if tuple(segments) != (1, 1, 1):
+            return self._add_object(name, MeshData(*box_geometry(width, depth, height, *segments)), settings)
         x, y, z = width / 2.0, depth / 2.0, height / 2.0
         vertices: list[Vec3] = [
             (-x, -y, -z), (x, -y, -z), (x, y, -z), (-x, y, -z),
@@ -3932,19 +3952,25 @@ class Scene:
             (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7),
         ]
         mesh = MeshData(vertices, faces)
-        return self._add_object(name, mesh)
+        return self._add_object(name, mesh, settings)
 
-    def add_plane(self, name: str, width: float, depth: float) -> SceneObject:
+    def add_plane(
+        self, name: str, width: float, depth: float, *, segments: tuple[int, int] = (1, 1)
+    ) -> SceneObject:
         width = _number(width, "Plane width")
         depth = _number(depth, "Plane depth")
         if width <= 0.0 or depth <= 0.0:
             raise SceneError("Plane dimensions must be greater than zero")
+        settings = _shape_settings("plane", width=width, depth=depth,
+                                   width_segments=segments[0], depth_segments=segments[1])
+        if tuple(segments) != (1, 1):
+            return self._add_object(name, MeshData(*plane_geometry(width, depth, *segments)), settings)
         x, y = width / 2.0, depth / 2.0
         mesh = MeshData(
             [(-x, -y, 0.0), (x, -y, 0.0), (x, y, 0.0), (-x, y, 0.0)],
             [(0, 1, 2, 3)],
         )
-        return self._add_object(name, mesh)
+        return self._add_object(name, mesh, settings)
 
     def add_cloth_sheet(
         self, name: str, width: float, depth: float, segments: int = 16, height: float = 2.0,
@@ -3976,7 +4002,8 @@ class Scene:
         return obj
 
     def add_cylinder(
-        self, name: str, radius: float, depth: float, *, segments: int = 32, top_radius: float | None = None
+        self, name: str, radius: float, depth: float, *, segments: int = 32, top_radius: float | None = None,
+        height_segments: int = 1,
     ) -> SceneObject:
         radius = _number(radius, "Cylinder radius")
         depth = _number(depth, "Cylinder depth")
@@ -3985,9 +4012,14 @@ class Scene:
             raise SceneError("Cylinder radii and depth are outside the supported range")
         if type(segments) is not int or not 3 <= segments <= 4096:
             raise SceneError("Cylinder segments must be an integer between 3 and 4096")
+        if type(height_segments) is not int or not 1 <= height_segments <= 500 or segments * height_segments > 100_000:
+            raise SceneError("Cylinder height segments are outside the supported range")
         bottom_z, top_z = -depth / 2.0, depth / 2.0
         vertices: list[Vec3] = []
-        for z, ring_radius in ((bottom_z, radius), (top_z, top_radius)):
+        for step in range(height_segments + 1):
+            amount = step / height_segments
+            z = top_z if step == height_segments else bottom_z + depth * amount
+            ring_radius = top_radius if step == height_segments else radius + (top_radius - radius) * amount
             if ring_radius == 0.0:
                 continue
             vertices.extend(
@@ -3996,20 +4028,26 @@ class Scene:
                 for index in range(segments)
             )
         bottom_indices = list(range(segments))
-        top_indices = list(range(segments, 2 * segments)) if top_radius > 0 else []
+        last = height_segments * segments
+        top_indices = list(range(last, last + segments)) if top_radius > 0 else []
         apex_index = len(vertices) if top_radius == 0 else None
         if apex_index is not None:
             vertices.append((0.0, 0.0, top_z))
         faces: list[tuple[int, ...]] = [tuple(reversed(bottom_indices))]
         if top_indices:
             faces.append(tuple(top_indices))
-        for index in range(segments):
-            following = (index + 1) % segments
-            if top_indices:
-                faces.append((bottom_indices[index], bottom_indices[following], top_indices[following], top_indices[index]))
-            else:
-                faces.append((bottom_indices[index], bottom_indices[following], apex_index))
-        return self._add_object(name, MeshData(vertices, faces))
+        for step in range(height_segments):
+            low, high = step * segments, (step + 1) * segments
+            for index in range(segments):
+                following = (index + 1) % segments
+                if top_indices or step < height_segments - 1:
+                    faces.append((low + index, low + following, high + following, high + index))
+                else:
+                    faces.append((low + index, low + following, apex_index))
+        sizes = {"radius": radius, "height": depth, "segments": segments, "height_segments": height_segments}
+        settings = (_shape_settings("cylinder", **sizes) if top_radius == radius
+                    else _shape_settings("cone", top_radius=top_radius, **sizes))
+        return self._add_object(name, MeshData(vertices, faces), settings)
 
     def add_torus(
         self,
@@ -4052,7 +4090,9 @@ class Scene:
                     next_major * minor_segments + next_minor,
                     major_index * minor_segments + next_minor,
                 ))
-        return self._add_object(name, MeshData(vertices, faces))
+        return self._add_object(name, MeshData(vertices, faces), _shape_settings(
+            "torus", major_radius=major_radius, minor_radius=minor_radius,
+            major_segments=major_segments, minor_segments=minor_segments))
 
     def add_capsule(
         self,
@@ -4113,7 +4153,8 @@ class Scene:
         for index in range(segments):
             following = (index + 1) % segments
             faces.append((last_start + index, last_start + following, top_pole))
-        return self._add_object(name, MeshData(vertices, faces))
+        return self._add_object(name, MeshData(vertices, faces), _shape_settings(
+            "capsule", radius=radius, height=height, segments=segments, hemisphere_rings=hemisphere_rings))
 
     def add_sphere(
         self, name: str, radius: float, *, segments: int = 32, rings: int = 16
@@ -4159,13 +4200,113 @@ class Scene:
         for segment in range(segments):
             following = (segment + 1) % segments
             faces.append((last_row[segment], last_row[following], top_index))
-        return self._add_object(name, MeshData(vertices, faces))
+        return self._add_object(name, MeshData(vertices, faces), _shape_settings(
+            "sphere", radius=radius, segments=segments, rings=rings))
 
-    def _add_object(self, name: str, mesh: MeshData) -> SceneObject:
+    def add_shape(self, kind: str, name: str, settings: Mapping[str, Any]) -> SceneObject:
+        """Create any starter shape from the settings listed in shapes.py."""
+        try:
+            s = fitted_settings(kind, settings)
+        except ValueError as exc:
+            raise SceneError(str(exc)) from exc
+        if kind == "box":
+            return self.add_box(name, (s["width"], s["depth"], s["height"]),
+                                segments=(s["width_segments"], s["depth_segments"], s["height_segments"]))
+        if kind == "plane":
+            return self.add_plane(name, s["width"], s["depth"], segments=(s["width_segments"], s["depth_segments"]))
+        if kind in ("cylinder", "cone"):
+            obj = self.add_cylinder(name, s["radius"], s["height"], segments=s["segments"],
+                                    top_radius=s.get("top_radius"), height_segments=s["height_segments"])
+            obj.shape = shape_record(kind, s, obj.mesh.vertices, obj.mesh.faces)  # a straight cone stays a cone
+            return obj
+        return {"sphere": self.add_sphere, "torus": self.add_torus, "capsule": self.add_capsule}[kind](name, **s)
+
+    def shape_settings(self, object_id: str) -> tuple[str, dict[str, Any]] | None:
+        """Return (kind, settings) while the object still is the shape it was made as."""
+        obj = self._object(object_id)
+        if (obj.shape is None or obj.skin_binding is not None or obj.unresolved_skin is not None
+                or obj.cloth_settings is not None or obj.collada_skin_controller is not None
+                or fingerprint(obj.mesh.vertices, obj.mesh.faces) != obj.shape["fingerprint"]):
+            return None
+        return obj.shape["kind"], dict(obj.shape["settings"])
+
+    def set_shape(self, object_id: str, settings: Mapping[str, Any]) -> bool:
+        """Rebuild a starter shape; its base stays in place. Return True if its UV map had to go."""
+        obj, current = self._object(object_id), self.shape_settings(object_id)
+        if current is None:
+            raise SceneError("This object was changed by hand, so its starting size cannot be edited. Use Scale.")
+        kind, before = current
+        made = Scene().add_shape(kind, obj.name, {**before, **settings})
+        rise = made.shape["settings"].get("height", 0.0) - before.get("height", 0.0)
+        if rise:
+            from .viewport_render import _local_matrix
+            matrix = _local_matrix(obj)
+            obj.position = _vector(tuple(obj.position[row] + matrix[row][2] * rise / 2.0 for row in range(3)),
+                                   3, "Resulting object position")  # type: ignore[assignment]
+        cleared = False
+        if made.mesh.faces == obj.mesh.faces:  # only sizes changed: textures stay as they are
+            made.mesh.uv_maps, made.mesh.active_uv_map = obj.mesh.uv_maps, obj.mesh.active_uv_map
+            made.mesh.face_material_ids = obj.mesh.face_material_ids
+        else:
+            cleared = bool(obj.mesh.uv_maps)
+            if self.component_object_id == object_id:
+                self.set_component_selection(object_id, self.selection_mode, [])
+        obj.mesh, obj.shape = made.mesh, made.shape
+        return cleared
+
+    def copy_objects(self, object_ids: list[str], count: int, change: str = "move",
+                     value: Vec3 = (0.0, 0.0, 0.0), name: str | None = None) -> list[str]:
+        """Copy objects in even steps: each copy is moved, turned or scaled once more than the last.
+
+        A copied child stays with the copy of its parent.
+        """
+        from .viewport_render import translate_object_world
+        sources = [self._object(object_id) for object_id in dict.fromkeys(object_ids)]
+        if not sources:
+            raise SceneError("Select something to copy")
+        if type(count) is not int or not 1 <= count <= 200:
+            raise SceneError("The number of copies must be from 1 to 200")
+        if change not in ("move", "rotate", "scale"):
+            raise SceneError("Copies can be moved, rotated or scaled")
+        value = _vector(value, 3, "Copy step")
+        if count * sum(len(obj.mesh.vertices) for obj in sources) > 2_000_000:
+            raise SceneError("That many copies would be too heavy. Make fewer copies.")
+        names, made = {obj.name for obj in self.objects.values()}, []
+        for step in range(1, count + 1):
+            twins: dict[str, str] = {}
+            for source in sources:
+                twin = self.duplicate_object(source.id, "Copy")
+                base = name if name and len(sources) == 1 else re.sub(r"_\d{1,6}$", "", source.name)
+                number = 1
+                while f"{base[:500]}_{number:03}" in names:
+                    number += 1
+                twin.name = f"{base[:500]}_{number:03}"
+                names.add(twin.name)
+                twins[source.id] = twin.id
+                if twin.skin_binding is not None:
+                    rig = self._skeleton(twin.skin_binding.skeleton_id)
+                    rig.mesh_object_ids = [*rig.bound_object_ids(), twin.id]
+            for source_id, twin_id in twins.items():
+                twin = self.objects[twin_id]
+                if twin.parent_id in twins:
+                    twin.parent_id = twins[twin.parent_id]
+                elif change == "move":
+                    translate_object_world(self, twin_id, tuple(part * step for part in value))
+                elif change == "rotate":
+                    self.rotate_object(twin_id, tuple(part * step for part in value))
+                else:
+                    self.scale_object(twin_id, tuple(part ** step for part in value))
+            made.extend(twins.values())
+        self.set_object_selection(made, made[-1])
+        return made
+
+    def _add_object(self, name: str, mesh: MeshData, shape: tuple[str, dict] | None = None) -> SceneObject:
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 512:
             raise SceneError("Object name must contain 1-512 characters")
         mesh.validate()
         obj = SceneObject(str(uuid.uuid4()), name.strip(), mesh)
+        if shape is not None:
+            obj.shape = shape_record(*shape, mesh.vertices, mesh.faces)
         self.objects[obj.id] = obj
         self.active_object_id = obj.id
         self.selected_object_ids = [obj.id]

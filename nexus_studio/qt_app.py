@@ -54,6 +54,7 @@ from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_C
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
+from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box
 from .soft_selection import (
     SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
 )
@@ -742,6 +743,8 @@ class ViewportCanvas(QOpenGLWidget):
         self._orbit = None
         if self._is_orbit_press(event):
             self._begin_orbit(event)
+        elif event.button() == Qt.MouseButton.LeftButton and self.window.shape_drawing.active:
+            self.window.shape_drawing.press(self, event.position(), square=self._wants_square(event))
         elif event.button() == Qt.MouseButton.LeftButton:
             if self.window._weight_paint_enabled:
                 self.window._begin_weight_stroke(self, event.position())
@@ -751,7 +754,8 @@ class ViewportCanvas(QOpenGLWidget):
                 self._press_additive = self._selection_change(event)
                 # Ctrl and Alt always mean "change the selection", even on top of a handle.
                 changing = event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier)
-                if not changing and self.window._begin_transform_drag(self, event.position()):
+                copying = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                if not changing and self.window._begin_transform_drag(self, event.position(), copying=copying):
                     self._press_point = None
         if self.isVisible():
             self.grabMouse()
@@ -764,6 +768,10 @@ class ViewportCanvas(QOpenGLWidget):
         if event.button() == Qt.MouseButton.MiddleButton:
             return bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
         return event.button() == Qt.MouseButton.LeftButton and self.window.rotate_view_action.isChecked()
+
+    @staticmethod
+    def _wants_square(event) -> bool:
+        return bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
 
     @staticmethod
     def _selection_change(event):
@@ -838,6 +846,11 @@ class ViewportCanvas(QOpenGLWidget):
                 self.window.update_status()
             event.accept()
             return
+        if self.window.shape_drawing.active and self._drag_button in (
+                Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton):
+            self.window.shape_drawing.move(self, event.position(), square=self._wants_square(event))
+            event.accept()
+            return
         pending = self.window._weight_occlusion_pending
         if (self._drag_button == Qt.MouseButton.LeftButton and pending is not None
                 and pending["canvas"] is self):
@@ -900,6 +913,8 @@ class ViewportCanvas(QOpenGLWidget):
             if orbit is not None and button == Qt.MouseButton.LeftButton:
                 if orbit["click_selects"] and not orbit["moved"]:
                     self._select_at(event.position(), additive=orbit["additive"])
+            elif button == Qt.MouseButton.LeftButton and self.window.shape_drawing.active:
+                self.window.shape_drawing.release(self, event.position(), square=self._wants_square(event))
             elif button == Qt.MouseButton.LeftButton:
                 if (self.window._weight_stroke is not None
                         and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
@@ -929,6 +944,9 @@ class ViewportCanvas(QOpenGLWidget):
                 show_context_menu = not (orbit is not None and orbit["moved"]) and math.hypot(
                     event.position().x() - start.x(), event.position().y() - start.y()
                 ) < 5.0
+                if show_context_menu and self.window.shape_drawing.active:
+                    show_context_menu = False
+                    self.window.shape_drawing.step_back()
         finally:
             self._press_point = None
             self._selection_rect = None
@@ -948,6 +966,10 @@ class ViewportCanvas(QOpenGLWidget):
             event.accept()
             return
         if event.key() == Qt.Key.Key_Escape and self._edit_gizmos.cancel():
+            event.accept()
+            return
+        if event.key() == Qt.Key.Key_Escape and self.window.shape_drawing.active:
+            self.window.shape_drawing.step_back()
             event.accept()
             return
         if event.key() == Qt.Key.Key_Escape and self.window._weight_occlusion_pending is not None:
@@ -1191,6 +1213,9 @@ class NexusMainWindow(QMainWindow):
         self._edged_faces = False
         self._whole_part = None  # "border" or "element" when a click takes all of it
         self._move_drag = None
+        self.shape_drawing = ShapeDrawing(self)
+        self.shape_sizer = ShapeSizer(self)
+        self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
         self._weight_preview_generation = 0
@@ -1518,6 +1543,7 @@ class NexusMainWindow(QMainWindow):
     def _last_used_controls(self):
         controls = {
             "create/name": self.create_name,
+            "create/draw_in_view": self.draw_in_view,
             "line/radius": self.line_radius,
             "line/sides": self.line_sides,
             "text/content": self.text_content,
@@ -3249,8 +3275,12 @@ class NexusMainWindow(QMainWindow):
             ("Capsule", "capsule"),
         )):
             button = QPushButton(label)
-            button.clicked.connect(lambda checked=False, operation=op: self.create_primitive(operation))
+            button.clicked.connect(lambda checked=False, operation=op: (
+                self.shape_drawing.start(operation) if self.draw_in_view.isChecked()
+                else self.create_primitive(operation)))
             grid.addWidget(button, index // 2, index % 2)
+        self.draw_in_view = draw_in_view_box()
+        grid.addWidget(self.draw_in_view, 4, 0, 1, 2)
         layout.addWidget(CollapsibleSection.from_group(box, expanded=True))
         line_group = QGroupBox("Lines / Splines")
         line_form = QFormLayout(line_group)
@@ -3507,6 +3537,8 @@ class NexusMainWindow(QMainWindow):
         rename.clicked.connect(self.rename_active)
         name_row.addWidget(rename)
         layout.addLayout(name_row)
+        self.shape_panel = ShapeSettingsPanel(self)
+        layout.addWidget(CollapsibleSection("Size and Segments", self.shape_panel, expanded=True))
         modifier_content = QWidget()
         modifier_layout = QVBoxLayout(modifier_content)
         modifier_layout.setContentsMargins(0, 0, 0, 0)
@@ -8733,7 +8765,7 @@ class NexusMainWindow(QMainWindow):
         mode = self.transform_tool.itemData(index)
         if mode:
             self._sync_transform_tool_actions(mode)
-            self._stop_rotate_view()
+            self._leave_view_tools()
             for canvas in self._canvases.values():
                 canvas.update()
 
@@ -8754,7 +8786,7 @@ class NexusMainWindow(QMainWindow):
             return
         self.transform_tool.setCurrentIndex(index)
         self._sync_transform_tool_actions(mode)
-        self._stop_rotate_view()
+        self._leave_view_tools()
         self._schedule_session_save()
         for canvas in self._canvases.values():
             canvas.update()
@@ -9269,6 +9301,8 @@ class NexusMainWindow(QMainWindow):
                 or self.selection_mode.currentData() != self.scene.selection_mode
                 or self.scene.active_object_id not in self.scene.selected_object_ids):
             return None
+        if self.shape_sizer.on and self.shape_sizer.settings() is not None:
+            return None
         tool = self.transform_tool.currentData()
         if tool in {"move", "rotate", "scale"}:
             return tool
@@ -9389,7 +9423,7 @@ class NexusMainWindow(QMainWindow):
         reach = farthest_distance(points[chosen], origin) + self.soft_falloff.value()
         return place[0], reach / place[1], 1.0 / place[1]
 
-    def _begin_transform_drag(self, canvas: ViewportCanvas, point: QPointF) -> bool:
+    def _begin_transform_drag(self, canvas: ViewportCanvas, point: QPointF, *, copying: bool = False) -> bool:
         tool = self._gizmo_tool()
         axis_index = self._gizmo_handle_at(canvas, point)
         if axis_index is None:
@@ -9436,6 +9470,8 @@ class NexusMainWindow(QMainWindow):
             "ring_orientation": ring_orientation,
             "ring_line": ring_line,
             "readout": "",
+            "copying": (copying or self._copy_next) and not component,
+            "stand_ins": {},
             "original_states": {
                 target: (self.scene.objects[target].position, self.scene.objects[target].rotation_degrees,
                          self.scene.objects[target].scale)
@@ -9513,7 +9549,13 @@ class NexusMainWindow(QMainWindow):
             self._accumulate_rotation_drag(drag, point)
             operation_id, parameters = self._transform_operation(drag, canvas, point)
             self._restore_transform_drag(drag)
-            if parameters is not None and "component" in drag:
+            if parameters is not None and drag["copying"]:
+                self._copy_next = False
+                change, value = {"move_object_world": ("move", "delta"), "rotate_object": ("rotate", "delta_degrees"),
+                                 "scale_object": ("scale", "factors")}[operation_id]
+                # Ask after the mouse button is fully released, or the view would keep the mouse.
+                QTimer.singleShot(0, self, lambda: self._copy_selected(change, parameters[value]))
+            elif parameters is not None and "component" in drag:
                 indices, positions = self._component_positions(drag, operation_id, parameters)
                 if self._run("set_component_positions", {
                         "object_id": drag["object_id"], "vertex_indices": indices, "positions": positions}):
@@ -9608,6 +9650,8 @@ class NexusMainWindow(QMainWindow):
         return (target - origin[main]) / axis[main]
 
     def _restore_transform_drag(self, drag):
+        for object_id in drag["stand_ins"]:
+            self.scene.objects.pop(object_id, None)
         for object_id, state in drag["original_states"].items():
             obj = self.scene.objects.get(object_id)
             if obj is not None:
@@ -9631,6 +9675,8 @@ class NexusMainWindow(QMainWindow):
                     vertices[index] = position
                 self.scene.objects[drag["object_id"]].mesh.vertices = vertices
             elif parameters is not None:
+                if drag["copying"]:
+                    self._show_originals(drag)
                 for object_id in drag["object_ids"]:
                     if operation_id == "move_object_world":
                         translate_object_world(self.scene, object_id, parameters["delta"])
@@ -9647,6 +9693,19 @@ class NexusMainWindow(QMainWindow):
         except (ValueError, KeyError) as exc:
             self._cancel_transform_drag(canvas)
             self.report_error(str(exc))
+
+    def _show_originals(self, drag):
+        """While a copy is dragged, stand-ins show the originals where they were."""
+        if not drag["stand_ins"]:
+            for object_id in self.scene.selected_object_ids:
+                twin = copy.copy(self.scene.objects[object_id])
+                twin.id = str(uuid.uuid4())
+                twin.skin_binding = twin.unresolved_skin = twin.cloth_settings = twin.collada_skin_controller = None
+                drag["stand_ins"][twin.id] = twin
+            twins = dict(zip(self.scene.selected_object_ids, drag["stand_ins"]))
+            for twin in drag["stand_ins"].values():
+                twin.parent_id = twins.get(twin.parent_id, twin.parent_id)
+        self.scene.objects.update(drag["stand_ins"])
 
     @staticmethod
     def _accumulate_rotation_drag(drag, point: QPointF):
@@ -9838,6 +9897,7 @@ class NexusMainWindow(QMainWindow):
             self.face_index.setRange(0, max(0, len(active.mesh.faces) - 1))
             if self.scene.selection_mode == "face" and self.scene.selected_face_indices:
                 self.face_index.setValue(self.scene.selected_face_indices[0])
+        self.shape_panel.refresh()
         self._refresh_modifier_controls(active)
         self._sync_display_controls()
         self._refresh_uv_controls(active)
@@ -10759,9 +10819,7 @@ class NexusMainWindow(QMainWindow):
         return True
 
     def create_primitive(self, primitive: str):
-        entered_name = self.create_name.text().strip() or "Object"
-        use_generated_name = entered_name in ("Object", self._last_generated_create_name)
-        name = primitive.title() if use_generated_name else entered_name
+        name, use_generated_name = self._new_shape_name(primitive)
         factor = self._unit_to_meters(self.display_unit)
         x, y, z = (field.value() * factor for field in self.dimensions)
         operations = {
@@ -10781,8 +10839,84 @@ class NexusMainWindow(QMainWindow):
             if was_empty:
                 self.frame_all()
             if use_generated_name:
-                self._last_generated_create_name = f"{primitive.title()}_{len(self.scene.objects) + 1:03}"
-                self.create_name.setText(self._last_generated_create_name)
+                self._advance_shape_name(primitive)
+
+    def _new_shape_name(self, kind: str) -> tuple[str, bool]:
+        """Return the name for a new shape and whether Nexus made it up."""
+        entered = self.create_name.text().strip() or "Object"
+        if entered not in ("Object", self._last_generated_create_name):
+            return entered, False
+        taken = {obj.name for obj in self.scene.objects.values()}
+        name, number = kind.title(), 1
+        while name in taken:
+            number += 1
+            name = f"{kind.title()}_{number:03}"
+        return name, True
+
+    def _advance_shape_name(self, kind: str):
+        self._last_generated_create_name = f"{kind.title()}_{len(self.scene.objects) + 1:03}"
+        self.create_name.setText(self._last_generated_create_name)
+
+    def apply_shape_setting(self, key: str, value):
+        obj = self.active_object()
+        if obj is None:
+            return
+        result = self._run("set_shape", {"object_id": obj.id, "settings": {key: value}})
+        if result is None:
+            self.shape_panel.refresh()  # show the size it still has
+        elif result.details["uv_map_cleared"]:
+            self.statusBar().showMessage(
+                "New segments: the UV map no longer fits and was removed. Undo brings it back.", 8000)
+
+    def _leave_view_tools(self):
+        """End drawing, resizing and copying in the views before another tool starts."""
+        self.shape_drawing.stop()
+        self.shape_sizer.cancel()
+        self.shape_sizer.on = False
+        self._copy_next = False
+        self._stop_rotate_view()
+
+    def toggle_copy_next(self):
+        """The Copy button: the next drag with a handle makes copies."""
+        wanted = not self._copy_next
+        self._leave_view_tools()
+        if wanted and self.transform_tool.currentData() == "select":
+            self._set_transform_tool("move")
+        self._copy_next = wanted
+        self.statusBar().showMessage("Copy: drag an arrow, ring or box to place the first copy" if wanted else "", 6000)
+
+    def _ask_copies(self, name: str) -> tuple[int, str] | None:
+        """Ask how many copies to make, as 3ds Max does after a Shift drag."""
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Copy")
+        form = QFormLayout(dialog)
+        count = QSpinBox()
+        count.setRange(1, 200)
+        count.setToolTip("Each copy continues with the same step")
+        form.addRow("Number of copies", count)
+        title = QLineEdit(name)
+        title.setMaxLength(500)
+        form.addRow("Name", title)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        count.setFocus()
+        count.selectAll()
+        return (count.value(), title.text().strip()) if dialog.exec() == QDialog.DialogCode.Accepted else None
+
+    def _copy_selected(self, change: str, value):
+        chosen = [item for item in self.scene.selected_object_ids if item in self.scene.objects]
+        if not chosen:
+            return
+        first = self.scene.objects[chosen[0]].name
+        answer = self._ask_copies(first if len(chosen) == 1 else f"{len(chosen)} objects")
+        if answer is None:
+            return
+        parameters = {"object_ids": chosen, "count": answer[0], "change": change, "value": value}
+        if len(chosen) == 1 and answer[1] and answer[1] != first:
+            parameters["name"] = answer[1]
+        self._run("copy_objects", parameters)
 
     def create_line_object(self):
         factor = self._unit_to_meters(self.display_unit)

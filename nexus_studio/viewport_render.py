@@ -480,6 +480,29 @@ def project_mesh_preview_edges(scene: Scene, object_id: str, local_vertices,
     return tuple(lines)
 
 
+def drawing_point(viewport: ViewportState, width: int, height: int, x: float, y: float, normal: Vec3) -> Vec3 | None:
+    """Return where a screen point meets the plane through the world origin, or ``None`` above the horizon."""
+    camera = _camera(viewport, width, height)
+    across, down = x - width * 0.5, height * 0.5 - y
+    if camera.perspective:
+        start = camera.position
+        ray = tuple(camera.forward[i] * camera.focal_pixels + camera.right[i] * across + camera.up[i] * down
+                    for i in range(3))
+    else:
+        start = tuple(camera.position[i] + (camera.right[i] * across + camera.up[i] * down) / camera.pixels_per_unit
+                      for i in range(3))
+        ray = camera.forward
+    toward = _dot(ray, normal)
+    if abs(toward) < 1e-9:
+        return None
+    amount = -_dot(start, normal) / toward
+    if camera.perspective and amount * math.sqrt(_dot(ray, ray)) > 60.0 * viewport.distance:
+        return None  # so close to the horizon that one pixel would be a huge jump
+    if camera.perspective and amount <= 0.0:
+        return None
+    return tuple(start[i] + ray[i] * amount for i in range(3))  # type: ignore[return-value]
+
+
 def viewport_drag_delta(viewport: ViewportState, width: int, height: int, origin: Vec3,
                         dx: float, dy: float) -> Vec3:
     """Convert screen-plane drag pixels to a world-space translation at a point."""

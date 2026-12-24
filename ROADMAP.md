@@ -53,6 +53,7 @@ The tools a 3ds Max user expects, in five stages. The full checklist is in `MODE
 
 - [x] Dragging parts of a mesh, Soft Selection, 3ds Max keys and mouse, view cube
 - [x] 3ds Max style gizmos, a tool bar in the view, Soft Selection gizmo
+- [x] Drawing shapes in the view, resizing them later, segments, and copying by dragging
 - [ ] The rest of stage 1, then stages 2 to 5
 
 **Done when:** you can model a piece of furniture from start to finish using your 3ds Max habits.
