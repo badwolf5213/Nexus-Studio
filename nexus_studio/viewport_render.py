@@ -13,6 +13,7 @@ from typing import Iterable
 
 from .rigging import weight_color
 from .scene import Scene, SceneObject, Vec3
+from .splines import curve, drawn_vertices
 from .viewport import ViewportState
 
 
@@ -207,8 +208,7 @@ def scene_bounds(scene: Scene) -> tuple[Vec3, Vec3] | None:
         if object_id in hidden:
             continue
         matrix = matrices[object_id]
-        mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
-        for point in mesh.vertices:
+        for point in drawn_vertices(obj):
             transformed = _transform_point(matrix, point)
             for axis, value in enumerate(transformed):
                 minima[axis] = min(minima[axis], value)
@@ -219,23 +219,23 @@ def scene_bounds(scene: Scene) -> tuple[Vec3, Vec3] | None:
 
 
 def object_bounds(scene: Scene, object_id: str) -> tuple[Vec3, Vec3]:
-    """Return one mesh object's axis-aligned world bounds."""
+    """Return one object's axis-aligned world bounds."""
     if object_id not in scene.objects:
         raise ViewportRenderError(f"Unknown object: {object_id}")
     obj = scene.objects[object_id]
     if obj.group:
-        from .groups import meshes_of
-        boxes = [object_bounds(scene, item) for item in meshes_of(scene, [object_id])
+        from .groups import contents_of
+        boxes = [object_bounds(scene, item) for item in contents_of(scene, [object_id])
                  if scene.objects[item].mesh.vertices]
         if not boxes:
             raise ViewportRenderError(f"{obj.name} is empty")
         return (tuple(min(box[0][axis] for box in boxes) for axis in range(3)),
                 tuple(max(box[1][axis] for box in boxes) for axis in range(3)))  # type: ignore[return-value]
-    mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
-    if not mesh.vertices:
+    vertices = drawn_vertices(obj)
+    if not vertices:
         raise ViewportRenderError(f"{obj.name} has no vertices to align")
     matrix = _world_matrices(scene)[object_id]
-    points = [_transform_point(matrix, vertex) for vertex in mesh.vertices]
+    points = [_transform_point(matrix, vertex) for vertex in vertices]
     if any(not math.isfinite(value) for point in points for value in point):
         raise ViewportRenderError(f"{obj.name} has non-finite world-space geometry")
     return (
@@ -628,8 +628,9 @@ def project_mesh_preview_edges(scene: Scene, object_id: str, local_vertices,
     return tuple(lines)
 
 
-def drawing_point(viewport: ViewportState, width: int, height: int, x: float, y: float, normal: Vec3) -> Vec3 | None:
-    """Return where a screen point meets the plane through the world origin, or ``None`` above the horizon."""
+def drawing_point(viewport: ViewportState, width: int, height: int, x: float, y: float, normal: Vec3,
+                  through: Vec3 = (0.0, 0.0, 0.0)) -> Vec3 | None:
+    """Return where a screen point meets a plane, or ``None`` above the horizon."""
     camera = _camera(viewport, width, height)
     across, down = x - width * 0.5, height * 0.5 - y
     if camera.perspective:
@@ -643,7 +644,7 @@ def drawing_point(viewport: ViewportState, width: int, height: int, x: float, y:
     toward = _dot(ray, normal)
     if abs(toward) < 1e-9:
         return None
-    amount = -_dot(start, normal) / toward
+    amount = -_dot(_sub(start, through), normal) / toward
     if camera.perspective and amount * math.sqrt(_dot(ray, ray)) > 60.0 * viewport.distance:
         return None  # so close to the horizon that one pixel would be a huge jump
     if camera.perspective and amount <= 0.0:
@@ -700,12 +701,12 @@ def projected_object_rects(scene: Scene, viewport: ViewportState, width: int, he
     hidden = hidden_object_ids(scene)
     result = {}
     for obj in scene.objects.values():
-        mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
-        if obj.id in hidden or not mesh.vertices:
+        shown = [] if obj.id in hidden else drawn_vertices(obj)
+        if not shown:
             continue
         minima = [math.inf, math.inf, math.inf]
         maxima = [-math.inf, -math.inf, -math.inf]
-        for vertex in mesh.vertices:
+        for vertex in shown:
             for axis, coordinate in enumerate(vertex):
                 minima[axis] = min(minima[axis], coordinate)
                 maxima[axis] = max(maxima[axis], coordinate)
@@ -789,7 +790,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
     if scene.active_object_id is not None:
         selected_objects.add(scene.active_object_id)
     for obj in scene.objects.values():
-        if obj.id in hidden:
+        if obj.id in hidden or obj.spline is not None:  # lines are painted on top, see line_tools.py
             continue
         if obj.id in scene.protected_components:
             # Protection changes edit permissions, not rendering visibility.
@@ -1027,7 +1028,8 @@ def projected_components_in_rect(
     inside = lambda point: point is not None and left <= point[0] <= right and top <= point[1] <= bottom
 
     if mode == "vertex":
-        return [index for index, point in enumerate(projected) if inside(point)]
+        return [index for index, point in enumerate(projected)
+                if inside(point) and (obj.spline is None or index % 3 == 0)]
     if mode == "edge":
         return [edge for edge in mesh.edges
                 if projected[edge[0]] is not None and projected[edge[1]] is not None
@@ -1140,6 +1142,49 @@ def _project_vertices(vertices, world_matrix, camera, width: int, height: int):
     return screen, depths, usable
 
 
+LINE_REACH = 7.0  # pixels
+
+
+@dataclass(frozen=True)
+class LineSpot:
+    distance: float  # pixels from the pointer
+    segment: int  # between two points of the line
+    amount: float  # how far along it, from 0 to 1
+    point: Vec3  # in the object's own space
+
+
+def _near_curve(line, matrix, camera, width: int, height: int, x: float, y: float) -> LineSpot | None:
+    """Return the spot on a line closest to a view pixel."""
+    import numpy as np
+
+    screen, depths, usable = _project_vertices(line.points, matrix, camera, width, height)
+    pieces = np.flatnonzero(usable[:-1] & usable[1:])
+    if not len(pieces):
+        return None
+    start, along = screen[pieces], screen[pieces + 1] - screen[pieces]
+    length = (along ** 2).sum(axis=1)
+    share = np.clip(((np.array((x, y)) - start) * along).sum(axis=1) / np.where(length > 1e-12, length, 1.0), 0.0, 1.0)
+    distance = np.hypot(*(start + share[:, None] * along - (x, y)).T)
+    best = int(np.argmin(distance))
+    piece, share = int(pieces[best]), float(share[best])
+    if camera.perspective:  # equal steps on screen are not equal steps in depth
+        near, far = depths[piece], depths[piece + 1]
+        share = float(share / far / ((1.0 - share) / near + share / far))
+    first, last = line.amounts[piece], line.amounts[piece + 1]
+    if line.segments[piece + 1] != line.segments[piece]:
+        last = 1.0
+    spot = line.points[piece] + share * (line.points[piece + 1] - line.points[piece])
+    return LineSpot(float(distance[best]), int(line.segments[piece]), float(first + share * (last - first)),
+                    tuple(spot.tolist()))
+
+
+def near_line(scene: Scene, object_id: str, viewport: ViewportState, width: int, height: int,
+              x: float, y: float) -> LineSpot | None:
+    obj = scene.objects[object_id]
+    return _near_curve(curve(obj.mesh.vertices, obj.spline), _world_matrices(scene)[object_id],
+                       _camera(viewport, width, height), width, height, x, y)
+
+
 def pick_scene(
     scene: Scene,
     viewport: ViewportState,
@@ -1182,6 +1227,8 @@ def pick_scene(
         screen, depths, usable = _project_vertices(obj.mesh.vertices, matrices[obj.id], camera, width, height)
         distances = (screen[:, 0] - x) ** 2 + (screen[:, 1] - y) ** 2
         close = np.flatnonzero(usable & (distances <= 9.0 * 9.0))
+        if obj.spline is not None:
+            close = close[close % 3 == 0]  # points, not their handles
         if not len(close):
             return None
         best = close[np.lexsort((distances[close], depths[close]))[0]]
@@ -1210,6 +1257,14 @@ def pick_scene(
         best = int(np.argmin(distances))
         return (obj.id, tuple(edges[best].tolist())) if distances[best] <= 7.0 * 7.0 else None
 
+    if mode == "object":  # lines are drawn over everything else, so they are picked first
+        lines = [(found.distance, obj.id) for obj in scene.objects.values()
+                 if obj.spline is not None and obj.id not in hidden
+                 for found in (_near_curve(curve(obj.mesh.vertices, obj.spline), matrices[obj.id],
+                                           camera, width, height, x, y),)
+                 if found is not None and found.distance <= LINE_REACH]
+        if lines:
+            return min(lines)[1]
     nearest_face = None
     point = (x, y)
     for obj in scene.objects.values():

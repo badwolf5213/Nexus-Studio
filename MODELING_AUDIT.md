@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, and drawing lines in 0.1.72. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 387 |
-| 🟡 Partly | 124 |
+| Done | 439 |
+| 🟡 Partly | 115 |
 | 🟠 Wrong | 0 |
-| Missing | 895 |
+| Missing | 852 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -47,7 +47,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Cone
 - [x] Truncated cone
 - [x] Torus
-- [ ] Circle
+- [ ] 🟡 Circle (partly: as a line, not as a filled surface)
 - [ ] Disc
 - [ ] Ring / Annulus
 - [ ] Triangle
@@ -98,7 +98,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Local / Isolation mode
 - [x] Pivot editing mode
 - [ ] Origin editing mode
-- [ ] Curve editing mode
+- [x] Curve editing mode
 - [ ] Sculpt mode 🟡
 - [x] UV editing mode 🟠
 - [ ] Vertex painting mode 🟡
@@ -964,48 +964,48 @@ This is one of the most commonly underestimated areas of modeling software.
 
 ### Curve creation
 
-- [ ] Bézier curve
-- [ ] Bézier circle
+- [x] Bézier curve
+- [x] Bézier circle
 - [ ] NURBS curve
 - [ ] NURBS circle
-- [ ] Polyline
-- [ ] 🟡 Straight line (partly: as a straight tube with typed ends)
-- [ ] Arc
+- [x] Polyline
+- [x] Straight line
+- [x] Arc
 - [ ] Ellipse
-- [ ] Rectangle
-- [ ] Rounded rectangle
+- [x] Rectangle
+- [x] Rounded rectangle
 - [ ] Polygon
 - [ ] Star
 - [ ] Spiral
 - [ ] Helix
 - [ ] Freehand curve
-- [ ] Pen tool
+- [x] Pen tool
 
 ### Curve editing
 
-- [ ] Add control point
-- [ ] Delete control point
+- [x] Add control point
+- [x] Delete control point
 - [ ] Extrude control point
-- [ ] Move control points
+- [x] Move control points
 - [ ] Subdivide curve
 - [ ] Join curves
 - [ ] Split curve
 - [ ] Trim curve
 - [ ] Extend curve
-- [ ] Close curve
-- [ ] Open curve
+- [x] Close curve
+- [x] Open curve
 - [ ] Reverse curve direction
-- [ ] Smooth curve
+- [x] Smooth curve
 - [ ] Simplify curve
 - [ ] Offset curve
 - [ ] Fillet curve corners
-- [ ] Automatic handles
+- [x] Automatic handles
 - [ ] Vector handles
-- [ ] Aligned handles
-- [ ] Free handles
+- [x] Aligned handles
+- [x] Free handles
 - [ ] Adjust point radius
 - [ ] Adjust point tilt
-- [ ] Adjust curve resolution
+- [x] Adjust curve resolution
 - [ ] Resample curve
 - [ ] Convert spline type
 

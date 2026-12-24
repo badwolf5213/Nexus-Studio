@@ -12,6 +12,7 @@ import numpy as np
 
 from .gpu_viewport import MeshDisplayCache, _surface_triangles
 from .soft_selection import world_points
+from .splines import curve
 from .viewport_render import _camera, _world_matrices, hidden_object_ids
 
 REACH = 12.0  # pixels around the pointer
@@ -45,6 +46,9 @@ class SnapGeometry:
             evaluated = bool(obj.modifiers) and not (
                 scene.component_object_id == obj.id and scene.selection_mode in {"vertex", "edge", "face"})
             mesh = cache.evaluated(obj) if evaluated else obj.mesh
+            if obj.spline is not None:
+                self._add_line(obj, matrices[obj.id], allowed, spots, edges)
+                continue
             points = world_points(matrices[obj.id], mesh.vertices)
             if not np.isfinite(points).all():
                 continue
@@ -74,6 +78,28 @@ class SnapGeometry:
         self.solid = np.concatenate([np.zeros(0, dtype=bool), *solid])  # polygons that can be snapped to
         self._view = None
         self._flat: dict = {}
+
+    @staticmethod
+    def _add_line(obj, matrix, allowed, spots, edges):
+        """A line offers its points, the middles between them, and every spot along it."""
+        count = len(obj.spline["types"])
+        free = np.ones(count, dtype=bool) if allowed is True else np.zeros(count, dtype=bool)
+        if allowed is True:
+            spots["pivot"].append(np.array([[row[3] for row in matrix[:3]]]))
+        elif allowed is not None:
+            free[:] = np.asarray(allowed)[::3]
+        spots["vertex"].append(world_points(matrix, obj.mesh.vertices[::3])[free])
+        line = curve(obj.mesh.vertices, obj.spline)
+        points = world_points(matrix, line.points)
+        whole = free[line.segments[:-1]] & free[(line.segments[:-1] + 1) % count]
+        edges.append(np.stack((points[:-1], points[1:]), axis=1)[whole])
+        middles = curve(obj.mesh.vertices, {**obj.spline, "steps": 1})
+        for segment in range(int(line.segments[-1]) + 1):
+            if free[segment] and free[(segment + 1) % count]:
+                on = middles.points[:-1][middles.segments[:-1] == segment]
+                spot = on[1] if len(on) == 2 else (on[0] + middles.points[
+                    int(np.flatnonzero(middles.segments[:-1] == segment)[-1]) + 1]) / 2.0
+                spots["midpoint"].append(world_points(matrix, [spot]))
 
     def _project(self, points, camera, size):
         relative = points - np.asarray(camera.position)

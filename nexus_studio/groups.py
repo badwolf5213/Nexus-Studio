@@ -39,10 +39,16 @@ def with_members(scene: Scene, object_ids) -> list[str]:
     return list(result)
 
 
-def meshes_of(scene: Scene, object_ids) -> list[str]:
+def contents_of(scene: Scene, object_ids) -> list[str]:
     """The real objects among these: groups are replaced by what is in them."""
     return [item for item in with_members(scene, object_ids)
             if item not in scene.objects or not scene.objects[item].group]
+
+
+def meshes_of(scene: Scene, object_ids) -> list[str]:
+    """The objects with a surface among these: like ``contents_of``, but without lines."""
+    return [item for item in contents_of(scene, object_ids)
+            if item not in scene.objects or scene.objects[item].spline is None]
 
 
 def selection_target(scene: Scene, object_id: str | None) -> str | None:

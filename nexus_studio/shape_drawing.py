@@ -16,9 +16,11 @@ from PySide6.QtWidgets import (
     QCheckBox, QDoubleSpinBox, QFormLayout, QLabel, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from .line_drawing import LinePen
 from .pivots import pivot_matrix
 from .scene import Scene
-from .shapes import SHAPES, default_settings, fitted_settings, size_handles
+from .shapes import LINE_SHAPES, SHAPES, default_settings, fitted_settings, size_handles
+from .splines import drawn_vertices
 from .viewport_render import (
     _transform_point, drawing_point, object_world_matrix, project_world_point, view_axes,
 )
@@ -27,8 +29,11 @@ _START = 4.0  # pixels of travel before a drag counts
 _SMALLEST = 0.001
 # The second size of each shape: (setting, what to tell the user)
 _SECOND = {"box": ("height", "height"), "cylinder": ("height", "height"), "cone": ("height", "height"),
-           "capsule": ("height", "height"), "torus": ("minor_radius", "tube thickness")}
-_FIRST = {"box": "base", "plane": "sheet", "torus": "ring"}
+           "capsule": ("height", "height"), "torus": ("minor_radius", "tube thickness"),
+           "arc": ("radius", "bend")}
+_FLAT = ("torus", "arc")  # their second size is not a height
+_FIRST = {"box": "base", "plane": "sheet", "torus": "ring", "rectangle": "corners", "circle": "radius",
+          "arc": "line from end to end"}
 # Turns that make a shape stand on the drawing plane of a flat view.
 _TURNS = {"front": (90.0, 0.0, 0.0), "back": (90.0, 0.0, 180.0), "left": (90.0, 0.0, -90.0),
           "right": (90.0, 0.0, 90.0), "bottom": (0.0, 180.0, 0.0)}
@@ -69,6 +74,7 @@ class ShapeDrawing:
     def __init__(self, window):
         self.window = window
         self.kind = None
+        self.pen = LinePen(self)
         self._reset()
 
     def _reset(self):
@@ -79,6 +85,7 @@ class ShapeDrawing:
         self._press = self._pivot = QPointF()
         self._anchor = (0.0, 0.0)
         self._base = (0.0, 0.0)
+        self._chord = None  # both ends of an arc
 
     @property
     def active(self) -> bool:
@@ -88,6 +95,7 @@ class ShapeDrawing:
         window = self.window
         window._leave_view_tools()
         self.kind = kind
+        self.pen.reset()
         self._reset()
         for canvas in window._canvases.values():
             canvas.setCursor(Qt.CursorShape.CrossCursor)
@@ -96,9 +104,13 @@ class ShapeDrawing:
         window.statusBar().showMessage(self.hint())
 
     def stop(self):
+        """End drawing. A line that already has two points is kept."""
         if self.kind is None:
             return
         self.kind = None
+        if self.pen.points:
+            self.pen.end()
+        self.pen.reset()
         self._reset()
         self.window.snapping.clear()
         for canvas in self.window._canvases.values():
@@ -107,15 +119,26 @@ class ShapeDrawing:
         self.window._refresh_tool_row()
         self.window.statusBar().clearMessage()
 
-    def step_back(self):
-        """Escape or a right click drops the unfinished shape first, then ends drawing."""
-        if self.canvas is not None:
+    def step_back(self, *, drop: bool = True):
+        """Escape or a right click drops the unfinished shape first, then ends drawing.
+
+        With ``drop`` off, as for a right click, a line keeps the points it has.
+        """
+        if self.kind == "line" and self.pen.points:
+            if drop:
+                self.pen.reset()
+                self.pen._tell()
+            else:
+                self.pen.end()
+        elif self.canvas is not None:
             self._reset()
             self._show()
         else:
             self.stop()
 
     def hint(self) -> str:
+        if self.kind == "line":
+            return self.pen.hint()
         name = self.kind.title()
         if self.second:
             return f"{name}: move the mouse to set the {_SECOND[self.kind][1]}, then click"
@@ -123,7 +146,10 @@ class ShapeDrawing:
 
     # -- mouse; positions are view pixels ----------------------------------
 
-    def press(self, canvas, point: QPointF, *, square: bool = False):
+    def press(self, canvas, point: QPointF, *, square: bool = False, straight: bool = False):
+        if self.kind == "line":
+            self.pen.press(canvas, point, square=square, straight=straight)
+            return
         if self.second and canvas is self.canvas:
             self.move(canvas, point, square=square)
             self._finish()
@@ -135,7 +161,10 @@ class ShapeDrawing:
             return
         self.canvas, self._press, self._anchor = canvas, point, spot
 
-    def move(self, canvas, point: QPointF, *, square: bool = False):
+    def move(self, canvas, point: QPointF, *, square: bool = False, straight: bool = False):
+        if self.kind == "line":
+            self.pen.move(canvas, point, square=square, straight=straight)
+            return
         if self.canvas is None and self.window.snap_toggle.isChecked():  # show where the shape would start
             before = self.window.snapping.shown
             if self.window.snapping.target(canvas, point) != before:
@@ -149,7 +178,10 @@ class ShapeDrawing:
         if changed:
             self._show()
 
-    def release(self, canvas, point: QPointF, *, square: bool = False):
+    def release(self, canvas, point: QPointF, *, square: bool = False, straight: bool = False):
+        if self.kind == "line":
+            self.pen.release(canvas, point, square=square, straight=straight)
+            return
         if canvas is not self.canvas or self.second:
             return
         self.move(canvas, point, square=square)
@@ -185,7 +217,13 @@ class ShapeDrawing:
             return False
         dx, dy = spot[0] - self._anchor[0], spot[1] - self._anchor[1]
         settings = {**default_settings(self.kind)}
-        if self.kind in ("box", "plane"):
+        if self.kind == "arc":
+            if math.hypot(dx, dy) <= _SMALLEST:
+                return False
+            self._chord = (self._anchor, spot)
+            self._bend_arc(0.0)
+            return True
+        if self.kind in ("box", "plane", "rectangle"):
             if square:
                 side = max(abs(dx), abs(dy))
                 dx, dy = math.copysign(side, dx), math.copysign(side, dy)
@@ -197,12 +235,32 @@ class ShapeDrawing:
             self._base = self._anchor
             if self.kind == "torus":
                 settings["minor_radius"] = radius * 0.1
-        if self.kind in _SECOND and self.kind != "torus":
+        if self.kind in _SECOND and self.kind not in _FLAT:
             settings["height"] = _SMALLEST
         self._apply(settings, 0.0 if self.kind != "capsule" else 2 * settings["radius"])
         return True
 
+    def _bend_arc(self, bend: float):
+        """An arc between both ends whose middle lies ``bend`` to the left of the straight line."""
+        (ax, ay), (bx, by) = self._chord
+        length = math.hypot(bx - ax, by - ay)
+        bend = math.copysign(min(max(abs(bend), length / 400.0), 100.0 * length), bend)
+        radius = (length * length / 4.0 + bend * bend) / (2.0 * abs(bend))
+        left = (-(by - ay) / length, (bx - ax) / length)
+        away = bend - math.copysign(radius, bend)  # from the middle of the straight line to the center
+        self._base = ((ax + bx) / 2 + left[0] * away, (ay + by) / 2 + left[1] * away)
+        ends = [math.degrees(math.atan2(y - self._base[1], x - self._base[0])) % 360.0
+                for x, y in (self._chord if bend < 0.0 else self._chord[::-1])]
+        self._apply({"radius": radius, "start": ends[0], "end": ends[1]}, 0.0)
+
     def _measure_second(self, point) -> bool:
+        if self.kind == "arc":
+            spot = self._spot(self.canvas, point)
+            if spot is None:
+                return False
+            (ax, ay), (bx, by) = self._chord
+            self._bend_arc(((bx - ax) * (spot[1] - ay) - (by - ay) * (spot[0] - ax)) / math.hypot(bx - ax, by - ay))
+            return True
         right, up, normal, _turn = drawing_frame(self.canvas.state)
         base = tuple(right[i] * self._base[0] + up[i] * self._base[1] for i in range(3))
         upward = QPointF(0.0, self._pivot.y() - point.y())
@@ -235,7 +293,7 @@ class ShapeDrawing:
 
     def _finish(self):
         kind, settings, position = self.kind, self.settings, self.position
-        too_flat = kind in _SECOND and kind != "torus" and settings["height"] <= _SMALLEST
+        too_flat = kind in _SECOND and kind not in _FLAT and settings["height"] <= _SMALLEST
         if too_flat:
             self.window.statusBar().showMessage(self.hint(), 5000)
             return
@@ -255,16 +313,22 @@ class ShapeDrawing:
     # -- preview -----------------------------------------------------------
 
     def readout(self) -> str:
+        if self.kind == "line":
+            return self.pen.readout()
         if self.settings is None:
             return ""
         factor = self.window._unit_to_meters(self.window.display_unit)
-        keys = [setting for setting in SHAPES[self.kind] if not setting.is_count
+        keys = [setting for setting in SHAPES[self.kind] if not setting.is_count and not setting.is_angle
+                and setting.key != "corner_radius"
                 and not (setting.key == "top_radius" or setting.key == _SECOND.get(self.kind, ("",))[0]
                          and not self.second)]
         return "   ".join(f"{item.label} {self.settings[item.key] / factor:.2f}" for item in keys) + (
             f" {self.window.display_unit}")
 
     def draw(self, painter, canvas):
+        if self.kind == "line":
+            self.pen.draw(painter, canvas)
+            return
         if self.settings is None:
             return
         light = dict(self.settings)  # fewer sides keep the preview quick
@@ -272,17 +336,23 @@ class ShapeDrawing:
                           ("hemisphere_rings", 4)):
             if key in light:
                 light[key] = min(light[key], most)
-        mesh = next(iter(_preview_scene(self.kind, light).objects.values())).mesh
+        shown = next(iter(_preview_scene(self.kind, light).objects.values()))
         right, up, normal, _turn = drawing_frame(self.canvas.state)
         points = []
-        for vertex in mesh.vertices:
+        for vertex in drawn_vertices(shown):
             spot = project_world_point(canvas.state, *_size(canvas), tuple(
                 self.position[i] + vertex[0] * right[i] + vertex[1] * up[i] + vertex[2] * normal[i]
                 for i in range(3)))
             points.append(QPointF(*spot[0]) if spot else None)
+        if self.kind in LINE_SHAPES:
+            painter.setPen(QPen(QColor("#ffe14d"), 2.0))
+            for first, second in zip(points, points[1:]):
+                if first is not None and second is not None:
+                    painter.drawLine(first, second)
+            return
         painter.setPen(QPen(QColor("#ffe14d"), 1.2))
         painter.setBrush(QColor(57, 201, 183, 38))
-        for face in mesh.faces:
+        for face in shown.mesh.faces:
             corners = [points[index] for index in face]
             if None not in corners:
                 painter.drawPolygon(QPolygonF(corners))
@@ -344,7 +414,7 @@ class ShapeSizer:
             return False
         handle, _spot, world, direction = next(item for item in self.handles(canvas) if item[0].key == key)
         self.drag = {"canvas": canvas, "handle": handle, "world": world, "direction": direction, "start": point,
-                     "object": obj, "before": (obj.mesh, obj.shape, obj.position, obj.pivot), "settings": self.settings()[1],
+                     "object": obj, "before": (obj.mesh, obj.shape, obj.position, obj.pivot, obj.spline), "settings": self.settings()[1],
                      "dirty": window.dirty, "new": None,
                      "targets": window.snapping.others([obj.id]) if window.snap_toggle.isChecked() else None}
         return True
@@ -374,7 +444,7 @@ class ShapeSizer:
 
     def _restore(self):
         obj = self.drag["object"]
-        obj.mesh, obj.shape, obj.position, obj.pivot = self.drag["before"]
+        obj.mesh, obj.shape, obj.position, obj.pivot, obj.spline = self.drag["before"]
 
     def finish(self):
         drag = self.drag
@@ -430,7 +500,7 @@ class ShapeSettingsPanel(QWidget):
         for setting in SHAPES[kind]:
             label, field = self.fields[setting.key]
             blocked = field.blockSignals(True)
-            if setting.is_count:
+            if setting.is_count or setting.is_angle:
                 field.setValue(settings[setting.key])
             else:
                 label.setText(f"{setting.label} ({window.display_unit})")
@@ -448,13 +518,18 @@ class ShapeSettingsPanel(QWidget):
             if setting.is_count:
                 field = QSpinBox()
                 field.setRange(setting.low, setting.high)
+            elif setting.is_angle:
+                field = QDoubleSpinBox()
+                field.setDecimals(1)
+                field.setSingleStep(5.0)
+                field.setRange(setting.low, setting.high)
             else:
                 field = QDoubleSpinBox()
                 field.setDecimals(4)
                 field.setSingleStep(0.1)
                 field.setRange(0.0, 1e9)
             field.setKeyboardTracking(False)
-            field.valueChanged.connect(lambda value, key=setting.key, count=setting.is_count:
+            field.valueChanged.connect(lambda value, key=setting.key, count=setting.is_count or setting.is_angle:
                                        self._changed(key, value, count))
             label = QLabel(setting.label)
             self.form.addRow(label, field)

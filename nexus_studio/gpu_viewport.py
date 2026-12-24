@@ -364,7 +364,7 @@ def build_mesh_geometry(
     selection = (0.14, 0.82, 0.76, 1.0)
 
     for obj in scene.objects.values():
-        if obj.id in hidden:
+        if obj.id in hidden or obj.spline is not None:  # lines are painted on top, see line_tools.py
             continue
         evaluated = bool(obj.modifiers) and not (
             scene.component_object_id == obj.id

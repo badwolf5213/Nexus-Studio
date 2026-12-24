@@ -105,7 +105,7 @@ class EditGizmos:
 
     def __init__(self, canvas):
         self.canvas = canvas
-        self.hover = None  # ("knob",), ("size", setting), ("pull", what), ("grab", spot) or ("handle", part)
+        self.hover = None  # ("knob",), ("line", spot), ("size", setting), ("pull", what), ("grab", spot) or ("handle", part)
         self.held = None
         self._start = QPointF()
         self._start_value = 0.0
@@ -154,6 +154,13 @@ class EditGizmos:
         if self.canvas.window.drag_tools.tool:
             what = self.canvas.window.drag_tools.handle_at(self.canvas, point)
             return ("pull", what) if what else None
+        if not self.canvas.window.rotate_view_action.isChecked():
+            try:
+                spot = self.canvas.window.line_tools.handle_at(self.canvas, point)
+            except (ValueError, KeyError, ArithmeticError):
+                spot = None
+            if spot is not None or self.canvas.window.line_tools.adding:
+                return ("line", spot) if spot else None
         for handle, spot, _world, _direction in self.canvas.window.shape_sizer.handles(self.canvas):
             if math.hypot(point.x() - spot[0], point.y() - spot[1]) <= _KNOB_GRAB:
                 return ("size", handle.key)
@@ -180,6 +187,8 @@ class EditGizmos:
             return GRAB_TIP
         if self.hover[0] == "size":
             return _SIZE_TIP
+        if self.hover[0] == "line":
+            return self.canvas.window.line_tools.tip(self.hover[1])
         if self.hover[0] == "pull":
             return DRAG_TOOLS[self.canvas.window.drag_tools.tool][3] if self.canvas.window.drag_tools.tool else ""
         tips = PIVOT_TIPS if self.canvas.window.pivot_tools.on else _TIPS
@@ -199,6 +208,8 @@ class EditGizmos:
         if found[0] == "knob" and event.modifiers() != Qt.KeyboardModifier.NoModifier:
             return False
         window = self.canvas.window
+        if found[0] == "line":
+            return self._press_line(event, found)
         window.activate_viewport(self.canvas.state.viewport_id)
         if found[0] == "size" and not window.shape_sizer.begin(self.canvas, found[1], event.position()):
             return False
@@ -207,6 +218,20 @@ class EditGizmos:
             center, _radius, _knob, scale = self.soft_ring()
             self._start_value = window.soft_falloff.value()
             self._center, self._scale = center, scale
+        event.accept()
+        self.canvas.update()
+        return True
+
+    def _press_line(self, event, found) -> bool:
+        """A point or handle of a line. Ctrl and Alt still change which points are selected."""
+        window, shift = self.canvas.window, Qt.KeyboardModifier.ShiftModifier
+        if event.modifiers() != Qt.KeyboardModifier.NoModifier and not (
+                found[1][0] == "handle" and event.modifiers() == shift):
+            return False
+        window.activate_viewport(self.canvas.state.viewport_id)
+        if not window.line_tools.press(self.canvas, found[1], event.position(), free=event.modifiers() == shift):
+            return False
+        self.held = found
         event.accept()
         self.canvas.update()
         return True
@@ -244,7 +269,7 @@ class EditGizmos:
 
     def _plain_cursor(self):
         if (self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on
-                or self.canvas.window.drag_tools.tool):
+                or self.canvas.window.drag_tools.tool or self.canvas.window.line_tools.adding):
             self.canvas.setCursor(Qt.CursorShape.CrossCursor)
         elif self.canvas.window.rotate_view_action.isChecked():
             self.canvas.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -255,6 +280,8 @@ class EditGizmos:
         window = self.canvas.window
         if self.held[0] == "size":
             window.shape_sizer.move(position)
+        elif self.held[0] == "line":
+            window.line_tools.move(position)
         elif self.held[0] == "pull":
             if window.drag_tools.drag is not None:
                 window.drag_tools.move(position)
@@ -272,6 +299,9 @@ class EditGizmos:
             if self.held[0] == "size":
                 self.held = None
                 self.canvas.window.shape_sizer.finish()
+            elif self.held[0] == "line":
+                self.held = self.hover = None
+                self.canvas.window.line_tools.finish()
             elif self.held[0] == "pull":
                 self.held = None
                 if self.canvas.window.drag_tools.drag is not None:
@@ -299,6 +329,8 @@ class EditGizmos:
         if self.held is not None:
             if self.held[0] == "size":
                 self.canvas.window.shape_sizer.cancel()
+            elif self.held[0] == "line":
+                self.canvas.window.line_tools.cancel()
             elif self.held[0] == "pull":
                 self.canvas.window.drag_tools.cancel()
             self.held = None
@@ -308,6 +340,12 @@ class EditGizmos:
 
     def draw(self, painter: QPainter):
         drawing = self.canvas.window.shape_drawing
+        if self.canvas.window._viewer_morph_reference_preview is None:
+            spot = self.held or self.hover
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            self.canvas.window.line_tools.draw(painter, self.canvas, spot[1] if spot and spot[0] == "line" else None)
+            painter.restore()
         if drawing.active:
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)

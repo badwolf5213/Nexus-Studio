@@ -112,6 +112,7 @@ def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
                 ancestor = scene.objects[ancestor_id]
                 item = ancestor.to_dict()
                 item["mesh"] = MeshData([], []).to_dict()
+                item.pop("spline", None)  # a line only passes its place on to what is linked to it
                 item["material_id"] = None
                 objects.append(item)
                 copied_ids.add(ancestor_id)

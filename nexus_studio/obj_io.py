@@ -568,6 +568,8 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
         if any(ord(char) < 32 for char in obj.name):
             raise ObjFormatError(f"Object {object_id} has control characters in its name and cannot be written to OBJ")
         objects.append(obj)
+    if not objects:
+        raise ObjFormatError("Lines and empty groups have no surface to export")
 
     asset_payloads = assets or {}
     asset_types = media_types or {}

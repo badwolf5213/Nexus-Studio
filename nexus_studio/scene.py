@@ -23,6 +23,7 @@ from .rigging import (
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
 from .shapes import (
+    LINE_SHAPES,
     box_geometry, fingerprint, fitted_settings, plane_geometry, readable_record, shape_record,
 )
 from .smoothing import ALL_GROUPS, DEFAULT_ANGLE, auto_groups, free_group
@@ -1777,6 +1778,7 @@ class SceneObject:
     # Three matrix rows from the mesh's starting space to the present one, once the pivot moved.
     pivot: list[tuple[float, float, float, float]] | None = None
     group: str | None = None  # "closed" or "open" for the head of a group, see groups.py
+    spline: dict[str, Any] | None = None  # point types, closed and steps of a line, see splines.py
 
     @property
     def mirrored(self) -> bool:
@@ -1803,6 +1805,14 @@ class SceneObject:
                     or self.skin_binding is not None):
                 raise SceneError(f"{self.name} is a group and has no surface of its own. "
                                  "Open the group and select an object in it")
+        if self.spline is not None:
+            from .splines import problem
+            if (self.group is not None or self.mesh.faces or self.modifiers or self.cloth_settings is not None
+                    or self.skin_binding is not None or len(self.mesh.vertices) % 3):
+                raise SceneError(f"{self.name} is a line and has no surface, so this does not work on it")
+            wrong = problem(self.spline, len(self.mesh.vertices))
+            if wrong:
+                raise SceneError(wrong)
         if self.pivot is not None and (
                 not isinstance(self.pivot, list) or len(self.pivot) != 3
                 or any(_vector(row, 4, "Object pivot") is None for row in self.pivot)):
@@ -1893,6 +1903,7 @@ class SceneObject:
                if self.collada_skin_controller is not None else {}),
             **({"shape": copy.deepcopy(self.shape)} if self.shape is not None else {}),
             **({"group": self.group} if self.group is not None else {}),
+            **({"spline": copy.deepcopy(self.spline)} if self.spline is not None else {}),
             **({"pivot": [list(row) for row in self.pivot]} if self.pivot is not None else {}),
         }
 
@@ -1923,6 +1934,7 @@ class SceneObject:
             pivot=([_vector(row, 4, "Object pivot") for row in data["pivot"]]
                    if isinstance(data.get("pivot"), (list, tuple)) else None),
             group=data.get("group"),
+            spline=copy.deepcopy(data.get("spline")),
         )
         obj.validate()
         return obj
@@ -4243,6 +4255,12 @@ class Scene:
             s = fitted_settings(kind, settings)
         except ValueError as exc:
             raise SceneError(str(exc)) from exc
+        if kind in LINE_SHAPES:
+            from .splines import shape_line
+            vertices, spline = shape_line(kind, s)
+            obj = self._add_object(name, MeshData(vertices, []))
+            obj.spline, obj.shape = spline, shape_record(kind, s, vertices, [])
+            return obj
         if kind == "box":
             return self.add_box(name, (s["width"], s["depth"], s["height"]),
                                 segments=(s["width_segments"], s["depth_segments"], s["height_segments"]))
@@ -4343,6 +4361,10 @@ class Scene:
             obj.position = _vector(tuple(obj.position[row] + matrix[row][2] * rise / 2.0 for row in range(3)),
                                    3, "Resulting object position")  # type: ignore[assignment]
         cleared = False
+        if obj.spline is not None:
+            obj.spline = {**made.spline, "steps": obj.spline["steps"]}
+            if self.component_object_id == object_id and len(made.mesh.vertices) != len(obj.mesh.vertices):
+                self.set_component_selection(object_id, self.selection_mode, [])
         if made.mesh.faces == obj.mesh.faces:  # only sizes changed: textures stay as they are
             made.mesh.uv_maps, made.mesh.active_uv_map = obj.mesh.uv_maps, obj.mesh.active_uv_map
             made.mesh.face_material_ids = obj.mesh.face_material_ids
@@ -4619,6 +4641,9 @@ class Scene:
             raise SceneError("Selected vertex index is outside the mesh")
         if len(set(vertex_indices)) != len(vertex_indices):
             raise SceneError("Vertex move selection contains duplicates")
+        if obj.spline is not None:
+            from .splines import with_handles
+            vertex_indices = with_handles(vertex_indices)
         dx, dy, dz = _vector(delta, 3, "Vertex move")
         candidate = list(obj.mesh.vertices)
         for index in vertex_indices:
@@ -4707,12 +4732,16 @@ class Scene:
             raise SceneError("Selected vertex index is outside the mesh")
         if len(set(vertex_indices)) != len(vertex_indices):
             raise SceneError("Vertex transform selection contains duplicates")
+        middle_of = vertex_indices
+        if obj.spline is not None:
+            from .splines import with_handles
+            vertex_indices = with_handles(vertex_indices)
         sx, sy, sz = _vector(scale_factors, 3, "Vertex scale")
         rx, ry, rz = (math.radians(value) for value in _vector(rotation_degrees, 3, "Vertex rotation"))
         if any(value == 0.0 for value in (sx, sy, sz)):
             raise SceneError("Vertex scale components must be non-zero")
         center = tuple(
-            sum(obj.mesh.vertices[index][axis] for index in vertex_indices) / len(vertex_indices)
+            sum(obj.mesh.vertices[index][axis] for index in middle_of) / len(middle_of)
             for axis in range(3)
         )
         cx, cy, cz = math.cos(rx), math.cos(ry), math.cos(rz)
@@ -5158,6 +5187,8 @@ class Scene:
             raise SceneError("Component selection mode must be vertex, edge, or face")
         if obj.group:
             raise SceneError("A group has no points of its own. Open the group and select an object in it")
+        if obj.spline is not None and mode != "vertex":
+            raise SceneError(f"{obj.name} is a line. It has points, but no edges or polygons")
         if not isinstance(indices, list):
             raise SceneError("Component indices must be a list")
         vertices: list[int] = []
@@ -5168,6 +5199,8 @@ class Scene:
                 raise SceneError("Selected vertex index is outside the mesh")
             if len(set(indices)) != len(indices):
                 raise SceneError("Vertex selection contains duplicates")
+            if obj.spline is not None and any(index % 3 for index in indices):
+                raise SceneError("Select the points of a line, not their handles")
             vertices = list(indices)
         elif mode == "face":
             if any(type(index) is not int or not 0 <= index < len(obj.mesh.faces) for index in indices):
@@ -5266,7 +5299,7 @@ class Scene:
             raise SceneError("Select a mesh object before inverting component selection")
         mesh = self.objects[object_id].mesh
         if self.selection_mode == "vertex":
-            available = set(range(len(mesh.vertices)))
+            available = set(range(0, len(mesh.vertices), 3 if self.objects[object_id].spline is not None else 1))
             selected = set(self.selected_vertex_indices)
             indices = sorted(available - selected)
         elif self.selection_mode == "edge":
@@ -5434,6 +5467,9 @@ class Scene:
                 for index in self.selected_vertex_indices
             ):
                 raise SceneError("Selected vertex index is outside the mesh")
+            if self.objects[self.component_object_id].spline is not None and (
+                    self.selection_mode != "vertex" or any(index % 3 for index in self.selected_vertex_indices)):
+                raise SceneError("Only the points of a line can be selected")
             if self.selection_mode == "edge" and any(
                 not isinstance(edge, tuple)
                 or len(edge) != 2

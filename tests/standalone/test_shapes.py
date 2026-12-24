@@ -8,7 +8,7 @@ import numpy as np
 
 from nexus_studio.operations import OperationEngine, OperationError
 from nexus_studio.scene import Scene, SceneError
-from nexus_studio.shapes import SHAPES, default_settings, size_handles
+from nexus_studio.shapes import LINE_SHAPES, SHAPES, default_settings, size_handles
 from nexus_studio.viewport_render import object_bounds, object_world_origin
 
 
@@ -24,6 +24,8 @@ def _volume(mesh):
 class ShapeTests(unittest.TestCase):
     def test_every_shape_is_valid_closed_and_faces_outward_with_any_segments(self):
         for kind, settings in SHAPES.items():
+            if kind in LINE_SHAPES:  # no surface, see test_splines.py
+                continue
             for extra in (0, 2):
                 with self.subTest(kind, extra=extra):
                     values = default_settings(kind)

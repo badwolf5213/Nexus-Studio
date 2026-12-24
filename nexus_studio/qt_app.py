@@ -58,7 +58,7 @@ from .shapes import SHAPES
 from .attach_tools import AttachTools
 from .axis_tools import AxisTools
 from .group_tools import GroupTools
-from .groups import meshes_of, selection_target, selection_targets, with_members
+from .groups import contents_of, meshes_of, selection_target, selection_targets, with_members
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
@@ -66,6 +66,7 @@ from .toolbar_icons import toolbar_icon
 from .drag_tools import DragTools
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
+from .line_tools import LinePanel, LineTools, line_weights
 from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box
 from .soft_selection import (
     SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
@@ -756,7 +757,7 @@ class ViewportCanvas(QOpenGLWidget):
         if self._is_orbit_press(event):
             self._begin_orbit(event)
         elif event.button() == Qt.MouseButton.LeftButton and self.window.shape_drawing.active:
-            self.window.shape_drawing.press(self, event.position(), square=self._wants_square(event))
+            self.window.shape_drawing.press(self, event.position(), **self._drawing_keys(event))
         elif event.button() == Qt.MouseButton.LeftButton:
             if self.window._weight_paint_enabled:
                 self.window._begin_weight_stroke(self, event.position())
@@ -782,8 +783,9 @@ class ViewportCanvas(QOpenGLWidget):
         return event.button() == Qt.MouseButton.LeftButton and self.window.rotate_view_action.isChecked()
 
     @staticmethod
-    def _wants_square(event) -> bool:
-        return bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
+    def _drawing_keys(event) -> dict[str, bool]:
+        return {"square": bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier),
+                "straight": bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)}
 
     @staticmethod
     def _selection_change(event):
@@ -860,7 +862,7 @@ class ViewportCanvas(QOpenGLWidget):
             return
         if self.window.shape_drawing.active and self._drag_button in (
                 Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton):
-            self.window.shape_drawing.move(self, event.position(), square=self._wants_square(event))
+            self.window.shape_drawing.move(self, event.position(), **self._drawing_keys(event))
             event.accept()
             return
         pending = self.window._weight_occlusion_pending
@@ -926,7 +928,7 @@ class ViewportCanvas(QOpenGLWidget):
                 if orbit["click_selects"] and not orbit["moved"]:
                     self._select_at(event.position(), additive=orbit["additive"])
             elif button == Qt.MouseButton.LeftButton and self.window.shape_drawing.active:
-                self.window.shape_drawing.release(self, event.position(), square=self._wants_square(event))
+                self.window.shape_drawing.release(self, event.position(), **self._drawing_keys(event))
             elif button == Qt.MouseButton.LeftButton:
                 if (self.window._weight_stroke is not None
                         and self.window._weight_stroke["canvas_id"] == self.state.viewport_id):
@@ -958,7 +960,10 @@ class ViewportCanvas(QOpenGLWidget):
                 ) < 5.0
                 if show_context_menu and self.window.shape_drawing.active:
                     show_context_menu = False
-                    self.window.shape_drawing.step_back()
+                    self.window.shape_drawing.step_back(drop=False)
+                elif show_context_menu and self.window.line_tools.adding:
+                    show_context_menu = False
+                    self.window.line_tools.set_adding(False)
                 elif show_context_menu and self.window.drag_tools.tool:
                     show_context_menu = False
                     self.window.drag_tools.set_tool(None)
@@ -985,6 +990,24 @@ class ViewportCanvas(QOpenGLWidget):
             return
         if event.key() == Qt.Key.Key_Escape and self.window.shape_drawing.active:
             self.window.shape_drawing.step_back()
+            event.accept()
+            return
+        if self.window.shape_drawing.kind == "line" and self.window.shape_drawing.pen.points:
+            if event.key() == Qt.Key.Key_Backspace:
+                self.window.shape_drawing.pen.undo_point()
+                event.accept()
+                return
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+                self.window.shape_drawing.pen.end()
+                event.accept()
+                return
+        if event.key() == Qt.Key.Key_Escape and self.window.line_tools.adding:
+            self.window.line_tools.set_adding(False)
+            event.accept()
+            return
+        if (event.key() == Qt.Key.Key_Delete and self.window.line_tools.numbers()
+                and not self.window.shape_drawing.active):
+            self.window.line_tools.delete_points()
             event.accept()
             return
         if event.key() == Qt.Key.Key_Escape and self.window._weight_occlusion_pending is not None:
@@ -1190,6 +1213,9 @@ class ViewportCanvas(QOpenGLWidget):
             self.window.mark_dirty()
 
 
+_LINE_HAS_POINTS = "A line has points, but no edges or polygons. Choose Vertex, or click Edit Points."
+
+
 class NexusMainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -1241,6 +1267,7 @@ class NexusMainWindow(QMainWindow):
         self._edged_faces = False
         self._whole_part = None  # "border" or "element" when a click takes all of it
         self._move_drag = None
+        self.line_tools = LineTools(self)
         self.shape_drawing = ShapeDrawing(self)
         self.shape_sizer = ShapeSizer(self)
         self.smoothing_tools = SmoothingTools(self)
@@ -1589,6 +1616,7 @@ class NexusMainWindow(QMainWindow):
         controls = {
             "create/name": self.create_name,
             "create/draw_in_view": self.draw_in_view,
+            "line/click_type": self.line_click_type,
             "line/radius": self.line_radius,
             "line/sides": self.line_sides,
             "text/content": self.text_content,
@@ -1730,8 +1758,11 @@ class NexusMainWindow(QMainWindow):
         if self._component_weight_cache[0] != key:
             matrix = object_world_matrix(scene, obj.id)
             points = world_points(matrix, obj.mesh.vertices)
-            self._component_weight_cache = (key, (matrix, points, *selection_weights(
-                points, obj.mesh.faces, selected, self._soft_settings())))
+            if obj.spline is not None:  # handles go wherever their point goes
+                parts = line_weights(points, selected, self._soft_settings())
+            else:
+                parts = selection_weights(points, obj.mesh.faces, selected, self._soft_settings())
+            self._component_weight_cache = (key, (matrix, points, *parts))
         return self._component_weight_cache[1]
 
     def _soft_selection_view(self):
@@ -3314,7 +3345,25 @@ class NexusMainWindow(QMainWindow):
         self.draw_in_view = draw_in_view_box()
         grid.addWidget(self.draw_in_view, 4, 0, 1, 2)
         layout.addWidget(CollapsibleSection.from_group(box, expanded=True))
-        line_group = QGroupBox("Lines / Splines")
+        splines = QGroupBox("Lines and Curves")
+        spline_grid = QGridLayout(splines)
+        for index, (label, kind, tip) in enumerate((
+                ("Line", "line", "Click for corners, press and drag for curves. Click the first point to close it"),
+                ("Rectangle", "rectangle", "Drag from corner to corner. Ctrl makes a square"),
+                ("Circle", "circle", "Drag from the middle outward"),
+                ("Arc", "arc", "Drag from end to end, then move the mouse to bend it and click"))):
+            button = QPushButton(label)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda checked=False, chosen=kind: self.shape_drawing.start(chosen))
+            spline_grid.addWidget(button, index // 2, index % 2)
+        self.line_click_type = QComboBox()
+        self.line_click_type.addItem("Corner", "corner")
+        self.line_click_type.addItem("Smooth", "smooth")
+        self.line_click_type.setToolTip("What a click makes while drawing a Line. Dragging always makes a curve")
+        spline_grid.addWidget(QLabel("A click makes"), 2, 0)
+        spline_grid.addWidget(self.line_click_type, 2, 1)
+        layout.addWidget(CollapsibleSection.from_group(splines, expanded=True))
+        line_group = QGroupBox("Straight Tube")
         line_form = QFormLayout(line_group)
         self.line_start = [self._number(0.0) for _ in range(3)]
         self.line_end = [self._number(2.0 if axis == 0 else 0.0) for axis in range(3)]
@@ -3571,6 +3620,8 @@ class NexusMainWindow(QMainWindow):
         layout.addLayout(name_row)
         self.shape_panel = ShapeSettingsPanel(self)
         layout.addWidget(CollapsibleSection("Size and Segments", self.shape_panel, expanded=True))
+        self.line_panel = LinePanel(self)
+        layout.addWidget(CollapsibleSection("Line", self.line_panel, expanded=True))
         modifier_content = QWidget()
         modifier_layout = QVBoxLayout(modifier_content)
         modifier_layout.setContentsMargins(0, 0, 0, 0)
@@ -9028,7 +9079,8 @@ class NexusMainWindow(QMainWindow):
     def _create_auto_recovery_snapshot(self):
         if (not self.dirty or self._auto_recovery_busy or self._read_only_assets
                 or self._live_mesh_build_busy
-                or self.drag_tools.drag is not None or self.shape_sizer.drag is not None):  # only a preview so far
+                or self.drag_tools.drag is not None or self.shape_sizer.drag is not None
+                or self.line_tools.drag is not None):  # only a preview so far
             return
         try:
             # Capture a detached owner-thread snapshot; archive compression, integrity
@@ -9363,6 +9415,8 @@ class NexusMainWindow(QMainWindow):
         selected = component_vertices(self.scene)
         if not selected:
             raise ValueError("Nothing is selected")
+        if self.scene.objects[object_id].spline is not None:
+            selected = [index for index in selected if index % 3 == 0]  # its points, without their handles
         vertices = self.scene.objects[object_id].mesh.vertices
         middle = tuple(sum(vertices[index][axis] for index in selected) / len(selected) for axis in range(3))
         return tuple(float(value) for value in world_points(object_world_matrix(self.scene, object_id), [middle])[0])
@@ -10052,6 +10106,8 @@ class NexusMainWindow(QMainWindow):
         self.group_tools.refresh()
         self.attach_tools.refresh()
         self.drag_tools.refresh()
+        self.line_tools.refresh()
+        self.line_panel.refresh()
         self._refresh_tool_row()
         self._refresh_modifier_controls(active)
         self._sync_display_controls()
@@ -10295,13 +10351,14 @@ class NexusMainWindow(QMainWindow):
                 ids = self.scene.selected_object_ids
                 active_id = self.scene.active_object_id
                 self.scene.set_object_selection(ids, active_id)
-            elif active is not None and not active.group:
+            elif active is not None and not active.group and (active.spline is None or mode == "vertex"):
                 self.scene.set_component_selection(active.id, mode, [])
             else:
                 blocker = QSignalBlocker(self.selection_mode)
-                self.selection_mode.setCurrentIndex(self.selection_mode.findData("object"))
+                self.selection_mode.setCurrentIndex(self.selection_mode.findData(self.scene.selection_mode))
                 del blocker
                 self.report_error("Select a mesh object before switching to component selection." if active is None
+                                  else _LINE_HAS_POINTS if active.spline is not None
                                   else "Open the group and select one object in it to change its points or polygons.")
                 return
             self.mark_dirty()
@@ -10448,6 +10505,9 @@ class NexusMainWindow(QMainWindow):
         if self.active_object().group:
             self.report_error("Open the group and select one object in it to change its points or polygons.")
             return
+        if self.active_object().spline is not None and mode != "vertex":
+            self.report_error(_LINE_HAS_POINTS)
+            return
         self.command_tabs.setCurrentIndex(1)
         if hasattr(self, "modify_scroll"):
             self.modify_scroll.verticalScrollBar().setValue(0)
@@ -10471,7 +10531,7 @@ class NexusMainWindow(QMainWindow):
             return
         question = f"Delete {obj.name!r}?"
         if obj.group:
-            count = len(meshes_of(self.scene, [object_id]))
+            count = len(contents_of(self.scene, [object_id]))
             question = f"Delete the group {obj.name!r} and the {count} object{'' if count == 1 else 's'} in it?"
         if QMessageBox.question(self, "Delete Object", question) == QMessageBox.StandardButton.Yes:
             self._run("delete_object", {"object_id": object_id})
@@ -10488,6 +10548,12 @@ class NexusMainWindow(QMainWindow):
                 menu.addAction("Attach Selected", self.attach_tools.attach_selected)
             menu.addSeparator()
         if obj.group:
+            return self._general_object_actions(menu, object_id)
+        if obj.spline is not None:
+            menu.addAction("Edit Points", lambda: self.set_component_edit_mode("vertex", object_id))
+            menu.addAction("Open Line" if obj.spline["closed"] else "Close Line", lambda: self._run(
+                "set_spline_closed", {"object_id": object_id, "closed": not obj.spline["closed"]}))
+            menu.addSeparator()
             return self._general_object_actions(menu, object_id)
         mesh = menu.addAction("Edit as Editable Mesh (Vertex Level)")
         mesh.setToolTip("Nexus stores geometry as an editable mesh; enter vertex-level editing.")
@@ -10553,6 +10619,9 @@ class NexusMainWindow(QMainWindow):
         self.object_context_menu(object_id).exec(self.explorer.mapToGlobal(position))
 
     def show_viewport_context_menu(self, canvas: ViewportCanvas, position):
+        if self.line_tools.editing():
+            self.line_tools.fill_menu(QMenu(self)).exec(canvas.mapToGlobal(position))
+            return
         try:
             object_id = pick_scene(
                 self.scene, canvas.state, max(1, canvas.width()), max(1, canvas.height()),
@@ -11024,7 +11093,7 @@ class NexusMainWindow(QMainWindow):
         """Return the name for a new shape and whether Nexus made it up."""
         entered = self.create_name.text().strip() or "Object"
         # A name Nexus made up in an earlier session is not one the user chose.
-        made_up = re.fullmatch(rf"({'|'.join(SHAPES)})_\d{{3,}}", entered, re.IGNORECASE)
+        made_up = re.fullmatch(rf"({'|'.join((*SHAPES, 'line'))})_\d{{3,}}", entered, re.IGNORECASE)
         if entered not in ("Object", self._last_generated_create_name) and not made_up:
             return entered, False
         taken = {obj.name for obj in self.scene.objects.values()}
@@ -11055,6 +11124,7 @@ class NexusMainWindow(QMainWindow):
             self.pivot_tools.set_on(False)
         self.attach_tools.set_on(False)
         self.drag_tools.set_tool(None)
+        self.line_tools.set_adding(False)
         self.shape_drawing.stop()
         self.shape_sizer.cancel()
         self.shape_sizer.on = False
@@ -11459,6 +11529,9 @@ class NexusMainWindow(QMainWindow):
         indices = list(self.scene.selected_vertex_indices)
         if obj is None or self.scene.selection_mode != "vertex" or not indices:
             self.report_error("Select one or more vertices in Vertex mode first.")
+            return
+        if obj.spline is not None:
+            self.line_tools.delete_points()
             return
         result = self._run("delete_mesh_vertices", {"object_id": obj.id, "vertex_indices": indices})
         if result is not None:
@@ -11927,7 +12000,8 @@ class NexusMainWindow(QMainWindow):
             return
         selected = tuple(meshes_of(self.scene, self.scene.selected_object_ids)) or None
         if not selected:
-            self.report_error("Select an object to export.")
+            self.report_error("Select an object with a surface to export. Lines have none."
+                              if self.scene.selected_object_ids else "Select an object to export.")
             return
         path, _ = QFileDialog.getSaveFileName(self, f"Export {extension.upper()}", "",
             f"{extension.upper()} (*.{extension})")
@@ -12278,6 +12352,9 @@ class NexusMainWindow(QMainWindow):
             self.report_error(str(exc))
 
     def undo(self):
+        if self.shape_drawing.kind == "line" and self.shape_drawing.pen.points:
+            self.shape_drawing.pen.undo_point()
+            return
         self.stop_animation_playback()
         if self._weight_stroke is not None:
             self._finish_weight_stroke(cancel=True)

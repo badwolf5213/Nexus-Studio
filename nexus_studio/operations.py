@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import groups, joining
+from . import groups, joining, splines
 from .viewport_render import rotate_object_world, translate_object_world
 
 
@@ -958,6 +958,38 @@ class OperationEngine:
             obj = scene.add_line(args["name"], args["points"], args["radius"], args.get("sides", 8))
             return (obj.id,), {"object_name": obj.name, "vertices": len(obj.mesh.vertices),
                                "faces": len(obj.mesh.faces), "control_points": len(args["points"])}
+
+        def create_spline(scene: Scene, args: Mapping[str, Any]):
+            obj = splines.add_line(scene, args["name"], args["points"], args.get("closed", False),
+                                   args.get("steps", splines.STEPS))
+            obj.position = tuple(args.get("position", obj.position))
+            obj.rotation_degrees = tuple(args.get("rotation_degrees", obj.rotation_degrees))
+            return (obj.id,), {"object_name": obj.name, "points": len(args["points"])}
+
+        def set_spline_point_type(scene: Scene, args: Mapping[str, Any]):
+            splines.set_type(scene, args["object_id"], args["points"], args["type"])
+            return (), {"object_id": args["object_id"], "type": args["type"]}
+
+        def set_spline_handles(scene: Scene, args: Mapping[str, Any]):
+            splines.set_handles(scene, args["object_id"], args["point"], args["incoming"], args["outgoing"],
+                                bool(args.get("free", False)))
+            return (), {"object_id": args["object_id"], "point": args["point"]}
+
+        def insert_spline_point(scene: Scene, args: Mapping[str, Any]):
+            made = splines.insert_point(scene, args["object_id"], args["segment"], args["amount"])
+            return (), {"object_id": args["object_id"], "point": made}
+
+        def delete_spline_points(scene: Scene, args: Mapping[str, Any]):
+            count = splines.delete_points(scene, args["object_id"], args["points"])
+            return (), {"object_id": args["object_id"], "deleted_points": count}
+
+        def set_spline_closed(scene: Scene, args: Mapping[str, Any]):
+            splines.set_closed(scene, args["object_id"], bool(args["closed"]))
+            return (), {"object_id": args["object_id"], "closed": bool(args["closed"])}
+
+        def set_spline_steps(scene: Scene, args: Mapping[str, Any]):
+            splines.set_steps(scene, args["object_id"], args["steps"])
+            return (), {"object_id": args["object_id"], "steps": args["steps"]}
 
         def create_shape(scene: Scene, args: Mapping[str, Any]):
             obj = scene.add_shape(args["kind"], args["name"], args["settings"])
@@ -1919,6 +1951,15 @@ class OperationEngine:
             ("create_box", {"name", "dimensions"}, set(), create_box, ()),
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
             ("create_shape", {"kind", "name", "settings"}, {"position", "rotation_degrees"}, create_shape, ()),
+            ("create_spline", {"name", "points"}, {"closed", "steps", "position", "rotation_degrees"},
+             create_spline, ()),
+            ("set_spline_point_type", {"object_id", "points", "type"}, set(), set_spline_point_type, ("object_id",)),
+            ("set_spline_handles", {"object_id", "point", "incoming", "outgoing"}, {"free"},
+             set_spline_handles, ("object_id",)),
+            ("insert_spline_point", {"object_id", "segment", "amount"}, set(), insert_spline_point, ("object_id",)),
+            ("delete_spline_points", {"object_id", "points"}, set(), delete_spline_points, ("object_id",)),
+            ("set_spline_closed", {"object_id", "closed"}, set(), set_spline_closed, ("object_id",)),
+            ("set_spline_steps", {"object_id", "steps"}, set(), set_spline_steps, ("object_id",)),
             ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
             ("set_smoothing", {"object_ids", "mode"}, {"angle", "face_indices"}, set_smoothing, ()),
             ("toggle_smoothing_group", {"object_id", "face_indices", "group", "on"}, set(),

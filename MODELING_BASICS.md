@@ -50,7 +50,8 @@ A checked box means the tool exists in the code and has automatic tests. It does
 
 ## Stage 4: Shapes and modifiers
 
-- [ ] Draw splines: line, curve, rectangle, circle, arc (today only a straight tube from typed numbers)
+- [x] Draw splines in the views: Line (straight and curved), Rectangle, Circle, Arc; edit their points and curve handles by dragging
+- [ ] Ellipse, Polygon, Star, Helix and Text splines; Fillet, Attach, Break and Trim for splines
 - [ ] Extrude and Lathe a spline; Sweep and Loft along a path
 - [ ] Modifier list to click through, with collapse
 - [x] Mirror, Bevel, Shell and Subdivision modifiers

@@ -1,5 +1,16 @@
 # Test results
 
+## Lines and curves (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **840 run, 840 passed, 0 failed, 0 skipped**. 18 tests are new, in `test_splines.py`.
+- Simulated clicks and drags drew a Line, Rectangle, Circle and Arc in all four views. Points and handles were dragged, added, deleted, snapped, saved and undone.
+- Adding a point does not change the form of a curve.
+- One older test changed: the check that every starter shape has a surface leaves lines out.
+- The lines, handles and buttons were checked by eye in hidden pictures.
+- Lines always show on top of models, and cannot be exported.
+
+Nobody has tried these tools in the running app yet.
+
 ## Extrude, Inset, Bevel and Chamfer by dragging (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **818 run, 818 passed, 0 failed, 0 skipped**. 25 tests are new, in `test_drag_tools.py`.

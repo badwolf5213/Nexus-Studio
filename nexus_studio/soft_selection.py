@@ -40,6 +40,9 @@ def component_vertices(scene) -> list[int]:
                  for index in faces[face]}
     else:
         return []
+    if obj.spline is not None:
+        from .splines import with_handles
+        found = with_handles(found)
     count = len(obj.mesh.vertices)
     return sorted(index for index in found if 0 <= index < count)
 

@@ -864,6 +864,8 @@ def export_collada(
                 f"{NLG_COLLADA_MAX_POLYGON_CORNERS:,} corners; triangulate or split the oversized polygon first"
             )
         objects.append(obj)
+    if not objects:
+        raise ColladaExportError("Lines and empty groups have no surface to export")
     # An explicitly reviewed, untouched imported skin controller can be
     # preserved byte-for-byte. This avoids re-authoring a valid source
     # controller from incomplete scene-level bind context. Any edit, pose,

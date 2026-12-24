@@ -26,6 +26,7 @@ class Setting:
     default: float | int
     low: float | int = 0.0001
     high: float | int = _LONGEST
+    is_angle: bool = False  # degrees instead of meters
 
     @property
     def is_count(self) -> bool:
@@ -56,7 +57,13 @@ SHAPES: dict[str, tuple[Setting, ...]] = {
               _count("minor_segments", "Sides of the tube", 12, 3, 512)),
     "capsule": (Setting("radius", "Radius", 0.5), Setting("height", "Height", 2.0),
                 _count("segments", "Sides", 32, 3, 1024), _count("hemisphere_rings", "Rings per end", 8, 2, 512)),
+    "rectangle": (Setting("width", "Width", 1.0), Setting("depth", "Length", 1.0),
+                  Setting("corner_radius", "Corner radius", 0.0, 0.0)),
+    "circle": (Setting("radius", "Radius", 0.5),),
+    "arc": (Setting("radius", "Radius", 0.5), Setting("start", "From (\u00b0)", 0.0, 0.0, 360.0, True),
+            Setting("end", "To (\u00b0)", 180.0, 0.0, 360.0, True)),
 }
+LINE_SHAPES = ("rectangle", "circle", "arc")  # these are lines without polygons, see splines.py
 
 
 def default_settings(kind: str) -> dict[str, Any]:
@@ -85,12 +92,16 @@ def fitted_settings(kind: str, values: Mapping[str, Any]) -> dict[str, Any]:
         result["height"] = max(result["height"], 2.0 * result["radius"])
     elif kind == "torus":
         result["minor_radius"] = min(result["minor_radius"], 0.98 * result["major_radius"])
+    elif kind == "rectangle":
+        result["corner_radius"] = min(result["corner_radius"], result["width"] / 2, result["depth"] / 2)
     if _face_count(kind, result) > MAX_FACES:
         raise ValueError(f"That many segments would make more than {MAX_FACES:,} polygons. Use fewer.")
     return result
 
 
 def _face_count(kind: str, s: Mapping[str, Any]) -> int:
+    if kind in LINE_SHAPES:
+        return 0
     if kind == "box":
         x, y, z = s["width_segments"], s["depth_segments"], s["height_segments"]
         return 2 * (x * y + y * z + x * z)
@@ -178,7 +189,16 @@ def size_handles(kind: str, s: Mapping[str, Any]) -> tuple[SizeHandle, ...]:
         sides = (SizeHandle("width", "Width", (s["width"] / 2, 0.0, 0.0), x, 2.0),
                  SizeHandle("depth", "Depth", (0.0, -s["depth"] / 2, 0.0), front, 2.0))
         return sides if kind == "plane" else (*sides, _top(s))
-    if kind == "sphere":
+    if kind == "rectangle":
+        return (SizeHandle("width", "Width", (s["width"] / 2, 0.0, 0.0), x, 2.0),
+                SizeHandle("depth", "Length", (0.0, -s["depth"] / 2, 0.0), front, 2.0),
+                SizeHandle("corner_radius", "Corner radius", (s["width"] / 2 - s["corner_radius"], s["depth"] / 2, 0.0),
+                           (-1.0, 0.0, 0.0), 1.0))
+    if kind == "arc":  # in the middle of the arc
+        middle = math.radians(s["start"] + ((s["end"] - s["start"]) % 360.0 or 360.0) / 2.0)
+        out = (math.cos(middle), math.sin(middle), 0.0)
+        return (SizeHandle("radius", "Radius", (s["radius"] * out[0], s["radius"] * out[1], 0.0), out, 1.0),)
+    if kind in ("sphere", "circle"):
         return (SizeHandle("radius", "Radius", (s["radius"], 0.0, 0.0), x, 1.0),)
     if kind == "torus":
         return (SizeHandle("major_radius", "Ring radius", (0.0, -s["major_radius"], 0.0), front, 1.0),

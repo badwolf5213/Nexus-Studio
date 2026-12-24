@@ -8,8 +8,9 @@ from PySide6.QtCore import QPointF
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QPushButton, QVBoxLayout
 
-from .groups import enclosing_group, meshes_of, with_members
+from .groups import contents_of, enclosing_group, with_members
 from .soft_selection import world_points
+from .splines import drawn_vertices
 from .viewport_render import _world_matrices, hidden_object_ids, project_world_point
 
 ACTIONS = (("group", "Group", "Keep the selected objects together. A click then selects them all"),
@@ -107,17 +108,18 @@ class GroupTools:
         """The corners around a group in its own space, kept while its content stays the same."""
         window, scene = self.window, self.window.scene
         inside = with_members(scene, [head_id])[1:]
-        key = [(item, id(obj.mesh.vertices), len(obj.mesh.vertices), repr(obj.modifiers), obj.position,
+        key = [(item, id(obj.mesh.vertices), len(obj.mesh.vertices), repr(obj.modifiers), repr(obj.spline), obj.position,
                 obj.rotation_degrees, obj.scale, obj.parent_id)
                for item in inside for obj in (scene.objects[item],)]
         known = self._boxes.get(head_id)
         if known is None or known[0] != key:
             inverse, low, high = np.linalg.inv(np.array(matrices[head_id])), [], []
-            for item in meshes_of(scene, [head_id]):
+            for item in contents_of(scene, [head_id]):
                 obj = scene.objects[item]
-                mesh = window._mesh_display_cache.evaluated(obj) if obj.modifiers else obj.mesh
-                if mesh.vertices:
-                    points = world_points(inverse @ np.array(matrices[item]), mesh.vertices)
+                vertices = (window._mesh_display_cache.evaluated(obj).vertices if obj.modifiers
+                            else drawn_vertices(obj))
+                if vertices:
+                    points = world_points(inverse @ np.array(matrices[item]), vertices)
                     low.append(points.min(axis=0))
                     high.append(points.max(axis=0))
             box = (np.min(low, axis=0), np.max(high, axis=0)) if low else None

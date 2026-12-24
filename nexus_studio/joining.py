@@ -20,6 +20,8 @@ def _check(obj: SceneObject) -> None:
         raise SceneError(f"{obj.name} is attached to a skeleton. Joining or splitting it would lose its weights")
     if obj.cloth_settings is not None:
         raise SceneError(f"{obj.name} is cloth. Join or split objects before turning them into cloth")
+    if obj.spline is not None:
+        raise SceneError(f"{obj.name} is a line. Attach and Detach work on objects with a surface")
     if obj.group:
         raise SceneError("Open the group and select an object in it first")
 

@@ -13,6 +13,7 @@ import numpy as np
 from .scene import Scene, SceneError, SceneObject
 from .shapes import fingerprint
 from .soft_selection import world_points
+from .splines import drawn_vertices
 from .viewport_render import (
     _local_matrix, _world_matrices, closest_rotation, closest_transform, rotation_matrix, turned_degrees,
     turned_in_world,
@@ -29,15 +30,12 @@ def pivot_matrix(obj: SceneObject) -> np.ndarray:
 def own_points(scene: Scene, obj: SceneObject) -> np.ndarray:
     """The points of an object, or of everything in a group, in the object's own space."""
     if not obj.group:
-        mesh = obj.mesh.evaluated(obj.modifiers) if obj.modifiers else obj.mesh
-        return np.array(mesh.vertices, dtype=float).reshape(-1, 3)
-    from .groups import meshes_of
+        return np.array(drawn_vertices(obj), dtype=float).reshape(-1, 3)
+    from .groups import contents_of
     matrices = _world_matrices(scene)
     inverse, parts = np.linalg.inv(np.array(matrices[obj.id])), [np.zeros((0, 3))]
-    for item in meshes_of(scene, [obj.id]):
-        inside = scene.objects[item]
-        mesh = inside.mesh.evaluated(inside.modifiers) if inside.modifiers else inside.mesh
-        parts.append(world_points(inverse @ np.array(matrices[item]), mesh.vertices))
+    for item in contents_of(scene, [obj.id]):
+        parts.append(world_points(inverse @ np.array(matrices[item]), drawn_vertices(scene.objects[item])))
     return np.concatenate(parts)
 
 

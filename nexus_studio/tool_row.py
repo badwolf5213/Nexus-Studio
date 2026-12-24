@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 )
 
 from .drag_tools import TOOLS
+from .line_tools import POINT_TYPES
 from .smoothing_tools import MODES
 from .snap_tools import SnapPanel
 
@@ -93,6 +94,24 @@ class ToolRow(QWidget):
                            "Shift + drag does the same.", window.toggle_copy_next)
         self.size = button("Size", "Show orange squares that change the size of a box, sphere or other starter shape",
                            window.shape_sizer.toggle)
+        self.undo_point = button("Undo Point", "Take back the last point of the line (Backspace)",
+                                 window.shape_drawing.pen.undo_point, checkable=False)
+        lines = window.line_tools
+        self.points = button("Edit Points", "Show the points of this line, to select and drag them",
+                             lines.toggle_points)
+        self.point_type = QToolButton()
+        self.point_type.setText("Point Type")
+        self.point_type.setToolTip("Choose how the line bends at the selected points")
+        self.point_type.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.point_type)
+        menu.setToolTipsVisible(True)
+        for kind, label, tip in POINT_TYPES:
+            menu.addAction(label, lambda chosen=kind: lines.set_type(chosen)).setToolTip(tip)
+        self.point_type.setMenu(menu)
+        layout.addWidget(self.point_type)
+        self.add_point = button("Add Point", "Click on the line to add points. It keeps its form", lines.toggle_adding)
+        self.delete_point = button("Delete Point", "Remove the selected points", lines.delete_points, checkable=False)
+        self.close_line = button("Close Line", "Join the last point to the first", self._close_line, checkable=False)
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
                       for tool, (label, _mode, tip, todo) in TOOLS.items()}
         self.separate = QCheckBox("Each Polygon")
@@ -127,9 +146,36 @@ class ToolRow(QWidget):
             box.toggled.connect(lambda _on: self.refresh())
         self.refresh()
 
+    def _close_line(self):
+        pen = self.window.shape_drawing.pen
+        if pen.points:
+            pen.finish(True)
+        else:
+            self.window.line_tools.toggle_closed()
+
+    def _refresh_lines(self, window):
+        lines, pen = window.line_tools, window.shape_drawing.pen
+        drawing = window.shape_drawing.kind == "line"
+        line, editing = lines.chosen(), lines.editing() is not None and not window.shape_drawing.active
+        self.undo_point.setVisible(drawing)
+        self.undo_point.setEnabled(bool(pen.points))
+        self.points.setVisible(line is not None and not window.shape_drawing.active)
+        self.points.setChecked(editing)
+        for made in (self.point_type, self.add_point, self.delete_point):
+            made.setVisible(editing)
+        self.add_point.setChecked(lines.adding)
+        for made in (self.point_type, self.delete_point):
+            made.setEnabled(bool(lines.numbers()))
+        self.close_line.setVisible(drawing or editing)
+        self.close_line.setEnabled(pen.can_close() if drawing else True)
+        self.close_line.setText("Open Line" if editing and line and line.spline["closed"] else "Close Line")
+        self.smooth.setVisible(line is None and not drawing)  # that button is about surfaces
+        return drawing, editing
+
     def refresh(self):
         window, scene = self.window, self.window.scene
         whole = scene.selection_mode == "object"
+        drawing, editing = self._refresh_lines(window)
         chosen = any(item in scene.objects for item in scene.selected_object_ids)
         for tool, made in self.pulls.items():  # each level shows its own tools, so the row stays short
             made.setVisible(window.drag_tools.fits(tool))
@@ -137,9 +183,12 @@ class ToolRow(QWidget):
         self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
         self.segments.setVisible(window.drag_tools.tool == "chamfer")
         for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
-            made.setVisible(window.drag_tools.tool is None)
-        self.copy.setVisible(whole)
-        self.size.setVisible(whole)
+            made.setVisible(window.drag_tools.tool is None and not drawing)
+        if drawing or editing:  # the line's own buttons need the room; Snap Settings has these two as well
+            self.angle.setVisible(drawing)
+            self.percent.setVisible(False)
+        self.copy.setVisible(whole and not drawing)
+        self.size.setVisible(whole and not drawing)
         self.copy.setEnabled(whole and chosen)
         self.copy.setChecked(window._copy_next)
         self.size.setEnabled(window.shape_sizer.drag is not None or window.shape_sizer.settings() is not None)
@@ -150,10 +199,12 @@ class ToolRow(QWidget):
         self.angle.setChecked(window.angle_snap.isChecked())
         self.percent.setChecked(window.percent_snap.isChecked())
         self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on or window.attach_tools.on
-                             or window.drag_tools.tool is not None)
+                             or window.drag_tools.tool is not None or window.line_tools.adding)
         self.done.setToolTip("Stop placing the pivot" if window.pivot_tools.on else
                              "Stop joining objects" if window.attach_tools.on else
-                             "Stop this tool. A right click in the view does the same." if window.drag_tools.tool else
+                             "Stop this tool. A right click in the view does the same."
+                             if window.drag_tools.tool or window.line_tools.adding else
+                             "Finish the line and stop drawing" if window.shape_drawing.kind == "line" else
                              "Stop drawing shapes. A right click in the view does the same.")
         for canvas in window._canvases.values():
             canvas.update()
