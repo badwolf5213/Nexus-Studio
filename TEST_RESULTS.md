@@ -1,5 +1,17 @@
 # Test results
 
+## Extrude, materials, linking and mirrored exports (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **727 run, 727 passed, 0 failed, 0 skipped**. 13 tests are new, in `test_modeling_results.py`.
+- Extrude moves the polygon out instead of leaving a copy inside. A flat shape with nothing behind it therefore stays open underneath, as in 3ds Max; before, the old polygon closed it.
+- Bevel All Edges, the Bevel modifier and Boolean keep per-polygon materials. The cut surfaces of a Boolean take the cutter's material when it has one.
+- Linking and unlinking leave the object in place. A link that would skew the object is refused with an explanation.
+- OBJ and STL files of mirrored objects were read back and measured: the outside is outside.
+- Three older checks changed because they expected the hidden polygon or the old Boolean material message.
+- Not fixed: Bevel All Edges still refuses shapes where two polygons lie flat next to each other, such as a box after one extrude.
+
+Nobody has tried these fixes in the running app yet.
+
 ## Smoothing groups (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **714 run, 714 passed, 0 failed, 0 skipped**. 24 tests are new, in `test_smoothing.py`.

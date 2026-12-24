@@ -723,6 +723,8 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                         for u, v in face_uvs:
                             stream.write(f"vt {u:.9g} {v:.9g}\n")
                             completed_records += 1
+                mirrored = obj.mirrored  # written with the corners reversed, so the outside stays outside
+                side = -1.0 if mirrored else 1.0
                 normal_lines: dict[str, int] = {}
                 corner_shading: list[int] = []
                 if obj.mesh.face_smoothing:
@@ -730,7 +732,7 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                     for corner_index, normal in enumerate(mesh_corner_normals(obj.mesh, world).tolist()):
                         if corner_index % 8192 == 0:
                             check_cancelled(cancel_event)
-                        line = "vn {:.6g} {:.6g} {:.6g}\n".format(*(round(value, 6) + 0.0 for value in normal))
+                        line = "vn {:.6g} {:.6g} {:.6g}\n".format(*(round(side * value, 6) + 0.0 for value in normal))
                         number = normal_lines.setdefault(line, len(normal_lines))
                         corner_shading.append(normal_offset + number + 1)
                     stream.writelines(normal_lines)
@@ -769,6 +771,8 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                     if ordered_material_ids and face_material_id != active_material:
                         active_material = face_material_id
                         stream.write(f"usemtl {material_names[face_material_id or '']}\n")
+                    if mirrored:
+                        indices.reverse()
                     stream.write("f " + " ".join(indices) + "\n")
                     completed_records += 1 + len(face)
                 vertex_offset += len(obj.mesh.vertices)

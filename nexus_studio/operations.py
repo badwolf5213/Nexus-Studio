@@ -1676,8 +1676,9 @@ class OperationEngine:
                         "edges": [list(edge) for edge in edges], "selected_count": len(edges)}
 
         def parent(scene: Scene, args: Mapping[str, Any]):
-            scene.set_parent(args["object_id"], args["parent_id"])
-            return (), {"object_id": args["object_id"], "parent_id": args["parent_id"]}
+            exact = scene.set_parent(args["object_id"], args["parent_id"], keep_world=True)
+            return (), {"object_id": args["object_id"], "parent_id": args["parent_id"],
+                        "shape_kept": exact}
 
         def rename(scene: Scene, args: Mapping[str, Any]):
             obj = scene._object(args["object_id"])

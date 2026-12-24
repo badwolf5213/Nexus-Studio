@@ -482,66 +482,17 @@ class MeshData:
         return bevel_selected_edges(self, selected_edges, width, segments)
 
     def extrude_face(self, face_index: int, distance: float) -> tuple[int, ...]:
-        """Extrude one polygon along its Newell normal, adding cap and side faces."""
+        """Extrude one polygon along its normal; return its own index and the new side walls."""
         if type(face_index) is not int or not 0 <= face_index < len(self.faces):
             raise SceneError("Face index is outside the mesh")
-        distance = _number(distance, "Extrusion distance")
-        if distance == 0.0:
-            raise SceneError("Extrusion distance must be non-zero")
-        face = self.faces[face_index]
-        points = [self.vertices[index] for index in face]
-        nx = ny = nz = 0.0
-        for current, following in zip(points, points[1:] + points[:1]):
-            nx += (current[1] - following[1]) * (current[2] + following[2])
-            ny += (current[2] - following[2]) * (current[0] + following[0])
-            nz += (current[0] - following[0]) * (current[1] + following[1])
-        length = math.sqrt(nx * nx + ny * ny + nz * nz)
-        if not math.isfinite(length) or length <= 1e-12:
-            raise SceneError("Cannot extrude a degenerate or zero-area face")
-        normal = (nx / length, ny / length, nz / length)
-
-        candidate_vertices = list(self.vertices)
-        duplicate: dict[int, int] = {}
-        for index, point in zip(face, points):
-            duplicate[index] = len(candidate_vertices)
-            candidate_vertices.append(tuple(
-                point[axis] + normal[axis] * distance for axis in range(3)
-            ))
-        candidate_faces = list(self.faces)
-        candidate_faces.append(tuple(duplicate[index] for index in face))
-        for current, following in zip(face, face[1:] + face[:1]):
-            candidate_faces.append((current, following, duplicate[following], duplicate[current]))
-
-        candidate_uv_maps: dict[str, list[list[Vec2]]] = {}
-        for map_name, face_uvs in self.uv_maps.items():
-            uv_faces = [list(coords) for coords in face_uvs]
-            uv_faces.append(list(face_uvs[face_index]))
-            for current, following in zip(face, face[1:] + face[:1]):
-                edge_length = math.dist(self.vertices[current], self.vertices[following])
-                uv_faces.append([
-                    (0.0, 0.0), (edge_length, 0.0),
-                    (edge_length, distance), (0.0, distance),
-                ])
-            candidate_uv_maps[map_name] = uv_faces
-        candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
-        candidate.validate()
-        self._inherit_face_data(candidate)
-        if self.face_material_ids:
-            source_material = self.face_material_ids[face_index]
-            for new_face_index in range(len(self.faces), len(candidate.faces)):
-                candidate.face_material_ids[new_face_index] = source_material
-        if self.face_smoothing:  # the walls keep hard edges
-            candidate.face_smoothing[len(self.faces)] = self.face_smoothing[face_index]
-        self.vertices = candidate.vertices
-        self.faces = candidate.faces
-        self.face_material_ids = candidate.face_material_ids
-        self.face_smoothing = candidate.face_smoothing
-        self.uv_maps = candidate.uv_maps
-        self.active_uv_map = candidate.active_uv_map
-        return tuple(range(len(self.faces) - len(face) - 1, len(self.faces)))
+        caps, sides = self.extrude_faces([face_index], distance)
+        return (*caps, *sides)
 
     def extrude_faces(self, face_indices: list[int], distance: float) -> tuple[tuple[int, ...], tuple[int, ...]]:
-        """Extrude a polygon region with shared caps and walls on its boundary only."""
+        """Move a polygon region out and add walls around its boundary only.
+
+        The polygons themselves move, as in 3ds Max, so nothing stays behind inside the model.
+        """
         distance = _number(distance, "Extrusion distance")
         if distance == 0.0:
             raise SceneError("Extrusion distance must be non-zero")
@@ -553,7 +504,7 @@ class MeshData:
             raise SceneError("Polygon extrusion selection contains duplicates")
 
         selected = set(face_indices)
-        selected_edges: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
+        selected_edges: dict[tuple[int, int], list[tuple[int, int, int]]] = defaultdict(list)
         global_edge_counts: dict[tuple[int, int], int] = defaultdict(int)
         for face in self.faces:
             for start, end in zip(face, face[1:] + face[:1]):
@@ -575,17 +526,24 @@ class MeshData:
                 normal_sums[vertex_index][2] += nz
             for start, end in zip(face, face[1:] + face[:1]):
                 key = (min(start, end), max(start, end))
-                if global_edge_counts[key] > 2:
+                if len(face_indices) > 1 and global_edge_counts[key] > 2:
                     raise SceneError("Cannot extrude a region with non-manifold boundary edges")
-                selected_edges[key].append((start, end))
+                selected_edges[key].append((start, end, face_index))
 
         for edge, occurrences in selected_edges.items():
             if len(occurrences) > 2:
                 raise SceneError("Cannot extrude a region with non-manifold selected edges")
-            if len(occurrences) == 2 and occurrences[0] != occurrences[1][::-1]:
+            if len(occurrences) == 2 and occurrences[0][:2] != occurrences[1][1::-1]:
                 raise SceneError("Selected adjacent polygons have inconsistent winding")
 
-        duplicate: dict[int, int] = {}
+        boundary_edges = [
+            occurrences[0] for occurrences in selected_edges.values() if len(occurrences) == 1
+        ]
+        # A point stays where it is when a wall or another polygon still needs it there.
+        staying = {index for start, end, _face in boundary_edges for index in (start, end)}
+        staying.update(index for face_index, face in enumerate(self.faces)
+                       if face_index not in selected for index in face)
+        moved: dict[int, int] = {}
         candidate_vertices = list(self.vertices)
         for vertex_index in sorted(normal_sums):
             nx, ny, nz = normal_sums[vertex_index]
@@ -594,47 +552,44 @@ class MeshData:
                 raise SceneError("Selected polygon normals cancel at a shared vertex")
             normal = (nx / length, ny / length, nz / length)
             point = self.vertices[vertex_index]
-            duplicate[vertex_index] = len(candidate_vertices)
-            candidate_vertices.append(tuple(point[axis] + normal[axis] * distance for axis in range(3)))
+            target = tuple(point[axis] + normal[axis] * distance for axis in range(3))
+            if vertex_index in staying:
+                moved[vertex_index] = len(candidate_vertices)
+                candidate_vertices.append(target)
+            else:
+                moved[vertex_index] = vertex_index
+                candidate_vertices[vertex_index] = target
 
-        top_indices: list[int] = []
-        side_indices: list[int] = []
         candidate_faces = list(self.faces)
-        top_faces = []
         for face_index in face_indices:
-            face = self.faces[face_index]
-            top_indices.append(len(candidate_faces))
-            top_faces.append(tuple(duplicate[index] for index in face))
-        candidate_faces.extend(top_faces)
-        boundary_edges = [
-            occurrences[0] for occurrences in selected_edges.values() if len(occurrences) == 1
-        ]
-        for start, end in boundary_edges:
-            side_indices.append(len(candidate_faces))
-            candidate_faces.append((start, end, duplicate[end], duplicate[start]))
+            candidate_faces[face_index] = tuple(moved[index] for index in self.faces[face_index])
+        side_indices = range(len(self.faces), len(self.faces) + len(boundary_edges))
+        candidate_faces.extend((start, end, moved[end], moved[start])
+                               for start, end, _face in boundary_edges)
 
         candidate_uv_maps: dict[str, list[list[Vec2]]] = {}
         for map_name, old_uv_faces in self.uv_maps.items():
             uv_faces = [list(coords) for coords in old_uv_faces]
-            uv_faces.extend(list(old_uv_faces[index]) for index in face_indices)
-            for start, end in boundary_edges:
+            for start, end, _face in boundary_edges:
                 edge_length = math.dist(self.vertices[start], self.vertices[end])
                 uv_faces.append([(0.0, 0.0), (edge_length, 0.0),
                                  (edge_length, distance), (0.0, distance)])
             candidate_uv_maps[map_name] = uv_faces
 
-        candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
+        # Walls take the material of the polygon they grew from and keep hard edges.
+        materials = self.face_material_ids and self.face_material_ids + [
+            self.face_material_ids[face] for _start, _end, face in boundary_edges]
+        smoothing = self.face_smoothing and self.face_smoothing + [0] * len(boundary_edges)
+        candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map,
+                             list(materials), list(smoothing))
         candidate.validate()
-        self._inherit_face_data(candidate)
-        for output_index, source_index in zip(top_indices, face_indices):
-            self._give_face_data(candidate, source_index, (output_index,))
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
         self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
-        return tuple(top_indices), tuple(side_indices)
+        return tuple(face_indices), tuple(side_indices)
 
     def fill_boundary(self, selected_edges: list[tuple[int, int]]) -> int:
         """Cap one simple, planar boundary loop and generate UVs for the new face."""
@@ -1814,6 +1769,11 @@ class SceneObject:
     source_metadata: dict[str, Any] | None = None
     collada_skin_controller: ColladaSkinControllerData | None = None
     shape: dict[str, Any] | None = None  # size and segments it was made from, see shapes.py
+
+    @property
+    def mirrored(self) -> bool:
+        """Whether the object's own scale turns its surface inside out."""
+        return math.prod(math.copysign(1.0, value) for value in self.scale) < 0.0
 
     def validate(self) -> None:
         try:
@@ -5056,7 +5016,13 @@ class Scene:
         obj.mesh = candidate
         obj.mesh.active_uv_map = name
 
-    def set_parent(self, object_id: str, parent_id: str | None) -> None:
+    def set_parent(self, object_id: str, parent_id: str | None, *, keep_world: bool = False) -> bool:
+        """Link an object to a parent, or unlink it with ``None``.
+
+        ``keep_world`` leaves the object where it is in the world, as 3ds Max does. Without it
+        the object's numbers stay the same and are read relative to the new parent. The result
+        is False only when an unlinked object could not keep its exact shape.
+        """
         obj = self._object(object_id)
         if parent_id is not None:
             self._object(parent_id)
@@ -5067,7 +5033,18 @@ class Scene:
                 if ancestor == object_id:
                     raise SceneError("Parenting would create a hierarchy cycle")
                 ancestor = self.objects[ancestor].parent_id
+        exact = True
+        if keep_world and parent_id != obj.parent_id:
+            from .viewport_render import relative_transform
+            position, rotation, scale, exact = relative_transform(self, object_id, parent_id)
+            if not exact and parent_id is not None:
+                raise SceneError(
+                    f"{obj.name} would be bent out of shape by {self.objects[parent_id].name}, which is "
+                    "scaled unevenly and turned differently. Give the parent the same scale in "
+                    "X, Y and Z, then link them")
+            obj.position, obj.rotation_degrees, obj.scale = position, rotation, scale
         obj.parent_id = parent_id
+        return exact
 
     def set_active_uv_map(self, object_id: str, map_name: str) -> None:
         """Select an existing UV map as the mesh's active mapping channel."""

@@ -248,6 +248,51 @@ def object_world_matrix(scene: Scene, object_id: str):
     return _world_matrices(scene)[object_id]
 
 
+def relative_transform(scene: Scene, object_id: str, parent_id: str | None):
+    """Position, rotation, scale that keep an object in place under another parent, or none.
+
+    The last value is False when no such numbers exist (the object would be skewed); the
+    others are then the closest fit, with the pivot still in the right place.
+    """
+    import numpy as np
+
+    obj = scene.objects[object_id]
+    matrices = _world_matrices(scene)
+    old_parent = np.array(matrices[obj.parent_id] if obj.parent_id else _identity())
+    new_parent = np.array(matrices[parent_id] if parent_id else _identity())
+    if np.array_equal(old_parent, new_parent):
+        return obj.position, obj.rotation_degrees, obj.scale, True
+    try:
+        local = np.linalg.solve(new_parent, np.array(matrices[object_id]))
+    except np.linalg.LinAlgError as exc:
+        raise ViewportRenderError("The parent has no usable size") from exc
+    linear = local[:3, :3]
+    lengths = np.linalg.norm(linear, axis=0)
+    if not np.isfinite(local).all() or not (lengths > 0.0).all():
+        raise ViewportRenderError(f"{obj.name} has no usable size")
+    signs = np.sign(obj.scale)  # keep the object mirrored on the axis it already was
+    if np.linalg.det(linear / lengths) * signs.prod() < 0.0:
+        signs[0] = -signs[0]
+    scale = lengths * signs
+    left, _sizes, right = np.linalg.svd(linear / scale)
+    turn = left @ right  # the nearest pure rotation
+    exact = bool(np.abs(turn * scale - linear).max() <= 1e-6 * lengths.max())
+    flat = math.hypot(turn[0, 0], turn[1, 0])
+    if flat > 1e-9:
+        angles = (math.atan2(turn[2, 1], turn[2, 2]), math.atan2(-turn[2, 0], flat),
+                  math.atan2(turn[1, 0], turn[0, 0]))
+    else:
+        angles = (math.atan2(-turn[1, 2], turn[1, 1]), math.atan2(-turn[2, 0], flat), 0.0)
+
+    def tidy(value) -> float:
+        value = float(value)
+        short = round(value, 9)
+        return short + 0.0 if abs(short - value) <= 1e-12 * max(1.0, abs(value)) else value
+
+    return (tuple(map(tidy, local[:3, 3])), tuple(tidy(math.degrees(angle)) for angle in angles),
+            tuple(map(tidy, scale)), exact)
+
+
 def object_world_axes(scene: Scene, object_id: str) -> tuple[Vec3, Vec3, Vec3]:
     """Return normalized world-space local axes, including parent transforms."""
     if object_id not in scene.objects:

@@ -2215,11 +2215,11 @@ class OperationAndRecoveryTests(unittest.TestCase):
         })
         extruded = scene.objects[obj.id].mesh
         self.assertEqual(12, len(extruded.vertices))
-        self.assertEqual(11, len(extruded.faces))
-        self.assertEqual(6, result.details["cap_face_index"])
+        self.assertEqual(10, len(extruded.faces))
+        self.assertEqual(1, result.details["cap_face_index"])
         self.assertEqual(4, len(result.details["side_face_indices"]))
         self.assertEqual(2.5, max(vertex[2] for vertex in extruded.vertices))
-        self.assertEqual(11, len(extruded.uv_maps["UVMap"]))
+        self.assertEqual(10, len(extruded.uv_maps["UVMap"]))
         self.assertTrue(engine.undo())
         self.assertEqual(8, len(scene.objects[obj.id].mesh.vertices))
         self.assertEqual(6, len(scene.objects[obj.id].mesh.faces))
@@ -3213,7 +3213,7 @@ class BooleanMeshTests(unittest.TestCase):
         })
         self.assertAlmostEqual(20.0, result.details["volume"], places=7)
         self.assertEqual(target_material.id, scene.objects[target.id].material_id)
-        self.assertEqual("Target object material retained; per-face material slots are not available.",
+        self.assertEqual("Each surface keeps the material it had before.",
                          result.details["material_policy"])
         self.assertIn(cutter_material.id, scene.materials)
 

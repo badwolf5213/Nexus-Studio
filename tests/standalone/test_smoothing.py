@@ -125,8 +125,8 @@ class EditingTests(unittest.TestCase):
             return mesh.face_smoothing
 
         groups = self.box.mesh.face_smoothing
-        self.assertEqual(groups + [2, 0, 0, 0, 0], run(lambda mesh: mesh.extrude_face(1, 0.5)))
-        self.assertEqual(groups + [2, 0, 0, 0, 0], run(lambda mesh: mesh.extrude_faces([1], 0.5)))
+        self.assertEqual(groups + [0] * 4, run(lambda mesh: mesh.extrude_face(1, 0.5)))
+        self.assertEqual(groups + [0] * 4, run(lambda mesh: mesh.extrude_faces([1], 0.5)))
         self.assertEqual(groups + [2] * 4, run(lambda mesh: mesh.inset_face(1, 0.1)))
         self.assertEqual(groups + [2], run(lambda mesh: mesh.triangulate_faces([1])))
         self.assertEqual(groups * 2, run(lambda mesh: mesh.solidify(0.1)))

@@ -170,9 +170,11 @@ def _bevel_closed_manifold(mesh: MeshData, width: float, segments: int = 1) -> M
              for face_index, face in enumerate(mesh.faces)]
     uv_maps = {name: [list(coords) for coords in face_uvs]
                for name, face_uvs in mesh.uv_maps.items()}
+    sources = list(range(len(mesh.faces)))  # the original polygon each new one takes its material from
     for edge, occurrences in edge_occurrences.items():
         face_a, start, end = occurrences[0]
         face_b = occurrences[1][0]
+        sources.extend([face_a] * segments)
         row_ids = []
         for side_a, side_b in ((start, start), (end, end)):
             row = [face_corner_ids[(face_a, side_a)]]
@@ -246,6 +248,7 @@ def _bevel_closed_manifold(mesh: MeshData, width: float, segments: int = 1) -> M
             cap_normal = tuple(-value for value in cap_normal)
             cap_unit = tuple(-value for value in cap_unit)
         faces.append(tuple(cap))
+        sources.append(start_face)
         reference = (1.0, 0.0, 0.0) if abs(cap_unit[0]) < 0.9 else (0.0, 1.0, 0.0)
         axis_u = (reference[1] * cap_unit[2] - reference[2] * cap_unit[1],
                   reference[2] * cap_unit[0] - reference[0] * cap_unit[2],
@@ -268,9 +271,9 @@ def _bevel_closed_manifold(mesh: MeshData, width: float, segments: int = 1) -> M
         normal, _ = _normal(points)
         if math.sqrt(_dot3(normal, normal)) <= 1e-12:
             raise SceneError("Bevel would create a zero-area polygon")
-    candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map)
+    materials = [mesh.face_material_ids[index] for index in sources] if mesh.face_material_ids else []
+    candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map, materials)
     candidate.validate()
-    mesh._inherit_face_data(candidate)
     if mesh.face_smoothing:
         # The original polygons come first and stay as they were; the new strips round off together.
         _round_new_faces(candidate, mesh.face_smoothing)

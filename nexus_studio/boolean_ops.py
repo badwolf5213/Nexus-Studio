@@ -47,14 +47,28 @@ def _point_to_target_local(point, target_inverse, target_translation):
                  for row in range(3))
 
 
-def _triangles(mesh: MeshData):
+def _triangles(mesh: MeshData, material_slots: list[int]):
     triangulated = MeshData.from_dict(mesh.to_dict())
+    triangulated.face_material_ids = [str(slot) for slot in material_slots]
     if triangulated.faces:
         triangulated.triangulate_faces(list(range(len(triangulated.faces))))
     return triangulated
 
 
-def _to_manifold(mesh: MeshData, map_names: list[str], position_transform, reverse_winding: bool):
+def _material_slots(target, cutter):
+    """Number the materials of both objects: None means the target object's own material."""
+    slots: dict[str | None, int] = {None: 0}
+
+    def number(mesh, own_material):
+        ids = [item or own_material for item in mesh.face_material_ids] or [own_material] * len(mesh.faces)
+        return [slots.setdefault(None if item == target.material_id else item, len(slots)) for item in ids]
+
+    target_slots = number(target.mesh, None)
+    return target_slots, number(cutter.mesh, cutter.material_id), list(slots)
+
+
+def _to_manifold(mesh: MeshData, map_names: list[str], position_transform, reverse_winding: bool,
+                 material_slots: list[int]):
     try:
         import manifold3d
         import numpy
@@ -64,7 +78,7 @@ def _to_manifold(mesh: MeshData, map_names: list[str], position_transform, rever
             "Install requirements-standalone-ui.txt and restart Nexus Studio."
         ) from exc
 
-    source = _triangles(mesh)
+    source = _triangles(mesh, material_slots)
     if not source.faces:
         raise SceneError("Boolean inputs must contain closed polygon meshes")
     properties = []
@@ -89,6 +103,8 @@ def _to_manifold(mesh: MeshData, map_names: list[str], position_transform, rever
                 else:
                     uv = uv_face[corner]
                 uv_values.extend(uv)
+            # The material travels as one more value on every corner, so it survives the cut.
+            uv_values.append(float(source.face_material_ids[face_index]))
             key = (vertex_index, *uv_values)
             vertex_id = property_indices.get(key)
             if vertex_id is None:
@@ -162,9 +178,11 @@ def boolean_mesh(
                     + relative[0][2] * (relative[1][0] * relative[2][1] - relative[1][1] * relative[2][0]))
 
     map_names = sorted(set(target.mesh.uv_maps) | set(cutter.mesh.uv_maps))
-    target_manifold = _to_manifold(target.mesh, map_names, lambda value: value, False)
+    target_slots, cutter_slots, materials = _material_slots(target, cutter)
+    target_manifold = _to_manifold(target.mesh, map_names, lambda value: value, False, target_slots)
     cutter_manifold = _to_manifold(
         cutter.mesh, map_names, lambda value: _point(relative, value), relative_det < 0.0,
+        cutter_slots,
     )
     try:
         if operation == "union":
@@ -189,6 +207,8 @@ def boolean_mesh(
     vertex_indices = {}
     faces = []
     uv_maps = {name: [] for name in map_names}
+    material_offset = 3 + len(map_names) * 2
+    face_materials = []
     for triangle in triangles:
         face = []
         face_uvs = {name: [] for name in map_names}
@@ -206,6 +226,7 @@ def boolean_mesh(
                 offset = 3 + map_index * 2
                 face_uvs[name].append((float(row[offset]), float(row[offset + 1])))
         faces.append(tuple(face))
+        face_materials.append(materials[round(float(properties[int(triangle[0])][material_offset]))])
         for name in map_names:
             uv_maps[name].append(face_uvs[name])
 
@@ -213,7 +234,8 @@ def boolean_mesh(
         cutter.mesh.active_uv_map if cutter.mesh.active_uv_map in uv_maps else
         (map_names[0] if map_names else None)
     )
-    candidate = MeshData(vertices, faces, uv_maps, active_uv_map)
+    candidate = MeshData(vertices, faces, uv_maps, active_uv_map,
+                         face_materials if any(face_materials) else [])
     candidate.validate()
     if target.mesh.face_smoothing or cutter.mesh.face_smoothing:
         candidate.face_smoothing = auto_groups(vertices, faces)
@@ -225,4 +247,4 @@ def boolean_mesh(
             "operation": operation, "removed_cutter": remove_cutter,
             "vertices": len(candidate.vertices), "faces": len(candidate.faces),
             "volume": abs(result.volume() * target_determinant),
-            "material_policy": "Target object material retained; per-face material slots are not available."}
+            "material_policy": "Each surface keeps the material it had before."}

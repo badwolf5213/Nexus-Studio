@@ -3814,8 +3814,7 @@ class NexusMainWindow(QMainWindow):
         boolean_button = QPushButton("Apply to Active Target")
         boolean_button.setToolTip(
             "Use the active object as target and the other selected mesh as cutter. "
-            "Both inputs must be closed, oriented manifolds. The target material is retained; "
-            "per-face material slots are not supported yet. UV data is carried through the result."
+            "Both objects must be closed shapes with no holes. Each surface keeps its material, and UV data is carried through the result."
         )
         boolean_button.clicked.connect(self.boolean_selected_meshes)
         boolean_layout.addRow(boolean_button)
@@ -11472,9 +11471,12 @@ class NexusMainWindow(QMainWindow):
                     for object_id in ids if self.scene.objects[object_id].parent_id is not None]
         if requests:
             try:
-                self.engine.execute_batch(requests)
+                results = self.engine.execute_batch(requests)
                 self.mark_dirty()
                 self.refresh_scene()
+                if not all(result.details["shape_kept"] for result in results):
+                    self.statusBar().showMessage(
+                        "Unlinked. A skewed object was straightened to the closest shape.", 6000)
             except ValueError as exc:
                 self.report_error(str(exc))
 

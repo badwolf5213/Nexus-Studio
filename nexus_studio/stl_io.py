@@ -250,6 +250,7 @@ def export_stl(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
             stream.write(header + struct.pack("<I", triangle_count))
             completed = 0
             for obj in objects:
+                mirrored = obj.mirrored
                 for face_index, face in enumerate(obj.mesh.faces):
                     if face_index % 1024 == 0:
                         check_cancelled(cancel_event)
@@ -257,6 +258,8 @@ def export_stl(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                     points = [_world_point(obj, obj.mesh.vertices[index]) for index in face]
                     for index in range(1, len(points) - 1):
                         a, b, c = points[0], points[index], points[index + 1]
+                        if mirrored:  # keep the outside of a mirrored object outside
+                            b, c = c, b
                         normal = _triangle_normal(a, b, c)
                         stream.write(_BINARY_TRIANGLE.pack(*normal, *a, *b, *c, 0))
                         completed += 1
