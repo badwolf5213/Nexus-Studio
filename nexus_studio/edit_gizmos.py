@@ -13,6 +13,8 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF
 
+from .smoothing_tools import MODES
+
 SIZE = 80.0  # length of an axis lying flat on the screen, in pixels
 RING = 66.0  # radius of a turning ring
 CENTER = "center"  # move freely, or scale evenly
@@ -38,6 +40,12 @@ _DIALS = (("falloff", "Falloff", "Drag left or right: how far the effect reaches
 _COPY = ("copy", "Copy", "Click, then drag an arrow, ring or box to place a copy. "
          "Shift + drag does the same.")
 _RESIZE = ("size", "Size", "Drag the orange squares to change the size of this shape")
+_SMOOTH = ("smooth", "Smooth", "Open the smoothing buttons: round off curves or keep edges hard")
+_SMOOTHING = (("auto", "Auto Smooth", MODES[0][2]),
+              ("angle", "Angle", "Drag left or right: corners up to this angle look round"),
+              ("round", "Make Smooth", MODES[1][2]),
+              ("sharp", "Make Sharp", MODES[2][2]))
+_DRAGGED = ("falloff", "pinch", "bubble", "angle")  # controls in the bar that hold a value
 _DONE = ("done", "Done Drawing", "Stop drawing shapes")
 _KNOB_TIP = "Drag to make the soft area bigger or smaller"
 
@@ -145,9 +153,17 @@ class EditGizmos:
             rows[0].append((_COPY[0], _COPY[1], _COPY[1]))
         else:
             rows[0].append((_SOFT[0], _SOFT[1], _SOFT[1]))
-            if window.soft_enabled.isChecked():
+            if window.soft_enabled.isChecked() and not window.smoothing_tools.on:  # one extra row at a time
                 rows.append([(name, f"{label} {self._dial(name).value():.2f}", f"{label} -000.00")
                              for name, label, _tip in _DIALS])
+        low = canvas.height() < 340  # room for one set of extra buttons at a time
+        if not drawing and not (low and len(rows) > 1):
+            rows[0].append((_SMOOTH[0], _SMOOTH[1], _SMOOTH[1]))
+            if window.smoothing_tools.on:
+                if low:
+                    rows[0] = rows[0][-1:]
+                rows.append([(name, f"{label} {window.smooth_angle.value():.0f}°", f"{label} 000°")
+                             if name == "angle" else (name, label, label) for name, label, _tip in _SMOOTHING])
         # Centered along the bottom, filled upward, and above the color legends when those are shown.
         lines = []
         for number, row in enumerate(rows):
@@ -232,7 +248,8 @@ class EditGizmos:
         if self.hover[0] == "handle":
             tool = self.canvas.window._gizmo_tool()
             return next((tip for name, _label, tip in _TOOLS if name == tool), "")
-        return next(tip for name, _label, tip in (*_TOOLS, _SOFT, *_DIALS, _COPY, _RESIZE, _DONE) if name == self.hover[1])
+        return next(tip for name, _label, tip in (*_TOOLS, _SOFT, *_DIALS, _COPY, _RESIZE, _SMOOTH, *_SMOOTHING, _DONE)
+                    if name == self.hover[1])
 
     # -- mouse ------------------------------------------------------------
 
@@ -258,8 +275,16 @@ class EditGizmos:
             self._center, self._scale = center, scale
         elif found[1] in ("falloff", "pinch", "bubble"):
             self._start_value = self._dial(found[1]).value()
+        elif found[1] == "angle":
+            self._start_value = window.smooth_angle.value()
+            window.smoothing_tools.begin_angle()
+        elif found[1] == "smooth":
+            window.smoothing_tools.on = not window.smoothing_tools.on
+        elif found[1] in ("auto", "round", "sharp"):
+            window.smoothing_tools.apply({"round": "smooth"}.get(found[1], found[1]))
         elif found[1] == "soft":
             window.soft_enabled.toggle()
+            window.smoothing_tools.on = False
         elif found[1] == "copy":
             window.toggle_copy_next()
         elif found[1] == "size":
@@ -281,7 +306,7 @@ class EditGizmos:
             hover = self.at(event.position())
             if hover != self.hover:
                 self.hover = hover
-                if hover is None or hover[0] == "bar" and hover[1] not in ("falloff", "pinch", "bubble"):
+                if hover is None or hover[0] == "bar" and hover[1] not in _DRAGGED:
                     self._plain_cursor()
                 else:
                     self.canvas.setCursor(Qt.CursorShape.SizeHorCursor if hover[0] == "bar"
@@ -312,6 +337,10 @@ class EditGizmos:
             window.soft_falloff.setValue(self._start_value * math.exp(travel.x() / 100.0))
         elif self.held[1] in ("pinch", "bubble"):
             self._dial(self.held[1]).setValue(self._start_value + travel.x() / 100.0)
+        elif self.held[1] == "angle":
+            value = max(0.0, min(180.0, round(self._start_value + travel.x() / 2.0)))
+            if value != window.smooth_angle.value():
+                window.smoothing_tools.drag_angle(value)
 
     def release(self, event) -> bool:
         if self.held is None:
@@ -320,6 +349,10 @@ class EditGizmos:
             if self.held[0] == "size":
                 self.held = None
                 self.canvas.window.shape_sizer.finish()
+            elif self.held[1:] == ("angle",):
+                self.held = None
+                window = self.canvas.window
+                window.smoothing_tools.finish_angle(window.smooth_angle.value() != self._start_value)
             self.stop()
         event.accept()
         return True
@@ -332,6 +365,8 @@ class EditGizmos:
             self.canvas.window.soft_falloff.setValue(self._start_value)
         elif self.held[1] in ("pinch", "bubble"):
             self._dial(self.held[1]).setValue(self._start_value)
+        elif self.held[1] == "angle":
+            self.canvas.window.smooth_angle.setValue(self._start_value)
         self.stop()
         return True
 
@@ -345,6 +380,8 @@ class EditGizmos:
         if self.held is not None:
             if self.held[0] == "size":
                 self.canvas.window.shape_sizer.cancel()
+            elif self.held[1:] == ("angle",):
+                self.canvas.window.smoothing_tools.cancel_angle()
             self.held = None
             self.canvas.update()
 
@@ -384,14 +421,14 @@ class EditGizmos:
         for name, (rect, text) in self.bar_items().items():
             here = ("bar", name) in (self.hover, self.held)
             on = {"soft": window.soft_enabled.isChecked(), "copy": window._copy_next,
-                  "size": window.shape_sizer.on}.get(name, name == window.transform_tool.currentData()
+                  "size": window.shape_sizer.on, "smooth": window.smoothing_tools.on}.get(name, name == window.transform_tool.currentData()
                                                      and not window.shape_sizer.on)
             painter.setPen(QPen(QColor("#ffffff") if here else QColor("#39c9b7"), 1.2))
             painter.setBrush(QColor("#1f9a8e") if on else QColor("#1f5f66") if here else QColor("#14343b"))
             painter.drawRoundedRect(rect, 5, 5)
             painter.setPen(QColor("#ffffff"))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
-            if name in ("falloff", "pinch", "bubble"):  # little arrows: this one is dragged sideways
+            if name in _DRAGGED:  # little arrows: this one is dragged sideways
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(_KNOB_COLOR)
                 middle = rect.center().y()

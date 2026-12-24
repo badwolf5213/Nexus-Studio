@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from typing import Mapping
 
 from .scene import Material, MeshData, Scene, SceneError, SceneObject
+from .smoothing import groups_from_normals, mesh_corner_normals
 from .task_control import ProgressCallback, TaskCancelled, check_cancelled, report_progress
 
 
@@ -72,7 +73,8 @@ def _resolve_index(value: str, count: int, label: str, line_number: int) -> int:
 def _read_records(lines: Iterable[str], *, cancel_event=None, progress: ProgressCallback | None = None, total_bytes: int = 0):
     vertices: list[tuple[float, float, float]] = []
     texcoords: list[tuple[float, float]] = []
-    normal_count = 0
+    normals: list[tuple[float, float, float]] = []
+    current_smoothing: int | None = None
     objects: list[tuple[str, str | None, list[tuple[tuple[tuple[int, int | None], ...], str | None]]]] = []
     material_libraries: list[str] = []
     warnings: list[str] = []
@@ -131,7 +133,7 @@ def _read_records(lines: Iterable[str], *, cancel_event=None, progress: Progress
             elif kind == "f":
                 if not 3 <= len(values) <= MAX_FACE_CORNERS:
                     raise ObjFormatError(f"OBJ line {line_number}: face must contain 3-{MAX_FACE_CORNERS} corners")
-                corners: list[tuple[int, int | None]] = []
+                corners: list[tuple[int, int | None, int | None]] = []
                 for value in values:
                     parts = value.split("/")
                     if len(parts) > 3 or not parts[0]:
@@ -140,11 +142,11 @@ def _read_records(lines: Iterable[str], *, cancel_event=None, progress: Progress
                     texture_index = None
                     if len(parts) >= 2 and parts[1]:
                         texture_index = _resolve_index(parts[1], len(texcoords), "texture", line_number)
+                    normal_index = None
                     if len(parts) == 3 and parts[2]:
-                        _resolve_index(parts[2], normal_count, "normal", line_number)
-                        warn("OBJ normal data is not preserved; surfaces will use recalculated normals")
-                    corners.append((vertex_index, texture_index))
-                current_faces.append((tuple(corners), current_material))
+                        normal_index = _resolve_index(parts[2], len(normals), "normal", line_number)
+                    corners.append((vertex_index, texture_index, normal_index))
+                current_faces.append((tuple(corners), current_material, current_smoothing))
                 elements += len(corners)
             elif kind in {"o", "g"}:
                 name = " ".join(values).strip() or "Object"
@@ -165,15 +167,17 @@ def _read_records(lines: Iterable[str], *, cancel_event=None, progress: Progress
             elif kind == "usemtl":
                 current_material = " ".join(values).strip() or None
             elif kind == "vn":
-                # Normals are recalculated by the renderer; smoothing metadata is not modeled yet.
                 if len(values) < 3:
                     raise ObjFormatError(f"OBJ line {line_number}: normal requires three coordinates")
-                for value in values[:3]:
-                    _finite_float(value, "normal coordinate", line_number)
-                normal_count += 1
+                normals.append(tuple(_finite_float(value, "normal coordinate", line_number)
+                                     for value in values[:3]))
                 elements += 1
             elif kind == "s":
-                warn("OBJ smoothing-group records are not represented; normals are recalculated from mesh geometry")
+                group = values[0] if values else "off"
+                if group.isascii() and group.isdigit():  # 0 means off; numbers past 32 start over
+                    current_smoothing = 1 << ((int(group[-9:]) - 1) % 32) if int(group[-9:]) else 0
+                else:
+                    current_smoothing = 0
             elif kind in {"l", "p"}:
                 warn("OBJ line and point primitives are skipped; only polygon meshes are imported")
             else:
@@ -186,7 +190,7 @@ def _read_records(lines: Iterable[str], *, cancel_event=None, progress: Progress
     flush_faces()
     if not vertices or not objects:
         raise ObjFormatError("OBJ file contains no polygon mesh")
-    return vertices, texcoords, objects, material_libraries, warnings
+    return vertices, texcoords, normals, objects, material_libraries, warnings
 
 
 def _map_filename(value: str) -> str:
@@ -368,7 +372,7 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
                     except UnicodeError as exc:
                         raise ObjFormatError(f"OBJ near byte {bytes_read}: text is not valid UTF-8") from exc
 
-            vertices, texcoords, records, material_libraries, warnings = _read_records(
+            vertices, texcoords, normals, records, material_libraries, warnings = _read_records(
                 bounded_lines(), cancel_event=cancel_event, progress=progress, total_bytes=total_bytes,
             )
     except ObjFormatError:
@@ -384,15 +388,15 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
         local_faces: list[tuple[int, ...]] = []
         local_uv_faces: list[list[tuple[float, float]]] = []
         face_material_names = []
-        has_any_uv = any(texture_index is not None for face, _material in source_faces
-                         for _, texture_index in face)
-        for face_index, (face, material_name) in enumerate(source_faces):
+        has_any_uv = any(texture_index is not None for face, _material, _smoothing in source_faces
+                         for _, texture_index, _normal in face)
+        for face_index, (face, material_name, _smoothing) in enumerate(source_faces):
             if face_index % 1024 == 0:
                 check_cancelled(cancel_event)
                 report_progress(progress, object_index, max(1, len(records)), "Building OBJ meshes")
             local_face: list[int] = []
             local_uv_face: list[tuple[float, float]] = []
-            for vertex_index, texture_index in face:
+            for vertex_index, texture_index, _normal in face:
                 if vertex_index not in global_to_local:
                     global_to_local[vertex_index] = len(local_vertices)
                     local_vertices.append(vertices[vertex_index])
@@ -409,6 +413,12 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
             mesh.validate()
         except SceneError as exc:
             raise ObjFormatError(f"OBJ object {object_name!r} is invalid: {exc}") from exc
+        shading = [normal for face, _material, _smoothing in source_faces for _, _, normal in face]
+        if None not in shading:
+            mesh.face_smoothing = groups_from_normals(
+                mesh.vertices, mesh.faces, [normals[index] for index in shading])
+        elif any(smoothing is not None for _face, _material, smoothing in source_faces):
+            mesh.face_smoothing = [smoothing or 0 for _face, _material, smoothing in source_faces]
         prepared.append((object_name, face_material_names, mesh))
 
     if type(max_asset_bytes) is not int or max_asset_bytes < 0:
@@ -451,7 +461,8 @@ def import_obj(path: str | os.PathLike[str], scene: Scene, *, max_asset_bytes: i
         scene.materials[material.id] = candidate.materials[material.id]
     for object_id in created:
         scene.objects[object_id] = candidate.objects[object_id]
-    warnings.append("OBJ authored vertex normals and smoothing-group behavior are not represented; the renderer recalculates normals from mesh geometry.")
+    if normals:
+        warnings.append("OBJ normals were turned into smoothing groups; hand-edited normals are not kept.")
     return ObjImportResult(tuple(created), tuple(dict.fromkeys(warnings)), assets, media_types)
 
 
@@ -633,7 +644,8 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
     staging = Path(tempfile.mkdtemp(prefix=".nexus-obj-stage-", dir=target.parent))
     staged_target = staging / target.name
     temporary: str | None = None
-    vertex_offset = texture_offset = 0
+    vertex_offset = texture_offset = normal_offset = 0
+    active_smoothing: str | None = None
     try:
         total_records = sum(
             len(obj.mesh.vertices) + len(obj.mesh.faces) + sum(len(face) for face in obj.mesh.faces)
@@ -645,6 +657,7 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
             96 * len(obj.mesh.vertices)
             + 96 * sum(len(face) for face in obj.mesh.faces)
             + 128 * len(obj.mesh.faces)
+            + (64 * sum(len(face) for face in obj.mesh.faces) if obj.mesh.face_smoothing else 0)
             + (64 * sum(len(face) for face in obj.mesh.uv_maps.get(obj.mesh.active_uv_map or "", ()))
                if obj.mesh.uv_maps.get(obj.mesh.active_uv_map or "") is not None else 0)
             + len(obj.name.encode("utf-8"))
@@ -710,8 +723,23 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                         for u, v in face_uvs:
                             stream.write(f"vt {u:.9g} {v:.9g}\n")
                             completed_records += 1
-                face_uv_offset = 0
+                normal_lines: dict[str, int] = {}
+                corner_shading: list[int] = []
+                if obj.mesh.face_smoothing:
+                    world = [_world_point(obj, point) for point in obj.mesh.vertices]
+                    for corner_index, normal in enumerate(mesh_corner_normals(obj.mesh, world).tolist()):
+                        if corner_index % 8192 == 0:
+                            check_cancelled(cancel_event)
+                        line = "vn {:.6g} {:.6g} {:.6g}\n".format(*(round(value, 6) + 0.0 for value in normal))
+                        number = normal_lines.setdefault(line, len(normal_lines))
+                        corner_shading.append(normal_offset + number + 1)
+                    stream.writelines(normal_lines)
+                    normal_offset += len(normal_lines)
+                face_uv_offset = corner_offset = 0
                 active_material = object()
+                if not obj.mesh.face_smoothing and active_smoothing not in (None, "off"):
+                    active_smoothing = "off"
+                    stream.write("s off\n")
                 for face_index, face in enumerate(obj.mesh.faces):
                     if face_index % 2048 == 0:
                         check_cancelled(cancel_event)
@@ -725,6 +753,17 @@ def export_obj(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
                             for corner_index, vertex_index in enumerate(face)
                         ]
                         face_uv_offset += len(face)
+                    if corner_shading:
+                        separator = "//" if uv_faces is None else "/"
+                        indices = [f"{text}{separator}{corner_shading[corner_offset + corner_index]}"
+                                   for corner_index, text in enumerate(indices)]
+                        corner_offset += len(face)
+                        # OBJ knows one group per polygon; the normals above carry the exact shading.
+                        mask = obj.mesh.face_smoothing[face_index]
+                        smoothing = str((mask & -mask).bit_length()) if mask else "off"
+                        if smoothing != active_smoothing:
+                            active_smoothing = smoothing
+                            stream.write(f"s {smoothing}\n")
                     face_material_id = (obj.mesh.face_material_ids[face_index]
                                         if obj.mesh.face_material_ids else None) or obj.material_id
                     if ordered_material_ids and face_material_id != active_material:

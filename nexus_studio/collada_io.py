@@ -16,6 +16,7 @@ import xml.etree.ElementTree as ET
 
 from .rigging import Bone, ColladaSkinControllerData, RiggingError, Skeleton, UnresolvedSkinData
 from .scene import Material, MeshData, Scene, SceneError
+from .smoothing import groups_from_normals
 from .task_control import ProgressCallback, TaskCancelled, check_cancelled, report_progress
 
 
@@ -190,6 +191,7 @@ def _make_mesh(geometry, *, cancel_event=None, progress: ProgressCallback | None
         raise ColladaImportError("COLLADA geometry has no <mesh>")
     sources = _source_arrays(mesh_element, cancel_event=cancel_event)
     vertices_map = {}
+    vertex_normal_sources = {}
     for vertices in _children(mesh_element, "vertices"):
         position = next((item.get("source", "").lstrip("#") for item in _children(vertices, "input") if item.get("semantic") == "POSITION"), None)
         if position:
@@ -197,6 +199,10 @@ def _make_mesh(geometry, *, cancel_event=None, progress: ProgressCallback | None
             if not vertices_id or vertices_id in vertices_map:
                 raise ColladaImportError("COLLADA contains a missing or duplicate vertices ID")
             vertices_map[vertices_id] = position
+            shared = next((item.get("source", "").lstrip("#") for item in _children(vertices, "input")
+                           if item.get("semantic") == "NORMAL"), None)
+            if shared:
+                vertex_normal_sources[vertices_id] = shared
 
     raw_vertices = []
     vertex_source_bases = {}
@@ -204,6 +210,7 @@ def _make_mesh(geometry, *, cancel_event=None, progress: ProgressCallback | None
     uv_faces = []
     face_material_symbols = []
     any_uv = False
+    corner_normals: list | None = []  # None once a part of the mesh has no usable normals
     total_indices = 0
     for primitive in mesh_element:
         check_cancelled(cancel_event)
@@ -251,6 +258,18 @@ def _make_mesh(geometry, *, cancel_event=None, progress: ProgressCallback | None
             raise ColladaImportError(f"COLLADA texture-coordinate source {uv_source!r} is missing")
         if uv_source is not None:
             any_uv = True
+
+        # Normals only decide which edges look smooth, so bad ones are left out instead of refused.
+        normal_input = next((item for item in inputs if item.get("semantic") == "NORMAL"), None)
+        if normal_input is not None:
+            normal_source = sources.get(normal_input.get("source", "").lstrip("#"))
+            normal_offset = _int_value(normal_input.get("offset", "0"), "normal input offset")
+        else:
+            normal_source = sources.get(vertex_normal_sources.get(
+                vertex_input.get("source", "").lstrip("#") if vertex_input is not None else None))
+            normal_offset = vertex_offset
+        if normal_source is None or normal_source[1] < 3:
+            corner_normals = None
 
         p_elements = _children(primitive, "p")
         if kind == "polygons":
@@ -335,6 +354,13 @@ def _make_mesh(geometry, *, cancel_event=None, progress: ProgressCallback | None
                     face_uvs.append((uv_values[offset], uv_values[offset + 1]))
                 else:
                     face_uvs.append((0.0, 0.0))
+                if corner_normals is not None:
+                    normal_values, normal_stride, normal_start, normal_count = normal_source
+                    if 0 <= index_tuple[normal_offset] < normal_count:
+                        offset = normal_start + index_tuple[normal_offset] * normal_stride
+                        corner_normals.append(tuple(normal_values[offset:offset + 3]))
+                    else:
+                        corner_normals = None
             faces.append(tuple(face))
             uv_faces.append(face_uvs)
             face_material_symbols.append(primitive.get("material"))
@@ -351,6 +377,8 @@ def _make_mesh(geometry, *, cancel_event=None, progress: ProgressCallback | None
         mesh.validate()
     except SceneError as exc:
         raise ColladaImportError(f"Imported COLLADA geometry is invalid: {exc}") from exc
+    if corner_normals:
+        mesh.face_smoothing = groups_from_normals(raw_vertices, faces, corner_normals)
     return mesh, face_material_symbols
 
 
@@ -1234,6 +1262,7 @@ def import_collada(
                 mesh.uv_maps,
                 mesh.active_uv_map,
                 list(mesh.face_material_ids),
+                list(mesh.face_smoothing),
             )
         transformed.validate()
         symbols = geometry_face_symbols.get(geometry_id, ())

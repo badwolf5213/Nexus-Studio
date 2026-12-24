@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from .scene import MeshData, Scene, SceneError
+from .smoothing import auto_groups
 
 
 def _multiply(left, right):
@@ -214,6 +215,8 @@ def boolean_mesh(
     )
     candidate = MeshData(vertices, faces, uv_maps, active_uv_map)
     candidate.validate()
+    if target.mesh.face_smoothing or cutter.mesh.face_smoothing:
+        candidate.face_smoothing = auto_groups(vertices, faces)
     target.mesh = candidate
     if remove_cutter:
         scene.delete_object(cutter_id)

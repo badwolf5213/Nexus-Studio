@@ -250,9 +250,7 @@ def _build_mesh(vertices, faces, uvs, scale, matrix=None, material_face_names=No
         if any(value is not None for value in assignments):
             mesh.face_material_ids = assignments
     if smoothing_groups:
-        # The current MeshData model has no smoothing-group field. Preserve the
-        # fact in an explicit import warning rather than silently claiming it.
-        pass
+        mesh.face_smoothing = [int(value) for value in smoothing_groups]
     try:
         mesh.validate()
     except SceneError as exc:
@@ -310,8 +308,6 @@ def import_3ds(path: str | os.PathLike[str], scene: Scene, *, scale: float = 1.0
                 if faces is not None:
                     raise ThreeDSFormatError(f"3DS object {name!r} has duplicate face lists")
                 faces, material_face_names, smoothing_groups, face_metadata = _parse_faces(data, start, end, child_depth)
-                if smoothing_groups:
-                    warn("3DS smoothing groups are read but not represented by Nexus's current mesh shading model")
                 if face_metadata:
                     warn("Unrecognized 3DS face metadata is not imported")
             elif chunk_id == 0x4140:
@@ -417,5 +413,5 @@ def import_3ds(path: str | os.PathLike[str], scene: Scene, *, scale: float = 1.0
         scene.materials[material_id] = candidate.materials[material_id]
     for object_id in ids:
         scene.objects[object_id] = candidate.objects[object_id]
-    warnings.add("3DS keyframe animation, separate pivots, smoothing-group shading, transparency, and non-diffuse maps are not represented.")
+    warnings.add("3DS keyframe animation, separate pivots, transparency, and non-diffuse maps are not represented.")
     return ThreeDSImportResult(ids, tuple(sorted(warnings)), assets, media_types)

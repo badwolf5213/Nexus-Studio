@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 from .scene import MeshData, SceneError
+from .smoothing import auto_groups
 
 
 def _area(ring: list[tuple[float, float]]) -> float:
@@ -160,6 +161,7 @@ def create_text_mesh(font_path: str | Path, text: str, height: float, depth: flo
             raise SceneError("Generated text exceeds the standalone geometry safety limit")
         mesh = MeshData(vertices, faces)
         mesh.validate()
+        mesh.face_smoothing = auto_groups(vertices, faces)
         return mesh
     finally:
         QFontDatabase.removeApplicationFont(font_id)

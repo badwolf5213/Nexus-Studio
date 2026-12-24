@@ -7,6 +7,9 @@ from collections import defaultdict
 import math
 
 from .scene import MeshData, SceneError, _number
+from .smoothing import auto_groups
+
+_BEVEL_BLEND = 60.0  # a two-step bevel turns 53 degrees at a time
 
 
 def _cross2(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -267,8 +270,17 @@ def _bevel_closed_manifold(mesh: MeshData, width: float, segments: int = 1) -> M
             raise SceneError("Bevel would create a zero-area polygon")
     candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map)
     candidate.validate()
-    mesh._inherit_face_materials(candidate)
+    mesh._inherit_face_data(candidate)
+    if mesh.face_smoothing:
+        # The original polygons come first and stay as they were; the new strips round off together.
+        _round_new_faces(candidate, mesh.face_smoothing)
     return candidate
+
+
+def _round_new_faces(candidate: MeshData, kept: list[int]) -> None:
+    candidate.face_smoothing = auto_groups(
+        candidate.vertices, candidate.faces, _BEVEL_BLEND,
+        range(len(kept), len(candidate.faces)), kept + [0] * (len(candidate.faces) - len(kept)))
 
 
 def bevel_all_edges(mesh: MeshData, width: float, segments: int = 1) -> None:
@@ -278,6 +290,7 @@ def bevel_all_edges(mesh: MeshData, width: float, segments: int = 1) -> None:
     mesh.uv_maps = candidate.uv_maps
     mesh.active_uv_map = candidate.active_uv_map
     mesh.face_material_ids = candidate.face_material_ids
+    mesh.face_smoothing = candidate.face_smoothing
 
 
 def bevel_selected_edges(
@@ -507,11 +520,14 @@ def bevel_selected_edges(
     if any(len(directions) != 2 or directions[0] != directions[1][::-1]
            for directions in candidate_directions.values()):
         raise SceneError("Selective bevel would leave open, non-manifold, or inconsistently wound topology")
+    if mesh.face_smoothing:
+        _round_new_faces(candidate, mesh.face_smoothing)
     mesh.vertices = candidate.vertices
     mesh.faces = candidate.faces
     mesh.uv_maps = candidate.uv_maps
     mesh.active_uv_map = candidate.active_uv_map
     mesh.face_material_ids = candidate.face_material_ids
+    mesh.face_smoothing = candidate.face_smoothing
     return tuple(edge_results)
 
 

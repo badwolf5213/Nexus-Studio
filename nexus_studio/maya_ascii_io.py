@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 
 from .scene import Material, MeshData, Scene, SceneError
+from .smoothing import groups_from_edges
 from ._vendor.maya_ascii import ma_model, ma_parser
 
 
@@ -235,6 +236,10 @@ def _mesh_data(source_mesh, world):
         mesh.validate()
     except SceneError as exc:
         raise MayaAsciiImportError(f"Maya mesh {source_mesh.name!r} is invalid: {exc}") from exc
+    if source_mesh.edges:
+        mesh.face_smoothing = groups_from_edges(
+            vertices, faces, [True] * len(faces),
+            [(start, end) for start, end, hard in source_mesh.edges if hard])
     return mesh
 
 

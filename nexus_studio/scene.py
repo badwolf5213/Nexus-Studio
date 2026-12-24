@@ -25,6 +25,7 @@ from .avatar_rig import create_classic_skeleton
 from .shapes import (
     box_geometry, fingerprint, fitted_settings, plane_geometry, readable_record, shape_record,
 )
+from .smoothing import ALL_GROUPS, DEFAULT_ANGLE, auto_groups, free_group
 
 
 Vec3 = tuple[float, float, float]
@@ -70,6 +71,9 @@ class MeshData:
     # Empty means that every polygon inherits SceneObject.material_id (legacy).
     # Otherwise this list is indexed exactly like faces; None also inherits.
     face_material_ids: list[str | None] = field(default_factory=list)
+    # Smoothing groups of each polygon (32 bits, see smoothing.py). Empty means nobody chose
+    # any smoothing yet: the mesh shows flat and exporters leave the shading to the other program.
+    face_smoothing: list[int] = field(default_factory=list)
 
     def mirrored(self, axis: str = "X", merge_distance: float = 0.0001) -> MeshData:
         """Return a mirrored mesh while preserving per-corner UVs and face materials."""
@@ -105,7 +109,10 @@ class MeshData:
         if self.face_material_ids:
             material_ids = list(self.face_material_ids)
             material_ids.extend(self.face_material_ids[index] for index in mirrored_sources)
-        result = MeshData(vertices, faces, uv_maps, self.active_uv_map, material_ids)
+        smoothing = list(self.face_smoothing)
+        if smoothing:
+            smoothing.extend(self.face_smoothing[index] for index in mirrored_sources)
+        result = MeshData(vertices, faces, uv_maps, self.active_uv_map, material_ids, smoothing)
         result.validate()
         return result
 
@@ -130,26 +137,42 @@ class MeshData:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
         return result
 
-    def _inherit_face_materials(self, candidate: MeshData) -> None:
-        """Carry assignments across unchanged polygons in a mesh edit."""
-        if not self.face_material_ids:
+    def _inherit_face_data(self, candidate: MeshData) -> None:
+        """Carry materials and smoothing groups across unchanged polygons in a mesh edit.
+
+        A polygon that is new gets no material of its own and a hard edge all around.
+        """
+        if not self.face_material_ids and not self.face_smoothing:
             return
         if len(candidate.faces) == len(self.faces):
             # These mesh operations preserve polygon order even when vertices
             # are remapped or the corner winding changes.
             candidate.face_material_ids = list(self.face_material_ids)
+            candidate.face_smoothing = list(self.face_smoothing)
             return
         from collections import defaultdict, deque
 
-        materials_by_face = defaultdict(deque)
-        for face, material_id in zip(self.faces, self.face_material_ids):
-            materials_by_face[min(tuple(face), tuple(reversed(face)))].append(material_id)
-        candidate.face_material_ids = []
+        sources = defaultdict(deque)
+        for index, face in enumerate(self.faces):
+            sources[min(tuple(face), tuple(reversed(face)))].append(index)
+        matches = []
         for face in candidate.faces:
-            key = min(tuple(face), tuple(reversed(face)))
-            candidate.face_material_ids.append(
-                materials_by_face[key].popleft() if materials_by_face[key] else None
-            )
+            found = sources.get(min(tuple(face), tuple(reversed(face))))
+            matches.append(found.popleft() if found else None)
+        if self.face_material_ids:
+            candidate.face_material_ids = [
+                None if index is None else self.face_material_ids[index] for index in matches]
+        if self.face_smoothing:
+            candidate.face_smoothing = [
+                0 if index is None else self.face_smoothing[index] for index in matches]
+
+    def _give_face_data(self, candidate: MeshData, source_index: int, output_indices) -> None:
+        """Give polygons made from one source polygon its material and smoothing groups."""
+        for output_index in output_indices:
+            if self.face_material_ids:
+                candidate.face_material_ids[output_index] = self.face_material_ids[source_index]
+            if self.face_smoothing:
+                candidate.face_smoothing[output_index] = self.face_smoothing[source_index]
 
     @property
     def edges(self) -> set[tuple[int, int]]:
@@ -270,13 +293,15 @@ class MeshData:
                     ])
                 if self.face_material_ids:
                     material_ids.append(self.face_material_ids[face_index])
-        candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map, material_ids)
+        # Subdividing rounds the shape off, so its result is one smooth surface, as in 3ds Max.
+        candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map, material_ids, [1] * len(faces))
         candidate.validate()
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
 
     def __getstate__(self):
         # Copies re-check themselves instead of carrying the record of checked items.
@@ -341,6 +366,14 @@ class MeshData:
         if any(value is not None and (not isinstance(value, str) or not value)
                for value in self.face_material_ids):
             raise SceneError("Face material assignments must be material IDs or null")
+        if not isinstance(self.face_smoothing, list):
+            raise SceneError("Smoothing groups must be a list")
+        if self.face_smoothing:
+            if len(self.face_smoothing) != len(self.faces):
+                raise SceneError("Smoothing groups must match the polygon count")
+            if (set(map(type, self.face_smoothing)) != {int} or min(self.face_smoothing) < 0
+                    or max(self.face_smoothing) > 0xFFFFFFFF):
+                raise SceneError("Smoothing groups must be whole numbers from 0 to 4294967295")
         self.__dict__["_checked"] = (
             [vertex if type(vertex) is tuple else _UNCHECKED for vertex in self.vertices],
             [face if type(face) is tuple else _UNCHECKED for face in self.faces], count, checked_uvs)
@@ -353,6 +386,7 @@ class MeshData:
         if not self.faces:
             raise SceneError("Cannot shell a mesh without polygons")
         source_face_material_ids = list(self.face_material_ids)
+        source_smoothing = list(self.face_smoothing)
 
         edge_occurrences: dict[tuple[int, int], list[tuple[int, int]]] = defaultdict(list)
         normal_sums: dict[int, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0])
@@ -420,10 +454,11 @@ class MeshData:
             uv_maps[name] = copied
         candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
+        self._inherit_face_data(candidate)
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
         # Shell surfaces inherit the source face's material. New boundary walls
@@ -433,6 +468,8 @@ class MeshData:
                 source_face_material_ids + source_face_material_ids
                 + [None] * len(side_faces)
             )
+        if source_smoothing:
+            self.face_smoothing = source_smoothing + source_smoothing + [0] * len(side_faces)
 
     def bevel_all_edges(self, width: float, segments: int = 1) -> None:
         from .mesh_ops import bevel_all_edges
@@ -488,14 +525,17 @@ class MeshData:
             candidate_uv_maps[map_name] = uv_faces
         candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
+        self._inherit_face_data(candidate)
         if self.face_material_ids:
             source_material = self.face_material_ids[face_index]
             for new_face_index in range(len(self.faces), len(candidate.faces)):
                 candidate.face_material_ids[new_face_index] = source_material
+        if self.face_smoothing:  # the walls keep hard edges
+            candidate.face_smoothing[len(self.faces)] = self.face_smoothing[face_index]
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
         return tuple(range(len(self.faces) - len(face) - 1, len(self.faces)))
@@ -585,13 +625,13 @@ class MeshData:
 
         candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
-        if self.face_material_ids:
-            for output_index, source_index in zip(top_indices, face_indices):
-                candidate.face_material_ids[output_index] = self.face_material_ids[source_index]
+        self._inherit_face_data(candidate)
+        for output_index, source_index in zip(top_indices, face_indices):
+            self._give_face_data(candidate, source_index, (output_index,))
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
         return tuple(top_indices), tuple(side_indices)
@@ -755,9 +795,10 @@ class MeshData:
         candidate_faces = list(self.faces) + [tuple(loop)]
         candidate = MeshData(list(self.vertices), candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
+        self._inherit_face_data(candidate)
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         return len(candidate.faces) - 1
 
@@ -883,9 +924,10 @@ class MeshData:
             uv_maps[name] = [list(coords) for coords in old_uvs] + [list(coords) for coords in uv_bridge]
         candidate = MeshData(list(self.vertices), faces, uv_maps, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
+        self._inherit_face_data(candidate)
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         return tuple(range(len(self.faces) - len(bridge_faces), len(self.faces)))
 
@@ -961,10 +1003,11 @@ class MeshData:
             uv_maps[name] = [list(coords) for coords in old_uvs] + side_uvs[name]
         candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
+        self._inherit_face_data(candidate)
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         top_edges = tuple(sorted(
             (min(duplicate[start], duplicate[end]), max(duplicate[start], duplicate[end]))
@@ -1041,10 +1084,11 @@ class MeshData:
 
         candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
+        self._inherit_face_data(candidate)
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         split_edges = []
         for start, end in normalized:
@@ -1096,7 +1140,7 @@ class MeshData:
 
         output_faces: list[tuple[int, ...]] = []
         output_uvs: dict[str, list[list[Vec2]]] = {name: [] for name in self.uv_maps}
-        output_materials: list[str | None] = []
+        output_sources: list[int] = []
         cut_edges: set[tuple[int, int]] = set()
         for face_index, ring in enumerate(expanded_faces):
             pair = face_edge_pairs.get(face_index)
@@ -1104,8 +1148,7 @@ class MeshData:
                 output_faces.append(tuple(ring))
                 for name in self.uv_maps:
                     output_uvs[name].append(expanded_uvs[name][face_index])
-                if self.face_material_ids:
-                    output_materials.append(self.face_material_ids[face_index])
+                output_sources.append(face_index)
                 continue
             first, second = inserted.get(pair[0]), inserted.get(pair[1])
             if first is None or second is None or first == second:
@@ -1124,15 +1167,18 @@ class MeshData:
                 output_faces.append(tuple(ring[index] for index in corners))
                 for name in self.uv_maps:
                     output_uvs[name].append([expanded_uvs[name][face_index][index] for index in corners])
-                if self.face_material_ids:
-                    output_materials.append(self.face_material_ids[face_index])
+                output_sources.append(face_index)
             cut_edges.add((min(first, second), max(first, second)))
 
-        candidate = MeshData(vertices, output_faces, output_uvs, self.active_uv_map, output_materials)
+        candidate = MeshData(
+            vertices, output_faces, output_uvs, self.active_uv_map,
+            [self.face_material_ids[index] for index in output_sources] if self.face_material_ids else [],
+            [self.face_smoothing[index] for index in output_sources] if self.face_smoothing else [])
         candidate.validate()
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
         return sorted(cut_edges)
@@ -1360,14 +1406,12 @@ class MeshData:
 
         candidate = MeshData(list(self.vertices), candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
-        if self.face_material_ids:
-            for source_index, output_indices in result.items():
-                source_material = self.face_material_ids[source_index]
-                for output_index in output_indices:
-                    candidate.face_material_ids[output_index] = source_material
+        self._inherit_face_data(candidate)
+        for source_index, output_indices in result.items():
+            self._give_face_data(candidate, source_index, output_indices)
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         return result
 
@@ -1511,14 +1555,12 @@ class MeshData:
 
         candidate = MeshData(candidate_vertices, candidate_faces, candidate_uv_maps, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
-        if self.face_material_ids:
-            source_material = self.face_material_ids[face_index]
-            for output_index in (*ring_indices, central_face_index):
-                candidate.face_material_ids[output_index] = source_material
+        self._inherit_face_data(candidate)
+        self._give_face_data(candidate, face_index, (*ring_indices, central_face_index))
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         return tuple(ring_indices), central_face_index
 
@@ -1595,10 +1637,11 @@ class MeshData:
                              {name: [list(face_uv) for face_uv in uv_faces]
                               for name, uv_faces in self.uv_maps.items()}, self.active_uv_map)
         candidate.validate()
-        self._inherit_face_materials(candidate)
+        self._inherit_face_data(candidate)
         self.vertices = candidate.vertices
         self.faces = candidate.faces
         self.face_material_ids = candidate.face_material_ids
+        self.face_smoothing = candidate.face_smoothing
         self.uv_maps = candidate.uv_maps
         self.active_uv_map = candidate.active_uv_map
         return old_to_new, welded
@@ -1615,6 +1658,8 @@ class MeshData:
         }
         if self.face_material_ids:
             result["face_material_ids"] = list(self.face_material_ids)
+        if self.face_smoothing:
+            result["face_smoothing"] = list(self.face_smoothing)
         return result
 
     @classmethod
@@ -1647,7 +1692,10 @@ class MeshData:
         face_material_ids = data.get("face_material_ids", [])
         if not isinstance(face_material_ids, list):
             raise SceneError("Face material assignments must be a list")
-        mesh = cls(vertices, faces, uv_maps, data.get("active_uv_map"), face_material_ids)
+        face_smoothing = data.get("face_smoothing", [])
+        if not isinstance(face_smoothing, list):
+            raise SceneError("Smoothing groups must be a list")
+        mesh = cls(vertices, faces, uv_maps, data.get("active_uv_map"), face_material_ids, list(face_smoothing))
         mesh.validate()
         return mesh
 
@@ -3742,7 +3790,7 @@ class Scene:
         candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
                              candidate_maps, map_name)
         candidate.validate()
-        obj.mesh._inherit_face_materials(candidate)
+        obj.mesh._inherit_face_data(candidate)
         obj.mesh = candidate
 
     def set_uv_corner(
@@ -3763,7 +3811,7 @@ class Scene:
         candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
                              candidate_maps, map_name)
         candidate.validate()
-        obj.mesh._inherit_face_materials(candidate)
+        obj.mesh._inherit_face_data(candidate)
         obj.mesh = candidate
 
     def _uv_island_groups(self, object_id: str, map_name: str) -> list[tuple[int, ...]]:
@@ -3926,7 +3974,7 @@ class Scene:
         candidate = MeshData(list(obj.mesh.vertices), list(obj.mesh.faces),
                              candidate_maps, map_name)
         candidate.validate()
-        obj.mesh._inherit_face_materials(candidate)
+        obj.mesh._inherit_face_data(candidate)
         obj.mesh = candidate
         self.set_component_selection(object_id, "face", transformed_faces)
         return {"island_count": len(islands), "face_indices": transformed_faces,
@@ -4230,6 +4278,61 @@ class Scene:
             return None
         return obj.shape["kind"], dict(obj.shape["settings"])
 
+    def set_smoothing(self, object_ids: list[str], mode: str, angle: float = DEFAULT_ANGLE,
+                      face_indices: list[int] | None = None) -> int:
+        """Smooth by corner angle, make smooth or make sharp. Return how many polygons were set."""
+        if mode not in ("auto", "smooth", "sharp"):
+            raise SceneError("Smoothing must be auto, smooth or sharp")
+        angle = _number(angle, "Smoothing angle")
+        if not 0.0 <= angle <= 180.0:
+            raise SceneError("Smoothing angle must be from 0 to 180 degrees")
+        objects = [self._object(object_id) for object_id in dict.fromkeys(object_ids)]
+        if not objects or not any(obj.mesh.faces for obj in objects):
+            raise SceneError("Select something with polygons to smooth")
+        if face_indices is not None and len(objects) != 1:
+            raise SceneError("Polygons can be smoothed on one object at a time")
+        changed = 0
+        for obj in objects:
+            mesh = obj.mesh
+            if not mesh.faces:
+                continue
+            count = len(mesh.faces)
+            chosen = range(count) if face_indices is None else self._smoothing_faces(mesh, face_indices)
+            if mode == "auto":
+                masks = auto_groups(mesh.vertices, mesh.faces, angle,
+                                    None if face_indices is None else chosen, mesh.face_smoothing)
+            else:
+                masks = list(mesh.face_smoothing) or [0] * count
+                group = 0
+                if mode == "smooth":
+                    group = 1 if face_indices is None else free_group(mesh, chosen)
+                for index in chosen:
+                    masks[index] = group
+            mesh.face_smoothing = masks
+            changed += len(chosen)
+        return changed
+
+    @staticmethod
+    def _smoothing_faces(mesh: MeshData, face_indices: list[int]) -> list[int]:
+        if not isinstance(face_indices, list) or not face_indices:
+            raise SceneError("Select one or more polygons first")
+        if any(type(index) is not int or not 0 <= index < len(mesh.faces) for index in face_indices):
+            raise SceneError("Selected polygon index is outside the mesh")
+        return sorted(set(face_indices))
+
+    def toggle_smoothing_group(self, object_id: str, face_indices: list[int], group: int, on: bool) -> int:
+        """Put polygons into one of the 32 smoothing groups, or take them out of it."""
+        mesh = self._object(object_id).mesh
+        chosen = self._smoothing_faces(mesh, face_indices)
+        if type(group) is not int or not 1 <= group <= 32:
+            raise SceneError("Smoothing group must be from 1 to 32")
+        bit = 1 << (group - 1)
+        masks = list(mesh.face_smoothing) or [0] * len(mesh.faces)
+        for index in chosen:
+            masks[index] = masks[index] | bit if on else masks[index] & (ALL_GROUPS ^ bit)
+        mesh.face_smoothing = masks
+        return len(chosen)
+
     def set_shape(self, object_id: str, settings: Mapping[str, Any]) -> bool:
         """Rebuild a starter shape; its base stays in place. Return True if its UV map had to go."""
         obj, current = self._object(object_id), self.shape_settings(object_id)
@@ -4247,7 +4350,10 @@ class Scene:
         if made.mesh.faces == obj.mesh.faces:  # only sizes changed: textures stay as they are
             made.mesh.uv_maps, made.mesh.active_uv_map = obj.mesh.uv_maps, obj.mesh.active_uv_map
             made.mesh.face_material_ids = obj.mesh.face_material_ids
+            made.mesh.face_smoothing = obj.mesh.face_smoothing
         else:
+            if obj.mesh.face_smoothing and not any(obj.mesh.face_smoothing):
+                made.mesh.face_smoothing = [0] * len(made.mesh.faces)  # made sharp on purpose
             cleared = bool(obj.mesh.uv_maps)
             if self.component_object_id == object_id:
                 self.set_component_selection(object_id, self.selection_mode, [])
@@ -4306,6 +4412,7 @@ class Scene:
         mesh.validate()
         obj = SceneObject(str(uuid.uuid4()), name.strip(), mesh)
         if shape is not None:
+            mesh.face_smoothing = auto_groups(mesh.vertices, mesh.faces)
             obj.shape = shape_record(*shape, mesh.vertices, mesh.faces)
         self.objects[obj.id] = obj
         self.active_object_id = obj.id
@@ -4668,7 +4775,7 @@ class Scene:
 
         candidate = MeshData(vertices, faces, uv_maps, mesh.active_uv_map)
         candidate.validate()
-        mesh._inherit_face_materials(candidate)
+        mesh._inherit_face_data(candidate)
         obj.mesh = candidate
         survivor_index = target_to_new[survivor]
         if self.component_object_id == object_id:
@@ -4735,6 +4842,8 @@ class Scene:
             candidate.face_material_ids = [
                 obj.mesh.face_material_ids[index] for index in retained_indices
             ]
+        if obj.mesh.face_smoothing:
+            candidate.face_smoothing = [obj.mesh.face_smoothing[index] for index in retained_indices]
         candidate.validate()
 
         old_edges = obj.mesh.edges
@@ -4785,6 +4894,8 @@ class Scene:
             candidate.face_material_ids = [
                 obj.mesh.face_material_ids[index] for index in retained_faces
             ]
+        if obj.mesh.face_smoothing:
+            candidate.face_smoothing = [obj.mesh.face_smoothing[index] for index in retained_faces]
         candidate.validate()
         obj.mesh = candidate
         if self.component_object_id == object_id:
@@ -4827,7 +4938,7 @@ class Scene:
             obj.mesh.active_uv_map,
         )
         candidate.validate()
-        obj.mesh._inherit_face_materials(candidate)
+        obj.mesh._inherit_face_data(candidate)
         obj.mesh = candidate
         return len(selected)
 
@@ -4940,7 +5051,7 @@ class Scene:
         candidate_maps = {key: [list(face) for face in value] for key, value in obj.mesh.uv_maps.items()}
         candidate_maps[name] = uv_faces
         candidate = MeshData(list(vertices), list(obj.mesh.faces), candidate_maps, name,
-                             list(obj.mesh.face_material_ids))
+                             list(obj.mesh.face_material_ids), list(obj.mesh.face_smoothing))
         candidate.validate()
         obj.mesh = candidate
         obj.mesh.active_uv_map = name

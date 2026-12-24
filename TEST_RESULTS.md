@@ -1,5 +1,16 @@
 # Test results
 
+## Smoothing groups (2026-12-23)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **714 run, 714 passed, 0 failed, 0 skipped**. 24 tests are new, in `test_smoothing.py`.
+- DAE and OBJ files written and read back returned the same smoothing groups, with and without a UV map. glTF, Maya ASCII and 3DS were read from small files made by the tests.
+- Read from real files: `Ruth2v4Dev_PartialLindenSkeleton (1).blend`, `Ruth2v4Body.dae`, the Mozy chair and table, and the 3D text. The results look plausible; they were not compared with Blender or 3ds Max.
+- Four older tests changed: two expected the old "smoothing groups are not represented" warnings, and two replace polygons by hand and now replace the smoothing too.
+- Hidden pictures of the shapes, the Smooth buttons, the Modify tab and the avatar were checked by eye, drawn with software graphics.
+- Drawing the 18 Ruth2 parts after one moved point takes about 70 ms, against about 50 ms flat. In the hidden window a Soft Selection drag step took 0.27 to 0.35 s, against 0.22 to 0.30 s for 0.1.62 measured in the same session.
+
+Nobody has tried the smoothing tools in the running app or uploaded a smoothed export to a grid yet.
+
 ## Drawing shapes, resizing them later, and copying by dragging (2026-12-23)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **690 run, 690 passed, 0 failed, 0 skipped**. 23 tests are new, in `test_shapes.py` and `test_shape_drawing.py`.

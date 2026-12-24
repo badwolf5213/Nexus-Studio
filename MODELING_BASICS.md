@@ -1,6 +1,6 @@
 # 3D modeling basics
 
-Nexus Studio should cover the basics a 3ds Max user expects when building homes, cars, furniture, clothing and avatars for virtual worlds. This list came from reading the standalone app's code on 2026-12-23, not from older status notes. New tools follow the 3ds Max way of working unless there is a clear reason not to.
+Nexus Studio should cover the basics a 3ds Max user expects when building homes, cars, furniture, clothing and avatars for virtual worlds. This list came from reading the standalone app's code on 2026-12-23, not from older status notes. New tools follow the 3ds Max way of working unless there is a clear reason not to. The Nexus tabs with their open-and-close groups stay as they are, every tool should make sense to a complete beginner, and OpenSim compatibility comes first.
 
 **Gizmos first.** Every editing tool needs a handle to drag or a button in the view. A keyboard shortcut is an extra, never the only way.
 
@@ -40,7 +40,8 @@ A checked box means the tool exists in the code and has automatic tests. It does
 
 ## Stage 3: Polygon tools
 
-- [ ] Smoothing groups and Auto Smooth, kept on import and export (today every face looks flat)
+- [x] Smoothing groups: Smooth button in the view, Auto Smooth with a draggable Angle, Make Smooth, Make Sharp, all 32 groups, Select By Group
+- [x] Smoothing kept through edits, `.nexus` files, import (BLEND, DAE, glTF, OBJ, 3DS, Maya ASCII), export (DAE, OBJ) and Live Mesh
 - [x] Extrude, inset, bevel edges, bridge, cap, weld, loop cut, edge loop
 - [ ] Extrude, inset, bevel and chamfer by dragging, with a live preview
 - [ ] Cut freely across several polygons (today one polygon at a time)

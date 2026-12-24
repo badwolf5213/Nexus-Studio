@@ -945,7 +945,8 @@ class OperationEngine:
                 raise OperationError("Custom mesh exceeds the standalone geometry safety limit")
             if sum(len(face) for face in faces) > 600_000:
                 raise OperationError("Custom mesh has too many polygon corners")
-            mesh = MeshData(vertices, faces, args.get("uv_maps", {}), args.get("active_uv_map"))
+            mesh = MeshData(vertices, faces, args.get("uv_maps", {}), args.get("active_uv_map"),
+                            face_smoothing=list(args.get("face_smoothing", [])))
             obj = scene.add_mesh(args["name"], mesh)
             return (obj.id,), {"object_name": obj.name}
 
@@ -963,6 +964,17 @@ class OperationEngine:
         def set_shape(scene: Scene, args: Mapping[str, Any]):
             cleared = scene.set_shape(args["object_id"], args["settings"])
             return (), {"object_id": args["object_id"], "uv_map_cleared": cleared}
+
+        def set_smoothing(scene: Scene, args: Mapping[str, Any]):
+            faces = args.get("face_indices")
+            count = scene.set_smoothing(list(args["object_ids"]), args["mode"], args.get("angle", 45.0),
+                                        None if faces is None else list(faces))
+            return (), {"mode": args["mode"], "polygons": count}
+
+        def toggle_smoothing_group(scene: Scene, args: Mapping[str, Any]):
+            count = scene.toggle_smoothing_group(args["object_id"], list(args["face_indices"]),
+                                                 args["group"], bool(args["on"]))
+            return (), {"object_id": args["object_id"], "group": args["group"], "polygons": count}
 
         def copy_objects(scene: Scene, args: Mapping[str, Any]):
             made = scene.copy_objects(list(args["object_ids"]), args["count"], args.get("change", "move"),
@@ -1844,6 +1856,9 @@ class OperationEngine:
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
             ("create_shape", {"kind", "name", "settings"}, {"position", "rotation_degrees"}, create_shape, ()),
             ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
+            ("set_smoothing", {"object_ids", "mode"}, {"angle", "face_indices"}, set_smoothing, ()),
+            ("toggle_smoothing_group", {"object_id", "face_indices", "group", "on"}, set(),
+             toggle_smoothing_group, ("object_id",)),
             ("copy_objects", {"object_ids", "count"}, {"change", "value", "name"}, copy_objects, ()),
             ("create_cloth_sheet", {"name", "width", "depth"}, {"segments", "height"}, create_cloth_sheet, ()),
             ("create_cylinder", {"name", "radius", "depth"}, {"segments"}, create_cylinder, ()),
@@ -1852,7 +1867,7 @@ class OperationEngine:
             ("create_capsule", {"name", "radius", "height"}, {"segments", "hemisphere_rings"}, create_capsule, ()),
             ("create_sphere", {"name", "radius"}, {"segments", "rings"}, create_sphere, ()),
             ("create_custom_mesh", {"name", "vertices", "faces"},
-             {"uv_maps", "active_uv_map"}, create_custom_mesh, ()),
+             {"uv_maps", "active_uv_map", "face_smoothing"}, create_custom_mesh, ()),
             ("create_line", {"name", "points", "radius"}, {"sides"}, create_line, ()),
             ("move_object", {"object_id", "delta"}, set(), move, ("object_id",)),
             ("move_object_world", {"object_id", "delta"}, set(), move_world, ("object_id",)),

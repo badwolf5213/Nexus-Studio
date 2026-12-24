@@ -2,7 +2,7 @@
 """CPU-side preparation for Nexus's OpenGL viewport buffers.
 
 Mesh projection and rasterization stay on the GPU.  This module only expands
-the editable scene into flat-shaded triangle, edge and component-point streams
+the editable scene into shaded triangle, edge and component-point streams
 when scene geometry or selection changes.
 """
 
@@ -20,6 +20,7 @@ import numpy as np
 
 from .rigging import weight_color
 from .scene import Scene, Vec3
+from .smoothing import corner_normals
 from .viewport_render import (
     ViewportRenderError, _face_normal, _world_matrices, hidden_object_ids, mesh_edge_array,
 )
@@ -180,12 +181,15 @@ class MeshDisplayCache:
     def __init__(self):
         self._topology: dict[tuple[str, bool], _Topology] = {}
         self._evaluated: dict[str, tuple] = {}
+        self._shading: dict[str, tuple] = {}
 
     def keep_only(self, object_ids) -> None:
         for key in [key for key in self._topology if key[0] not in object_ids]:
             del self._topology[key]
         for key in [key for key in self._evaluated if key not in object_ids]:
             del self._evaluated[key]
+        for key in [key for key in self._shading if key not in object_ids]:
+            del self._shading[key]
 
     def topology(self, object_id: str, faces: list, evaluated: bool) -> _Topology:
         key = (object_id, evaluated)
@@ -194,10 +198,20 @@ class MeshDisplayCache:
             found = self._topology[key] = _Topology(faces)
         return found
 
+    def shading(self, object_id: str, topology: _Topology, world, normals, masks: list):
+        """Return the corner normals, reworked only when the object moved or changed."""
+        found = self._shading.get(object_id)
+        if (found is None or found[0] is not topology or found[2] != masks
+                or not np.array_equal(found[1], world)):
+            result = corner_normals(world, topology, normals, masks)
+            found = self._shading[object_id] = (topology, world.copy(), list(masks), result)
+        return found[3]
+
     def evaluated(self, obj):
         """Return the mesh after its modifiers, recomputing only when an input changed."""
         mesh, found = obj.mesh, self._evaluated.get(obj.id)
-        inputs = (repr(obj.modifiers), mesh.active_uv_map, mesh.face_material_ids, mesh.uv_maps)
+        inputs = (repr(obj.modifiers), mesh.active_uv_map, mesh.face_material_ids, mesh.uv_maps,
+                  mesh.face_smoothing)
         if (found is not None and found[2] == inputs
                 and _same_items(found[0], mesh.vertices) and _same_items(found[1], mesh.faces)):
             return found[3]
@@ -206,7 +220,7 @@ class MeshDisplayCache:
             uv_maps = {name: [list(face) for face in faces] for name, faces in mesh.uv_maps.items()}
             self._evaluated[obj.id] = (
                 list(mesh.vertices), list(mesh.faces),
-                (inputs[0], inputs[1], list(inputs[2]), uv_maps), result)
+                (inputs[0], inputs[1], list(inputs[2]), uv_maps, list(inputs[4])), result)
         else:
             self._evaluated.pop(obj.id, None)
         return result
@@ -369,7 +383,7 @@ def build_mesh_geometry(
         if viewport.shading != "wireframe" and mesh.faces:
             _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
                          weight_visualization, weight_values, fit_visualization,
-                         triangles, textured)
+                         triangles, textured, cache)
         if viewport.shading == "wireframe" or selected or edged_faces:
             stream = selected_edges if selected else regular_edges
             stream.append(world[topology.edges].reshape(-1, 3).astype(np.float32))
@@ -401,10 +415,13 @@ def build_mesh_geometry(
 
 
 def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
-                 weight_visualization, weight_values, fit_visualization, triangles, textured):
+                 weight_visualization, weight_values, fit_visualization, triangles, textured, cache):
     """Append one object's colored and textured triangles to the drawing streams."""
     face_count = len(mesh.faces)
     corners, owner, normals = _surface_triangles(topology, world)
+    shading = None
+    if any(mesh.face_smoothing):
+        shading = cache.shading(obj.id, topology, world, normals, mesh.face_smoothing)
     vertices = topology.corners[corners]
     weights = (weight_visualization is not None and weight_visualization[0] == obj.id
                and (obj.skin_binding is not None or weight_values is not None))
@@ -412,10 +429,12 @@ def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
 
     # One color per face, from its own material or the object's.
     ids = mesh.face_material_ids or [None]
+    if ids.count(ids[0]) == len(ids):  # one material everywhere is by far the most common
+        ids = ids[:1]
     slots: dict = {}
     slot_of_face = np.fromiter((slots.setdefault(item or obj.material_id, len(slots)) for item in ids),
                                np.intp, len(ids))
-    if not mesh.face_material_ids:
+    if len(ids) == 1:
         slot_of_face = np.zeros(face_count, dtype=np.intp)
     own = scene.materials.get(obj.material_id) if obj.material_id else None
     base = own.diffuse_color if own else (0.58, 0.64, 0.72, 1.0)
@@ -446,7 +465,8 @@ def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
     def stream(chosen, width):
         data = np.empty((len(chosen), 3, width), dtype=np.float32)
         data[:, :, :3] = world[vertices[chosen]]
-        data[:, :, 3:6] = normals[owner[chosen]][:, None, :]
+        data[:, :, 3:6] = (normals[owner[chosen]][:, None, :] if shading is None
+                           else shading[corners[chosen]])
         return data
 
     asset_of_triangle = asset_of_face[owner]

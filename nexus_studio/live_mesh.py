@@ -17,6 +17,7 @@ from typing import Any, Mapping
 import uuid
 
 from .scene import MeshData, Scene, SceneError, SceneObject
+from .smoothing import mesh_corner_normals
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
 
 
@@ -227,6 +228,8 @@ def build_snapshot(
             if any(not math.isfinite(value) or abs(value) > 3.402823466e38 for value in point):
                 raise LiveMeshError(f"{obj.name}: transformed geometry exceeds the Viewer float range")
             transformed.append(point)
+        shading = mesh_corner_normals(mesh, transformed).tolist() if any(mesh.face_smoothing) else None
+        corner_offset = 0
         uv_name = mesh.active_uv_map or next(iter(mesh.uv_maps), None)
         uv_faces = mesh.uv_maps.get(uv_name, []) if uv_name else []
         surface_data: dict[str | None, tuple[bytearray, bytearray, int]] = {}
@@ -258,6 +261,10 @@ def build_snapshot(
                 for corner_index, vertex_index in zip(triangle_corners, tri):
                     uv = (uv_faces[face_index][corner_index]
                           if face_index < len(uv_faces) else (0.0, 0.0))
+                    if shading is not None and mesh.face_smoothing[face_index]:
+                        normal = shading[corner_offset + corner_index]
+                        if world_reflections[obj.id]:
+                            normal = [-component for component in normal]
                     packed_vertices.extend(_CORNER.pack(
                         *transformed[vertex_index], *normal, *uv,
                         0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0,
@@ -265,6 +272,7 @@ def build_snapshot(
                     packed_indices.extend(struct.pack("<I", local_corners))
                     local_corners += 1
             surface_data[material_id] = (packed_vertices, packed_indices, local_corners)
+            corner_offset += len(face)
         if not surface_data:
             raise LiveMeshError(f"{obj.name}: no triangle faces to preview")
         surfaces = []

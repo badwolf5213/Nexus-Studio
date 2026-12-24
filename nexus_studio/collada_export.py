@@ -19,6 +19,7 @@ from .avatar_shape import REFERENCE_ID as AVATAR_SHAPE_REFERENCE_ID
 from .avatar_shape import evaluate_parameter_drivers, parameter_map, parameter_catalog
 from .scene import Scene, SceneError, SceneObject
 from .rigging import SkinBinding
+from .smoothing import mesh_corner_normals
 from .collada_roundtrip import controller_data_fingerprint, editable_geometry_fingerprint
 from .viewport_render import ViewportRenderError, _transform_point, _world_matrices
 from .task_control import ProgressCallback, check_cancelled, report_progress
@@ -703,6 +704,26 @@ def _creator_approved_collada_transfer_export_context(
     return geometry_to_controller, list(controller.joint_names)
 
 
+def _write_normal_source(stream, index: int, mesh, points, reflected: bool, cancel_event) -> list[int]:
+    """Write the shading directions; return which one each face corner uses (none without smoothing)."""
+    if not mesh.face_smoothing:
+        return []
+    side = -1.0 if reflected else 1.0  # a mirrored object is written with its corners reversed
+    normals: dict[str, int] = {}
+    corners = []
+    for corner, normal in enumerate(mesh_corner_normals(mesh, points).tolist()):
+        if corner % 8192 == 0:
+            check_cancelled(cancel_event)
+        text = " ".join(f"{round(side * value, 6) + 0.0:.6g}" for value in normal)
+        corners.append(normals.setdefault(text, len(normals)))
+    stream.write(f'<source id="normals-{index}"><float_array id="normals-array-{index}" count="{len(normals) * 3}">')
+    stream.write(" ".join(normals))
+    stream.write(f'</float_array><technique_common><accessor source="#normals-array-{index}" count="{len(normals)}" stride="3">')
+    stream.write('<param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>')
+    stream.write('</accessor></technique_common></source>')
+    return corners
+
+
 def _write_exact_source_document(path: str | os.PathLike[str], payload: bytes, *,
                                  cancel_event=None) -> Path:
     target = Path(path).expanduser().resolve()
@@ -1049,6 +1070,7 @@ def export_collada(
                 stream.write(f'<source id="positions-{index}"><float_array id="positions-array-{index}" count="{len(mesh.vertices) * 3}">')
                 transfer_context = transfer_export_contexts.get(obj.id)
                 matrix = transfer_context[0] if transfer_context is not None else world_matrices[obj.id]
+                world_points = []
                 for vertex_index, point in enumerate(mesh.vertices):
                     if vertex_index % 2048 == 0:
                         check_cancelled(cancel_event)
@@ -1058,6 +1080,7 @@ def export_collada(
                         raise ColladaExportError(
                             f"{obj.name}: transformed geometry exceeds the COLLADA float range"
                         )
+                    world_points.append(world)
                     stream.write(" ".join(f"{value:.9g}" for value in world) + " ")
                     completed_work += 1
                 stream.write(f'</float_array><technique_common><accessor source="#positions-array-{index}" count="{len(mesh.vertices)}" stride="3">')
@@ -1076,6 +1099,8 @@ def export_collada(
                     stream.write(f'</float_array><technique_common><accessor source="#uv-array-{index}" count="{corner_count}" stride="2">')
                     stream.write('<param name="S" type="float"/><param name="T" type="float"/>')
                     stream.write('</accessor></technique_common></source>')
+                corner_shading = _write_normal_source(
+                    stream, index, mesh, world_points, world_reflections[obj.id], cancel_event)
                 stream.write(f'<vertices id="vertices-{index}"><input semantic="POSITION" source="#positions-{index}"/></vertices>')
                 _, slots = object_material_slots[index]
                 uv_offsets = []
@@ -1092,6 +1117,9 @@ def export_collada(
                     stream.write(f'<input semantic="VERTEX" source="#vertices-{index}" offset="0"/>')
                     if uv_faces is not None:
                         stream.write(f'<input semantic="TEXCOORD" source="#uv-{index}" offset="1" set="0"/>')
+                    if corner_shading:
+                        stream.write(f'<input semantic="NORMAL" source="#normals-{index}" '
+                                     f'offset="{2 if uv_faces is not None else 1}"/>')
                     stream.write('<vcount>')
                     stream.write(" ".join(str(len(mesh.faces[i])) for i in face_indices))
                     stream.write('</vcount><p>')
@@ -1106,6 +1134,8 @@ def export_collada(
                             stream.write(str(vertex_index))
                             if uv_faces is not None:
                                 stream.write(f" {uv_offsets[face_index] + uv_corner}")
+                            if corner_shading:
+                                stream.write(f" {corner_shading[uv_offsets[face_index] + uv_corner]}")
                             stream.write(" ")
                             completed_work += 1
                     stream.write('</p></polylist>')

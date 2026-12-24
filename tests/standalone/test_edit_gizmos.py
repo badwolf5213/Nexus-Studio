@@ -138,10 +138,11 @@ class EditGizmoTests(unittest.TestCase):
     def test_bar_stays_inside_the_view_and_clear_of_the_cube(self):
         self._select_top()
         self.window.soft_enabled.setChecked(True)
-        for size in ((300, 270), (418, 388), (1400, 900)):
+        for size, smoothing in (((300, 270), False), ((300, 270), True), ((300, 340), True), ((418, 388), True), ((1400, 900), True)):
             self.canvas.resize(*size)
+            self.window.smoothing_tools.on = smoothing
             rects = [rect for rect, _text in self._gizmos().bar_items().values()]
-            self.assertEqual(8, len(rects))
+            self.assertEqual((5 if size[1] < 340 else 10) if smoothing else 8, len(rects))
             for number, rect in enumerate(rects):
                 self.assertTrue(rect.left() >= 0 and rect.right() <= size[0] and rect.bottom() <= size[1])
                 self.assertFalse(any(rect.intersects(other) for other in rects[:number]))

@@ -16,6 +16,7 @@ import struct
 from urllib.parse import unquote, urlsplit
 
 from .scene import Material, MeshData, Scene, SceneError
+from .smoothing import groups_from_normals
 
 
 MAX_GLTF_FILE_BYTES = 512 * 1024 * 1024
@@ -373,6 +374,7 @@ def _mesh_from_gltf(mesh_spec, reader, materials):
     faces = []
     uv_face_maps: dict[str, list[list[tuple[float, float]]]] = {}
     face_material_ids = []
+    vertex_normals: list | None = []  # None once a part of the mesh has no normals
     warnings = []
     for primitive in primitives:
         if not isinstance(primitive, dict):
@@ -392,6 +394,13 @@ def _mesh_from_gltf(mesh_spec, reader, materials):
             raise GltfImportError("glTF mesh exceeds the 2,000,000-vertex limit")
         base = len(vertices)
         vertices.extend(points)
+        if "NORMAL" not in attributes:
+            vertex_normals = None
+        elif vertex_normals is not None:
+            normals = reader.read(attributes["NORMAL"], "VEC3", semantic="NORMAL")
+            if len(normals) != len(points):
+                raise GltfImportError("glTF NORMAL count differs from POSITION count")
+            vertex_normals.extend(normals)
         uv_sets = {}
         for semantic, accessor_index in attributes.items():
             match = re.fullmatch(r"TEXCOORD_(\d+)", semantic)
@@ -446,6 +455,9 @@ def _mesh_from_gltf(mesh_spec, reader, materials):
     if any(face_material_ids):
         mesh.face_material_ids = face_material_ids
     mesh.validate()
+    if vertex_normals:
+        mesh.face_smoothing = groups_from_normals(
+            vertices, faces, [vertex_normals[index] for face in faces for index in face])
     return mesh, warnings
 
 
@@ -590,7 +602,8 @@ def import_gltf(path: str | os.PathLike[str], scene: Scene) -> GltfImportResult:
             if total_vertices > MAX_GLTF_VERTICES or total_faces > MAX_GLTF_FACES:
                 raise GltfImportError("glTF scene exceeds standalone vertex or face limits")
             transformed = MeshData([_transform_point(world, point) for point in mesh.vertices], mesh.faces,
-                                   mesh.uv_maps, mesh.active_uv_map, list(mesh.face_material_ids))
+                                   mesh.uv_maps, mesh.active_uv_map, list(mesh.face_material_ids),
+                                   list(mesh.face_smoothing))
             transformed.validate()
             name = node.get("name") or meshes[mesh_index].get("name") or f"Mesh {mesh_index + 1}"
             if not isinstance(name, str) or not name or len(name.encode("utf-8")) > 512:

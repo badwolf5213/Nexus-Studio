@@ -21,6 +21,7 @@ import tempfile
 from typing import BinaryIO
 
 from .scene import Material, MeshData, Scene, SceneError
+from .smoothing import groups_from_edges
 from ._vendor import blendfile
 
 
@@ -788,6 +789,61 @@ def _face_material_indexes(file, mesh, face_count: int) -> list[int]:
     return [0] * face_count
 
 
+def _block_bytes(file, block, size: int) -> bytes | None:
+    """Read a data block whose layout is known, or None when it is not that size."""
+    if block is None or block.size < size:
+        return None
+    old_position = file.handle.tell()
+    try:
+        file.handle.seek(block.file_offset)
+        return file.handle.read(size)
+    finally:
+        file.handle.seek(old_position)
+
+
+def _face_smoothing(file, source_mesh, mesh: MeshData) -> list[int]:
+    """Turn Blender's smooth polygons and sharp edges into smoothing groups."""
+    fields = source_mesh.dna_type.field_from_name
+    face_count = len(mesh.faces)
+    try:
+        smooth = None
+        if b"mpoly" in fields and (address := _pointer(source_mesh, (b"mpoly",))):
+            polygons = file.find_block_from_offset(address)
+            if polygons is not None and polygons.count == face_count and b"flag" in polygons.dna_type.field_from_name:
+                smooth = [bool(polygons.get((b"flag",), base_index=index) & 1) for index in range(face_count)]
+        if smooth is None:  # newer files list only the flat polygons, and nothing when all are smooth
+            flat = _block_bytes(file, _custom_layer(file, source_mesh, b"pdata", "sharp_face"), face_count)
+            smooth = [not value for value in flat] if flat else [True] * face_count
+
+        # Until Blender 4.1, sharp edges and the angle only counted with Auto Smooth on.
+        angle = 180.0
+        version = int(file.header.version)
+        if version < 401:
+            if not (b"flag" in fields and source_mesh.get((b"flag",)) & 32):
+                return groups_from_edges(mesh.vertices, mesh.faces, smooth)
+            if b"smoothresh" in fields:
+                angle = float(source_mesh.get((b"smoothresh",)))
+                angle = angle if version < 270 else math.degrees(angle)
+                angle = min(180.0, max(0.0, angle)) if math.isfinite(angle) else 180.0
+        hard: list[tuple[int, int]] = []
+        edge_count = source_mesh.get((b"totedge",), default=0)
+        edges = (file.find_block_from_offset(address)
+                 if b"medge" in fields and (address := _pointer(source_mesh, (b"medge",))) else None)
+        if edges is not None and edges.count == edge_count:
+            for index in range(edge_count):
+                if edges.get((b"flag",), base_index=index) & 512:
+                    hard.append((edges.get((b"v1",), base_index=index), edges.get((b"v2",), base_index=index)))
+        elif edge_count:
+            sharp = _block_bytes(file, _custom_layer(file, source_mesh, b"edata", "sharp_edge"), edge_count)
+            ends = _block_bytes(file, _custom_layer(file, source_mesh, b"edata", ".edge_verts"), edge_count * 8)
+            if sharp and ends:
+                pairs = struct.unpack(f"{reader_endian(file)}{edge_count * 2}i", ends)
+                hard = [(pairs[index * 2], pairs[index * 2 + 1]) for index in range(edge_count) if sharp[index]]
+        return groups_from_edges(mesh.vertices, mesh.faces, smooth, hard, angle)
+    except (KeyError, ValueError, AssertionError, IndexError, TypeError, struct.error):
+        return []  # the shape is fine without it; Auto Smooth is one click away
+
+
 def _assign_face_materials(file, obj, source_mesh, mesh: MeshData,
                            imported_materials: dict[int, Material]) -> list[Material]:
     slots = _mesh_material_slots(file, obj, source_mesh, imported_materials)
@@ -908,6 +964,7 @@ def import_blend(path: str | os.PathLike[str], scene: Scene) -> BlendImportResul
             if mesh_block is None:
                 continue
             mesh = _read_mesh(reader, mesh_block)
+            mesh.face_smoothing = _face_smoothing(reader, mesh_block, mesh)
             used_materials = _assign_face_materials(reader, obj, mesh_block, mesh, imported_materials)
             prepared.append((obj, mesh, used_materials))
         if not prepared:

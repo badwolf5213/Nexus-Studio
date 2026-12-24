@@ -54,6 +54,7 @@ from .panel_widgets import CollapsibleSection, _ButtonGrid, _STYLE, _TITLE_BAR_C
 from .garment_cloth_panel import GarmentClothPanel
 from .ready_made_weights_panel import ReadyMadeWeightsPanel
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
+from .smoothing_tools import SmoothingPanel, SmoothingTools
 from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box
 from .soft_selection import (
     SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
@@ -1215,6 +1216,7 @@ class NexusMainWindow(QMainWindow):
         self._move_drag = None
         self.shape_drawing = ShapeDrawing(self)
         self.shape_sizer = ShapeSizer(self)
+        self.smoothing_tools = SmoothingTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -3618,6 +3620,8 @@ class NexusMainWindow(QMainWindow):
             edit_level_buttons.addWidget(button, index // 3, index % 3)
         edit_level_layout.addLayout(edit_level_buttons)
         layout.addWidget(CollapsibleSection("Edit Level", edit_level, expanded=True))
+        self.smoothing_panel = SmoothingPanel(self)
+        layout.addWidget(CollapsibleSection("Smoothing Groups", self.smoothing_panel, expanded=True))
         layout.addWidget(CollapsibleSection("Soft Selection", self._soft_selection_panel(), expanded=True))
         self.transform_fields: dict[str, list[QDoubleSpinBox]] = {}
         self.transform_unit_boxes: list[QGroupBox] = []
@@ -9898,6 +9902,7 @@ class NexusMainWindow(QMainWindow):
             if self.scene.selection_mode == "face" and self.scene.selected_face_indices:
                 self.face_index.setValue(self.scene.selected_face_indices[0])
         self.shape_panel.refresh()
+        self.smoothing_panel.refresh()
         self._refresh_modifier_controls(active)
         self._sync_display_controls()
         self._refresh_uv_controls(active)
@@ -10960,6 +10965,7 @@ class NexusMainWindow(QMainWindow):
                 "name": name,
                 "vertices": mesh.vertices,
                 "faces": mesh.faces,
+                "face_smoothing": mesh.face_smoothing,
             })
             if was_empty and result and result.created_object_ids:
                 self.frame_all()

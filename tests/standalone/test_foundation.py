@@ -744,6 +744,7 @@ class LiveMeshSnapshotTests(unittest.TestCase):
         # Keep material assignment cardinality valid while exceeding 32 used surfaces.
         added_faces = len(obj.mesh.face_material_ids) - len(obj.mesh.faces)
         obj.mesh.faces.extend([(0, 1, 2)] * added_faces)
+        obj.mesh.face_smoothing.extend([0] * added_faces)
         for uv_faces in obj.mesh.uv_maps.values():
             uv_faces.extend([list(uv_faces[0][:3])] * added_faces)
         obj.mesh.validate()
@@ -5033,7 +5034,7 @@ class ThreeDSInterchangeTests(unittest.TestCase):
         self.assertEqual("Wood", material.name)
         self.assertEqual((128 / 255, 64 / 255, 32 / 255, 1.0), material.diffuse_color)
         self.assertEqual([material.id, material.id], obj.mesh.face_material_ids)
-        self.assertTrue(any("smoothing groups" in warning for warning in result.warnings))
+        self.assertEqual(len(obj.mesh.faces), len(obj.mesh.face_smoothing))
         self.assertTrue(any("pivot representation" in warning for warning in result.warnings))
 
     def test_invalid_3ds_face_index_does_not_change_scene(self):
@@ -5454,7 +5455,7 @@ class UniversalStandaloneImportTests(unittest.TestCase):
         self.assertEqual("3ds", result.format)
         self.assertEqual(1, len(result.object_ids))
         self.assertIsInstance(result.object_ids[0], str)
-        self.assertTrue(any("smoothing groups" in warning for warning in result.warnings))
+        self.assertTrue(any("keyframe animation" in warning for warning in result.warnings))
 
     def test_unimplemented_format_fails_without_scene_mutation(self):
         scene = Scene()
@@ -5809,6 +5810,7 @@ class ColladaImportTests(unittest.TestCase):
             for index in range(corners)
         ]
         obj.mesh.faces = [tuple(range(corners))]
+        obj.mesh.face_smoothing = []
         obj.mesh.uv_maps.clear()
         obj.mesh.active_uv_map = None
 

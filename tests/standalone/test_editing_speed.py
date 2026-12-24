@@ -41,7 +41,10 @@ class DisplayCacheTests(unittest.TestCase):
             ball.modifiers[0]["parameters"]["levels"] = 2
             check("modifier setting changed in place")
             ball.modifiers = []
+        ball.mesh.face_smoothing = [0] * len(ball.mesh.faces)
+        check("made sharp")
         ball.mesh.faces.pop()
+        ball.mesh.face_smoothing.pop()
         check("face removed")
 
     def test_vertex_and_edge_picking_match_the_screen(self):
