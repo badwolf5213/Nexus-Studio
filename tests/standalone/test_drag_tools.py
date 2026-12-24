@@ -242,7 +242,7 @@ class DragToolWindowTests(unittest.TestCase):
             with self.subTest(level):
                 self.window.set_edit_level(level)
                 self.assertEqual(shown, {tool for tool, button in pulls.items() if not button.isHidden()})
-                self.assertEqual(level != "object", row.copy.isHidden())
+                self.assertEqual(level not in ("object", "face", "element"), row.copy.isHidden())
         room = row.fontMetrics().horizontalAdvance("n" * 130)  # the row must not force the window to be wide
         for level, tools in (("face", ("extrude", "inset", "bevel")), ("edge", ("chamfer",)), ("vertex", ("target",))):
             self.window.set_edit_level(level)

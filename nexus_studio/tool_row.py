@@ -16,6 +16,7 @@ from .drag_tools import MIRRORS, TOOLS
 from .line_models import surface_maker
 from .line_tools import POINT_TYPES
 from .mirrors import AXES
+from .part_tools import PartPanel
 from .poly_tool_panels import SelectPanel, TidyPanel
 from .smoothing_tools import MODES
 from .snap_tools import SnapPanel
@@ -118,7 +119,7 @@ class ToolRow(QWidget):
         self.point_type.setMenu(menu)
         layout.addWidget(self.point_type)
         self.add_point = button("Add Point", "Click on the line to add points. It keeps its form", lines.toggle_adding)
-        self.delete_point = button("Delete Point", "Remove the selected points", lines.delete_points, checkable=False)
+        self.delete_point = button("Delete", "Remove the selected points", lines.delete_points, checkable=False)
         self.close_line = button("Close Line", "Join the last point to the first", self._close_line, checkable=False)
         self.attach = button("Attach", "Click other lines to make them part of this one. "
                              "A closed line inside another one becomes a hole",
@@ -207,6 +208,10 @@ class ToolRow(QWidget):
                                  "Relax evens out bumps",
                                  TidyPanel(window))
         layout.addWidget(self.tidy)
+        self.part_panel = PartPanel(window)
+        self.part_exact = panel_button("Exact Values", "Type the position, turn or size of the selected part",
+                                       self.part_panel)
+        layout.addWidget(self.part_exact)
         self.connect_segments = QSpinBox()
         self.connect_segments.setRange(1, 64)
         self.connect_segments.setPrefix("Segments ")
@@ -351,6 +356,12 @@ class ToolRow(QWidget):
         shown = not whole and not line_chosen and tool is None and not window.shape_drawing.active
         self.select.setVisible(shown or tool == "connect")
         self.tidy.setVisible(shown)
+        ready = not whole and window.part_tools.selected() is not None
+        self.part_exact.setVisible(not whole and tool is None and not window.shape_drawing.active
+                                   and not window.line_tools.adding)
+        self.part_exact.setEnabled(ready)
+        if self.part_panel.isVisible():
+            self.part_panel.refresh()
         self.connect_points.setVisible(shown and window.scene.selection_mode == "vertex")
         self.connect_points.setEnabled(found is not None and len(found[2]) > 1)
         self.connect_segments.setVisible(tool == "connect")
@@ -518,6 +529,8 @@ class ToolRow(QWidget):
             made.setVisible(not lofting)  # shapes move in percent of the path
         if line_chosen and whole and window.drag_tools.tool is None:
             window.snap_spacing.setVisible(False)  # also in Snap Settings
+        if (scene.selection_mode == "face" or editing) and window.drag_tools.tool is None and not drawing:
+            window.snap_spacing.setVisible(False)  # Copy and Exact Values need the room
         if window.drag_tools.tool == "array":
             window.snap_spacing.setVisible(False)  # its own settings need the room
         self.attach.setVisible(line_chosen and whole and not drawing and window.drag_tools.tool is None)
@@ -525,7 +538,10 @@ class ToolRow(QWidget):
         if drawing or not whole:  # the buttons of this level need the room; Snap Settings has these two as well
             self.angle.setVisible(drawing)
             self.percent.setVisible(False)
-        self.copy.setVisible(whole and not drawing and not sweeping and not lofting and not deforming)
+        polygons = scene.selection_mode == "face" and window.drag_tools.tool is None
+        if not whole and not polygons:
+            window._copy_next = False
+        self.copy.setVisible((whole or polygons) and not drawing and not sweeping and not lofting and not deforming)
         self.size.setVisible(whole and not drawing and not sweeping and not lofting and not deforming
                              and not (line_chosen and window.drag_tools.fits("bend")))  # Deform needs the room
         if deforming:  # Axis and Limit Effect need the room
@@ -533,7 +549,7 @@ class ToolRow(QWidget):
                 made.setVisible(False)
         if sweeping or lofting or deforming:  # Section, Pick Shape and Add Shape need the room
             self.points.setVisible(False)
-        self.copy.setEnabled(whole and chosen)
+        self.copy.setEnabled(whole and chosen or window.part_tools.can_copy())
         self.copy.setChecked(window._copy_next)
         self.size.setEnabled(window.shape_sizer.drag is not None or window.shape_sizer.settings() is not None)
         self.size.setChecked(window.shape_sizer.on)

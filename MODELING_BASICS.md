@@ -17,12 +17,12 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Alt + middle-drag to rotate the view, Ctrl to add, Alt to remove
 - [x] View cube in every view
 - [x] Copy button or Shift + drag to copy whole objects, with a number of copies
-- [ ] Shift + drag to copy selected polygons
+- [x] Copy button or Shift + drag to copy selected polygons, as a new object or a loose piece
 - [x] Draw primitives by dragging in a view
 - [x] Change a primitive's size and segments after making it: Size button with handles, or the Modify tab
 - [x] Segments for boxes and planes; sides and rings for round shapes
-- [ ] Right-click menu with the tools for the current edit level
-- [ ] Exact values for the selected part (Transform Type-In)
+- [x] Right-click menu with the tools for the current edit level
+- [x] Exact Values button above the views for the selected points, edges or polygons: position, move, turn, size and scale
 
 ## Stage 2: Accuracy and organizing
 

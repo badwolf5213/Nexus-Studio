@@ -10,7 +10,7 @@ import numpy as np
 
 from .groups import contents_of, drop_empty, relink
 from .line_models import is_flat, to_editable_poly
-from .scene import MeshData, Scene, SceneError, SceneObject
+from .scene import MeshData, Scene, SceneError, SceneObject, _vector
 from .soft_selection import world_points
 from .splines import join_lines, parts_of, single
 
@@ -125,6 +125,11 @@ def _above(scene: Scene, object_id: str) -> set[str]:
     return found
 
 
+def used_points(mesh: MeshData, indices) -> list[int]:
+    """The points of these polygons, in the order ``_part`` puts them."""
+    return list(dict.fromkeys(index for item in indices for index in mesh.faces[item]))
+
+
 def _part(mesh: MeshData, indices) -> MeshData:
     """A mesh of its own with only these polygons."""
     used: dict[int, int] = {}
@@ -152,8 +157,11 @@ def _free_name(scene: Scene, base: str) -> str:
 
 
 def detach(scene: Scene, object_id: str, face_indices, name: str | None = None, *,
-           keep_original: bool = False, to_element: bool = False) -> str | None:
-    """Split polygons off. Returns the new object's ID, or ``None`` when they stay as a loose element."""
+           keep_original: bool = False, to_element: bool = False, positions=None) -> str | None:
+    """Split polygons off. Returns the new object's ID, or ``None`` when they stay as a loose element.
+
+    ``positions`` places the split-off points: {their number in the original: where they go}.
+    """
     obj = scene._object(object_id)
     _check(obj)
     mesh, chosen = obj.mesh, sorted(set(face_indices))
@@ -162,6 +170,12 @@ def detach(scene: Scene, object_id: str, face_indices, name: str | None = None, 
     if len(chosen) == len(mesh.faces) and not keep_original:
         raise SceneError("Everything is selected. Leave at least one polygon, or keep the original")
     part = _part(mesh, chosen)
+    if positions is not None:
+        own = used_points(mesh, chosen)
+        if set(positions) != set(own):
+            raise SceneError("The new places do not match the points of these polygons")
+        part.vertices = [_vector(positions[index], 3, "Copied point") for index in own]
+        part.validate()
     if to_element:
         if keep_original:
             rest = mesh

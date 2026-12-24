@@ -47,6 +47,14 @@ Finished line models are remembered up to a total number of polygons (`_Remember
 
 Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab settings in `loft_tools.py`, and the handles are the "loft" tool in `drag_tools.py`. The line is the path, and `shapes` holds copies of the picked lines, each with a place in percent, a size and an angle, always in the order of the path. Shapes with equally many hard corners are matched corner to corner; others by the way around, turned so they twist least. The polygons along the path come from `_skin` in `sweeps.py`, which Sweep uses too. Levels near a tight corner are left out, so the model does not fold there. Differences from 3ds Max: the path is always selected first (no Get Path), new shapes find their own place (start, end, then the largest gap), shapes line up by themselves, and the Scale, Twist, Teeter, Bevel and Fit curves, Contour off, and shapes moved off the path are missing.
 
+## Copying polygons, Exact Values and the right-click menus (2026-12-24)
+
+All three are in `part_tools.py`. A polygon copy is `detach_faces` with `keep_original` and new places for its points, so it is one undo step. While it is dragged, a temporary object shows it; the original does not change. Afterward a small window asks for a new object or a loose piece, like Clone Part of Mesh in 3ds Max. Soft Selection is ignored while copying. Only polygons can be copied, once per drag. Shift + drag on points or edges still moves them; in 3ds Max it makes new polygons along an open edge. Not possible with cloth or objects attached to a skeleton.
+
+Exact Values uses the same math as the handles. Position is always in the world; the other rows follow the Axes list. Every number is one undo step. Soft Selection does apply here. A size of zero cannot be typed; use Make Planar.
+
+A right click in a view no longer ends editing: it opens the menu of the current level. The object menu comes back after Stop Editing, or by right-clicking the object in the Scene Explorer.
+
 ## Array, Measure Distance and the splash screen (2026-12-24)
 
 `arrays.py` works out where the copies go (`placements`, world movements of the originals) and makes them; the views use the same function for the preview. `ArrayTool` in `array_tools.py` works like Mirror: the copies exist at once, and every change undoes the operation and runs it again, so the array stays one undo step. While a square is dragged, the existing copies move, extra ones are hidden, and missing ones are drawn as boxes. Every kind except Along a Line counts the original as the first object, as in 3ds Max. Along a Line is the Spacing Tool: the original stays where it is and the count is the number of copies. Its Spacing value sets the count and the End. Posts stay upright on a slope; on steeper lines they tip over with the line.

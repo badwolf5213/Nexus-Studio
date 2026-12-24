@@ -92,6 +92,7 @@ from .collada_export import (
     _collada_controller_review_approved,
 )
 from .operations import OperationEngine, OperationRequest
+from .part_tools import PartTools
 from .poly_tool_panels import PolyPanel, PolyTools
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
@@ -1305,6 +1306,7 @@ class NexusMainWindow(QMainWindow):
         self.attach_tools = AttachTools(self)
         self.drag_tools = DragTools(self)
         self.poly_tools = PolyTools(self)
+        self.part_tools = PartTools(self)
         self.measuring = MeasureTool(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
@@ -9606,6 +9608,10 @@ class NexusMainWindow(QMainWindow):
         if self.scene.objects[object_id].spline is not None:
             selected = [index for index in selected if index % 3 == 0]  # its points, without their handles
         vertices = self.scene.objects[object_id].mesh.vertices
+        copied = self._move_drag.get("part_copy") if self._move_drag else None
+        if copied is not None and copied[0].id in self.scene.objects:  # the handles go along with the copy
+            vertices = copied[0].mesh.vertices
+            selected = range(len(vertices))
         middle = tuple(sum(vertices[index][axis] for index in selected) / len(selected) for axis in range(3))
         return tuple(float(value) for value in world_points(object_world_matrix(self.scene, object_id), [middle])[0])
 
@@ -9798,7 +9804,7 @@ class NexusMainWindow(QMainWindow):
             "readout": "",
             "source": grabbed.point if grabbed else self._gizmo_origin(object_id),
             "targets": None,
-            "copying": (copying or self._copy_next) and not component and not placing,
+            "copying": (copying or self._copy_next) and not placing and (not component or self.part_tools.can_copy()),
             "stand_ins": {},
             "original_states": {
                 target: (self.scene.objects[target].position, self.scene.objects[target].rotation_degrees,
@@ -9825,12 +9831,15 @@ class NexusMainWindow(QMainWindow):
                 self.report_error(str(exc))
                 return False
             self._move_drag["original_vertices"] = obj.mesh.vertices
+            if self._move_drag["copying"] and not self.part_tools.begin_copy(self._move_drag):
+                self._move_drag = None
+                return True  # the press is used up, so the reason and the selection stay
         if tool == "move" and self.snapping.is_on():
             drag = self._move_drag
             # A copy may stick to the object it came from.
             drag["targets"] = self.snapping.others(
                 [] if drag["copying"] or placing else object_ids,
-                (object_id, drag["component"][2]) if component else None)
+                (object_id, drag["component"][2]) if component and not drag["copying"] else None)
         return True
 
     def _component_positions(self, drag, operation_id: str, parameters: dict):
@@ -9902,6 +9911,12 @@ class NexusMainWindow(QMainWindow):
             elif parameters is not None and drag["copying"]:
                 self._copy_next = False
                 self._refresh_tool_row()
+                if "component" in drag:
+                    places = self._component_positions(drag, operation_id, parameters)
+                    QTimer.singleShot(0, self, lambda: self.part_tools.finish_copy(
+                        drag["object_id"], drag["part_copy"][1], *places))
+                    self._refresh_transform_preview()
+                    return True
                 change, value = {"move_object_world": ("move", "delta"), "rotate_object": ("rotate", "delta_degrees"),
                                  "rotate_object_world": ("rotate_world", "turn"),
                                  "scale_object": ("scale", "factors")}[operation_id]
@@ -10053,7 +10068,9 @@ class NexusMainWindow(QMainWindow):
                     viewport.update()
                 return
             self._restore_transform_drag(drag)
-            if parameters is not None and "component" in drag:
+            if parameters is not None and "part_copy" in drag:
+                self.part_tools.show_copy(drag, self._component_positions(drag, operation_id, parameters)[1])
+            elif parameters is not None and "component" in drag:
                 vertices = list(drag["original_vertices"])
                 for index, position in zip(*self._component_positions(drag, operation_id, parameters)):
                     vertices[index] = position
@@ -10853,6 +10870,9 @@ class NexusMainWindow(QMainWindow):
         if self.line_tools.editing():
             self.line_tools.fill_menu(QMenu(self)).exec(canvas.mapToGlobal(position))
             return
+        if self.scene.selection_mode != "object" and self.scene.component_object_id in self.scene.objects:
+            self.part_tools.fill_menu(QMenu(self)).exec(canvas.mapToGlobal(position))
+            return
         try:
             object_id = pick_scene(
                 self.scene, canvas.state, max(1, canvas.width()), max(1, canvas.height()),
@@ -11375,11 +11395,12 @@ class NexusMainWindow(QMainWindow):
         """The Copy button: the next drag with a handle makes copies."""
         wanted = not self._copy_next
         self._leave_view_tools()
-        if wanted and self.transform_tool.currentData() == "select":
+        parts = self.scene.selection_mode != "object"  # these show the Move handles with Select as well
+        if wanted and not parts and self.transform_tool.currentData() == "select":
             self._set_transform_tool("move")
         self._copy_next = wanted
         self._refresh_tool_row()
-        self.statusBar().showMessage("Copy: drag an arrow, ring or box to place the first copy" if wanted else "", 6000)
+        self.statusBar().showMessage(f"Copy: drag an arrow, ring or box to place the {'' if parts else 'first '}copy" if wanted else "", 6000)
 
     def _ask_copies(self, name: str) -> tuple[int, str] | None:
         """Ask how many copies to make, as 3ds Max does after a Shift drag."""

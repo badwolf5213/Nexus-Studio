@@ -1101,9 +1101,13 @@ class OperationEngine:
             return (), {"attached": joining.attach(scene, args["target_id"], args["object_ids"])}
 
         def detach_faces(scene: Scene, args: Mapping[str, Any]):
+            indices, places = args.get("vertex_indices"), args.get("positions")
+            if (indices is None) != (places is None) or indices is not None and len(indices) != len(places):
+                raise OperationError("Every point needs exactly one new place")
             made = joining.detach(scene, args["object_id"], args["face_indices"], args.get("name"),
                                   keep_original=bool(args.get("keep_original", False)),
-                                  to_element=bool(args.get("to_element", False)))
+                                  to_element=bool(args.get("to_element", False)),
+                                  positions=None if indices is None else dict(zip(indices, places)))
             return (made,) if made else (), {"polygons": len(set(args["face_indices"]))}
 
         def separate_pieces(scene: Scene, args: Mapping[str, Any]):
@@ -2099,7 +2103,8 @@ class OperationEngine:
             ("add_to_group", {"object_ids", "group_id"}, set(), add_to_group, ()),
             ("remove_from_group", {"object_ids"}, set(), remove_from_group, ()),
             ("attach_objects", {"target_id", "object_ids"}, set(), attach_objects, ("target_id", "object_ids")),
-            ("detach_faces", {"object_id", "face_indices"}, {"name", "keep_original", "to_element"},
+            ("detach_faces", {"object_id", "face_indices"}, {
+                "name", "keep_original", "to_element", "vertex_indices", "positions"},
              detach_faces, ("object_id",)),
             ("separate_pieces", {"object_id"}, set(), separate_pieces, ("object_id",)),
             ("set_pivot", {"object_id", "action"}, {"value"}, change_pivot, ("object_id",)),

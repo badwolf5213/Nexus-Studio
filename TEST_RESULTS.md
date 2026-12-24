@@ -1,5 +1,15 @@
 # Test results
 
+## Copying polygons, Exact Values and the right-click menus (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,021 run, 1,021 passed, 0 failed, 0 skipped**. 16 tests are new, in `test_part_tools.py`.
+- Copying: simulated Shift + drag and the Copy button, as a new object and as a loose piece, the preview, cancelling, undo, Soft Selection, and the refusal for models attached to a skeleton.
+- Exact Values: every row against known places and sizes, one undo step for each number, centimeters, a turned object, Local and World axes, and the points of a line.
+- Menus: the entries of every level, greyed-out entries, and that a right click keeps the selection.
+- The menu, the panel, the copy window and the drag preview were checked by eye in hidden pictures.
+
+Nobody has tried these in the running app yet.
+
 ## Array, Measure Distance and the splash screen (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,005 run, 1,005 passed, 0 failed, 0 skipped**. 31 tests are new: `test_arrays.py`, `test_measuring.py`, and one for the splash screen.

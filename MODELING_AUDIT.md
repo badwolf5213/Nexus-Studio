@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, and Array and Measure Distance in 0.1.80. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, and copying polygons, exact values and right-click menus for selected parts in 0.1.81. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 491 |
-| 🟡 Partly | 115 |
+| Done | 498 |
+| 🟡 Partly | 116 |
 | 🟠 Wrong | 0 |
-| Missing | 800 |
+| Missing | 792 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -380,8 +380,8 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] 🟡 Shrink / Fatten along normals (partly: only in the clothing fit tools)
 - [ ] Vertex crease
 - [x] Vertex weight editing
-- [ ] Display vertex coordinates
-- [ ] 🟡 Edit individual vertex coordinates (partly: you can type a distance to move, not an exact position)
+- [x] Display vertex coordinates
+- [x] Edit individual vertex coordinates
 
 ---
 
@@ -417,7 +417,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] 🟡 Relax edge loops (partly: Relax works on selected edges, but does not keep them on their path)
 - [ ] Circularize edge loop
 - [ ] Space edge loops evenly
-- [ ] Set exact edge length
+- [ ] 🟡 Set exact edge length (partly: with Exact Values, for edges that run along X, Y or Z)
 - [ ] Edge crease
 - [ ] Bevel weight
 - [ ] 🟡 Mark sharp (partly: by polygon, not by edge)
@@ -435,7 +435,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Create polygon interactively
 - [x] Delete face
 - [ ] Delete faces while preserving edges
-- [ ] Duplicate face
+- [x] Duplicate face
 - [x] Extrude face
 - [x] Extrude region
 - [x] Extrude individual faces
@@ -727,7 +727,7 @@ A functioning extrusion system needs more than a single Extrude button.
 # 19. Duplication and Pattern Tools 🔴
 
 - [x] Duplicate object
-- [ ] Duplicate selected geometry
+- [ ] 🟡 Duplicate selected geometry (partly: polygons, not single points or edges)
 - [ ] Linked duplicate
 - [x] Independent duplicate
 - [ ] Instance creation
@@ -879,7 +879,7 @@ This is one of the most commonly underestimated areas of modeling software.
 
 - [ ] Duplicate vertices
 - [ ] Duplicate edges
-- [ ] Duplicate faces
+- [x] Duplicate faces
 - [ ] Overlapping vertices
 - [ ] Overlapping faces
 - [ ] 🟡 Non-manifold edges (partly: some tools notice and refuse; no search)
@@ -1596,9 +1596,9 @@ STEP and IGES require appropriate CAD geometry support for reliable native inter
 - [x] Modeling toolbar
 - [x] Context-sensitive toolbar
 - [x] Object context menu
-- [ ] Vertex context menu
-- [ ] Edge context menu
-- [ ] Face context menu
+- [x] Vertex context menu
+- [x] Edge context menu
+- [x] Face context menu
 - [ ] 🟡 Properties inspector (partly: spread over the Modify sections)
 - [x] Transform inspector
 - [ ] Mesh properties panel
