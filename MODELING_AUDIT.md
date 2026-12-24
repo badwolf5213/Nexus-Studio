@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, and Sweep in 0.1.75. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, and the everyday polygon tools in 0.1.76. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 447 |
-| 🟡 Partly | 118 |
+| Done | 466 |
+| 🟡 Partly | 116 |
 | 🟠 Wrong | 0 |
-| Missing | 841 |
+| Missing | 824 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -133,7 +133,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 ### Topology selection 🟠
 
 - [x] Edge loop selection
-- [ ] Edge ring selection
+- [x] Edge ring selection
 - [ ] Face loop selection
 - [ ] Face ring selection
 - [x] Boundary loop selection
@@ -141,8 +141,8 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Linked mesh selection
 - [x] Mesh island selection
 - [ ] Shortest path selection
-- [ ] Grow selection
-- [ ] Shrink selection
+- [x] Grow selection
+- [x] Shrink selection
 - [ ] Checker deselect
 - [ ] Select every Nth element
 - [ ] Select sharp edges
@@ -350,7 +350,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Move vertex
 - [ ] Duplicate vertex
 - [ ] Extrude vertex
-- [ ] Connect vertices
+- [x] Connect vertices
 - [ ] Connect vertex path
 - [x] Merge vertices
 - [x] Merge at center
@@ -358,20 +358,20 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Merge at last selected
 - [ ] Merge at cursor
 - [x] Merge by distance
-- [ ] Target weld
-- [ ] Interactive welding
+- [x] Target weld
+- [x] Interactive welding
 - [ ] Automatic merging
 - [ ] Split vertices
 - [ ] Rip vertices
 - [ ] Rip and fill
 - [ ] Dissolve vertices
-- [ ] Collapse vertices
+- [x] Collapse vertices
 - [ ] Vertex slide
 - [ ] Vertex bevel
 - [ ] Vertex chamfer
 - [ ] 🟡 Smooth vertices (partly: only in the clothing fit tools)
-- [ ] 🟡 Relax vertices (partly: only in the clothing fit tools)
-- [ ] Flatten vertices
+- [x] Relax vertices
+- [x] Flatten vertices
 - [ ] Straighten vertices
 - [ ] Space vertices evenly
 - [ ] Align vertices
@@ -392,16 +392,16 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Duplicate edge
 - [x] Extrude edge
 - [ ] 🟡 Extrude edge loop (partly: open borders only)
-- [ ] Connect edges
+- [x] Connect edges
 - [x] Subdivide edges
 - [x] Insert edge loop
-- [ ] 🟡 Insert multiple edge loops (partly: one at a time)
-- [ ] 🟡 Loop cut and slide (partly: the position is a number typed first; no sliding)
+- [x] Insert multiple edge loops
+- [x] Loop cut and slide
 - [ ] Offset edge loop
 - [ ] Remove edge loop
 - [ ] Dissolve edge
 - [ ] Dissolve edge loop
-- [ ] Collapse edge
+- [x] Collapse edge
 - [ ] Split edge
 - [ ] Rip edge
 - [ ] Edge slide
@@ -414,7 +414,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Fill edge loop
 - [ ] 🟡 Weld edges (partly: by welding their points)
 - [ ] Straighten edges
-- [ ] Relax edge loops
+- [ ] 🟡 Relax edge loops (partly: Relax works on selected edges, but does not keep them on their path)
 - [ ] Circularize edge loop
 - [ ] Space edge loops evenly
 - [ ] Set exact edge length
@@ -463,8 +463,8 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Extract faces
 - [x] Separate faces into new object
 - [x] Flip face normals
-- [ ] Make planar
-- [ ] Flatten faces
+- [x] Make planar
+- [x] Flatten faces
 - [ ] 🟡 Solidify faces (partly: whole object only (Shell))
 - [ ] Offset surface
 - [x] Fill hole
@@ -500,7 +500,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] 🟡 Cut using another object (partly: with Boolean only)
 - [ ] Intersect faces
 - [ ] Intersect and split
-- [ ] Connect selected components
+- [x] Connect selected components
 - [ ] 🟡 Insert supporting edge loops (partly: one loop at a time)
 - [ ] Remove supporting edge loops
 - [ ] Rebuild edge flow
@@ -647,13 +647,13 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] Warp
 - [ ] Bulge
 - [ ] Spherize / To Sphere
-- [ ] Flatten
+- [x] Flatten
 - [ ] Circularize
 - [ ] 🟡 Shrink / Fatten (partly: only in the clothing fit tools)
 - [ ] Inflate
 - [ ] Deflate
 - [ ] 🟡 Smooth (partly: only in the clothing fit tools)
-- [ ] Relax
+- [x] Relax
 - [ ] Randomize
 - [ ] Noise displacement
 - [ ] Texture displacement
@@ -915,7 +915,7 @@ This is one of the most commonly underestimated areas of modeling software.
 - [x] Cap boundaries
 - [ ] Repair normals
 - [ ] 🟡 Weld boundaries (partly: by Weld by Distance)
-- [ ] Make faces planar
+- [x] Make faces planar
 - [ ] Split non-planar faces
 - [ ] Split concave faces
 - [ ] 🟡 Triangulate invalid polygons (partly: by hand with Triangulate)
@@ -1766,9 +1766,9 @@ These are underlying requirements that determine whether the modeling tools actu
 |---:|---|:---:|
 | 1 | True vertex, edge and face topology editing | 🔴 | ✅ Done |
 | 2 | Edge loop selection | 🔴 | ✅ Done |
-| 3 | Edge ring selection | 🔴 | ❌ Missing |
-| 4 | Loop cut and slide | 🔴 | 🟡 Partly: cut yes, slide no |
-| 5 | Multiple loop cuts | 🔴 | ❌ Missing |
+| 3 | Edge ring selection | 🔴 | ✅ Done |
+| 4 | Loop cut and slide | 🔴 | ✅ Done: Ring, then Connect |
+| 5 | Multiple loop cuts | 🔴 | ✅ Done: Ring, then Connect |
 | 6 | Edge slide | 🔴 | ❌ Missing |
 | 7 | Vertex slide | 🔴 | ❌ Missing |
 | 8 | Individual face extrusion | 🔴 | ✅ Done |
@@ -1780,12 +1780,12 @@ These are underlying requirements that determine whether the modeling tools actu
 | 14 | Grid fill | 🟠 | ❌ Missing |
 | 15 | Dissolve without deleting surrounding faces | 🔴 | ❌ Missing |
 | 16 | Merge by distance | 🔴 | ✅ Done |
-| 17 | Target weld | 🔴 | ❌ Missing |
+| 17 | Target weld | 🔴 | ✅ Done |
 | 18 | Knife and multi-cut | 🔴 | 🟡 Partly: one polygon at a time |
 | 19 | Bisect and cap | 🟠 | ❌ Missing |
 | 20 | Separate by loose parts | 🔴 | ✅ Done |
 | 21 | Select linked geometry | 🔴 | ✅ Done |
-| 22 | Grow and shrink selection | 🔴 | ❌ Missing |
+| 22 | Grow and shrink selection | 🔴 | ✅ Done |
 | 23 | Shortest path selection | 🟠 | ❌ Missing |
 | 24 | Proportional editing | 🟠 | ✅ Done |
 | 25 | Individual origins transformation | 🔴 | 🟡 Partly: no choice; not tested |

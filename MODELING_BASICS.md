@@ -45,7 +45,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Extrude, inset, bevel edges, bridge, cap, weld, loop cut, edge loop
 - [x] Extrude, inset, bevel and chamfer by dragging, with a live preview: buttons above the views at the Polygon and Edge levels, orange handles in the view
 - [ ] Cut freely across several polygons (today one polygon at a time)
-- [ ] Connect, Ring, Grow, Shrink, Target Weld, Collapse, Relax, Make Planar
+- [x] Grow, Shrink, Loop, Ring, Connect with a square to slide the new edges, Target Weld by dragging, Collapse, Relax, Make Planar: buttons above the views and in the Polygon Tools box
 - [ ] Paint to push, pull and smooth a surface
 
 ## Stage 4: Shapes and modifiers

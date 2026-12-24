@@ -28,6 +28,7 @@ Added in the most recent work (December 22-24, 2026):
 - **Attach** for lines: click a closed line inside another one to make a hole, such as a window frame.
 - **Lathe** for lines: spin half an outline around an axis to make a vase, glass or ring.
 - **Sweep** for lines: run a shape along a line to make pipes, railings, frames and trim. Use a ready-made shape or one you drew.
+- **Polygon tools**: Grow, Shrink, Loop, Ring, Connect, Target Weld, Collapse, Make Planar and Relax.
 - One row of **icons** under the menus for tools, views and shading. Rest the mouse on an icon to read its name.
 - **Dark Mode / Light Mode** button in the toolbar and View menu. Dark is the default; light uses an off-white background.
 - **Ready-made weights** in the Avatar tab for Ruth2 v4 and Roth2 v2, without importing either body. Choose Shirt, Bra, Underwear, Boxers, Socks, Shorts, Pants or Skirt.

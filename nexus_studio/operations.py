@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import groups, joining, line_models, splines, sweeps
+from . import groups, joining, line_models, poly_tools, splines, sweeps
 from .viewport_render import rotate_object_world, translate_object_world
 
 
@@ -1778,6 +1778,62 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in edges],
                         "selected_count": len(edges)}
 
+        def select_edge_ring(scene: Scene, args: Mapping[str, Any]):
+            edges = scene.select_edge_ring(args["object_id"], args["edges"])
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in edges],
+                        "selected_count": len(edges)}
+
+        def grow_selection(scene: Scene, _args: Mapping[str, Any]):
+            return (), {"selected_count": scene.resize_selection(True)}
+
+        def shrink_selection(scene: Scene, _args: Mapping[str, Any]):
+            return (), {"selected_count": scene.resize_selection(False)}
+
+        def editable_mesh(scene: Scene, object_id: str):
+            obj = scene._object(object_id)
+            if obj.spline is not None or obj.group:
+                raise SceneError(f"{obj.name} has no polygons to edit")
+            if obj.skin_binding is not None or obj.unresolved_skin is not None or obj.collada_skin_controller is not None:
+                raise SceneError(f"{obj.name} is attached to a skeleton, so its polygons can't change")
+            if obj.cloth_settings is not None:
+                raise SceneError(f"{obj.name} is cloth. Change its polygons before turning it into cloth")
+            return obj.mesh
+
+        def connect_edges(scene: Scene, args: Mapping[str, Any]):
+            made = poly_tools.connect_edges(editable_mesh(scene, args["object_id"]), args["edges"],
+                                            args.get("segments", 1), args.get("pinch", 0.0), args.get("slide", 0.0))
+            scene.set_component_selection(args["object_id"], "edge", made)
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in made]}
+
+        def connect_vertices(scene: Scene, args: Mapping[str, Any]):
+            chosen = list(args["vertex_indices"])
+            made = poly_tools.connect_vertices(editable_mesh(scene, args["object_id"]), chosen)
+            scene.set_component_selection(args["object_id"], "vertex", chosen)
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in made]}
+
+        def target_weld(scene: Scene, args: Mapping[str, Any]):
+            left = poly_tools.target_weld(editable_mesh(scene, args["object_id"]), args["source"], args["target"])
+            scene.set_component_selection(args["object_id"], "vertex", [left])
+            return (), {"object_id": args["object_id"], "vertex": left}
+
+        def collapse_selection(scene: Scene, args: Mapping[str, Any]):
+            left = poly_tools.collapse(editable_mesh(scene, args["object_id"]), args["mode"], args["indices"])
+            scene.set_component_selection(args["object_id"], args["mode"], left if args["mode"] == "vertex" else [])
+            return (), {"object_id": args["object_id"], "vertices": left}
+
+        def make_planar(scene: Scene, args: Mapping[str, Any]):
+            indices, places = poly_tools.planar(scene._object(args["object_id"]).mesh, args["mode"], args["indices"],
+                                                args.get("axis"))
+            scene.set_component_positions(args["object_id"], indices, places)
+            return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
+
+        def relax_mesh(scene: Scene, args: Mapping[str, Any]):
+            indices, places = poly_tools.relaxed(
+                scene._object(args["object_id"]).mesh, args["vertex_indices"], args.get("amount", 0.5),
+                args.get("iterations", 1), args.get("hold_boundary", True))
+            scene.set_component_positions(args["object_id"], indices, places)
+            return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
+
         def select_open_boundaries(scene: Scene, args: Mapping[str, Any]):
             edges = scene.select_open_boundary_edges(args["object_id"])
             return (), {"object_id": args["object_id"],
@@ -2153,6 +2209,16 @@ class OperationEngine:
             ("invert_selection", set(), set(), invert_selection, ()),
             ("select_connected_element", {"object_id", "face_indices"}, set(), select_connected_element, ()),
             ("select_edge_loop", {"object_id", "edges"}, set(), select_edge_loop, ()),
+            ("select_edge_ring", {"object_id", "edges"}, set(), select_edge_ring, ()),
+            ("grow_selection", set(), set(), grow_selection, ()),
+            ("shrink_selection", set(), set(), shrink_selection, ()),
+            ("connect_edges", {"object_id", "edges"}, {"segments", "pinch", "slide"}, connect_edges, ("object_id",)),
+            ("connect_vertices", {"object_id", "vertex_indices"}, set(), connect_vertices, ("object_id",)),
+            ("target_weld", {"object_id", "source", "target"}, set(), target_weld, ("object_id",)),
+            ("collapse_selection", {"object_id", "mode", "indices"}, set(), collapse_selection, ("object_id",)),
+            ("make_planar", {"object_id", "mode", "indices"}, {"axis"}, make_planar, ("object_id",)),
+            ("relax_mesh", {"object_id", "vertex_indices"}, {"amount", "iterations", "hold_boundary"}, relax_mesh,
+             ("object_id",)),
             ("select_open_boundaries", {"object_id"}, set(), select_open_boundaries, ()),
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),

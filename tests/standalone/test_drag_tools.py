@@ -236,14 +236,15 @@ class DragToolWindowTests(unittest.TestCase):
 
     def test_each_level_shows_its_own_buttons(self):
         row, pulls = self.window.tool_row, self.window.tool_row.pulls
-        for level, shown in (("object", set()), ("vertex", set()), ("edge", {"chamfer"}), ("border", {"chamfer"}),
+        for level, shown in (("object", set()), ("vertex", {"target"}), ("edge", {"chamfer", "connect"}),
+                             ("border", {"chamfer", "connect"}),
                              ("face", {"extrude", "inset", "bevel"}), ("element", {"extrude", "inset", "bevel"})):
             with self.subTest(level):
                 self.window.set_edit_level(level)
                 self.assertEqual(shown, {tool for tool, button in pulls.items() if not button.isHidden()})
                 self.assertEqual(level != "object", row.copy.isHidden())
         room = row.fontMetrics().horizontalAdvance("n" * 130)  # the row must not force the window to be wide
-        for level, tools in (("face", ("extrude", "inset", "bevel")), ("edge", ("chamfer",))):
+        for level, tools in (("face", ("extrude", "inset", "bevel")), ("edge", ("chamfer",)), ("vertex", ("target",))):
             self.window.set_edit_level(level)
             self.assertLessEqual(row.minimumSizeHint().width(), room)
             for tool in tools:

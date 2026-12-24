@@ -17,6 +17,8 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from .groups import selection_target
 from .line_models import LEAST, lathe_places, surface_maker, with_maker
 from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
+from .poly_tool_panels import TargetWeld
+from .poly_tools import connect_edges, edge_places, slide_room
 from .shape_drawing import _START, _size, _travel_along
 from .splines import curves
 from .sweeps import CUSTOM, measure, resized, sweep_places
@@ -35,6 +37,9 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
               "Drag the orange arrow for the height. Then drag the orange square to make the end smaller or larger."),
     "chamfer": ("Chamfer", "edge", "Cut off or round the selected edges",
                 "Drag the orange square away from the edge, or drag any edge up."),
+    "connect": ("Connect", "edge", "Put new edges between the selected ones. Ring selects edges that fit together",
+                "Drag the orange square to slide the new edges. Segments sets how many there are."),
+    "target": ("Target Weld", "vertex", "Join two points", "Drag a point onto another one, or click one and then the other."),
     "raise": ("Extrude", "object", "Give this line a height, so it becomes a model",
               "Drag the orange arrow. The line stays, so you can still change its points and size."),
     "lathe": ("Lathe", "object", "Spin this line around an axis, for vases, glasses and table legs",
@@ -44,9 +49,9 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
 }
 _FOR_LINES = ("raise", "lathe", "sweep")
 _MAKERS = {"amount": "extrude", "axis": "lathe", "degrees": "lathe", "size": "sweep", "angle": "sweep"}
-_KEPT = ("amount", "degrees", "size", "angle")  # these start from the value they have
+_KEPT = ("amount", "degrees", "size", "angle", "slide")  # these start from the value they have
 _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer",
-          "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle"}
+          "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide"}
 _ARROWS = ("extrude", "height", "amount")
 
 
@@ -59,12 +64,20 @@ class DragTools:
         self.separate = False
         self.picking = False  # the next click chooses the section of Sweep
         self.drag = None
-        self._last = None  # the newest Bevel, while its outline can still be changed
+        self._last = None  # the newest Bevel or Connect, while it can still be changed
+        self.segments, self.pinch = 1, 0.0  # of Connect
+        self.weld = TargetWeld(window)
 
     # -- choosing ---------------------------------------------------------
 
     def fits(self, tool: str) -> bool:
-        return self.window.scene.selection_mode == TOOLS[tool][1] and (tool not in _FOR_LINES or self._line() is not None)
+        scene = self.window.scene
+        if scene.selection_mode != TOOLS[tool][1]:
+            return False
+        if tool == "target":  # lines have points of their own kind
+            obj = scene.objects.get(scene.component_object_id)
+            return obj is not None and obj.spline is None
+        return tool not in _FOR_LINES or self._line() is not None
 
     def _line(self):
         """The selected line, or ``None``."""
@@ -74,6 +87,9 @@ class DragTools:
 
     def toggle(self, tool: str):
         wanted = None if self.tool == tool else tool
+        if tool == "connect":
+            self._connect_now(wanted is None)
+            return
         self.window._leave_view_tools()
         line = self._line()
         if wanted in _FOR_LINES and line is not None:
@@ -83,6 +99,44 @@ class DragTools:
                 if self.window._run(f"{wanted}_spline", {"object_id": line.id}) is None:
                     return
         self.set_tool(wanted)
+
+    # -- Connect -------------------------------------------------------------
+
+    def _connect_now(self, was_on: bool):
+        """The button: connect the selected edges, and leave a square to slide the new ones."""
+        fresh, edges = self._last is None, list(self.window.scene.selected_edges)
+        self.window._leave_view_tools()
+        if was_on and not (fresh and edges):
+            return
+        if not edges:
+            self.window.report_error("Select two or more edges of the same polygon first. Ring selects edges that fit together.")
+            return
+        obj = self.window.scene.objects.get(self.window.scene.component_object_id)
+        if obj is not None and self._connect(obj, replace(obj.mesh), edges, 0.0):
+            last = self._last
+            self.set_tool("connect")
+            self._last = last
+            self.window._refresh_transform_preview()
+
+    def _connect(self, obj, base, edges, slide: float) -> bool:
+        result = self.window._run("connect_edges", {"object_id": obj.id, "edges": [list(edge) for edge in edges],
+                                                    "segments": self.segments, "pinch": self.pinch, "slide": slide})
+        self._last = None
+        if result is None:
+            return False
+        self._last = {"mesh": base, "parts": edges, "slide": slide, "generation": self.window.engine.generation,
+                      "made": list(self.window.scene.selected_edges)}
+        return True
+
+    def set_connect(self, segments: int | None = None, pinch: float | None = None):
+        """Change the newest Connect, or how the next one starts."""
+        self.segments = self.segments if segments is None else segments
+        self.pinch = self.pinch if pinch is None else pinch
+        last, obj = self._last, self._parts()[0]
+        if self.tool == "connect" and last is not None and obj is not None:
+            self.window.engine.undo()
+            self._connect(self.window.scene.objects[obj.id], last["mesh"], last["parts"], last["slide"])
+            self.window._refresh_transform_preview()
 
     # -- the section of Sweep ----------------------------------------------
 
@@ -135,6 +189,7 @@ class DragTools:
             return
         self.cancel()
         self._pick(False)
+        self.weld.clear()
         self.tool, self._last = tool, None
         for canvas in self.window._canvases.values():
             canvas._edit_gizmos.hover = None
@@ -153,6 +208,8 @@ class DragTools:
             self.set_tool(None)
         if self._last is not None and self._last["generation"] != self.window.engine.generation:
             self._last = None
+        if self.tool == "connect" and self._last is not None and self.window.scene.selected_edges != self._last["made"]:
+            self._last = None  # other edges were selected
 
     # -- handles ----------------------------------------------------------
 
@@ -164,13 +221,13 @@ class DragTools:
         obj = scene.objects.get(scene.component_object_id)
         if obj is None or self.tool is None or not self.fits(self.tool):
             return None, []
-        return obj, list(scene.selected_edges if self.tool == "chamfer" else scene.selected_face_indices)
+        return obj, list(scene.selected_edges if TOOLS[self.tool][1] == "edge" else scene.selected_face_indices)
 
     def _places(self):
         """Return [(what it changes, place, direction)] in the object's own space. Moving along
         ``direction`` by its length changes the value by one."""
         obj, parts = self._parts()
-        if not parts:
+        if not parts or self.tool == "target":
             return []
         points, faces = obj.mesh.vertices, obj.mesh.faces
         if self.tool == "raise":  # in the middle of the end that moves
@@ -186,6 +243,13 @@ class DragTools:
             return [("axis", found["axis"], found["across"]), ("degrees", found["corner"], found["turn"])]
         if self.tool == "sweep":
             return sweep_places(obj)["handles"] if self._made(obj, "sweep") else []
+        if self.tool == "connect":
+            if self._last is None:
+                return []
+            start, end = (self._last["mesh"].vertices[index] for index in self._last["parts"][0])
+            room, along = slide_room(edge_places(self.segments, self.pinch)), _sub(end, start)
+            return [("slide", _add(start, along, 0.5 + room * self._last["slide"]),
+                     tuple(part * room for part in along))]
         if self.tool == "chamfer":
             edge = parts[-1]
             middle = tuple((points[edge[0]][i] + points[edge[1]][i]) / 2.0 for i in range(3))
@@ -284,6 +348,12 @@ class DragTools:
 
     def press(self, canvas, point: QPointF) -> bool:
         """Start on a handle, or on a polygon or edge, which is selected first when needed."""
+        if self.tool == "target":
+            used = self.weld.press(canvas, point)
+            if self.weld.start is not None:
+                self.drag = {"canvas": canvas, "what": "target", "moving": False}
+            canvas.update()
+            return used
         what = None if self.picking else self.handle_at(canvas, point)
         if what is not None:
             self._begin(canvas, what, point, True)
@@ -297,6 +367,9 @@ class DragTools:
             return False
         if self.picking:
             self._picked(hit if isinstance(hit, str) else hit[0])
+            return True
+        if self.tool == "connect":  # choose other edges, then click Connect again
+            canvas._select_at(point)
             return True
         if self.tool in _FOR_LINES:
             if selection_target(scene, hit) != selection_target(scene, scene.active_object_id):
@@ -330,8 +403,10 @@ class DragTools:
         base, height = obj.mesh, 0.0
         if what == "outline":
             base, parts, height = self._last["mesh"], self._last["parts"], self._last["height"]
-        begin = self._last["outline"] if what == "outline" else 0.0
-        if what in _KEPT:
+        elif what == "slide":
+            base, parts = self._last["mesh"], self._last["parts"]
+        begin = self._last["outline"] if what == "outline" else self._last["slide"] if what == "slide" else 0.0
+        if what in _KEPT and what != "slide":
             settings = self._made(obj, _MAKERS[what]) or {}
             begin = settings[measure(settings)] if what == "size" else settings.get(what, 0.0)
         self.drag = {"canvas": canvas, "what": what, "modifiers": obj.modifiers, "start": point, "world": found[3], "along": found[4],
@@ -363,6 +438,9 @@ class DragTools:
             return "lathe_spline", {**target, "axis": self._axis(value)}
         if what in ("size", "angle"):
             return "sweep_spline", {**target, **self._section_change(value)}
+        if what == "slide":
+            return "connect_edges", {**target, "edges": [list(edge) for edge in drag["parts"]],
+                                     "segments": self.segments, "pinch": self.pinch, "slide": value}
         if what == "chamfer":
             return ("bevel_selected_edges", {**target, "edges": [list(edge) for edge in drag["parts"]], "width": value,
                                              "segments": self.window.bevel_segments.value()}) if value > 0.0 else None
@@ -392,7 +470,9 @@ class DragTools:
             return mesh
         settings = request[1]
         try:
-            if request[0] == "bevel_selected_edges":
+            if request[0] == "connect_edges":
+                connect_edges(mesh, self.drag["parts"], self.segments, self.pinch, value)
+            elif request[0] == "bevel_selected_edges":
                 mesh.bevel_selected_edges(list(self.drag["parts"]), settings["width"], settings["segments"])
             else:
                 mesh.bevel_faces(settings["face_indices"], settings["height"], settings["outline"],
@@ -404,6 +484,9 @@ class DragTools:
 
     def move(self, point: QPointF):
         drag, window = self.drag, self.window
+        if drag["what"] == "target":
+            self.weld.move(point)
+            return
         if not drag["moving"]:
             away = point - drag["start"]
             if math.hypot(away.x(), away.y()) < _START:
@@ -414,6 +497,8 @@ class DragTools:
             step = window.angle_step.value() if window.angle_snap.isChecked() else 1.0
             value = round(value / step) * step
             value = min(360.0, max(1.0, value)) if drag["what"] == "degrees" else (value + 180.0) % 360.0 - 180.0
+        elif drag["what"] == "slide":
+            value = min(1.0, max(-1.0, value))
         elif window.snap_toggle.isChecked() and not self._in_percent():
             value = window.snapping.step(value)
         if drag["what"] == "size":  # never thinner than a tenth of a millimeter, or one percent
@@ -460,10 +545,19 @@ class DragTools:
     def finish(self):
         """Apply what the preview shows, as one undo step."""
         drag, window = self.drag, self.window
+        if drag["what"] == "target":
+            self.drag = None
+            self.weld.finish()
+            return
         self._restore()
         request = self._request(drag["value"]) if drag["moving"] and drag["value"] != drag["begin"] else None
         self.drag = None
         if request is None:
+            window._refresh_transform_preview()
+            return
+        if drag["what"] == "slide":
+            window.engine.undo()
+            self._connect(window.scene.objects[drag["object"].id], drag["base"], drag["parts"], drag["value"])
             window._refresh_transform_preview()
             return
         base = replace(drag["base"])  # the operation changes the mesh object itself
@@ -481,7 +575,10 @@ class DragTools:
     def cancel(self) -> bool:
         if self.drag is None:
             return False
-        self._restore()
+        if self.drag["what"] == "target":
+            self.weld.clear()
+        else:
+            self._restore()
         self.drag = None
         self.window._refresh_transform_preview()
         return True
@@ -496,6 +593,8 @@ class DragTools:
             return f"Degrees {drag['value']:.0f}\u00b0"
         if drag["what"] == "angle":
             return f"Angle {drag['value']:.0f}\u00b0"
+        if drag["what"] == "slide":
+            return f"Slide {100.0 * drag['value']:.0f}"
         if self._in_percent():
             return f"Size {100.0 * drag['value']:.0f}%"
         value = drag["value"] / window._unit_to_meters(window.display_unit)
@@ -518,6 +617,9 @@ class DragTools:
     def draw(self, painter: QPainter, canvas, hover, pill):
         drag = self.drag
         self._draw_axis(painter, canvas)
+        if self.tool == "target":
+            self.weld.draw(painter, canvas, pill)
+            return
         if drag is not None:
             if drag["moving"] and drag["canvas"] is canvas:
                 spot = project_world_point(canvas.state, *_size(canvas), drag["world"])

@@ -85,6 +85,7 @@ from .collada_export import (
     _collada_controller_review_approved,
 )
 from .operations import OperationEngine, OperationRequest
+from .poly_tool_panels import PolyPanel, PolyTools
 from .preferences import DEFAULTS as PREFERENCE_DEFAULTS, Preferences
 from .scene import Scene
 from .sweep_tools import SweepPanel
@@ -1281,6 +1282,7 @@ class NexusMainWindow(QMainWindow):
         self.group_tools = GroupTools(self)
         self.attach_tools = AttachTools(self)
         self.drag_tools = DragTools(self)
+        self.poly_tools = PolyTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -3819,6 +3821,8 @@ class NexusMainWindow(QMainWindow):
             edit_level_buttons.addWidget(button, index // 3, index % 3)
         edit_level_layout.addLayout(edit_level_buttons)
         layout.addWidget(CollapsibleSection("Edit Level", edit_level, expanded=True))
+        self.poly_panel = PolyPanel(self)
+        layout.addWidget(CollapsibleSection("Polygon Tools", self.poly_panel, expanded=True))
         layout.addWidget(CollapsibleSection("Attach and Detach", self.attach_tools.panel(), expanded=True))
         self.smoothing_panel = SmoothingPanel(self)
         layout.addWidget(CollapsibleSection("Smoothing Groups", self.smoothing_panel, expanded=True))
@@ -4061,10 +4065,6 @@ class NexusMainWindow(QMainWindow):
         select_borders.setToolTip("Select every mesh edge used by exactly one polygon.")
         select_borders.clicked.connect(self.select_open_borders)
         vertex_layout.addWidget(select_borders)
-        select_loop = QPushButton("Select Edge Loop")
-        select_loop.setToolTip("Continue selected edges through opposite edges of adjacent quad polygons")
-        select_loop.clicked.connect(self.select_edge_loop)
-        vertex_layout.addWidget(select_loop)
         self.loop_cut_factor = self._number(0.5, 0.001, 0.999)
         loop_cut_row = QHBoxLayout()
         loop_cut_row.addWidget(QLabel("Cut position"))
@@ -10224,6 +10224,7 @@ class NexusMainWindow(QMainWindow):
         self.group_tools.refresh()
         self.attach_tools.refresh()
         self.drag_tools.refresh()
+        self.poly_panel.refresh()
         self.line_tools.refresh()
         self.line_panel.refresh()
         self._refresh_tool_row()
@@ -11736,19 +11737,6 @@ class NexusMainWindow(QMainWindow):
             message = (f"Selected {count} open border edge{'s' if count != 1 else ''}"
                        if count else "Mesh has no open borders")
             self.statusBar().showMessage(message, 4000)
-
-    def select_edge_loop(self):
-        obj = self.active_object()
-        if obj is None or self.scene.selection_mode != "edge" or not self.scene.selected_edges:
-            self.report_error("Select one or more mesh edges first.")
-            return
-        result = self._run("select_edge_loop", {
-            "object_id": obj.id, "edges": [list(edge) for edge in self.scene.selected_edges],
-        })
-        if result is not None:
-            self.statusBar().showMessage(
-                f"Selected edge loop ({result.details['selected_count']} edges)", 4000,
-            )
 
     def knife_cut_selected_face(self):
         obj = self.active_object()

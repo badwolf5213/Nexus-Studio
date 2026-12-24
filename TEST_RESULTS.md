@@ -1,5 +1,18 @@
 # Test results
 
+## Everyday polygon tools (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **894 run, 894 passed, 0 failed, 0 skipped**. 17 tests are new, in `test_poly_tools.py`.
+- Connect divided random edges on 60 boxes. Every model stayed closed with the same size, and texture layout, materials and smoothing stayed in place on a test grid.
+- Collapse and Target Weld were tried up to 400 times on random boxes. Every result was closed, and every refusal left the model unchanged.
+- Simulated clicks and drags for Connect, its Slide square, Segments and Pinch, Target Weld, and the Polygon Tools box. The result was checked by eye in hidden pictures.
+- On a surface of 40,000 polygons each tool took less than a second.
+- Corrected: Select Edge Loop selected the edges side by side, which is a ring. Loop now goes end to end, and Ring is its own button.
+- One older test changed: it lists the buttons of each level, and Connect and Target Weld are new there.
+- Not possible, with a message: changing the polygons of objects attached to a skeleton, and cloth.
+
+Nobody has tried this in the running app yet.
+
 ## Sweep for lines (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **877 run, 877 passed, 0 failed, 0 skipped**. 15 tests are new, in `test_sweeps.py`.

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from .drag_tools import TOOLS
 from .line_models import surface_maker
 from .line_tools import POINT_TYPES
+from .poly_tool_panels import SelectPanel, TidyPanel
 from .smoothing_tools import MODES
 from .snap_tools import SnapPanel
 from .sweep_tools import section_menu
@@ -118,6 +119,9 @@ class ToolRow(QWidget):
         self.attach = button("Attach", "Click other lines to make them part of this one. "
                              "A closed line inside another one becomes a hole",
                              lambda: window.attach_tools.set_on(not window.attach_tools.on))
+        self.select = panel_button("Select", "Make the selection larger or smaller, or follow a row of edges",
+                                   SelectPanel(window))
+        layout.addWidget(self.select)
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
                       for tool, (label, _mode, tip, todo) in TOOLS.items()}
         self.section = QToolButton()
@@ -132,6 +136,27 @@ class ToolRow(QWidget):
         self.separate.setToolTip("On: every polygon moves by itself. Off: polygons that touch move together")
         self.separate.toggled.connect(window.drag_tools.set_separate)
         layout.addWidget(self.separate)
+        self.connect_points = button("Connect", "Put an edge between two selected points of the same polygon",
+                                     window.poly_tools.connect, checkable=False)
+        self.tidy = panel_button("Tidy Up", "Collapse shrinks the selected part to one point, Make Planar flattens it, and "
+                                 "Relax evens out bumps",
+                                 TidyPanel(window))
+        layout.addWidget(self.tidy)
+        self.connect_segments = QSpinBox()
+        self.connect_segments.setRange(1, 64)
+        self.connect_segments.setPrefix("Segments ")
+        self.connect_segments.setToolTip("How many new edges there are between two selected ones")
+        self.connect_segments.setKeyboardTracking(False)
+        self.connect_segments.valueChanged.connect(lambda value: self._changed_connect(segments=value))
+        self.connect_pinch = QSpinBox()
+        self.connect_pinch.setRange(-100, 100)
+        self.connect_pinch.setSingleStep(5)
+        self.connect_pinch.setPrefix("Pinch ")
+        self.connect_pinch.setToolTip("Below zero brings the new edges closer together, above zero spreads them")
+        self.connect_pinch.setKeyboardTracking(False)
+        self.connect_pinch.valueChanged.connect(lambda value: self._changed_connect(pinch=value / 100.0))
+        layout.addWidget(self.connect_segments)
+        layout.addWidget(self.connect_pinch)
         self.segments = QSpinBox()
         self.segments.setRange(1, 16)
         self.segments.setPrefix("Segments ")
@@ -159,6 +184,23 @@ class ToolRow(QWidget):
         for box in (window.soft_enabled, window.angle_snap, window.percent_snap):
             box.toggled.connect(lambda _on: self.refresh())
         self.refresh()
+
+    def _changed_connect(self, **values):
+        self.window.drag_tools.set_connect(**values)
+        self.refresh()
+
+    def _refresh_parts(self, window, whole: bool, line_chosen: bool):
+        """The everyday tools for points, edges and polygons."""
+        tool, found = window.drag_tools.tool, window.poly_tools.selection()
+        shown = not whole and not line_chosen and tool is None and not window.shape_drawing.active
+        self.select.setVisible(shown or tool == "connect")
+        self.tidy.setVisible(shown)
+        self.connect_points.setVisible(shown and window.scene.selection_mode == "vertex")
+        self.connect_points.setEnabled(found is not None and len(found[2]) > 1)
+        self.connect_segments.setVisible(tool == "connect")
+        self.connect_pinch.setVisible(tool == "connect" and window.drag_tools.segments > 1)
+        for panel in (self.select, self.tidy):
+            panel.menu().actions()[0].defaultWidget().refresh()
 
     def _close_line(self):
         pen = self.window.shape_drawing.pen
@@ -202,6 +244,7 @@ class ToolRow(QWidget):
         maker = surface_maker(window.line_tools.chosen(), "sweep") if sweeping and line_chosen else None
         name = maker["parameters"]["section"] if maker else ""
         self.section.setText(f"Section: {SECTIONS[name][0] if name in SECTIONS else 'Your Own'}")
+        self._refresh_parts(window, whole, line_chosen)
         self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
         self.segments.setVisible(window.drag_tools.tool == "chamfer")
         for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
@@ -211,7 +254,7 @@ class ToolRow(QWidget):
             self.percent.setVisible(False)
         self.attach.setVisible(line_chosen and whole and not drawing and window.drag_tools.tool is None)
         self.attach.setChecked(window.attach_tools.on)
-        if drawing or editing:  # the line's own buttons need the room; Snap Settings has these two as well
+        if drawing or not whole:  # the buttons of this level need the room; Snap Settings has these two as well
             self.angle.setVisible(drawing)
             self.percent.setVisible(False)
         self.copy.setVisible(whole and not drawing and not sweeping)

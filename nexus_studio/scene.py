@@ -5369,43 +5369,32 @@ class Scene:
         return result
 
     def select_edge_loop(self, object_id: str, seed_edges: list[tuple[int, int]]) -> list[tuple[int, int]]:
-        """Walk opposite edges through adjacent quads, stopping at poles and boundaries."""
-        mesh = self._object(object_id).mesh
-        if not isinstance(seed_edges, list) or not seed_edges:
-            raise SceneError("Select one or more edges to grow an edge loop")
-        edge_faces: dict[tuple[int, int], list[int]] = defaultdict(list)
-        for face_index, face in enumerate(mesh.faces):
-            for start, end in zip(face, face[1:] + face[:1]):
-                edge_faces[(min(start, end), max(start, end))].append(face_index)
-        pending = []
-        for edge in seed_edges:
-            if not isinstance(edge, (tuple, list)) or len(edge) != 2:
-                raise SceneError("Each edge-loop seed must contain two vertex indices")
-            if any(type(index) is not int for index in edge):
-                raise SceneError("Edge-loop vertex indices must be integers")
-            normalized = (min(edge), max(edge))
-            if normalized not in edge_faces:
-                raise SceneError("An edge-loop seed does not exist in the mesh")
-            pending.append(normalized)
-        selected = set(pending)
-        while pending:
-            edge = pending.pop()
-            for face_index in edge_faces[edge]:
-                face = mesh.faces[face_index]
-                if len(face) != 4:
-                    continue
-                for corner in range(4):
-                    current = (face[corner], face[(corner + 1) % 4])
-                    if (min(current), max(current)) == edge:
-                        opposite = (face[(corner + 2) % 4], face[(corner + 3) % 4])
-                        normalized = (min(opposite), max(opposite))
-                        if normalized not in selected:
-                            selected.add(normalized)
-                            pending.append(normalized)
-                        break
-        result = sorted(selected)
+        """Select the edges that follow each other end to end."""
+        from .poly_tools import edge_loop
+        result = edge_loop(self._object(object_id).mesh, seed_edges)
         self.set_component_selection(object_id, "edge", result)
         return result
+
+    def select_edge_ring(self, object_id: str, seed_edges: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        """Select the edges that lie side by side."""
+        from .poly_tools import edge_ring
+        result = edge_ring(self._object(object_id).mesh, seed_edges)
+        self.set_component_selection(object_id, "edge", result)
+        return result
+
+    def resize_selection(self, larger: bool) -> int:
+        """Grow or Shrink. Returns how many parts are selected now."""
+        from .poly_tools import grown, shrunk
+        obj = self.objects.get(self.component_object_id)
+        selected = {"vertex": self.selected_vertex_indices, "edge": self.selected_edges,
+                    "face": self.selected_face_indices}.get(self.selection_mode)
+        if obj is None or not selected:
+            raise SceneError("Select some points, edges or polygons first")
+        if obj.spline is not None:
+            raise SceneError("Grow and Shrink work on models, not on lines")
+        result = (grown if larger else shrunk)(obj.mesh, self.selection_mode, selected)
+        self.set_component_selection(obj.id, self.selection_mode, result)
+        return len(result)
 
     def select_open_boundary_edges(self, object_id: str) -> list[tuple[int, int]]:
         """Select mesh edges used by exactly one polygon."""
