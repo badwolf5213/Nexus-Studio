@@ -56,8 +56,13 @@ try {
     $sourceRevision = "Not embedded"
     $revisionOutput = & git -C $repo rev-parse --verify HEAD 2>$null
     if ($LASTEXITCODE -eq 0 -and $revisionOutput) { $sourceRevision = $revisionOutput.Trim() }
+    # Under "Stop", Windows PowerShell 5.1 turns redirected stderr into an error.
+    $ErrorActionPreference = "Continue"
+    $changedFiles = & git -C $repo status --porcelain -- nexus_studio build_files/standalone 2>$null
+    $ErrorActionPreference = "Stop"
     $buildMetadata = @{
         source_revision = $sourceRevision
+        source_modified = [bool]$changedFiles
         build_date = [DateTime]::UtcNow.ToString("o")
         software_graphics = $SoftwareGraphics.IsPresent
     } | ConvertTo-Json

@@ -91,7 +91,7 @@ from .source_documents import SourceDocument
 from .skeleton_import import SkeletonImportError, import_skeleton_file
 from .live_mesh import LiveMeshClient, LiveMeshError, capture_snapshot_source
 from .text_geometry import create_text_mesh
-from . import __version__
+from .build_version import full_version
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
     ViewportRenderError, _transform_point, _world_matrices, object_bounds, object_world_axes, object_world_origin,
@@ -9044,7 +9044,7 @@ class NexusMainWindow(QMainWindow):
         )
         build_date = os.environ.get("NEXUS_BUILD_DATE") or build_info.get("build_date", "Not embedded")
         details = (
-            f"Standalone development build\nVersion {__version__}\n"
+            f"Standalone development build\nVersion {full_version(docs_root)}\n"
             f"Source revision: {commit}\nBuild date: {build_date}\n"
             f"Platform: {platform.platform()}\nPython: {platform.python_version()}\n"
             f"Qt: {qVersion()}\n\n"
@@ -11922,9 +11922,9 @@ def main(argv: list[str] | None = None) -> int:
     surface_format.setVersion(2, 1)
     surface_format.setDepthBufferSize(24)
     QSurfaceFormat.setDefaultFormat(surface_format)
-    software_graphics = software_graphics_requested(
-        Path(__file__).resolve().parents[1], os.environ
-    )
+    build_info_directory = Path(__file__).resolve().parents[1]
+    version = full_version(build_info_directory)
+    software_graphics = software_graphics_requested(build_info_directory, os.environ)
     if software_graphics:
         # Must be set before QApplication exists. Used by diagnostic builds only.
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseSoftwareOpenGL)
@@ -11949,7 +11949,7 @@ def main(argv: list[str] | None = None) -> int:
     logger, _ = configure_diagnostics(log_directory)
     install_exception_logging(logger)
     logger.info("Nexus Studio standalone session started; version=%s platform=%s python=%s Qt=%s",
-                __version__, sys.platform, platform.python_version(), qVersion())
+                version, sys.platform, platform.python_version(), qVersion())
     logger.info("Viewport graphics mode: %s",
                 "software OpenGL (graphics driver bypassed)" if software_graphics else "graphics driver")
     application.aboutToQuit.connect(lambda: logger.info("Nexus Studio standalone session ended"))
@@ -11983,7 +11983,7 @@ def main(argv: list[str] | None = None) -> int:
             painter.setPen(QColor("#a9bdc8"))
             painter.drawText(splash_pixmap.rect().adjusted(0, 0, -24, -18),
                              Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignBottom,
-                             f"Version {__version__}")
+                             f"Version {version}")
             painter.end()
             splash = QSplashScreen(splash_pixmap, Qt.WindowType.WindowStaysOnTopHint)
             splash.show()

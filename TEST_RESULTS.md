@@ -19,7 +19,7 @@ Hidden timing on the same laptop, software graphics, before and after:
 The rigged rows use `Ruth2v4Dev_PartialLindenSkeleton (1).blend`. Their "before" was measured after the other changes in this section, so it shows only the imported-skin part. The imported-skin reports and bone table matched the previous code in all 21 comparisons on that file, including after a move and an undo. Hidden runs clicked through the list, checkboxes, view, tabs and modes on both avatar files without a crash.
 
 - New and old drawing data were byte-for-byte equal, apart from edge order, for primitives, bent and concave polygons, modifiers, selections, textures, weights and fit colors.
-- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **635 run, 635 passed, 0 failed, 0 skipped**.
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **637 run, 637 passed, 0 failed, 0 skipped**.
 
 These changes are not in a build yet. The new controls and the speed have not been checked in the running app.
 

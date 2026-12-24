@@ -26,7 +26,9 @@ zip and its SHA-256 checksum with the build. It does not publish a release or ma
 
 ## Making a build
 
-1. Raise `__version__` in `nexus_studio/__init__.py` by one, so the splash screen shows which build is open.
+1. Check `__version__` in `nexus_studio/__init__.py`. Versions are `release.feature.bugfix.commit`: raise the
+   second number for a feature, the third for a bug fix or minor update. The build adds the Git commit ID,
+   for example `0.1.59.5fbf3808`, and the splash screen and zip name show all four parts.
 2. Press **Build with Parameters**. `SOFTWARE_GRAPHICS` makes a build whose 3D views skip the graphics card.
 3. Download the zip from the finished build.
 

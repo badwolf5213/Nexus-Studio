@@ -20,11 +20,6 @@ if ((Test-Path -LiteralPath $output) -and (Get-ChildItem -LiteralPath $output -F
 }
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 
-$versionFile = Get-Content -LiteralPath (Join-Path $repo "nexus_studio\__init__.py") -Raw
-if ($versionFile -notmatch '__version__ = "(\d+\.\d+\.\d+)"') { throw "The Nexus version number was not found." }
-$name = "Nexus-Studio-$($Matches[1])-Test-Build-$BuildNumber"
-if ($SoftwareGraphics) { $name += "-Safe-Graphics" }
-
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("Nexus-Portable-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
@@ -50,6 +45,12 @@ try {
 
     $built = Join-Path $work "built"
     & (Join-Path $PSScriptRoot "build-standalone.ps1") -Python $Python -OutputRoot $built -SoftwareGraphics:$SoftwareGraphics
+    $info = Get-ChildItem -LiteralPath $built -Recurse -Filter "nexus-build-info.json" | Select-Object -First 1
+    if (-not $info) { throw "The build information is missing from the finished app." }
+    $version = & $Python -c "import sys; sys.path.insert(0, sys.argv[1]); from nexus_studio.build_version import full_version; print(full_version(sys.argv[2]))" $repo $info.DirectoryName
+    if ($LASTEXITCODE -ne 0 -or -not $version) { throw "The Nexus version number was not found." }
+    $name = "Nexus-Studio-$version-Test-Build-$BuildNumber"
+    if ($SoftwareGraphics) { $name += "-Safe-Graphics" }
     $package = Join-Path $work $name
     Move-Item -LiteralPath (Join-Path $built "NexusStudio") -Destination $package
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "portable-start-here.txt") -Destination (Join-Path $package "START HERE.txt")
