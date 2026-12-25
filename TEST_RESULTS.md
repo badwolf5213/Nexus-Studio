@@ -1,5 +1,16 @@
 # Test results
 
+## Roofs (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,300 run, 1,300 passed, 0 failed, 0 skipped**. 17 tests are new, in `test_roofs.py`.
+- Ridges, hips and valleys: every slope is flat and together they cover the outline exactly once, for eight fixed and 60 random outlines. Separate runs outside the suite checked about 11,000 more (rooms with right angles, crooked and round ones) without a failure.
+- Every roof is closed in all four kinds, turned each way, with and without overhang; known heights and volumes.
+- Roofs on rooms follow height, thickness, undo, redo, copies and moved rooms, and stop following when they are edited.
+- With the mouse in a hidden window: clicking a room, drawing a roof beside it, dragging the Slope and Overhang squares, and the settings in the Modify tab.
+- Eight houses were checked by eye in pictures with exact depth, from two sides. The simple drawing used without a graphics card shows dark stripes on large slopes; those are not in the model.
+
+Nobody has tried this in the running app or on a graphics card, or looked at a roof in-world.
+
 ## Stairs and railings (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,283 run, 1,283 passed, 0 failed, 0 skipped**. 22 tests are new, in `test_stairs.py`.

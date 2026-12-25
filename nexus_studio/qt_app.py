@@ -84,9 +84,10 @@ from .smoothing_tools import SmoothingPanel, SmoothingTools
 from .layer_tools import LayerPanel
 from .layers import frozen_object_ids, how_to_unfreeze, layer_of
 from .line_tools import LinePanel, LineTools, line_weights
+from .roof_tools import RoofBox, RoofPanel
 from .stair_tools import RailingPanel, StairBox
 from .wall_tools import WallBox, WallPanel
-from .walls import shown_scene as with_openings, together
+from .walls import fittings_in, openings_in, shown_scene as with_openings, together
 from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box, font_box
 from .soft_selection import (
     SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
@@ -3532,6 +3533,8 @@ class NexusMainWindow(QMainWindow):
         layout.addWidget(CollapsibleSection.from_group(splines, expanded=True))
         self.wall_box = WallBox(self)
         layout.addWidget(CollapsibleSection.from_group(self.wall_box, expanded=True))
+        self.roof_box = RoofBox(self)
+        layout.addWidget(CollapsibleSection.from_group(self.roof_box, expanded=True))
         self.stair_box = StairBox(self)
         layout.addWidget(CollapsibleSection.from_group(self.stair_box, expanded=True))
         line_group = QGroupBox("Straight Tube")
@@ -3714,13 +3717,14 @@ class NexusMainWindow(QMainWindow):
         self.loft_panel.refresh()
         self.wall_panel.refresh()
         self.railing_panel.refresh()
+        self.roof_panel.refresh()
         self.deform_panel.refresh()
         self.symmetry_panel.refresh()
         self.ffd_panel.refresh()
         self.modifier_form.setRowVisible(self.edit_poly_note, chosen is not None and chosen["type"] == "edit_poly")
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
-        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "wall", "railing", "symmetry", "ffd", *DEFORMS))  # these work at once
+        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "wall", "railing", "roof", "symmetry", "ffd", *DEFORMS))  # these work at once
         if self.drag_tools.tool in (*DEFORMS, "symmetry", "ffd"):  # another one of the same kind may be chosen now
             self._refresh_tool_row()
         if modifier is None:
@@ -3793,6 +3797,12 @@ class NexusMainWindow(QMainWindow):
                 self._run("wall_spline", {"object_id": obj.id})
             else:
                 self.report_error("This line already is a Wall. Choose it in the list above to change it.")
+            return
+        if kind == "roof":
+            if surface_maker(obj, "roof") is None:
+                self._run("roof_spline", {"object_id": obj.id})
+            else:
+                self.report_error("This line already is a Roof. Choose it in the list above to change it.")
             return
         if kind == "railing":
             if surface_maker(obj, "railing") is None:
@@ -3907,7 +3917,7 @@ class NexusMainWindow(QMainWindow):
                              *((label, kind) for kind, label in DEFORM_NAMES.items()), ("FFD (cage)", "ffd"),
                              ("Extrude (lines)", "extrude"),
                              ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep"),
-                             ("Loft (lines)", "loft"), ("Wall (lines)", "wall"), ("Railing (lines)", "railing")):
+                             ("Loft (lines)", "loft"), ("Wall (lines)", "wall"), ("Railing (lines)", "railing"), ("Roof (closed lines)", "roof")):
             self.modifier_type.addItem(label, value)
         add_row.addWidget(self.modifier_type, 1)
         add_modifier = QPushButton("Add")
@@ -4009,6 +4019,8 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.wall_panel)
         self.railing_panel = RailingPanel(self)
         modifier_form.addRow(self.railing_panel)
+        self.roof_panel = RoofPanel(self)
+        modifier_form.addRow(self.roof_panel)
         self.deform_panel = DeformPanel(self)
         modifier_form.addRow(self.deform_panel)
         self.symmetry_panel = SymmetryPanel(self)
@@ -4021,7 +4033,7 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.edit_poly_note)
         self.modifier_form = modifier_form
         kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
-                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), ("wall",), ("railing",), tuple(DEFORMS),
+                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), ("wall",), ("railing",), ("roof",), tuple(DEFORMS),
                  ("symmetry",), ("ffd",))
         self.modifier_rows = tuple(enumerate(kinds))
         modifier_layout.addLayout(modifier_form)
@@ -10955,7 +10967,9 @@ class NexusMainWindow(QMainWindow):
             count = len(contents_of(self.scene, [object_id]))
             question = f"Delete the group {obj.name!r} and the {count} object{'' if count == 1 else 's'} in it?"
         elif surface_maker(obj, "wall") is not None and len(together(self.scene, [object_id])) > 1:
-            question = f"Delete {obj.name!r} with its doors and windows?"
+            roofed = [item for item in fittings_in(self.scene, object_id) if self.scene.objects[item].opening is None]
+            parts = [*(["its doors and windows"] if openings_in(self.scene, object_id) else []), *(["its roof"] if roofed else [])]
+            question = f"Delete {obj.name!r} with {' and '.join(parts)}?"
         if QMessageBox.question(self, "Delete Object", question) == QMessageBox.StandardButton.Yes:
             self._run("delete_object", {"object_id": object_id})
 
@@ -10986,6 +11000,8 @@ class NexusMainWindow(QMainWindow):
                 menu.addAction("Wall", lambda: self._run("wall_spline", {"object_id": object_id}))
             if surface_maker(obj, "railing") is None:
                 menu.addAction("Railing", lambda: self._run("railing_spline", {"object_id": object_id}))
+            if obj.spline["closed"] and surface_maker(obj, "roof") is None:
+                menu.addAction("Roof", lambda: self._run("roof_spline", {"object_id": object_id}))
             if "parts" in obj.spline:
                 menu.addAction("Separate Lines", lambda: self._run("separate_pieces", {"object_id": object_id}))
             if not is_flat(obj):
@@ -11597,7 +11613,7 @@ class NexusMainWindow(QMainWindow):
         """Return the name for a new shape and whether Nexus made it up."""
         entered = self.create_name.text().strip() or "Object"
         # A name Nexus made up in an earlier session is not one the user chose.
-        made_up = re.fullmatch(rf"({'|'.join(map(shape_name, (*SHAPES, 'line', 'wall', 'railing')))})_\d{{3,}}", entered, re.IGNORECASE)
+        made_up = re.fullmatch(rf"({'|'.join(map(shape_name, (*SHAPES, 'line', 'wall', 'railing', 'roof')))})_\d{{3,}}", entered, re.IGNORECASE)
         if entered not in ("Object", self._last_generated_create_name) and not made_up:
             return entered, False
         taken = {obj.name for obj in self.scene.objects.values()}

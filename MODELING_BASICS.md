@@ -77,5 +77,5 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] LOD models, physics shapes and a land impact estimate: one click in the Utilities tab
 - [x] Walls, doors and windows: draw a room, then click doors and windows onto it. The wall opens by itself
 - [x] Stairs and railings: straight, L-shaped, U-shaped and spiral stairs, and railings along a line or a staircase
-- [ ] Roofs
+- [x] Roofs: gable, hip, shed and flat. Click a room and the roof fits it and follows it
 - [ ] FBX import and export

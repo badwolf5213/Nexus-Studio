@@ -67,7 +67,19 @@ A door or window is a starter shape (`OPENINGS` in `shapes.py`) that is a child 
 
 Openings are rectangles. Walls are upright and equally high everywhere. Two walls that meet as separate objects run into each other; draw rooms as one line for clean corners.
 
-Not there yet: roofs, gables, round-topped openings, and joining separate walls.
+Not there yet: round-topped openings, and joining separate walls.
+
+## Roofs (2026-12-25)
+
+Roof is the seventh first modifier of a line, for closed lines. `roof_lines.py` finds the ridges, hips and valleys for any outline (the straight skeleton), `roofs.py` makes the closed pieces and links a roof to its wall, and `roof_tools.py` has the box in the Create tab, the squares and the Roof settings. No Qt in the first two.
+
+A roof on a room is a child of the wall and keeps the corners it got in its `outline` setting. `walls.refresh` gives it new ones when the wall changes. Once its points are edited or its pivot is moved it stops following; Follow the wall brings it back. `walls.fittings_in` lists the doors, windows and roof of a wall.
+
+A gable roof gets upright ends where a ridge ends at a side. Only rooms with four corners can turn the ridge. One roof has the same slope everywhere, and an outline can have 100 corners.
+
+3ds Max has no roof object, so there is nothing to compare with.
+
+Not there yet: dormers, holes for chimneys, and roofs with two slopes on one side, such as mansard and gambrel.
 
 ## Stairs and railings (2026-12-25)
 

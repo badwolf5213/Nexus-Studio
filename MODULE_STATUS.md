@@ -13,6 +13,7 @@
 | `ao_bake.py` | AO Map: a picture of the soft shadows, made with one click (2026-12-24) | Tested off-screen; not tried in the running app |
 | `walls.py`, `doors_windows.py`, `wall_tools.py` | Walls from lines, doors and windows that open their wall, placing and sizing them (2026-12-25) | Tested off-screen; not tried in the running app or in-world |
 | `stairs.py`, `railings.py`, `pieces.py`, `stair_tools.py` | Stairs of four kinds, railings along lines and stairs (2026-12-25) | Tested off-screen; not tried in the running app or in-world |
+| `roof_lines.py`, `roofs.py`, `roof_tools.py` | Gable, hip, shed and flat roofs that follow their room (2026-12-25) | Tested off-screen; not tried in the running app or in-world |
 | `simplify.py`, `upload_models.py`, `lod_tools.py` | LOD models, physics shapes, land impact estimate and the files for upload (2026-12-25) | Tested off-screen; files not tried in a Viewer; not tried in the running app |
 | `edit_levels.py` | Edit Poly: editing on top of other modifiers (2026-12-24) | Tested off-screen; not tried in the running app |
 | `cuts.py`, `cut_tools.py` | Cut across many polygons (2026-12-24) | Tested off-screen; not tried in the running app |

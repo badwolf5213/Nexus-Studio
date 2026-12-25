@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, railings, reference_pictures, splines, sweeps, symmetry, upload_models, uv_layouts, walls
+from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, walls
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -1119,6 +1119,14 @@ class OperationEngine:
             railings.railing_line(scene, **args)
             return (), {"object_id": args["object_id"]}
 
+        def roof_spline(scene: Scene, args: Mapping[str, Any]):
+            roofs.roof_line(scene, **args)
+            return (), {"object_id": args["object_id"]}
+
+        def create_roof(scene: Scene, args: Mapping[str, Any]):
+            made = roofs.create_roof(scene, args["wall_id"], args["name"], **args.get("settings", {}))
+            return (made,), {"object_name": scene.objects[made].name, "wall_id": args["wall_id"]}
+
         def create_opening(scene: Scene, args: Mapping[str, Any]):
             made = walls.create_opening(scene, **args)
             return (made,), {"object_name": scene.objects[made].name, "wall_id": args["wall_id"]}
@@ -1135,6 +1143,8 @@ class OperationEngine:
             obj = scene.add_shape(args["kind"], args["name"], args["settings"])
             obj.position = tuple(args.get("position", obj.position))
             obj.rotation_degrees = tuple(args.get("rotation_degrees", obj.rotation_degrees))
+            if "roof" in args:
+                roofs.roof_line(scene, obj.id, **args["roof"])
             return (obj.id,), {"object_name": obj.name}
 
         def set_shape(scene: Scene, args: Mapping[str, Any]):
@@ -2206,10 +2216,12 @@ class OperationEngine:
         for operation_id, required, optional, handler, targets in (
             ("create_box", {"name", "dimensions"}, set(), create_box, ()),
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
-            ("create_shape", {"kind", "name", "settings"}, {"position", "rotation_degrees"}, create_shape, ()),
+            ("create_shape", {"kind", "name", "settings"}, {"position", "rotation_degrees", "roof"}, create_shape, ()),
             ("wall_spline", {"object_id"}, {*line_models.DEFAULTS["wall"]} - {"openings", "direction"},
              wall_spline, ("object_id",)),
             ("railing_spline", {"object_id"}, {*railings.DEFAULTS} - {"direction"}, railing_spline, ("object_id",)),
+            ("roof_spline", {"object_id"}, {*roofs.DEFAULTS, "follow"} - {"direction", "outline"}, roof_spline, ("object_id",)),
+            ("create_roof", {"wall_id", "name"}, {"settings"}, create_roof, ("wall_id",)),
             ("create_opening", {"wall_id", "kind", "name", "settings", "part", "along", "bottom"}, {"side"},
              create_opening, ("wall_id",)),
             ("slide_opening", {"object_id", "wall_id", "part", "along", "bottom"}, {"side"},

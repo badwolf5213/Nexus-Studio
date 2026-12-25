@@ -69,7 +69,7 @@ The tools a 3ds Max user expects, in five stages. The full checklist is in `MODE
 ### Phase 3: Creator tools
 
 - [ ] Modeling and UVs: selective bevel (seam-aware unwrap is done)
-- [ ] Architectural tools: walls, doors, windows, stairs, roofs, railings, collision shapes
+- [x] Architectural tools: walls, doors, windows, stairs, roofs, railings, collision shapes
 - [ ] Texture Studio: layers, masks, recoloring, seamless repair, baked highlights and shadows, no PBR
 - [ ] LSL Script Editor: highlighting, autocomplete, function reference
 

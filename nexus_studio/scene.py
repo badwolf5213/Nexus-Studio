@@ -156,7 +156,7 @@ class MeshData:
             elif kind == "symmetry":
                 result = symmetrical(result, params)
             elif kind in LINE_MODIFIERS:
-                raise SceneError("Extrude, Lathe, Sweep, Loft, Wall and Railing work on a line, and one of them has to be its first modifier")
+                raise SceneError("Extrude, Lathe, Sweep, Loft, Wall, Railing and Roof work on a line, and one of them has to be its first modifier")
             else:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
         return result
@@ -4651,7 +4651,7 @@ class Scene:
             self._select_after_delete()
             return
         from .walls import together
-        fittings = together(self, [object_id])[1:]  # the doors and windows of a wall go with it
+        fittings = together(self, [object_id])[1:]  # the doors, windows and roof of a wall go with it
         if any(item in self.protected_components for item in fittings):
             raise SceneError("A door or window in this wall is protected and cannot be deleted")
         for item in reversed(fittings):

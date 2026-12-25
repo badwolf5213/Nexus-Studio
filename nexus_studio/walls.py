@@ -313,14 +313,21 @@ def openings_in(scene, wall_id: str) -> list[str]:
     return [item for item, obj in scene.objects.items() if obj.opening is not None and wall_of(scene, obj) == wall_id]
 
 
+def fittings_in(scene, wall_id: str) -> list[str]:
+    """The doors, windows and roof of a wall."""
+    from .roofs import follows
+    return [*openings_in(scene, wall_id),
+            *(item for item, obj in scene.objects.items() if follows(obj) and wall_of(scene, obj) == wall_id)]
+
+
 def together(scene, object_ids) -> list[str]:
-    """The same objects and everything that is copied and deleted with them: what is in a group, the doors
-    and windows of a wall, and the leaves of a door."""
+    """The same objects and everything that is copied and deleted with them: what is in a group, the doors,
+    windows and roof of a wall, and the leaves of a door."""
     from .groups import members, with_members
     result: dict[str, None] = {}
     for item in with_members(scene, object_ids):
         result[item] = None
-        for fitting in [item] if item in scene.objects and scene.objects[item].opening else openings_in(scene, item):
+        for fitting in [item] if item in scene.objects and scene.objects[item].opening else fittings_in(scene, item):
             result.update(dict.fromkeys((fitting, *members(scene, fitting))))
     return list(result)
 
@@ -378,10 +385,10 @@ def holes(scene, wall_id: str) -> list[list]:
 def _changed(scene):
     """(wall, its modifiers with the present openings) for every wall whose doors or windows moved.
 
-    Railings are here too, as a material they use can be gone."""
+    Railings and roofs are here too, as a material they use can be gone."""
     from .line_models import problem
     for item, obj in scene.objects.items():
-        if (obj.spline is None or not obj.modifiers or obj.modifiers[0]["type"] not in ("wall", "railing")
+        if (obj.spline is None or not obj.modifiers or obj.modifiers[0]["type"] not in ("wall", "railing", "roof")
                 or item in scene.protected_components):
             continue
         settings = obj.modifiers[0]["parameters"]
@@ -396,16 +403,21 @@ def _changed(scene):
 
 
 def refresh(scene) -> None:
-    """Let every wall follow its doors and windows."""
+    """Let every wall follow its doors and windows, and every roof its wall."""
+    from .roofs import refitted
     for item, modifiers in list(_changed(scene)):
         scene.objects[item].modifiers = modifiers
+    for item, made in list(refitted(scene)):
+        obj = scene.objects[item]
+        obj.modifiers, obj.mesh, obj.spline = made.modifiers, made.mesh, made.spline
 
 
 def shown_scene(scene):
     """The scene with walls that follow while something is still being dragged. The scene itself stays as it is."""
-    swapped = {}
+    from .roofs import refitted
+    swapped = dict(refitted(scene))
     for item, modifiers in _changed(scene):
-        swapped[item] = copy.copy(scene.objects[item])
+        swapped[item] = copy.copy(swapped.get(item, scene.objects[item]))
         swapped[item].modifiers = modifiers
     if not swapped:
         return scene

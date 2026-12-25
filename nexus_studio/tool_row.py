@@ -105,7 +105,7 @@ class ToolRow(QWidget):
 
         self.copy = button("Copy", "Click, then drag an arrow, ring or box to place a copy. "
                            "Shift + drag does the same.", window.toggle_copy_next)
-        self.size = button("Size", "Show orange squares that change the size of a starter shape, wall, door, window, staircase or railing",
+        self.size = button("Size", "Show orange squares that change the size of a starter shape, wall, door, window, staircase, railing or roof",
                            window.shape_sizer.toggle)
         self.undo_point = button("Undo Point", "Take back the last point of the line (Backspace)",
                                  lambda: window.drag_tools.cutter.undo_point() or window.shape_drawing.pen.undo_point(),

@@ -19,10 +19,10 @@ class Piece:
     groups: list = field(default_factory=list)
     known: dict = field(default_factory=dict)
 
-    def add(self, spots, part, layer=0, group=0):
+    def add(self, spots, part, layer=0, group=0, uv=None):
         """Add a polygon, counterclockwise from outside. Pieces of one ``layer`` share their points.
 
-        A list of layers gives every corner its own."""
+        A list of layers gives every corner its own. ``uv`` replaces the texture corners in meters."""
         numbers = []
         for spot, own in zip(spots, layer if isinstance(layer, list) else [layer] * len(spots)):
             key = (own, *(round(value, 9) for value in spot))
@@ -36,7 +36,7 @@ class Piece:
         main = max(range(3), key=lambda axis: abs(normal[axis]))
         way = math.copysign(1.0, normal[main])
         self.faces.append(tuple(numbers))
-        self.uvs.append([((way * y, z), (-way * x, z), (x, way * y))[main] for x, y, z in
+        self.uvs.append([tuple(map(float, spot)) for spot in uv] if uv else [((way * y, z), (-way * x, z), (x, way * y))[main] for x, y, z in
                          (tuple(map(float, spot)) for spot in spots)])
         self.parts.append(part)
         self.groups.append(group)

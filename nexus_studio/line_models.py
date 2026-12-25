@@ -23,6 +23,7 @@ from .ffd import moved as moved_ffd
 from .symmetry import moved as moved_symmetry
 from .splines import _segment_ends, controls, curve, curves, handles, parts_of, single
 from .railings import DEFAULTS as RAILING, moved as moved_railing, railed, settings_problem as railing_problem
+from .roofs import DEFAULTS as ROOF, moved as moved_roof, roofed, settings_problem as roof_problem
 from .walls import DEFAULTS as WALL, moved as moved_wall, settings_problem as wall_problem, walled
 
 LEAST = 1e-6  # shortest height in meters
@@ -46,9 +47,10 @@ DEFAULTS = {
              "flip": False, "cap_start": True, "cap_end": True, "mirror": False, "direction": [0.0, 0.0, 1.0]},
     "wall": WALL,
     "railing": RAILING,
+    "roof": ROOF,
 }
 NAMES = {"extrude": "Extrude", "lathe": "Lathe", "sweep": "Sweep", "loft": "Loft", "wall": "Wall",
-         "railing": "Railing"}
+         "railing": "Railing", "roof": "Roof"}
 
 
 def surface_maker(obj, kind: str | None = None) -> dict | None:
@@ -68,6 +70,8 @@ def shape_problem(kind: str, values) -> str | None:
         return wall_problem(values)
     if kind == "railing":
         return railing_problem(values)
+    if kind == "roof":
+        return roof_problem(values)
 
     def number(value):
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
@@ -97,7 +101,7 @@ def is_flat(obj) -> bool:
     return found is None or not found["enabled"]
 
 
-def with_maker(modifiers, kind: str, **settings) -> list[dict]:
+def with_maker(modifiers, kind: str, /, **settings) -> list[dict]:
     """The same modifiers with this surface maker switched on and first. It replaces another one."""
     rest = [item for item in modifiers if item["type"] not in DEFAULTS]
     old = next((item for item in modifiers if item["type"] == kind), None)
@@ -122,7 +126,7 @@ def problem(obj) -> str | None:
     if not makers:
         return f"{obj.name} is a line and has no surface. Use Extrude on it first"
     if kinds[0] not in DEFAULTS or len(makers) > 1:
-        return "Extrude, Lathe, Sweep, Loft, Wall or Railing makes the surface, so there can be only one and it has to be the first modifier"
+        return "Extrude, Lathe, Sweep, Loft, Wall, Railing or Roof makes the surface, so there can be only one and it has to be the first modifier"
     if is_flat(obj):
         return None
     name, corners = NAMES[kinds[0]], sum(len(line.points) for line in curves(obj.mesh.vertices, obj.spline))
@@ -190,7 +194,7 @@ def _make(vertices, spline: str, modifiers: str):
     from .lofts import lofted
     from .sweeps import swept
     maker = {"extrude": extruded, "lathe": lathed, "sweep": swept, "loft": lofted, "wall": walled,
-             "railing": railed}[stack[0]["type"]]
+             "railing": railed, "roof": roofed}[stack[0]["type"]]
     mesh = maker(vertices, json.loads(spline), stack[0]["parameters"])
     return mesh.evaluated(stack[1:]) if len(stack) > 1 else mesh
 
@@ -412,7 +416,7 @@ def _triangles(flat, rings):
 def ends_stay_open(obj) -> bool:
     """Whether Cap Start and Cap End cannot work because the outlines cross."""
     maker = surface_maker(obj)
-    if is_flat(obj) or maker is None or maker["type"] in ("wall", "railing"):
+    if is_flat(obj) or maker is None or maker["type"] in ("wall", "railing", "roof"):
         return False
     if maker["type"] == "sweep":
         from .sweeps import section_crosses
@@ -738,6 +742,8 @@ def shifted(modifiers, shift) -> list[dict]:
             item = {**item, "parameters": moved_wall(item["parameters"], shift)}
         elif item["type"] == "railing":
             item = {**item, "parameters": moved_railing(item["parameters"], shift)}
+        elif item["type"] == "roof":
+            item = {**item, "parameters": moved_roof(item["parameters"], shift)}
         elif item["type"] in DEFORMS:
             item = {**item, "parameters": moved_deform(item["parameters"], shift)}
         elif item["type"] == "edit_poly":

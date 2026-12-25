@@ -22,6 +22,8 @@ from .line_drawing import LinePen
 from .pivots import pivot_matrix
 from .scene import Scene
 from .railings import railing_line
+from .roof_tools import RoofPen, draw_faces, pitched, roof_handles, roof_settings
+from .roofs import roof_line
 from .stair_tools import railing_handles, railing_settings, step_note
 from .stairs import count_for
 from .wall_tools import OpeningPen, slide, wall_handles, wall_settings
@@ -94,6 +96,7 @@ class ShapeDrawing:
         self.kind = None
         self.pen = LinePen(self)
         self.placing = OpeningPen(self)
+        self.roofing = RoofPen(self)
         self._reset()
 
     def _reset(self):
@@ -109,6 +112,11 @@ class ShapeDrawing:
     @property
     def active(self) -> bool:
         return self.kind is not None
+
+    @property
+    def shape(self):
+        """The starter shape that is drawn. A roof starts as a rectangle."""
+        return "rectangle" if self.kind == "roof" else self.kind
 
     @property
     def penned(self) -> bool:
@@ -131,6 +139,7 @@ class ShapeDrawing:
         self.kind = kind
         self.pen.reset()
         self.placing.reset()
+        self.roofing.reset()
         self._reset()
         for canvas in window._canvases.values():
             canvas.setCursor(Qt.CursorShape.CrossCursor)
@@ -139,7 +148,7 @@ class ShapeDrawing:
         window.statusBar().showMessage(self.hint())
 
     def _first_settings(self, kind: str) -> dict:
-        found = default_settings(kind)
+        found = default_settings("rectangle" if kind == "roof" else kind)
         if kind == "text":
             found.update(text=self.window.line_text.text(), font=self.window.line_font.currentFont().family())
         elif kind in STAIRS:
@@ -155,6 +164,7 @@ class ShapeDrawing:
             self.pen.end()
         self.pen.reset()
         self.placing.reset()
+        self.roofing.reset()
         self._reset()
         self.window.snapping.clear()
         for canvas in self.window._canvases.values():
@@ -185,6 +195,8 @@ class ShapeDrawing:
             return self.pen.hint()
         if self.kind in OPENINGS:
             return self.placing.hint()
+        if self.kind == "roof":
+            return "Roof: click a room to put a roof on it, or drag from corner to corner beside it"
         name = shape_name(self.kind)
         if self.second:
             return f"{name}: move the mouse to set the {_SECOND[self.kind][1]}, then click"
@@ -204,8 +216,10 @@ class ShapeDrawing:
             self.move(canvas, point, square=square)
             self._finish()
             return
-        if self.kind in STAIRS and canvas.state.view_type not in ("perspective", "top"):
-            self.window.statusBar().showMessage("Draw stairs in the Perspective or Top view.", 6000)
+        if self.kind == "roof" and self.roofing.press(canvas, point):
+            return
+        if (self.kind in STAIRS or self.kind == "roof") and canvas.state.view_type not in ("perspective", "top"):
+            self.window.statusBar().showMessage(f"Draw {'roofs' if self.kind == 'roof' else 'stairs'} in the Perspective or Top view.", 6000)
             return
         spot = self._spot(canvas, point)
         self._reset()
@@ -221,6 +235,8 @@ class ShapeDrawing:
         if self.kind in OPENINGS:
             self.placing.move(canvas, point)
             return
+        if self.kind == "roof" and self.canvas is None:
+            self.roofing.move(canvas, point)
         if self.canvas is None and self.window.snap_toggle.isChecked():  # show where the shape would start
             before = self.window.snapping.shown
             if self.window.snapping.target(canvas, point) != before:
@@ -281,7 +297,7 @@ class ShapeDrawing:
             self._chord = (self._anchor, spot)
             self._bend_arc(0.0)
             return True
-        if self.kind in _CORNERED:
+        if self.shape in _CORNERED:
             if square:
                 side = max(abs(dx), abs(dy))
                 dx, dy = math.copysign(side, dx), math.copysign(side, dy)
@@ -366,7 +382,7 @@ class ShapeDrawing:
 
     def _apply(self, settings, rise: float):
         """Keep the settings; ``rise`` lifts the middle so the base stays on the plane."""
-        self.settings = fitted_settings(self.kind, settings)
+        self.settings = fitted_settings(self.shape, settings)
         right, up, normal, _turn = drawing_frame(self.canvas.state)
         self.position = tuple(right[i] * self._base[0] + up[i] * self._base[1] + normal[i] * rise / 2
                               for i in range(3))
@@ -381,7 +397,8 @@ class ShapeDrawing:
         self._reset()
         name, generated = self.window._new_shape_name(kind)
         result = self.window._run("create_shape", {
-            "kind": kind, "name": name, "settings": settings, "position": position, "rotation_degrees": turn})
+            "kind": "rectangle" if kind == "roof" else kind, "name": name, "settings": settings, "position": position,
+            "rotation_degrees": turn, **({"roof": self.window.roof_box.settings()} if kind == "roof" else {})})
         if result and generated:
             self.window._advance_shape_name(kind)
         self._show()
@@ -399,7 +416,7 @@ class ShapeDrawing:
             return ""
         factor = self.window._unit_to_meters(self.window.display_unit)
         second = _SECOND.get(self.kind, ("",))[0]
-        keys = [setting for setting in SHAPES[self.kind] if setting.is_length
+        keys = [setting for setting in SHAPES[self.shape] if setting.is_length
                 and (self.second if setting.key == second else setting.key not in _LATER)]
         return "   ".join(f"{item.label} {self.settings[item.key] / factor:.2f}" for item in keys) + (
             f" {self.window.display_unit}")
@@ -412,6 +429,18 @@ class ShapeDrawing:
             self.placing.draw(painter, canvas)
             return
         if self.settings is None:
+            if self.kind == "roof":
+                self.roofing.draw(painter, canvas)
+            return
+        if self.kind == "roof":
+            scene = _preview_scene("rectangle", self.settings)
+            item, shown = next(iter(scene.objects.items()))
+            try:
+                roof_line(scene, item, **self.window.roof_box.settings())
+            except ValueError:  # still too small
+                return
+            mesh = shown.shown_mesh()
+            draw_faces(painter, canvas, (np.array(mesh.vertices) + self.position).tolist(), mesh.faces)
             return
         light = dict(self.settings)  # fewer sides keep the preview quick
         for key, most in (("segments", 24), ("rings", 10), ("major_segments", 32), ("minor_segments", 8),
@@ -459,8 +488,17 @@ _KEPT = ("mesh", "shape", "position", "rotation_degrees", "scale", "parent_id", 
 
 
 def upright_settings(obj) -> dict | None:
-    """The settings of a wall or railing."""
-    return wall_settings(obj) or railing_settings(obj)
+    """The settings of a wall, railing or roof."""
+    return wall_settings(obj) or railing_settings(obj) or roof_settings(obj)
+
+
+def _maker(obj):
+    """(what the settings of a wall, railing or roof change through, the operation, its squares)."""
+    if wall_settings(obj):
+        return wall_line, "wall_spline", wall_handles
+    if railing_settings(obj):
+        return railing_line, "railing_spline", railing_handles
+    return roof_line, "roof_spline", roof_handles
 
 
 class ShapeSizer:
@@ -483,7 +521,7 @@ class ShapeSizer:
         return self._known[3]
 
     def _wall(self):
-        """The selected object when it is a wall or a railing."""
+        """The selected object when it is a wall, railing or roof."""
         scene = self.window.scene
         obj = scene.objects.get(scene.active_object_id)
         if obj is None or scene.selection_mode != "object" or obj.id not in scene.selected_object_ids:
@@ -491,7 +529,7 @@ class ShapeSizer:
         return obj if upright_settings(obj) is not None else None
 
     def shown(self):
-        """Like ``settings``, with those of a wall or railing."""
+        """Like ``settings``, with those of a wall, railing or roof."""
         found, wall = self.settings(), self._wall()
         if wall is None:
             return found
@@ -506,7 +544,7 @@ class ShapeSizer:
         value = values[handle.key]
         if handle.key == "ridge" or handle.key == "open" and kind.startswith("sliding"):
             return f"{handle.label} {value:.0f} %"
-        if handle.key == "open":
+        if handle.key in ("open", "pitch"):
             return f"{handle.label} {value:.0f}\u00b0"
         return f"{handle.label} {value / window._unit_to_meters(window.display_unit):.2f} {window.display_unit}"
 
@@ -529,7 +567,7 @@ class ShapeSizer:
         if wall:
             known = {handle.key for handle in squares}  # a helix has a height of its own
             items += [(world.tolist(), handle) for handle in
-                      (wall_handles(wall) if wall_settings(wall) else railing_handles(wall)) if handle.key not in known]
+                      _maker(wall)[2](wall) if handle.key not in known]
         found = []
         for matrix, handle in items:
             world = _transform_point(matrix, handle.place)
@@ -574,12 +612,19 @@ class ShapeSizer:
             direction = drag["direction"]
             travel = (sum((target.point[i] - drag["world"][i]) * direction[i] for i in range(3))
                       / sum(part * part for part in direction))
-        value = drag["settings"][handle.key] + travel * handle.ratio
+        value = (pitched(drag["settings"]["pitch"], travel * handle.ratio) if handle.key == "pitch" else
+                 drag["settings"][handle.key] + travel * handle.ratio)
         if handle.key == "open":
             kind = drag["object"].shape["kind"]
             value = min(max(0.0, value), next(item.high for item in OPENINGS[kind] if item.key == "open"))
             if window.angle_snap.isChecked():
                 value = round(value / window.angle_step.value()) * window.angle_step.value()
+        elif handle.key == "pitch":
+            if window.angle_snap.isChecked():
+                value = min(max(1.0, round(value / window.angle_step.value()) * window.angle_step.value()), 80.0)
+        elif handle.key == "overhang":
+            value = max(0.0, window.snapping.step(value) if target is None and window.snap_toggle.isChecked()
+                        and "grid" in window.snapping.kinds() else value)
         else:
             if target is None and window.snap_toggle.isChecked() and "grid" in window.snapping.kinds():
                 value = max(window.snap_spacing.value(), window.snapping.step(value))
@@ -587,8 +632,7 @@ class ShapeSizer:
         self._restore()
         try:
             if self._for_wall(handle.key):
-                change = wall_line if wall_settings(drag["object"]) else railing_line
-                change(window.scene, drag["object"].id, **{handle.key: value})
+                _maker(drag["object"])[0](window.scene, drag["object"].id, **{handle.key: value})
             else:
                 window.scene.set_shape(drag["object"].id, {handle.key: value})
         except ValueError:
@@ -598,7 +642,7 @@ class ShapeSizer:
 
     def _for_wall(self, key: str) -> bool:
         obj = self.drag["object"]
-        return (key in ("height", "thickness") and upright_settings(obj) is not None
+        return (key in ("height", "thickness", "pitch", "overhang") and upright_settings(obj) is not None
                 and not (obj.shape is not None and key in obj.shape["settings"]))
 
     def _restore(self):
@@ -616,7 +660,7 @@ class ShapeSizer:
                 self.window._run("slide_opening", drag["new"])
         elif for_wall:
             if drag["new"] is not None:
-                self.window._run("wall_spline" if wall_settings(drag["object"]) else "railing_spline", {"object_id": drag["object"].id, drag["handle"].key: drag["new"]})
+                self.window._run(_maker(drag["object"])[1], {"object_id": drag["object"].id, drag["handle"].key: drag["new"]})
         elif drag["new"] is not None and drag["new"] != drag["settings"][drag["handle"].key]:
             self.window.apply_shape_setting(drag["handle"].key, drag["new"])
         self.window._refresh_transform_preview()
