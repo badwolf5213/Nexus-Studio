@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, Freeze and layers in 0.1.87, Cut and Paint in 0.1.88, the modifier list and Noise in 0.1.89, FFD in 0.1.90, Edit Poly in 0.1.91, unwrapping with seams and AO maps in 0.1.92, LOD models, physics shapes and the land impact estimate in 0.1.93, and walls, doors and windows in 0.1.94, stairs and railings in 0.1.95 and roofs in 0.1.96 (not separate lines in this list), and FBX in 0.1.97. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, Freeze and layers in 0.1.87, Cut and Paint in 0.1.88, the modifier list and Noise in 0.1.89, FFD in 0.1.90, Edit Poly in 0.1.91, unwrapping with seams and AO maps in 0.1.92, LOD models, physics shapes and the land impact estimate in 0.1.93, and walls, doors and windows in 0.1.94, stairs and railings in 0.1.95 and roofs in 0.1.96 (not separate lines in this list), FBX in 0.1.97, and Remove, Constraints, chamfer Depth and Repeat Last in 0.1.98. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,11 +10,11 @@
 
 | Result | Items |
 |---|---:|
-| Done | 568 |
-| 🟡 Partly | 115 |
+| Done | 577 |
+| 🟡 Partly | 114 |
 | 🟠 Wrong | 0 |
-| Missing | 724 |
-| ⚪ Not needed | 6 |
+| Missing | 654 |
+| ⚪ Not needed | 68 |
 | Total | 1413 |
 
 **The most important question in this list, the mesh itself:** Nexus edits real polygons with any number of corners, not drawing triangles. That base is sound. UV seams are now stored on edges; creases and sharp edges are not there yet.
@@ -364,9 +364,9 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Split vertices
 - [ ] Rip vertices
 - [ ] Rip and fill
-- [ ] Dissolve vertices
+- [x] Dissolve vertices
 - [x] Collapse vertices
-- [ ] Vertex slide
+- [x] Vertex slide
 - [ ] Vertex bevel
 - [ ] Vertex chamfer
 - [ ] 🟡 Smooth vertices (partly: only in the clothing fit tools)
@@ -398,13 +398,13 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Insert multiple edge loops
 - [x] Loop cut and slide
 - [ ] Offset edge loop
-- [ ] Remove edge loop
-- [ ] Dissolve edge
-- [ ] Dissolve edge loop
+- [x] Remove edge loop
+- [x] Dissolve edge
+- [x] Dissolve edge loop
 - [x] Collapse edge
 - [ ] Split edge
 - [ ] Rip edge
-- [ ] Edge slide
+- [x] Edge slide
 - [ ] Edge rotation / Spin
 - [ ] Flip diagonal
 - [x] Edge bevel
@@ -556,9 +556,9 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] Percentage-based width
 - [ ] Offset-based width
 - [x] Adjustable segment count
-- [ ] Adjustable profile
+- [x] Adjustable profile
 - [x] Rounded profile
-- [ ] Concave profile
+- [x] Concave profile
 - [ ] Custom profile
 - [ ] 🟡 Clamp overlap (partly: too wide is refused instead of limited)
 - [ ] Angle-based bevel
@@ -571,7 +571,7 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] 🟡 Preserve UV seams (partly: they stay, except on an edge that is beveled itself)
 - [x] Live bevel preview
 - [x] Non-destructive bevel modifier
-- [ ] 🟡 Editable bevel after creation (partly: only when added as a modifier)
+- [ ] 🟡 Editable bevel after creation (partly: the newest chamfer, or when added as a modifier)
 
 ---
 
@@ -1522,15 +1522,15 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 | GLB | ✅ | ❌ | 🔴 |
 | FBX | ✅ | ✅ | 🟠 |
 | PLY | ❌ | ❌ | 🟠 |
-| 3MF | ❌ | ❌ | 🟠 |
+| 3MF | ⚪ | ⚪ | not needed |
 | SVG | ❌ | ❌ | 🟠 |
 | DXF | ❌ | ❌ | 🟠 |
 | USD / USDA / USDC | ❌ | ❌ | 🟠 |
 | USDZ | ❌ | ❌ | 🟡 |
 | Alembic | ❌ | ❌ | 🟡 |
 | COLLADA | ✅ | ✅ | 🟡 |
-| STEP | ❌ | ❌ | 🟡 |
-| IGES | ❌ | ❌ | 🟡 |
+| STEP | ⚪ | ⚪ | not needed |
+| IGES | ⚪ | ⚪ | not needed |
 
 STEP and IGES require appropriate CAD geometry support for reliable native interchange.
 
@@ -1583,7 +1583,7 @@ STEP and IGES require appropriate CAD geometry support for reliable native inter
 - [x] Group continuous interactions into one undo step
 - [x] Cancel active operation
 - [x] Restore exact pre-operation state
-- [ ] Repeat last operation
+- [x] Repeat last operation
 - [ ] Adjust last operation
 - [ ] Reapply operation with different settings
 - [x] Memory-efficient history
@@ -1637,78 +1637,82 @@ STEP and IGES require appropriate CAD geometry support for reliable native inter
 
 # 41. Parametric and CAD-Style Modeling 🟡
 
+**Not needed:** Nikki decided on 2026-12-25 that Nexus leaves out engineering tools.
+
 These become particularly important if Nexus Studio targets product design, architecture, engineering or 3D printing.
 
 - [x] Editable parametric primitives
-- [ ] Construction history
-- [ ] Editable modeling features
-- [ ] Dimension-driven geometry
-- [ ] 2D sketch mode
-- [ ] Sketch planes
-- [ ] Sketch extrusion
-- [ ] Sketch revolution
-- [ ] Sketch trimming
-- [ ] Sketch extension
-- [ ] Sketch offset
-- [ ] Horizontal constraint
-- [ ] Vertical constraint
-- [ ] Parallel constraint
-- [ ] Perpendicular constraint
-- [ ] Coincident constraint
-- [ ] Tangent constraint
-- [ ] Concentric constraint
-- [ ] Equal length constraint
-- [ ] Fixed constraint
-- [ ] Distance constraint
-- [ ] Angle constraint
-- [ ] Radius constraint
-- [ ] Diameter constraint
-- [ ] Symmetry constraint
-- [ ] Constraint solver
-- [ ] Under-constrained geometry detection
-- [ ] Over-constrained geometry detection
-- [ ] Parametric holes
-- [ ] Counterbore holes
-- [ ] Countersink holes
-- [ ] Threads
-- [ ] Fillets
-- [ ] Chamfers
+- [ ] ⚪ Construction history
+- [ ] ⚪ Editable modeling features
+- [ ] ⚪ Dimension-driven geometry
+- [ ] ⚪ 2D sketch mode
+- [ ] ⚪ Sketch planes
+- [ ] ⚪ Sketch extrusion
+- [ ] ⚪ Sketch revolution
+- [ ] ⚪ Sketch trimming
+- [ ] ⚪ Sketch extension
+- [ ] ⚪ Sketch offset
+- [ ] ⚪ Horizontal constraint
+- [ ] ⚪ Vertical constraint
+- [ ] ⚪ Parallel constraint
+- [ ] ⚪ Perpendicular constraint
+- [ ] ⚪ Coincident constraint
+- [ ] ⚪ Tangent constraint
+- [ ] ⚪ Concentric constraint
+- [ ] ⚪ Equal length constraint
+- [ ] ⚪ Fixed constraint
+- [ ] ⚪ Distance constraint
+- [ ] ⚪ Angle constraint
+- [ ] ⚪ Radius constraint
+- [ ] ⚪ Diameter constraint
+- [ ] ⚪ Symmetry constraint
+- [ ] ⚪ Constraint solver
+- [ ] ⚪ Under-constrained geometry detection
+- [ ] ⚪ Over-constrained geometry detection
+- [ ] ⚪ Parametric holes
+- [ ] ⚪ Counterbore holes
+- [ ] ⚪ Countersink holes
+- [ ] ⚪ Threads
+- [ ] ⚪ Fillets
+- [ ] ⚪ Chamfers
 - [x] Shell
-- [ ] Draft angles
-- [ ] Rib creation
-- [ ] Feature patterns
-- [ ] Feature suppression
-- [ ] Editable feature tree
-- [ ] Solid body operations
-- [ ] Surface stitching
-- [ ] Solid validation
+- [ ] ⚪ Draft angles
+- [ ] ⚪ Rib creation
+- [ ] ⚪ Feature patterns
+- [ ] ⚪ Feature suppression
+- [ ] ⚪ Editable feature tree
+- [ ] ⚪ Solid body operations
+- [ ] ⚪ Surface stitching
+- [ ] ⚪ Solid validation
 
 ---
 
 # 42. 3D Printing Preparation 🟡
 
-- [ ] Watertight validation
-- [ ] Manifold validation
-- [ ] Minimum wall thickness analysis
-- [ ] Overhang analysis
-- [ ] Unsupported geometry detection
-- [ ] Self-intersection detection
-- [ ] Inverted normal detection
-- [ ] Automatic mesh repair
-- [ ] Hollowing
-- [ ] Drain hole creation
-- [ ] Model splitting
-- [ ] Alignment pin creation
-- [ ] Build plate visualization
-- [ ] Printer volume settings
-- [ ] Automatic orientation
-- [ ] Lay flat on selected face
-- [ ] Arrange objects on build plate
-- [ ] Model scale verification
-- [ ] Material volume estimation
+**Not needed:** Nikki decided on 2026-12-25 that Nexus leaves out 3D printing.
+
+- [ ] ⚪ Watertight validation
+- [ ] ⚪ Manifold validation
+- [ ] ⚪ Minimum wall thickness analysis
+- [ ] ⚪ Overhang analysis
+- [ ] ⚪ Unsupported geometry detection
+- [ ] ⚪ Self-intersection detection
+- [ ] ⚪ Inverted normal detection
+- [ ] ⚪ Automatic mesh repair
+- [ ] ⚪ Hollowing
+- [ ] ⚪ Drain hole creation
+- [ ] ⚪ Model splitting
+- [ ] ⚪ Alignment pin creation
+- [ ] ⚪ Build plate visualization
+- [ ] ⚪ Printer volume settings
+- [ ] ⚪ Automatic orientation
+- [ ] ⚪ Lay flat on selected face
+- [ ] ⚪ Arrange objects on build plate
+- [ ] ⚪ Model scale verification
+- [ ] ⚪ Material volume estimation
 - [x] STL export
-- [ ] 3MF export
-- [ ] 🟡 Millimeter-accurate export (partly: files are in meters; you scale in the slicer)
+- [ ] ⚪ 3MF export
+- [ ] ⚪ Millimeter-accurate export
 
 ---
 
@@ -1769,16 +1773,16 @@ These are underlying requirements that determine whether the modeling tools actu
 | 3 | Edge ring selection | 🔴 | ✅ Done |
 | 4 | Loop cut and slide | 🔴 | ✅ Done: Ring, then Connect |
 | 5 | Multiple loop cuts | 🔴 | ✅ Done: Ring, then Connect |
-| 6 | Edge slide | 🔴 | ❌ Missing |
-| 7 | Vertex slide | 🔴 | ❌ Missing |
+| 6 | Edge slide | 🔴 | ✅ Done: Constraints, Edge |
+| 7 | Vertex slide | 🔴 | ✅ Done: Constraints, Edge |
 | 8 | Individual face extrusion | 🔴 | ✅ Done |
 | 9 | Extrusion along face normals | 🔴 | ✅ Done |
 | 10 | Region extrusion without internal faces | 🔴 | ✅ Done |
 | 11 | Individual face inset | 🔴 | ✅ Done |
-| 12 | Adjustable bevel segments and profile | 🔴 | 🟡 Partly: segments yes, profile no |
+| 12 | Adjustable bevel segments and profile | 🔴 | ✅ Done: Segments and Depth |
 | 13 | Bridge edge loops | 🔴 | ✅ Done |
 | 14 | Grid fill | 🟠 | ❌ Missing |
-| 15 | Dissolve without deleting surrounding faces | 🔴 | ❌ Missing |
+| 15 | Dissolve without deleting surrounding faces | 🔴 | ✅ Done: Remove |
 | 16 | Merge by distance | 🔴 | ✅ Done |
 | 17 | Target weld | 🔴 | ✅ Done |
 | 18 | Knife and multi-cut | 🔴 | ✅ Done: Cut |
@@ -1810,7 +1814,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 44 | Material preservation during mesh editing | 🔴 | ✅ Done |
 | 45 | Per-face material assignment | 🔴 | ✅ Done |
 | 46 | Editable last operation | 🟠 | ❌ Missing |
-| 47 | Repeat last operation | 🔴 | ❌ Missing |
+| 47 | Repeat last operation | 🔴 | ✅ Done: Repeat Last |
 | 48 | Cancel without residual geometry | 🔴 | ✅ Done |
 | 49 | Complete topology-aware undo and redo | 🔴 | ✅ Done |
 | 50 | Save and reload editable geometry correctly | 🔴 | ✅ Done |

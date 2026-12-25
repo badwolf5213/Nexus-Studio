@@ -268,6 +268,33 @@ def _round_new_faces(candidate: MeshData, kept: list[int]) -> None:
         range(len(kept), len(candidate.faces)), kept + [0] * (len(candidate.faces) - len(kept)))
 
 
+def _bevel_depth(depth) -> float:
+    depth = _number(depth, "Chamfer depth")
+    if not -1.0 <= depth <= 1.0:
+        raise SceneError("Chamfer depth must be from -1 to 1")
+    return depth
+
+
+def _without_returns(ring: list[int]) -> list[int]:
+    """A ring of points without the parts that run out and straight back."""
+    found: list[int] = []
+    for item in ring:
+        if found and found[-1] == item:
+            continue
+        if len(found) > 1 and found[-2] == item:
+            found.pop()
+        else:
+            found.append(item)
+    while len(found) > 2 and (found[0] == found[-1] or found[1] == found[-1] or found[0] == found[-2]):
+        if found[0] == found[-1]:
+            found.pop()
+        elif found[1] == found[-1]:
+            del found[0]
+        else:
+            found.pop()
+    return found
+
+
 def _bevel_numbers(width, segments):
     width = _number(width, "Bevel width")
     if width <= 0.0:
@@ -315,8 +342,10 @@ def _fan(mesh, vertex, incident):
 class _Chamfer:
     """One bevel of any set of edges. Every point on them is opened up, one at a time."""
 
-    def __init__(self, mesh: MeshData, edges, width: float, segments: int, uses):
-        self.mesh, self.width, self.segments = mesh, width, segments
+    def __init__(self, mesh: MeshData, edges, width: float, segments: int, uses, depth: float = 0.5):
+        self.mesh, self.width, self.segments, self.depth = mesh, width, segments, depth
+        self.shared: dict[tuple, int] = {}
+        self.domes: dict[int, int] = {}  # cap -> the point in its middle
         self.edges = list(edges)
         self.chosen = set(self.edges)
         self.uses = uses
@@ -355,13 +384,49 @@ class _Chamfer:
         return self._new(_add(self.mesh.vertices[vertex], along, self.width / slope if slope > 0.05 else self.width))
 
     def _profile(self, first: int, last: int, vertex: int) -> list[int]:
+        """The points across the bevel. Depth 0 is flat, 0.5 round, 1 the old corner; below zero is hollow."""
         a, b, control = self.vertices[first], self.vertices[last], self.mesh.vertices[vertex]
+        if self.depth < 0.0:
+            control = tuple(a[i] + b[i] - control[i] for i in range(3))
+        most = abs(self.depth)
+        round_part, sharp = 2.0 * min(most, 1.0 - most), max(0.0, 2.0 * most - 1.0)
         row = [first]
         for step in range(1, self.segments):
+            if first == last:
+                row.append(first)
+                continue
+            if self.depth == 1.0:
+                row.append(self._on_corner(first, last, vertex, step))
+                continue
             t = step / self.segments
-            row.append(self._new(tuple((1.0 - t) ** 2 * a[i] + 2.0 * (1.0 - t) * t * control[i] + t * t * b[i]
-                                       for i in range(3))) if first != last else first)
+            flat, corner = 1.0 - round_part - sharp, 2.0 * min(t, 1.0 - t)
+            curve = 2.0 * (1.0 - t) * t
+            near, far = (1.0 - corner, 0.0) if t <= 0.5 else (0.0, 1.0 - corner)
+            parts = (flat * (1.0 - t) + round_part * (1.0 - t) ** 2 + sharp * near,
+                     round_part * curve + sharp * corner, flat * t + round_part * t * t + sharp * far)
+            row.append(self._new(tuple(parts[0] * a[i] + parts[1] * control[i] + parts[2] * b[i] for i in range(3))))
         return [*row, last]
+
+    def _dome(self, points, vertex: int) -> int:
+        """The middle of a corner where three or more bevels meet, as round as the bevels are."""
+        middle = tuple(math.fsum(self.vertices[item][i] for item in points) / len(points) for i in range(3))
+        most = abs(self.depth)
+        reach = 2.0 * min(most, 1.0 - most) * 2.0 / 3.0 + max(0.0, 2.0 * most - 1.0)
+        return self._new(_add(middle, _sub(self.mesh.vertices[vertex], middle), math.copysign(reach, self.depth)))
+
+    def _on_corner(self, first: int, last: int, vertex: int, step: int) -> int:
+        """A point on the old outline. Bevels that meet at a corner share these, so nothing lies on top of itself."""
+        if 2 * step == self.segments:
+            key = vertex, None, 0
+            place = self.mesh.vertices[vertex]
+        else:
+            start, count = (first, step) if 2 * step < self.segments else (last, self.segments - step)
+            key = vertex, start, count
+            place = _add(self.vertices[start], _sub(self.mesh.vertices[vertex], self.vertices[start]),
+                         2.0 * count / self.segments)
+        if key not in self.shared:
+            self.shared[key] = self._new(place)
+        return self.shared[key]
 
     def _open(self, vertex: int):
         mesh = self.mesh
@@ -398,6 +463,8 @@ class _Chamfer:
                 rows = [row, row[::-1]]
             else:
                 self.caps.append(([item for row in rows for item in row[:-1]], order[0][0]))
+                if self.segments > 1 and self.depth != 1.0:
+                    self.domes[len(self.caps) - 1] = self._dome(points, vertex)
         elif closed:
             rows = [self._close_end(vertex, order, cuts[0], spoke_in, spoke_out)]
         else:
@@ -533,6 +600,10 @@ class _Chamfer:
             near, far = self.rows[edge, start][::-1], self.rows[edge, end]
             wide = math.dist(mesh.vertices[start], mesh.vertices[end])
             steps = max(len(near), len(far)) - 1
+            if self.depth < 0.0:  # a hollow reaches further along the edge than its ends do
+                along = _sub(mesh.vertices[end], mesh.vertices[start])
+                if any(_dot3(_sub(self.vertices[two], self.vertices[one]), along) <= 0.0 for one, two in zip(near, far)):
+                    raise SceneError(_TOO_FAR)
             if self.segments > 1 or steps == 1:
                 pieces = [(near[step:step + 2], far[step:step + 2]) for step in range(self.segments)]
             else:  # one end holds an extra point, so the strip stays in one piece
@@ -550,7 +621,21 @@ class _Chamfer:
                     maps.append([uv for _item, uv in ring])
             long_edges.extend((near[step], far[step]) for step in
                               (range(self.segments + 1) if self.segments > 1 else (0, -1)))
-        for ring, source in self.caps:
+        for number, (ring, source) in enumerate(self.caps):
+            if number in self.domes:
+                middle = self.domes[number]
+                spots = _flat_uvs([self.vertices[item] for item in (*ring, middle)])
+                for place, item in enumerate(ring):
+                    after = (place + 1) % len(ring)
+                    faces.append((item, ring[after], middle))
+                    sources.append(source)
+                    for maps in uv_maps.values():
+                        maps.append([spots[place], spots[after], spots[-1]])
+                continue
+            if self.depth == 1.0:
+                ring = _without_returns(ring)
+                if len(ring) < 3:
+                    continue
             faces.append(tuple(ring))
             sources.append(source)
             for maps in uv_maps.values():
@@ -602,10 +687,10 @@ def bevel_all_edges(mesh: MeshData, width: float, segments: int = 1) -> None:
 
 
 def bevel_selected_edges(
-    mesh: MeshData, selected_edges: list[tuple[int, int]], width: float, segments: int = 1,
+    mesh: MeshData, selected_edges: list[tuple[int, int]], width: float, segments: int = 1, depth: float = 0.5,
 ) -> tuple[tuple[int, int], ...]:
     """Bevel the given edges, which may touch each other. Returns the long edges of the bevel."""
-    width = _bevel_numbers(width, segments)
+    width, depth = _bevel_numbers(width, segments), _bevel_depth(depth)
     if not isinstance(selected_edges, list) or not selected_edges:
         raise SceneError("Select one or more edges to bevel")
     uses = _edge_uses(mesh)
@@ -625,6 +710,6 @@ def bevel_selected_edges(
         raise SceneError("Bevel needs an edge with a polygon on both sides. These are open border edges")
     for edge in inner:
         _check_uses(edge, uses[edge])
-    candidate, result = _Chamfer(mesh, inner, width, segments, uses).build()
+    candidate, result = _Chamfer(mesh, inner, width, segments, uses, depth).build()
     _replace(mesh, candidate)
     return tuple(result)

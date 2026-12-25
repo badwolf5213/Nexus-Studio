@@ -504,10 +504,10 @@ class MeshData:
         bevel_all_edges(self, width, segments)
 
     def bevel_selected_edges(
-        self, selected_edges: list[tuple[int, int]], width: float, segments: int = 1,
+        self, selected_edges: list[tuple[int, int]], width: float, segments: int = 1, depth: float = 0.5,
     ) -> tuple[tuple[int, int], ...]:
         from .mesh_ops import bevel_selected_edges
-        return bevel_selected_edges(self, selected_edges, width, segments)
+        return bevel_selected_edges(self, selected_edges, width, segments, depth)
 
     def bevel_faces(self, face_indices: list[int], height: float, outline: float = 0.0,
                     separate: bool = False) -> tuple[tuple[int, ...], tuple[int, ...]]:
@@ -4979,10 +4979,10 @@ class Scene:
             self.set_object_selection(list(self.selected_object_ids), self.active_object_id)
 
     def bevel_selected_mesh_edges(
-        self, object_id: str, edges: list[tuple[int, int]], width: float, segments: int = 1,
+        self, object_id: str, edges: list[tuple[int, int]], width: float, segments: int = 1, depth: float = 0.5,
     ) -> tuple[tuple[int, int], ...]:
         obj = self._object(object_id)
-        result = obj.mesh.bevel_selected_edges(edges, width, segments)
+        result = obj.mesh.bevel_selected_edges(edges, width, segments, depth)
         if self.component_object_id == object_id:
             self.set_component_selection(object_id, "edge", list(result))
         return result

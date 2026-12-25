@@ -12,6 +12,7 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen, QPolygonF
 
+from .constraints import WORDS as CONSTRAINED
 from .drag_tools import TOOLS as DRAG_TOOLS
 from .pivot_tools import TIPS as PIVOT_TIPS
 from .snap_tools import GRAB_TIP
@@ -572,6 +573,9 @@ class EditGizmos:
                 self._pill(painter, QPointF(center[0] + 16, center[1] + (RING + 8 if tool == "rotate" else 18)), "Pivot")
         if dragging and drag.get("readout"):
             painter.setFont(_font(12))
-            width = QFontMetricsF(painter.font()).horizontalAdvance(drag["readout"]) + 14
+            text = drag["readout"]
+            if "constraint" in drag:
+                text += f", {CONSTRAINED[drag['constraint'].kind]}"
+            width = QFontMetricsF(painter.font()).horizontalAdvance(text) + 14
             left = center[0] + 16 if center[0] < canvas.width() / 2 else center[0] - 16 - width
-            self._pill(painter, QPointF(left, center[1] + 18), drag["readout"])
+            self._pill(painter, QPointF(left, center[1] + 18), text)

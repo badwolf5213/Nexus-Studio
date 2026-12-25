@@ -474,7 +474,7 @@ class DragTools:
             self.set_tool(None)
         if self._last is not None and self._last["generation"] != self.window.engine.generation:
             self._last = None
-        if self.tool == "connect" and self._last is not None and self.window.scene.selected_edges != self._last["made"]:
+        if self.tool in ("connect", "chamfer") and self._last is not None and self.window.scene.selected_edges != self._last["made"]:
             self._last = None  # other edges were selected
         self.loft_shape = max(0, min(self.loft_shape, len(self.shapes()) - 1))
 
@@ -793,7 +793,8 @@ class DragTools:
             return ("fillet_spline_points", {**target, "points": drag["parts"], "radius": value}) if value > 0.0 else None
         if what == "chamfer":
             return ("bevel_selected_edges", {**target, "edges": [list(edge) for edge in drag["parts"]], "width": value,
-                                             "segments": self.window.bevel_segments.value()}) if value > 0.0 else None
+                                             "segments": self.window.bevel_segments.value(),
+                                             "depth": self.window.bevel_depth.value() / 100.0}) if value > 0.0 else None
         height, outline = {"inset": (0.0, -value), "outline": (drag["height"], value)}.get(what, (value, 0.0))
         if height == 0.0 and outline >= 0.0:
             return None
@@ -847,7 +848,7 @@ class DragTools:
             if request[0] == "connect_edges":
                 connect_edges(mesh, self.drag["parts"], self.segments, self.pinch, value)
             elif request[0] == "bevel_selected_edges":
-                mesh.bevel_selected_edges(list(self.drag["parts"]), settings["width"], settings["segments"])
+                mesh.bevel_selected_edges(list(self.drag["parts"]), settings["width"], settings["segments"], settings["depth"])
             else:
                 mesh.bevel_faces(settings["face_indices"], settings["height"], settings["outline"],
                                  settings["separate"])
@@ -1002,6 +1003,28 @@ class DragTools:
                           "outline": request[1]["outline"], "generation": window.engine.generation}
             if drag["what"] == "height":
                 window.statusBar().showMessage("Drag the orange square to make the end smaller or larger.", 8000)
+        elif result is not None and drag["what"] == "chamfer":
+            self._remember_chamfer(base, drag["parts"], drag["value"])
+        window._refresh_transform_preview()
+
+    def _remember_chamfer(self, base, parts, width: float):
+        window = self.window
+        self._last = {"mesh": base, "parts": parts, "width": width, "generation": window.engine.generation,
+                      "made": list(window.scene.selected_edges)}
+
+    def redo_chamfer(self):
+        """Segments or Depth changed: make the newest chamfer again with them."""
+        last, obj, window = self._last, self._parts()[0], self.window
+        if self.tool != "chamfer" or last is None or obj is None or self.drag is not None:
+            return
+        window.engine.undo()
+        if window._run("bevel_selected_edges", {
+                "object_id": obj.id, "edges": [list(edge) for edge in last["parts"]], "width": last["width"],
+                "segments": window.bevel_segments.value(), "depth": window.bevel_depth.value() / 100.0}) is None:
+            self._last = None  # the old one stays
+            window.redo()
+        else:
+            self._remember_chamfer(last["mesh"], last["parts"], last["width"])
         window._refresh_transform_preview()
 
     def cancel(self) -> bool:

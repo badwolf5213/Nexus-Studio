@@ -31,6 +31,14 @@ Work through `MODELING_BASICS.md` in order. Every new tool needs a gizmo, or a b
 
 The mesh work is in `poly_tools.py` (no Qt); the buttons, the Polygon Tools box and Target Weld are in `poly_tool_panels.py`. Connect is a tool in `drag_tools.py`: the button connects at once, and `_last` keeps the mesh from before, so Slide, Segments and Pinch redo the same step. `_join` in `poly_tools.py` is the one way to merge points: it drops polygons without room and refuses results that would fold the model flat or pinch it. Until 0.1.75, Select Edge Loop really selected a ring; `select_edge_loop` now goes end to end and `select_edge_ring` side by side. Not there yet: Target Weld at the Edge level, and Loop and Ring for polygons.
 
+Remove (`poly_remove.py`) joins the polygons on both sides and walks around the outcome. An outline that touches itself or has a hole is refused. Points left with two edges go too when a removed row ran through them or when they lie on a straight line; Keep Points is what plain Remove does in 3ds Max.
+
+Constraints (`constraints.py`) are built once per drag from the points in world space and applied in `_component_positions` of `qt_app.py`, the one place every drag of a part goes through. Typed values, copies and lines ignore them. UVs are not adjusted, so a texture stretches along; Preserve UVs is not there yet.
+
+Chamfer Depth goes from -1 (hollow) over 0 (flat) and 0.5 (round, as it always was) to 1 (the old corner, with extra edges beside it). At 1 the bevels share their points, so nothing lies on top of itself. Corners where three or more round bevels meet have a point in the middle; before 0.1.98 they were one polygon with small dents. The Bevel modifier has no Depth yet.
+
+Repeat Last keeps the newest operation from `_run` without its selection. `_REPEATS` in `poly_tool_panels.py` lists what it knows.
+
 ## Lines and curves (2026-12-24)
 
 Create > Lines and Curves draws a Line, Rectangle, Circle, Arc, Ellipse, Polygon, Star, Helix or Text. A line is an object without faces whose `spline` holds the point types, whether it is closed, and its steps. Its mesh keeps three vertices per point: the point, its incoming handle and its outgoing handle, so moving, pivots, undo and saving work as for any object. The math is in `splines.py`, drawing in `line_drawing.py`, and editing in `line_tools.py`. Tools that need a surface go through `groups.meshes_of`, which leaves lines out; `groups.contents_of` includes them. Lines are painted over the view, so models never hide them, and a line without Extrude cannot be exported.

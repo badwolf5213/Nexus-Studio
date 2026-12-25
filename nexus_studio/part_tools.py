@@ -178,6 +178,10 @@ class PartTools:
             made.setEnabled(ready)
             return made
 
+        from .poly_tool_panels import REPEAT_TIP, repeat_text
+        if tools.last is not None:
+            add(repeat_text(tools), tools.repeat, REPEAT_TIP)
+            menu.addSeparator()
         if level == "face":
             add("Extrude", lambda: pull("extrude"), "Pull polygons out or push them in")
             add("Inset", lambda: pull("inset"), "Make a smaller polygon inside the selected ones")
@@ -197,6 +201,9 @@ class PartTools:
             add("Target Weld", lambda: pull("target"), "Drag a point onto another one to join them", True)
         add("Cut", lambda: pull("cut"), "Click spots on the model to cut its polygons along a line", True)
         add("Paint", lambda: pull("paint"), "Pull, push or smooth the surface with a brush. A selection limits it", True)
+        if level != "face":
+            from .poly_tool_panels import REMOVE_TIP
+            add("Remove", tools.remove, REMOVE_TIP)
         add("Collapse", tools.collapse, "Shrink the selected part to one point in its middle")
         add("Make Planar", lambda: tools.make_planar(), "Flatten the selected part")
         if level != "edge":
@@ -230,6 +237,9 @@ class PartTools:
             else:
                 add("Delete Points", window.delete_selected_vertices,
                     "Remove the selected points and the polygons that touch them")
+        from .poly_tool_panels import constraint_menu
+        limits = constraint_menu(menu.addMenu("Constraints"), tools)
+        limits.menuAction().setToolTip("Keep the points you move on their edges or on the surface")
         menu.addSeparator()
         levels = menu.addMenu("Edit Level")
         for name, label in LEVELS:

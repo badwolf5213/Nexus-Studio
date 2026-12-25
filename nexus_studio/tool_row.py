@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from .array_tools import TIP as ARRAY_TIP, TIPS as ARRAY_TIPS, ArrayPanel
 from .arrays import KINDS as ARRAYS, MAX_COPIES
+from .constraints import KINDS as CONSTRAINTS
 from .deforms import NAMES as DEFORMS
 from .ffd import NAMES as CAGES
 from .drag_tools import MIRRORS, TOOLS
@@ -20,7 +21,7 @@ from .mirrors import AXES
 from .part_tools import PartPanel
 from .paint_tools import LABELS as BRUSHES
 from .picture_tools import SIZE_TIP as PICTURE_SIZE_TIP, PicturePanel
-from .poly_tool_panels import SelectPanel, TidyPanel
+from .poly_tool_panels import SelectPanel, TidyPanel, constraint_menu
 from .reference_pictures import SIDES
 from .smoothing_tools import MODES
 from .snap_tools import SnapPanel
@@ -93,6 +94,7 @@ class ToolRow(QWidget):
         self.window, self._loading = window, False
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(3)
 
         def button(text, tip, action, checkable=True):
             made = QToolButton()
@@ -236,10 +238,16 @@ class ToolRow(QWidget):
         layout.addWidget(self.separate)
         self.connect_points = button("Connect", "Put an edge between two selected points of the same polygon",
                                      window.poly_tools.connect, checkable=False)
-        self.tidy = panel_button("Tidy Up", "Collapse shrinks the selected part to one point, Make Planar flattens it, and "
+        self.tidy = panel_button("Tidy Up", "Remove takes points or edges away without a hole, Collapse shrinks the selected part to one point, Make Planar flattens it, and "
                                  "Relax evens out bumps",
                                  TidyPanel(window))
         layout.addWidget(self.tidy)
+        self.constraints = QToolButton()
+        self.constraints.setToolTip("Constraints: keep the points you move on their edges or on the surface, so the "
+                                    "model keeps its form")
+        self.constraints.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.constraints.setMenu(constraint_menu(QMenu(self.constraints), window.poly_tools))
+        layout.addWidget(self.constraints)
         self.part_panel = PartPanel(window)
         self.part_exact = panel_button("Exact", "Exact Values: type the position, turn or size of the selected part",
                                        self.part_panel)
@@ -276,7 +284,22 @@ class ToolRow(QWidget):
         self.segments.setValue(window.bevel_segments.value())
         self.segments.valueChanged.connect(window.bevel_segments.setValue)
         window.bevel_segments.valueChanged.connect(self.segments.setValue)
+        self.segments.setKeyboardTracking(False)
         layout.addWidget(self.segments)
+        self.depth = QSpinBox()
+        self.depth.setKeyboardTracking(False)
+        self.depth.setRange(-100, 100)
+        self.depth.setSingleStep(10)
+        self.depth.setPrefix("Depth ")
+        self.depth.setSuffix(" %")
+        self.depth.setToolTip("0 is flat, 50 is round, 100 keeps the sharp corner, below zero makes a hollow")
+        self.depth.setValue(window.bevel_depth.value())
+        self.depth.valueChanged.connect(window.bevel_depth.setValue)
+        window.bevel_depth.valueChanged.connect(self.depth.setValue)
+        layout.addWidget(self.depth)
+        for made in (window.bevel_segments, window.bevel_depth):
+            made.setKeyboardTracking(False)
+            made.valueChanged.connect(lambda _value: (window.drag_tools.redo_chamfer(), self.refresh()))
         self.soft = button("Soft Selection", "Nearby points follow the ones you move, less and less with distance. "
                            "Pick points, edges or polygons first. Drag the orange ring in the view to change how far "
                            "it reaches; the Modify tab has the rest.", window.soft_enabled.toggle)
@@ -326,7 +349,8 @@ class ToolRow(QWidget):
         painting = window.drag_tools.tool == "paint"
         model = window.drag_tools.deforms.model() if scene.selection_mode == "object" else None
         self.pulls["paint"].setVisible(painting or window.drag_tools.tool is None and not window.shape_drawing.active and (
-            model is not None and model.spline is None or scene.selection_mode == "vertex" and window.drag_tools.fits("paint")))
+            model is not None and model.spline is None or scene.selection_mode == "vertex" and window.drag_tools.fits("paint")
+            and window.poly_tools.constraint == "none"))  # its longer text needs the room
         for made in (*self.brushes.values(), self.brush_size, self.brush_strength):
             made.setVisible(painting)
         if not painting:
@@ -524,6 +548,12 @@ class ToolRow(QWidget):
         shown = not whole and not line_chosen and tool is None and not window.shape_drawing.active
         self.select.setVisible(shown or tool == "connect")
         self.tidy.setVisible(shown)
+        kind = window.poly_tools.constraint
+        # Polygons have many buttons already, so there it is in the right-click menu until it is on.
+        self.constraints.setVisible(shown and (kind != "none" or window.scene.selection_mode != "face"))
+        self.constraints.setText("Constraints" if kind == "none" else f"Constraint: {kind.title()}")
+        for made, (own, _label, _tip) in zip(self.constraints.menu().actions(), CONSTRAINTS):
+            made.setChecked(own == kind)
         ready = not whole and window.part_tools.selected() is not None
         self.part_exact.setVisible(not whole and tool is None and not window.shape_drawing.active
                                    and not window.line_tools.clicking)
@@ -718,6 +748,7 @@ class ToolRow(QWidget):
         deforming = self._refresh_array(window, whole, chosen) or deforming
         self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
         self.segments.setVisible(window.drag_tools.tool == "chamfer")
+        self.depth.setVisible(window.drag_tools.tool == "chamfer" and window.bevel_segments.value() > 1)
         for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
             made.setVisible(window.drag_tools.tool is None and not drawing)
         if whole:
@@ -731,7 +762,7 @@ class ToolRow(QWidget):
             made.setVisible(not lofting)  # shapes move in percent of the path
         if line_chosen and whole and window.drag_tools.tool is None:
             window.snap_spacing.setVisible(False)  # also in Snap Settings
-        if (scene.selection_mode == "face" or editing) and window.drag_tools.tool is None and not drawing:
+        if (not whole or editing) and window.drag_tools.tool is None and not drawing:
             window.snap_spacing.setVisible(False)  # Copy and Exact Values need the room
         if window.drag_tools.tool == "array":
             window.snap_spacing.setVisible(False)  # its own settings need the room
@@ -746,6 +777,11 @@ class ToolRow(QWidget):
         if not whole and not polygons:
             window._copy_next = False
         self.copy.setVisible((whole or polygons) and not drawing and not sweeping and not lofting and not deforming)
+        if polygons and window.poly_tools.constraint != "none":  # its button needs the room; copies ignore it anyway
+            for made in (self.copy, self.smooth, self.pulls["cut"]):
+                made.setVisible(False)
+        if scene.selection_mode == "edge" and window.poly_tools.constraint != "none":
+            self.smooth.setVisible(False)  # its button needs the room here too
         self.size.setVisible(whole and not drawing and not sweeping and not lofting and not deforming
                              and not (line_chosen and window.drag_tools.fits("bend")))  # Deform needs the room
         if deforming:  # Axis and Limit Effect need the room

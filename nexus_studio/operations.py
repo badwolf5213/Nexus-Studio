@@ -1356,7 +1356,7 @@ class OperationEngine:
         def bevel_selected_edges(scene: Scene, args: Mapping[str, Any]):
             segments = args.get("segments", 1)
             result_edges = scene.bevel_selected_mesh_edges(
-                args["object_id"], args["edges"], args["width"], segments,
+                args["object_id"], args["edges"], args["width"], segments, args.get("depth", 0.5),
             )
             mesh = scene.objects[args["object_id"]].mesh
             return (), {"object_id": args["object_id"], "vertices": len(mesh.vertices),
@@ -1983,6 +1983,13 @@ class OperationEngine:
             scene.set_component_selection(args["object_id"], args["mode"], left if args["mode"] == "vertex" else [])
             return (), {"object_id": args["object_id"], "vertices": left}
 
+        def remove_selection(scene: Scene, args: Mapping[str, Any]):
+            from .poly_remove import remove
+            count = remove(editable_mesh(scene, args["object_id"]), args["mode"], args["indices"],
+                           args.get("keep_points", False))
+            scene.set_component_selection(args["object_id"], args["mode"], [])
+            return (), {"object_id": args["object_id"], "removed": count}
+
         def make_planar(scene: Scene, args: Mapping[str, Any]):
             indices, places = poly_tools.planar(scene._object(args["object_id"]).mesh, args["mode"], args["indices"],
                                                 args.get("axis"))
@@ -2321,7 +2328,7 @@ class OperationEngine:
             ("triangulate_faces", {"object_id", "face_indices"}, set(), triangulate_faces, ("object_id",)),
             ("solidify_mesh", {"object_id", "thickness"}, set(), solidify_mesh, ("object_id",)),
             ("bevel_mesh", {"object_id", "width"}, {"segments"}, bevel_mesh, ("object_id",)),
-            ("bevel_selected_edges", {"object_id", "edges", "width"}, {"segments"},
+            ("bevel_selected_edges", {"object_id", "edges", "width"}, {"segments", "depth"},
              bevel_selected_edges, ("object_id",)),
             ("boolean_mesh", {"target_id", "cutter_id", "operation"}, {"remove_cutter"},
              boolean_mesh, ("target_id",)),
@@ -2450,6 +2457,7 @@ class OperationEngine:
             ("connect_vertices", {"object_id", "vertex_indices"}, set(), connect_vertices, ("object_id",)),
             ("target_weld", {"object_id", "source", "target"}, set(), target_weld, ("object_id",)),
             ("collapse_selection", {"object_id", "mode", "indices"}, set(), collapse_selection, ("object_id",)),
+            ("remove_selection", {"object_id", "mode", "indices"}, {"keep_points"}, remove_selection, ("object_id",)),
             ("make_planar", {"object_id", "mode", "indices"}, {"axis"}, make_planar, ("object_id",)),
             ("relax_mesh", {"object_id", "vertex_indices"}, {"amount", "iterations", "hold_boundary"}, relax_mesh,
              ("object_id",)),

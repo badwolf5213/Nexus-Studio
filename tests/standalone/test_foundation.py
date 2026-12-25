@@ -1961,7 +1961,8 @@ class OperationAndRecoveryTests(unittest.TestCase):
         })
         mesh = scene.objects[obj.id].mesh
         self.assertEqual(3, result.details["segments"])
-        self.assertEqual(50, len(mesh.faces))
+        # 6 sides, 12 edges of 3 strips, 8 rounded corners of 9 triangles.
+        self.assertEqual(6 + 12 * 3 + 8 * 9, len(mesh.faces))
         self.assertEqual(len(mesh.faces), len(mesh.uv_maps["UVMap"]))
         edge_uses = {}
         for face in mesh.faces:

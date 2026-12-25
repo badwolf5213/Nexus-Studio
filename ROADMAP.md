@@ -14,7 +14,7 @@ This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The f
 | Projects and recovery | `.nexus` files, undo and redo, automatic recovery, protected parts | Version timeline, named snapshots, comparisons |
 | Modeling | Primitives, lines and curves, mesh editing, smoothing groups, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | More modifiers and spline tools; see `MODELING_BASICS.md` |
 | UVs and materials | UV editor, projections, unwrap with seams, relax, stitch, island packing, AO maps, five classic map types | Baked highlights |
-| Import | FBX, BLEND, DAE, glTF/GLB, OBJ, STL, 3DS, Maya ASCII, each with limits | MAX, Maya binary, STEP, USD |
+| Import | FBX, BLEND, DAE, glTF/GLB, OBJ, STL, 3DS, Maya ASCII, each with limits | MAX, Maya binary, USD |
 | Export | FBX, DAE (static and rigged), OBJ, STL, BVH, `.anim` | `.anim` has not been tried in a viewer |
 | Rigging and animation | Weight painting and transfer, ready-made Ruth2 v4 and Roth2 v2 weights by garment, rig profiles, keyframes | Avastar bind pose and joint offsets |
 | Avatar and clothing | Shape sliders, reference avatar preview, fit diagnostics and previews with measurements | Trying it on real garments, morphs on your own meshes, posed-pose fitting |
@@ -97,7 +97,7 @@ The tools a 3ds Max user expects, in five stages. The full checklist is in `MODE
 - [ ] Live Mesh for rigged meshes and more map types
 - [x] FBX, for 3ds Max migration
 - [ ] MAX files
-- [ ] Maya binary, STEP and USD later
+- [ ] Maya binary and USD later
 
 **Done when:** one of your existing builds moves from 3ds Max through Nexus into your grid and looks right.
 

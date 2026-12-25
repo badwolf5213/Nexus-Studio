@@ -11,9 +11,10 @@ import math
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QDoubleSpinBox, QGridLayout, QComboBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from .constraints import KINDS as CONSTRAINTS
 from .shape_drawing import _START, _size
 from .soft_selection import component_vertices
 from .viewport_render import _transform_point, object_world_matrix, pick_scene, project_world_point
@@ -22,7 +23,17 @@ SELECTING = (("grow", "Grow", "Also select everything beside the selection", Non
              ("shrink", "Shrink", "Drop the outermost part of the selection", None),
              ("loop", "Loop", "Select the edges that follow the selected one, end to end", "edge"),
              ("ring", "Ring", "Select the edges that lie side by side with the selected one", "edge"))
+# operation: (what the button calls it, the level it works on, the setting that holds the selection)
+_REPEATS = {"bevel_selected_edges": ("Chamfer", "edge", "edges"), "connect_edges": ("Connect", "edge", "edges"),
+            "connect_vertices": ("Connect", "vertex", "vertex_indices"), "extrude_faces": ("Extrude", "face", "face_indices"),
+            "triangulate_faces": ("Triangulate", "face", "face_indices"),
+            "extrude_boundary_edges": ("Extrude Edges", "edge", "edges"),
+            "collapse_selection": ("Collapse", None, "indices"), "remove_selection": ("Remove", None, "indices"),
+            "make_planar": ("Make Planar", None, "indices"), "relax_mesh": ("Relax", None, "vertex_indices")}
+_LEVELS = {"vertex": "points", "edge": "edges", "face": "polygons"}
+REPEAT_TIP = "Do the last change again, with the same settings, on what is selected now (;)"
 _LINE, _LIT = QColor("#ffb347"), QColor("#ffe14d")
+REMOVE_TIP = "Take the selected points or edges away without leaving a hole (Backspace)"
 _NOTHING = "Select some points, edges or polygons first."
 
 
@@ -32,6 +43,9 @@ class PolyTools:
     def __init__(self, window):
         self.window = window
         self.amount, self.iterations, self.hold = 0.5, 1, True  # Relax
+        self.keep_points = False  # Remove
+        self.last = None  # the newest change Repeat Last can do again: (name, operation, level, settings)
+        self.constraint = "none"  # what moved points stick to, see constraints.py
 
     def selection(self):
         """(object, level, selected parts), or ``None`` when nothing of a model is selected."""
@@ -75,9 +89,67 @@ class PolyTools:
             self.window._leave_view_tools()
             self.window._run("connect_vertices", {"object_id": found[0].id, "vertex_indices": found[2]})
 
+    def constrain(self, kind: str):
+        if self.window._move_drag is not None:
+            self.window._cancel_transform_drag()
+        self.constraint = kind
+        self.window._refresh_tool_row()
+        self.window.poly_panel.refresh()
+
     def collapse(self):
         self.window._leave_view_tools()
         self._run("collapse_selection")
+
+    def remove(self):
+        """Take points or edges away without leaving a hole."""
+        found = self.selection()
+        if found is None or found[1] == "face":
+            self.window.report_error("Select some points or edges first.")
+            return
+        self.window._leave_view_tools()
+        result = self._run("remove_selection", **({"keep_points": self.keep_points} if found[1] == "edge" else {}))
+        if result is not None:
+            count, what = result.details["removed"], "point" if found[1] == "vertex" else "edge"
+            self.window.statusBar().showMessage(f"Removed {count} {what}{'' if count == 1 else 's'}", 4000)
+
+    def remember(self, operation: str, settings):
+        """Called after every change, so Repeat Last knows the newest one it can repeat."""
+        if operation == "bevel_faces":
+            height, outline = settings["height"], settings.get("outline", 0.0)
+            found = ("Inset" if height == 0.0 else "Extrude" if outline == 0.0 else "Bevel"), "face", "face_indices"
+        else:
+            found = _REPEATS.get(operation)
+        if found is not None:
+            name, level, key = found
+            self.last = name, operation, level, {item: value for item, value in settings.items()
+                                                 if item not in ("object_id", "mode", key)}
+
+    def repeat(self):
+        found = self.selection()
+        if self.window._move_drag is not None or self.window.drag_tools.drag is not None:
+            return
+        if self.last is None or found is None:
+            self.window.report_error(_NOTHING if self.last else "There is nothing to repeat yet. Use a tool on a part "
+                                     "of a model first.")
+            return
+        name, operation, level, settings = self.last
+        obj, mode, parts = found
+        if level not in (None, mode) or operation == "remove_selection" and mode == "face":
+            wanted = _LEVELS[level] if level else "points or edges"
+            self.window.report_error(f"The last change was {name}, which works on {wanted}. Select some {wanted} first.")
+            return
+        settings = dict(settings)
+        if operation == "remove_selection" and mode == "vertex":
+            settings.pop("keep_points", None)
+        if operation == "relax_mesh":
+            settings["vertex_indices"] = component_vertices(self.window.scene)
+        elif operation == "bevel_faces" or level is not None:
+            settings[_REPEATS.get(operation, (0, 0, "face_indices"))[2]] = [
+                list(part) if isinstance(part, tuple) else part for part in parts]
+        else:
+            settings.update(mode=mode, indices=parts)
+        if self.window._run(operation, {"object_id": obj.id, **settings}) is not None:
+            self.window.statusBar().showMessage(f"Repeated {name}", 4000)
 
     def make_planar(self, axis: str | None = None):
         self._run("make_planar", **({"axis": axis} if axis else {}))
@@ -92,6 +164,20 @@ class PolyTools:
         chosen = component_vertices(scene) if self.selection() else list(range(len(obj.mesh.vertices)))
         self.window._run("relax_mesh", {"object_id": obj.id, "vertex_indices": chosen, "amount": self.amount,
                                         "iterations": self.iterations, "hold_boundary": self.hold})
+
+
+def repeat_text(tools: PolyTools) -> str:
+    return f"Repeat Last: {tools.last[0]}" if tools.last else "Repeat Last"
+
+
+def constraint_menu(menu: QMenu, tools: PolyTools) -> QMenu:
+    menu.setToolTipsVisible(True)
+    for kind, label, tip in CONSTRAINTS:
+        made = menu.addAction(label, lambda chosen=kind: tools.constrain(chosen))
+        made.setToolTip(tip)
+        made.setCheckable(True)
+        made.setChecked(tools.constraint == kind)
+    return menu
 
 
 class SelectPanel(QWidget):
@@ -114,7 +200,7 @@ class SelectPanel(QWidget):
 
 
 class TidyPanel(QWidget):
-    """Collapse, Make Planar and Relax."""
+    """Remove, Collapse, Make Planar and Relax."""
 
     def __init__(self, window, collapse: bool = True):
         super().__init__()
@@ -127,6 +213,16 @@ class TidyPanel(QWidget):
             made.clicked.connect(lambda _checked=False: action())
             return made
 
+        self.repeat = button("Repeat Last", REPEAT_TIP, tools.repeat)
+        self.repeat.setVisible(collapse)
+        layout.addWidget(self.repeat)
+        self.remove = button("Remove", REMOVE_TIP, tools.remove)
+        self.remove.setVisible(collapse)
+        layout.addWidget(self.remove)
+        self.keep = QCheckBox("Keep Points")
+        self.keep.setToolTip("On: Remove leaves the points of removed edges on the model. "
+                             "Off: points that are no longer needed go too")
+        layout.addWidget(self.keep)
         self.collapse = button("Collapse", "Shrink the selected part to one point in its middle", tools.collapse)
         self.collapse.setVisible(collapse)
         layout.addWidget(self.collapse)
@@ -162,6 +258,7 @@ class TidyPanel(QWidget):
         self.refresh()
         self.amount.valueChanged.connect(lambda value: setattr(tools, "amount", round(value, 4)))
         self.iterations.valueChanged.connect(lambda value: setattr(tools, "iterations", value))
+        self.keep.toggled.connect(lambda on: setattr(tools, "keep_points", on))
         self.hold.toggled.connect(lambda on: setattr(tools, "hold", on))
 
     def refresh(self):
@@ -172,6 +269,12 @@ class TidyPanel(QWidget):
             if field.value() != value:
                 field.setValue(value)
         self.hold.setChecked(tools.hold)
+        self.keep.setChecked(tools.keep_points)
+        found = tools.selection()
+        self.repeat.setText(repeat_text(tools))
+        self.repeat.setEnabled(tools.last is not None and found is not None)
+        self.remove.setEnabled(found is not None and found[1] != "face")
+        self.keep.setEnabled(self.window.scene.selection_mode == "edge")
 
 
 class PolyPanel(QWidget):
@@ -197,6 +300,8 @@ class PolyPanel(QWidget):
                  lambda: window.drag_tools.toggle("cut"), ("vertex", "edge", "face")),
                 ("paint", "Paint", "Pull, push or smooth the surface with a brush",
                  lambda: window.drag_tools.toggle("paint"), ("vertex", "edge", "face")),
+                ("remove", "Remove", REMOVE_TIP, tools.remove, ("vertex", "edge")),
+                ("repeat", "Repeat Last", REPEAT_TIP, tools.repeat, ("vertex", "edge", "face")),
                 ("collapse", "Collapse", "Shrink the selected part to one point", tools.collapse,
                  ("vertex", "edge", "face"))):
             made = QPushButton(label)
@@ -206,6 +311,16 @@ class PolyPanel(QWidget):
             self.actions[name] = made, levels
         for name in ("connect", "weld", "cut", "paint"):
             self.actions[name][0].setCheckable(True)
+        layout.addLayout(row)
+        self.constraint = QComboBox()
+        for index, (kind, label, tip) in enumerate(CONSTRAINTS):
+            self.constraint.addItem(label, kind)
+            self.constraint.setItemData(index, tip, Qt.ItemDataRole.ToolTipRole)
+        self.constraint.setToolTip("Keep the points you move on their edges or on the surface, so the model keeps its form")
+        self.constraint.activated.connect(lambda _index: tools.constrain(self.constraint.currentData()))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Constraints"))
+        row.addWidget(self.constraint, 1)
         layout.addLayout(row)
         layout.addWidget(self.tidy)
         for part in (self.select, self.tidy):
@@ -218,8 +333,10 @@ class PolyPanel(QWidget):
         self.note.setVisible(window.scene.selection_mode == "object")
         self.select.refresh()
         self.tidy.refresh()
+        self.constraint.setCurrentIndex(self.constraint.findData(window.poly_tools.constraint))
         for name, (made, levels) in self.actions.items():
             made.setEnabled(window.drag_tools.fits({"weld": "target"}.get(name, name)) if name in ("weld", "cut", "paint") else found is not None and found[1] in levels)
+        self.actions["repeat"][0].setEnabled(found is not None and window.poly_tools.last is not None)
         self.actions["connect"][0].setChecked(tool == "connect")
         self.actions["weld"][0].setChecked(tool == "target")
         for name in ("cut", "paint"):

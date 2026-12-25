@@ -46,6 +46,10 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Extrude, inset, bevel and chamfer by dragging, with a live preview: buttons above the views at the Polygon and Edge levels, orange handles in the view
 - [x] Cut freely across several polygons: click spots along the way, on corners, edges or inside; a closed line cuts out a window
 - [x] Grow, Shrink, Loop, Ring, Connect with a square to slide the new edges, Target Weld by dragging, Collapse, Relax, Make Planar: buttons above the views and in the Polygon Tools box
+- [x] Remove: take points or edges away without leaving a hole, in Tidy Up above the views
+- [x] Constraints: moved points stay on their edges, on the surface or on their normal
+- [x] Chamfer Depth: flat, round, sharp or hollow. Segments and Depth also change the chamfer you just made
+- [x] Repeat Last: the last polygon change again, on what is selected now
 - [x] Paint: a round brush that pulls, pushes and smooths a surface, or puts it back
 
 ## Stage 4: Shapes and modifiers

@@ -57,6 +57,7 @@ from .ready_made_weights_panel import ReadyMadeWeightsPanel
 from .shapes import SHAPES, shape_name
 from .attach_tools import AttachTools
 from .axis_tools import AxisTools
+from .constraints import Constraint
 from .group_tools import GroupTools
 from .groups import contents_of, selection_target, selection_targets, surfaces_of
 from .line_models import is_flat, surface_maker
@@ -1094,6 +1095,12 @@ class ViewportCanvas(QOpenGLWidget):
         if (event.key() == Qt.Key.Key_Delete and self.window.line_tools.numbers()
                 and not self.window.shape_drawing.active):
             self.window.line_tools.delete_points()
+            event.accept()
+            return
+        if (event.key() == Qt.Key.Key_Backspace and not self.window.shape_drawing.active
+                and self.window._move_drag is None and self.window.drag_tools.drag is None
+                and self.window.scene.selection_mode in ("vertex", "edge") and self.window.poly_tools.selection()):
+            self.window.poly_tools.remove()
             event.accept()
             return
         if event.key() == Qt.Key.Key_Escape and self.window._weight_occlusion_pending is not None:
@@ -4235,6 +4242,14 @@ class NexusMainWindow(QMainWindow):
         self.bevel_segments.setValue(1)
         self.bevel_segments.setToolTip("More segments create a smoother multi-step bevel profile.")
         weld_layout.addRow("Bevel segments", self.bevel_segments)
+        self.bevel_depth = QSpinBox()
+        self.bevel_depth.setRange(-100, 100)
+        self.bevel_depth.setSingleStep(10)
+        self.bevel_depth.setSuffix(" %")
+        self.bevel_depth.setValue(50)
+        self.bevel_depth.setToolTip("Depth: 0 is flat, 50 is round, 100 keeps the sharp corner, below zero makes a hollow. "
+                                    "Needs two or more segments. Works on selected edges")
+        weld_layout.addRow("Bevel depth", self.bevel_depth)
         bevel_button = QPushButton("Bevel All Edges")
         bevel_button.setToolTip(
             "Cut off or round every corner of the object. Flat places stay as they are."
@@ -10036,6 +10051,11 @@ class NexusMainWindow(QMainWindow):
             if self._move_drag["copying"] and not self.part_tools.begin_copy(self._move_drag):
                 self._move_drag = None
                 return True  # the press is used up, so the reason and the selection stay
+            kind = self.poly_tools.constraint
+            if kind != "none" and obj.spline is None and not self._move_drag["copying"]:
+                _matrix, points, indices, _weights = self._move_drag["component"]
+                self._move_drag["constraint"] = Constraint(
+                    kind, points, obj.mesh.faces, indices, component_vertices(self.scene))
         if tool == "move" and self.snapping.is_on():
             drag = self._move_drag
             # A copy may stick to the object it came from.
@@ -10054,6 +10074,8 @@ class NexusMainWindow(QMainWindow):
         if tool == "rotate":  # turn the way the rings are drawn, also when the axes are mirrored
             axes = [self._ring_axis(axes, index) for index in range(3)]
         moved = transformed_points(points[indices], weights, drag["origin"], axes, tool, value)
+        if "constraint" in drag:
+            moved = drag["constraint"].apply(moved)
         return indices.tolist(), local_points(matrix, moved)
 
     @staticmethod
@@ -10901,6 +10923,7 @@ class NexusMainWindow(QMainWindow):
             "F4": lambda: self.edged_faces_action.toggle(), "G": lambda: self.grid_display_action.toggle(),
             "S": lambda: self.snap_toggle.toggle(), "A": lambda: self.angle_snap.toggle(),
             "Ctrl+Shift+P": lambda: self.percent_snap.toggle(), "Ctrl+Y": self._redo_action().trigger,
+            ";": self.poly_tools.repeat,
         }
         for key, level in zip("123456", ("vertex", "edge", "border", "face", "element", "object")):
             keys[key] = lambda chosen=level: self.set_edit_level(chosen)
@@ -11565,6 +11588,7 @@ class NexusMainWindow(QMainWindow):
             return None
         try:
             result = self.engine.execute(operation_id, parameters)
+            self.poly_tools.remember(operation_id, parameters)
             self.mark_dirty()
             self.refresh_scene()
             self.statusBar().showMessage(f"{operation_id.replace('_', ' ').title()} complete", 3000)
@@ -11965,6 +11989,7 @@ class NexusMainWindow(QMainWindow):
             "edges": [list(edge) for edge in edges],
             "width": width,
             "segments": self.bevel_segments.value(),
+            "depth": self.bevel_depth.value() / 100.0,
         })
 
     def boolean_selected_meshes(self):

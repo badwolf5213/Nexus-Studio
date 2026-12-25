@@ -1,5 +1,16 @@
 # Test results
 
+## Remove, Constraints, chamfer depth and Repeat Last (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,349 run, 1,349 passed, 0 failed, 0 skipped**. 24 tests are new, in `test_poly_remove.py`, `test_constraints.py` and `test_chamfer_depth.py`.
+- Remove: points and edges go and the surface stays closed; selections that would leave a hole or a surface touching itself are refused without changes.
+- Constraints: parts slide along edges, on the surface or along the normal, and stop before they reach the next point.
+- Chamfer depth: hollow, flat, round and sharp, with undo. Separate runs outside the suite checked three widths, four segment counts and depths from -100 % to 100 %: no inward-facing and no zero-size triangles.
+- Fixed: corners where three or more chamfered edges meet had small dents with more than one segment. They are now rounded, which takes more triangles. One older test expected the old polygon count of such a box (50) and now expects 114.
+- The buttons in the row above the views were checked by eye in a hidden window.
+
+Nobody has tried this in the running app or on a graphics card, compared it with 3ds Max side by side, or looked at it in-world.
+
 ## FBX (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,325 run, 1,325 passed, 0 failed, 0 skipped**. 25 tests are new, in `test_fbx.py`.
