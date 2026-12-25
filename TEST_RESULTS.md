@@ -1,5 +1,14 @@
 # Test results
 
+## The UV / Materials tab in the 3ds Max style (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,424 run, 1,424 passed, 0 failed, 0 skipped**. 21 tests are new, in `test_uvw_map.py`.
+- Four boxes: Material, UVW Map, Unwrap UVW, Extras. UVW Map keeps an orange frame with the object; dragging it was tested in a hidden window (move, size, turn; Escape and one-step undo).
+- The frame and the tab at 240 and 320 pixels wide were checked by eye in off-screen pictures.
+- A ball with 16,000 polygons: 0.07 s per change of the frame, Face 0.8 s.
+- Different from 3ds Max on purpose: Cap starts switched on, and Planar faces the thin side of a flat model or the selected polygons instead of always Z.
+- Nothing here was tried in the running app or beside 3ds Max.
+
 ## Pictures on selected polygons (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,403 run, 1,403 passed, 0 failed, 0 skipped**. 7 tests are new, in `test_uv_pictures.py`.

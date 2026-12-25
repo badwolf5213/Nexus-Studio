@@ -47,7 +47,7 @@ class ShapeDrawingTests(unittest.TestCase):
 
     def _button(self, text):
         from PySide6.QtWidgets import QPushButton
-        next(b for b in self.window.findChildren(QPushButton) if b.text() == text).click()
+        next(b for b in self.window.command_tabs.widget(0).findChildren(QPushButton) if b.text() == text).click()  # the Create tab
 
     def test_box_is_drawn_on_the_floor_in_perspective(self):
         self._view("perspective")

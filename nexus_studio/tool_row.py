@@ -803,10 +803,11 @@ class ToolRow(QWidget):
         self.percent.setChecked(window.percent_snap.isChecked())
         self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on or window.attach_tools.on
                              or window.drag_tools.tool is not None or window.line_tools.clicking is not None
-                             or window.measuring.on or window.picture_tools.on)
+                             or window.measuring.on or window.picture_tools.on or window.uvw_tools.on)
         self.done.setToolTip("Stop placing the pivot" if window.pivot_tools.on else
                              "Stop measuring. A right click in the view does the same." if window.measuring.on else
                              "Leave the pictures where they are and go on modeling" if window.picture_tools.on else
+                             "Hide the orange frame. The picture stays as it is" if window.uvw_tools.on else
                              "Stop joining objects" if window.attach_tools.on else
                              "Make this cut and stop the tool" if window.drag_tools.tool == "cut" else
                              "Stop this tool. A right click in the view does the same."

@@ -21,7 +21,7 @@ import zlib
 from .preserve_uvs import preserved
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, walls
+from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -694,6 +694,7 @@ class OperationEngine:
                 laid_out = uv_layouts.before_edit(self.scene)
                 created, details = self._specs[operation_id].handler(self.scene, parameters)
                 walls.refresh(self.scene)
+                uv_layouts.forget_frame(self.scene, operation_id, parameters)
                 if laid_out:
                     uv_layouts.after_edit(self.scene, operation_id, laid_out, parameters.get("preserve_uvs", False))
                 made = [item for item in created if item in self.scene.objects]
@@ -1883,6 +1884,10 @@ class OperationEngine:
             uv_layouts.set_layout(scene, args["object_id"], args["map_name"], args["uv_faces"])
             return (), {"object_id": args["object_id"], "map_name": args["map_name"]}
 
+        def apply_uvw_map(scene: Scene, args: Mapping[str, Any]):
+            name = uvw_map.apply(scene, args["object_id"], args["frame"])
+            return (), {"object_id": args["object_id"], "map_name": name}
+
         def stitch_uv_edge(scene: Scene, args: Mapping[str, Any]):
             count = uv_layouts.stitch_edge(scene, args["object_id"], args["map_name"], args["edge"])
             return (), {"object_id": args["object_id"], "map_name": args["map_name"], "joined_edges": count}
@@ -2459,6 +2464,7 @@ class OperationEngine:
              {"padding", "allow_rotation"}, pack_uv_islands, ("object_id",)),
             ("set_uv_seams", {"object_id", "how"}, {"edges"}, set_uv_seams, ("object_id",)),
             ("set_uv_layout", {"object_id", "map_name", "uv_faces"}, set(), set_uv_layout, ("object_id",)),
+            ("apply_uvw_map", {"object_id", "frame"}, set(), apply_uvw_map, ("object_id",)),
             ("stitch_uv_edge", {"object_id", "map_name", "edge"}, set(), stitch_uv_edge, ("object_id",)),
             ("set_ao_map", {"object_id", "asset_id"}, set(), set_ao_map, ("object_id",)),
             ("set_upload_models", {"object_ids", "settings"}, set(), set_upload_models, ("object_ids",)),

@@ -10,6 +10,9 @@ from .uv_unwrap import carried_seams, stitch
 MAP_NAME = "UVMap"
 _KEEP = frozenset({"set_uv_seams", "open_modifier", "change_stack", "stitch_uv_edge"})  # these bring the right seams themselves
 
+_BY_HAND = frozenset({"transform_uv_map", "transform_uv_faces", "set_uv_corner", "pack_uv_islands", "set_active_uv_map",
+                      "create_planar_uv_map"})
+
 
 def refusal(obj) -> str | None:
     """Why an object cannot be unwrapped, or ``None``."""
@@ -68,7 +71,7 @@ def set_layout(scene, object_id: str, map_name: str, uv_faces) -> None:
     made = [[_vector(spot, 2, "UV coordinate") for spot in face] for face in uv_faces]
     mesh = replace(obj.mesh, uv_maps={**obj.mesh.uv_maps, map_name: made}, active_uv_map=map_name)
     mesh.validate()
-    obj.mesh = mesh
+    obj.mesh, obj.uvw_map = mesh, None
 
 
 def stitch_edge(scene, object_id: str, map_name: str, edge) -> int:
@@ -92,6 +95,14 @@ def set_ao_map(scene, object_id: str, asset_id: str | None) -> None:
     if asset_id is not None and (not isinstance(asset_id, str) or not asset_id.strip()):
         raise SceneError("The AO map must be a picture of this project")
     obj.ao_map = asset_id
+
+
+def forget_frame(scene, operation_id: str, parameters) -> None:
+    """UVs moved by hand no longer follow the frame of UVW Map; dragging it would undo that work."""
+    if operation_id in _BY_HAND:
+        obj = scene.objects.get(parameters.get("object_id"))
+        if obj is not None:
+            obj.uvw_map = None
 
 
 # -- while the model is edited ----------------------------------------------------

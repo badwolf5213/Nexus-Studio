@@ -1842,6 +1842,7 @@ class SceneObject:
     layer: str | None = None  # ``None`` is the Main layer
     below: str | None = None  # what is under an open Edit Poly, see edit_levels.py
     ao_map: str | None = None  # the picture made by AO Map, see ao_bake.py
+    uvw_map: dict[str, Any] | None = None  # the frame its picture was laid on with, see uvw_map.py
     upload: dict[str, Any] | None = None  # how to make its LOD models and physics shape, see upload_models.py
     # Width, depth and height of the hole a door or window cuts into its wall, see walls.py. It stays
     # when the door is edited by hand, so the hole does too.
@@ -1903,6 +1904,11 @@ class SceneObject:
             raise SceneError("Material ID must be a string or null")
         if self.ao_map is not None and (not isinstance(self.ao_map, str) or not self.ao_map):
             raise SceneError("The AO map must be the ID of a picture")
+        if self.uvw_map is not None:
+            from .uvw_map import problem as frame_problem
+            wrong = frame_problem(self.uvw_map)
+            if wrong:
+                raise SceneError(wrong)
         if self.upload is not None:
             from .upload_models import problem as upload_problem
             wrong = upload_problem(self.upload)
@@ -2007,6 +2013,7 @@ class SceneObject:
             **({"layer": self.layer} if self.layer is not None else {}),
             **({"below": self.below} if self.below is not None else {}),
             **({"ao_map": self.ao_map} if self.ao_map is not None else {}),
+            **({"uvw_map": copy.deepcopy(self.uvw_map)} if self.uvw_map is not None else {}),
             **({"upload": dict(self.upload)} if self.upload is not None else {}),
             **({"opening": list(self.opening)} if self.opening is not None else {}),
         }
@@ -2043,6 +2050,7 @@ class SceneObject:
             layer=data.get("layer"),
             below=data.get("below"),
             ao_map=data.get("ao_map"),
+            uvw_map=copy.deepcopy(data.get("uvw_map")),
             upload=data.get("upload"),
             opening=(list(data["opening"]) if isinstance(data.get("opening"), (list, tuple)) else data.get("opening")),
         )

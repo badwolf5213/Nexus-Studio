@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 import re
 import hashlib
+import itertools
 import json
 import logging
 import copy
@@ -98,9 +99,11 @@ from .view_rotation_controls import ViewRotationControls
 from .uv_editor_canvas import UVEditorCanvas
 from .lod_tools import LodPanel, LodTools
 from .upload_models import companions, refusal as upload_refusal
+from . import uv_page
 from .uv_layouts import MAP_NAME, refusal
 from .uv_pictures import MOST_MATERIALS, with_picture
-from .uv_tools import AoPanel, UnwrapPanel, UvTools
+from .uv_tools import UvTools
+from .uvw_tools import UvwTools
 from .user_data_migration import copy_missing_settings, copy_missing_user_files
 from .anim_export import AnimExportError, export_sl_anim
 from .bvh_export import BvhExportError, export_bvh
@@ -1095,6 +1098,10 @@ class ViewportCanvas(QOpenGLWidget):
                 self.window.picture_tools.step_back()
             event.accept()
             return
+        if event.key() == Qt.Key.Key_Escape and self.window.uvw_tools.on:
+            self.window.uvw_tools.set_on(False)
+            event.accept()
+            return
         if (event.key() == Qt.Key.Key_Delete and self.window.line_tools.numbers()
                 and not self.window.shape_drawing.active):
             self.window.line_tools.delete_points()
@@ -1390,6 +1397,7 @@ class NexusMainWindow(QMainWindow):
         self.poly_tools = PolyTools(self)
         self.part_tools = PartTools(self)
         self.uv_tools = UvTools(self)
+        self.uvw_tools = UvwTools(self)
         self.lod_tools = LodTools(self)
         self.measuring = MeasureTool(self)
         self.picture_tools = PictureTools(self)
@@ -1528,6 +1536,8 @@ class NexusMainWindow(QMainWindow):
         # As in 3ds Max, leaving the Hierarchy tab makes the handles move objects again.
         self.command_tabs.currentChanged.connect(
             lambda index: self.command_tabs.tabText(index) == "Hierarchy" or self.pivot_tools.set_on(False))
+        self.command_tabs.currentChanged.connect(  # and the frame of UVW Map stays with its tab
+            lambda index: self.command_tabs.widget(index) is self.uv_material_scroll or self.uvw_tools.set_on(False))
         for section in self._command_sections().values():
             section.toggle.toggled.connect(lambda _expanded: self._schedule_session_save())
         self._report_start("Restoring your last layout", 0.94)
@@ -3339,7 +3349,7 @@ class NexusMainWindow(QMainWindow):
         self.modify_scroll = modify_scroll
         tabs.addTab(modify_scroll, "Modify")
         self._report_start("Building the UV and Materials tab", 0.12)
-        uv_material_scroll = self._command_scroll(self._uv_material_page())
+        uv_material_scroll = self._command_scroll(uv_page.build(self, "UV Mapping and Materials"))
         self.uv_material_scroll = uv_material_scroll
         tabs.addTab(uv_material_scroll, "UV / Materials")
         self._report_start("Building the Hierarchy tab", 0.13)
@@ -4417,142 +4427,6 @@ class NexusMainWindow(QMainWindow):
         object_actions = QWidget()
         object_actions.setLayout(object_buttons)
         layout.addWidget(CollapsibleSection("Object Actions", object_actions))
-        layout.addStretch(1)
-        return page
-
-    def _uv_material_page(self):
-        """Dedicated UV and traditional material workspace."""
-        page, layout = self._page_layout("UV Mapping and Materials")
-        layout.addWidget(CollapsibleSection("Unwrap", UnwrapPanel(self.uv_tools), expanded=True))
-        layout.addWidget(CollapsibleSection("AO Map", AoPanel(self.uv_tools), expanded=True))
-
-        uv_group = QWidget()
-        uv_layout = QVBoxLayout(uv_group)
-        uv_layout.setContentsMargins(0, 0, 0, 0)
-        self.uv_info = QLabel("UV Map: select a mesh object to inspect its mapping.")
-        self.uv_info.setWordWrap(True)
-        uv_layout.addWidget(self.uv_info)
-        uv_form = QFormLayout()
-        self.uv_projection = QComboBox()
-        for label, value in (("Planar", "planar"), ("Box", "box"),
-                             ("Cylindrical", "cylindrical"), ("Spherical", "spherical")):
-            self.uv_projection.addItem(label, value)
-        self.uv_projection.setToolTip("Choose how to generate UV coordinates for the active mesh")
-        uv_form.addRow("Projection type", self.uv_projection)
-        uv_name_row = QHBoxLayout()
-        self.uv_map_name = QLineEdit("UVMap_Nexus")
-        self.uv_axis = QComboBox()
-        for axis in ("X", "Y", "Z"):
-            self.uv_axis.addItem(axis, axis)
-        uv_name_row.addWidget(self.uv_map_name, 1)
-        uv_name_row.addWidget(self.uv_axis)
-        uv_form.addRow("Map name / axis", uv_name_row)
-        self.uv_map_select = QComboBox()
-        self.uv_map_select.currentIndexChanged.connect(self.set_active_uv_map_from_ui)
-        uv_form.addRow("Active map", self.uv_map_select)
-        self.uv_scale = [self._number(1.0, -100_000.0, 100_000.0) for _ in range(2)]
-        self.uv_rotation = self._number(0.0)
-        self.uv_offset = [self._number(0.0) for _ in range(2)]
-        uv_form.addRow("Scale U / V", self._number_pair(self.uv_scale))
-        uv_form.addRow("Rotation (degrees)", self.uv_rotation)
-        uv_form.addRow("Offset U / V", self._number_pair(self.uv_offset))
-        uv_layout.addLayout(uv_form)
-        uv_buttons = QHBoxLayout()
-        create_uv = QPushButton("Create UV Map")
-        create_uv.clicked.connect(self.create_planar_uv)
-        apply_uv = QPushButton("Apply UV Transform")
-        apply_uv.clicked.connect(self.apply_uv_transform)
-        uv_buttons.addWidget(create_uv)
-        uv_buttons.addWidget(apply_uv)
-        uv_layout.addLayout(uv_buttons)
-        transform_selected_uvs = QPushButton("Transform Selected Polygons")
-        transform_selected_uvs.clicked.connect(self.apply_selected_uv_transform)
-        uv_layout.addWidget(transform_selected_uvs)
-        open_uv_editor = QPushButton("Open UV Editor")
-        open_uv_editor.clicked.connect(self.open_uv_editor)
-        uv_layout.addWidget(open_uv_editor)
-        layout.addWidget(CollapsibleSection("UV Mapping", uv_group, expanded=True))
-
-        material_group = QWidget()
-        material_layout = QVBoxLayout(material_group)
-        material_layout.setContentsMargins(0, 0, 0, 0)
-        self.material_name = QLineEdit("Material")
-        self.material_name.setPlaceholderText("Material name")
-        self.put_picture_button = QPushButton("Put Picture on Selected Polygons…")
-        self.put_picture_button.setToolTip(
-            "Choose a picture file for the selected polygons. All of it shows on each side you selected.\n"
-            "Repeat with other polygons for more pictures on one object")
-        self.put_picture_button.clicked.connect(self.put_picture)
-        material_layout.addWidget(self.put_picture_button)
-        material_layout.addWidget(QLabel("Material name"))
-        material_layout.addWidget(self.material_name)
-        material_layout.addWidget(QLabel("Select a material from the active project:"))
-        self.material_select = QComboBox()
-        self.material_select.setToolTip("Choose a project material to inspect or assign to the object or selected faces.")
-        self.material_select.currentIndexChanged.connect(self._material_picker_changed)
-        material_layout.addWidget(self.material_select)
-        self.material_color_swatch = QLabel("Diffuse color preview")
-        self.material_color_swatch.setMinimumHeight(28)
-        self.material_color_swatch.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        material_layout.addWidget(self.material_color_swatch)
-        self.material_map_role = QComboBox()
-        for label, role in (("Diffuse", "diffuse"), ("Bump", "bump"), ("Normal", "normal"),
-                            ("Specular", "specular"), ("Alpha", "alpha")):
-            self.material_map_role.addItem(label, role)
-        self.material_map_role.setToolTip("Choose the traditional image-map role to inspect, assign, replace or remove.")
-        self.material_map_role.currentIndexChanged.connect(self._refresh_diffuse_texture_status)
-        material_layout.addWidget(self.material_map_role)
-        for label, handler in (
-            ("Create New Material and Assign", self.create_assign_material),
-            ("Assign Material to Object", self.assign_selected_material),
-            ("Assign to Selected Faces", self.assign_material_to_selected_faces),
-            ("Use Object Material on Faces", self.reset_selected_face_material),
-            ("Select Objects Using Material", self.select_objects_using_material),
-            ("Select Faces Using Material", self.select_faces_using_material),
-            ("Diffuse Color…", self.choose_diffuse_color),
-            ("Load / Replace Selected Map…", self.load_material_map),
-            ("Remove Selected Map", self.clear_material_map),
-        ):
-            button = QPushButton(label)
-            button.clicked.connect(handler)
-            material_layout.addWidget(button)
-        self.diffuse_texture_status = QLabel("Select a material map.")
-        self.diffuse_texture_status.setWordWrap(True)
-        material_layout.addWidget(self.diffuse_texture_status)
-        material_layout.addWidget(self._notice_label(
-            "Workflow: choose a material, choose a map slot, load an image, assign it to the object or selected faces, "
-            "then edit its UVs in the UV Editor. New objects start without UVs; create a projection first. "
-            "All five map roles are embedded in .nexus files. The GPU viewport and bounded CPU fallback preview diffuse "
-            "images only. UV Map Image Preview can inspect any assigned role as a raw image. OBJ/MTL imports and exports all five roles. COLLADA import/export "
-            "and the OpenSim upload path currently support diffuse only; other roles are retained in the project "
-            "but are not rendered or transferred by those paths."
-        ))
-        layout.addWidget(CollapsibleSection("Traditional Materials", material_group, expanded=True))
-        fabric_content = QWidget()
-        fabric_layout = QVBoxLayout(fabric_content)
-        fabric_layout.setContentsMargins(0, 0, 0, 0)
-        self.fabric_preset = QComboBox()
-        for label, key, color in (
-            ("Cotton Weave", "cotton", "#c8c0b2"),
-            ("Denim", "denim", "#41678f"),
-            ("Canvas", "canvas", "#b19a6d"),
-            ("Silk", "silk", "#c9a7b4"),
-            ("Wool", "wool", "#77736b"),
-            ("Linen", "linen", "#b9ad8d"),
-        ):
-            self.fabric_preset.addItem(label, (key, color))
-        fabric_layout.addWidget(self.fabric_preset)
-        apply_fabric = QPushButton("Create and Assign Fabric")
-        apply_fabric.setToolTip(
-            "Creates an embedded, repeating woven diffuse texture and assigns it to the selected object."
-        )
-        apply_fabric.clicked.connect(self.create_assign_fabric)
-        fabric_layout.addWidget(apply_fabric)
-        fabric_layout.addWidget(self._notice_label(
-            "Fabric presets use classic diffuse textures, not required PBR maps. The procedural weave is a starting "
-            "surface; edit or replace it with production fabric imagery as needed."
-        ))
-        layout.addWidget(CollapsibleSection("Fabric Presets", fabric_content))
         layout.addStretch(1)
         return page
 
@@ -9522,7 +9396,8 @@ class NexusMainWindow(QMainWindow):
         if (not self.dirty or self._auto_recovery_busy or self._read_only_assets
                 or self._live_mesh_build_busy
                 or self.drag_tools.drag is not None or self.shape_sizer.drag is not None
-                or self.line_tools.drag is not None or self.picture_tools.drag is not None):  # only a preview so far
+                or self.line_tools.drag is not None or self.picture_tools.drag is not None
+                or self.uvw_tools.drag is not None):  # only a preview so far
             return
         try:
             # Capture a detached owner-thread snapshot; archive compression, integrity
@@ -9878,7 +9753,7 @@ class NexusMainWindow(QMainWindow):
                 or self.selection_mode.currentData() != self.scene.selection_mode
                 or self.scene.active_object_id not in self.scene.selected_object_ids):
             return None
-        if self.attach_tools.on or self.measuring.on or self.picture_tools.on or self.drag_tools.tool or self.shape_sizer.on and self.shape_sizer.shown() is not None:
+        if self.attach_tools.on or self.measuring.on or self.picture_tools.on or self.uvw_tools.shown() is not None or self.drag_tools.tool or self.shape_sizer.on and self.shape_sizer.shown() is not None:
             return None
         tool = self.transform_tool.currentData()
         if tool in {"move", "rotate", "scale"}:
@@ -10613,6 +10488,7 @@ class NexusMainWindow(QMainWindow):
         if not hasattr(self, "uv_map_select"):
             return
         self.uv_tools.refresh()
+        self.uvw_tools.refresh()
         blocker = QSignalBlocker(self.uv_map_select)
         self.uv_map_select.clear()
         if active is not None:
@@ -10624,10 +10500,10 @@ class NexusMainWindow(QMainWindow):
         del blocker
         if hasattr(self, "uv_info"):
             if active is None:
-                self.uv_info.setText("UV Map: select a mesh object to inspect its mapping.")
+                self.uv_info.setText("Select a model first.")
             elif not active.mesh.uv_maps:
                 self.uv_info.setText(
-                    "UV Map: none. Choose a projection in UV / Materials, then create a map before assigning image textures."
+                    "No UV map yet. UVW Map, Auto Unwrap and Put Picture all make one."
                 )
             else:
                 map_name = active.mesh.active_uv_map or next(iter(active.mesh.uv_maps))
@@ -10657,6 +10533,9 @@ class NexusMainWindow(QMainWindow):
         del blocker
         self._refresh_material_swatch()
         self._refresh_diffuse_texture_status()
+        self.material_tiles.refresh()
+        self.put_picture_button.setText("Put Picture on Selected Polygons…" if self.scene.selection_mode == "face"
+                                        else "Put Picture on Object…")
 
     def _refresh_material_swatch(self):
         if not hasattr(self, "material_color_swatch"):
@@ -10664,10 +10543,11 @@ class NexusMainWindow(QMainWindow):
         material = self.scene.materials.get(self.material_select.currentData())
         if material is not None:
             red, green, blue, alpha = material.diffuse_color
-            self.material_color_swatch.setText(f"{material.name}  ·  diffuse color")
+            self.material_color_swatch.setText(f"{material.name}")
             self.material_color_swatch.setStyleSheet(
                 f"background: rgba({round(red * 255)}, {round(green * 255)}, "
-                f"{round(blue * 255)}, {round(alpha * 255)}); color: #f5f8fa; border: 1px solid #52636c;"
+                f"{round(blue * 255)}, {round(alpha * 255)}); "
+                f"color: {'#101820' if 0.3 * red + 0.59 * green + 0.11 * blue > 0.55 else '#f5f8fa'}; border: 1px solid #52636c;"
             )
         else:
             self.material_color_swatch.setText("No material selected")
@@ -10678,6 +10558,7 @@ class NexusMainWindow(QMainWindow):
     def _material_picker_changed(self, *_args):
         self._refresh_material_swatch()
         self._refresh_diffuse_texture_status()
+        self.material_tiles.refresh()
 
     def set_uv_editor_tool(self, mode: str):
         self.uv_canvas.set_tool(mode)
@@ -10711,18 +10592,13 @@ class NexusMainWindow(QMainWindow):
             for map_role in roles:
                 asset_id = material.texture_maps.get(map_role) if material else None
                 state = ("MISSING asset" if asset_id not in self._project_assets else "assigned") if asset_id else "none"
-                lines.append(f"{map_role.title()}: {state}" + (f" ({asset_id[:20]})" if asset_id else ""))
+                lines.append(f"{map_role.title()}: {state}")
             asset_id = material.texture_maps.get(role) if material else None
             if asset_id and asset_id not in self._project_assets:
                 lines.append(f"ERROR: selected {role} image is missing from the project assets.")
             active = self.active_object()
             if role == "diffuse" and asset_id and active and not active.mesh.uv_maps:
-                lines.append("No UV map exists on the active object; choose a projection above and create a map to place this image.")
-            lines.append(
-                "Viewport preview: diffuse images only; GPU is preferred, and CPU fallback uses a bounded software preview."
-            )
-            lines.append("UV editor inspects the selected map as a raw image; this is not map shading.")
-            lines.append("OBJ/MTL imports and exports all five roles. COLLADA import/export currently supports diffuse only.")
+                lines.append("This model has no UV map yet, so the picture does not show. Click a button in UVW Map.")
             self.diffuse_texture_status.setText("\n".join(lines))
         if hasattr(self, "uv_canvas"):
             self.uv_canvas.update()
@@ -11232,17 +11108,16 @@ class NexusMainWindow(QMainWindow):
             self.refresh_scene()
         self.object_context_menu(object_id).exec(canvas.mapToGlobal(position))
 
-    def create_planar_uv(self):
+    def copy_uv_map(self):
+        """New Map: a copy of the UV map to go on with."""
         obj = self.active_object()
-        if obj is None:
-            self.report_error("Select a mesh object first.")
+        name = obj.mesh.active_uv_map if obj is not None else None
+        if name is None:
+            self.report_error("This model has no UV map yet. Click a button in UVW Map, or Auto Unwrap.")
             return
-        name = self.uv_map_name.text().strip()
-        if name:
-            self._run("create_planar_uv_map", {
-                "object_id": obj.id, "map_name": name, "axis": self.uv_axis.currentData(),
-                "projection": self.uv_projection.currentData() or "planar",
-            })
+        number = next(number for number in itertools.count(2) if f"{MAP_NAME} {number}" not in obj.mesh.uv_maps)
+        self._run("set_uv_layout", {"object_id": obj.id, "map_name": f"{MAP_NAME} {number}",
+                                    "uv_faces": obj.mesh.uv_maps[name]})
 
     def set_active_uv_map_from_ui(self, _index: int = -1):
         obj = self.active_object()
@@ -11583,7 +11458,7 @@ class NexusMainWindow(QMainWindow):
         return f"sha256:{hashlib.sha256(payload).hexdigest()}", payload, media_type
 
     def put_picture(self):
-        """One click: a material with the picture, on the selected polygons, laid out so all of it shows."""
+        """One click: a material with the picture, on the selected polygons or the object, laid out so all of it shows."""
         obj = self.active_object()
         if obj is None:
             self.report_error("Select an object first.")
@@ -11594,9 +11469,8 @@ class NexusMainWindow(QMainWindow):
             return
         if not self._ensure_editable():
             return
-        chosen = list(self.scene.selected_face_indices)
-        if self.scene.selection_mode != "face" or self.scene.component_object_id != obj.id or not chosen:
-            self.selection_mode.setCurrentIndex(self.selection_mode.findData("face"))
+        chosen = uv_page.selected_polygons(self.scene, obj)
+        if self.scene.selection_mode == "face" and not chosen:
             self.statusBar().showMessage(
                 "Click the polygons for the picture. Hold Ctrl to add more. Then click Put Picture again.", 15000)
             return
@@ -11617,10 +11491,16 @@ class NexusMainWindow(QMainWindow):
                     OperationRequest("create_material", {"name": Path(filename).stem[:480] or "Picture", "material_id": material_id,
                                                          "diffuse_color": (1.0, 1.0, 1.0, 1.0)}),
                     OperationRequest("set_material_map", {"material_id": material_id, "role": "diffuse", "asset_id": asset_id})]
-            requests += [
-                OperationRequest("assign_face_material", {"object_id": obj.id, "face_indices": chosen, "material_id": material_id}),
-                OperationRequest("set_uv_layout", {"object_id": obj.id, "map_name": obj.mesh.active_uv_map or MAP_NAME,
-                                                   "uv_faces": with_picture(obj.mesh, chosen)})]
+            every = list(range(len(obj.mesh.faces)))
+            if not chosen:
+                requests.append(OperationRequest("assign_material", {"object_id": obj.id, "material_id": material_id}))
+            if chosen or any(obj.mesh.face_material_ids):
+                requests.append(OperationRequest("assign_face_material", {
+                    "object_id": obj.id, "face_indices": chosen or every, "material_id": material_id if chosen else None}))
+            if chosen or not obj.mesh.uv_maps:  # a whole model keeps the UV map it has
+                requests.append(OperationRequest("set_uv_layout", {
+                    "object_id": obj.id, "map_name": obj.mesh.active_uv_map or MAP_NAME,
+                    "uv_faces": with_picture(obj.mesh, chosen or every)}))
             self._store_asset(asset_id, payload, media_type)
             self.engine.execute_batch(requests)
         except (OSError, ValueError, KeyError, IndexError) as exc:
@@ -11633,7 +11513,8 @@ class NexusMainWindow(QMainWindow):
         self.material_select.setCurrentIndex(self.material_select.findData(material_id))
         obj = self.scene.objects[obj.id]
         count = len({item or obj.material_id for item in obj.mesh.face_material_ids})
-        text = f"The picture is on {len(chosen):,} polygon{'' if len(chosen) == 1 else 's'}."
+        text = f"The picture is on {len(chosen):,} polygon{'' if len(chosen) == 1 else 's'}." if chosen else (
+            f"The picture is on {obj.name}. UVW Map changes how it lies.")
         if count > MOST_MATERIALS:
             text += f" This object now has {count} materials, and Second Life and OpenSim allow {MOST_MATERIALS}."
         self.statusBar().showMessage(text, 10000)
@@ -11787,6 +11668,7 @@ class NexusMainWindow(QMainWindow):
         self.drag_tools.set_tool(None)
         self.measuring.set_on(False)
         self.picture_tools.set_on(False)
+        self.uvw_tools.set_on(False)
         self.line_tools.set_adding(False)
         self.shape_drawing.stop()
         self.shape_sizer.cancel()

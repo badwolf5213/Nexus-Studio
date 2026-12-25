@@ -3442,7 +3442,6 @@ class DesktopShellWiringTests(unittest.TestCase):
             menu_actions["Convert to Editable Poly"].trigger()
             self.assertEqual("face", window.scene.selection_mode)
             self.assertEqual("Modify", window.command_tabs.tabText(window.command_tabs.currentIndex()))
-            self.assertEqual("UVMap_Nexus", window.uv_map_name.text())
             self.assertGreaterEqual(window.command_dock.minimumWidth(), 220)
             with patch("nexus_studio.qt_app.QInputDialog.getText", return_value=("House Parts", True)):
                 window.create_selection_set_for_object(obj.id)
@@ -3943,7 +3942,7 @@ class DesktopShellWiringTests(unittest.TestCase):
                     self.assertIn("Could not load bump map", report_error.call_args.args[0])
 
                 self.assertIn("Diffuse: assigned", window.diffuse_texture_status.text())
-                self.assertIn("OBJ/MTL imports and exports all five roles", window.diffuse_texture_status.text())
+                self.assertIn("OBJ/MTL imports and exports all five roles", window.diffuse_texture_status.toolTip())
                 output = folder / "maps.nexus"
                 self.assertTrue(window._save_to(output))
                 reopened = load_scene_project(output)
@@ -4061,7 +4060,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertNotIn(other.id, window.scene.selected_object_ids)
             labels = {button.text() for button in window.findChildren(self.push_button_class)}
             self.assertIn("Select Objects Using Material", labels)
-            self.assertIn("Select Faces Using Material", labels)
+            self.assertIn("Select Polygons Using Material", labels)
         finally:
             window.close()
             window.deleteLater()

@@ -106,7 +106,7 @@ class EditGizmos:
 
     def __init__(self, canvas):
         self.canvas = canvas
-        self.hover = None  # ("knob",), ("line", spot), ("size", setting), ("pull", what), ("grab", spot), ("picture", what) or ("handle", part)
+        self.hover = None  # ("knob",), ("line", spot), ("size", setting), ("pull", what), ("grab", spot), ("picture", what), ("frame", what) or ("handle", part)
         self.held = None
         self._start = QPointF()
         self._start_value = 0.0
@@ -155,6 +155,9 @@ class EditGizmos:
             return ("picture", what) if what else None
         if not self._editing() or self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on:
             return None
+        if self.canvas.window.uvw_tools.shown() is not None:
+            what = self.canvas.window.uvw_tools.handle_at(self.canvas, point)
+            return ("frame", what) if what else None
         if self.canvas.window.drag_tools.tool:
             what = self.canvas.window.drag_tools.handle_at(self.canvas, point)
             return ("pull", what) if what else None
@@ -193,6 +196,8 @@ class EditGizmos:
             return _SIZE_TIP
         if self.hover[0] == "line":
             return self.canvas.window.line_tools.tip(self.hover[1])
+        if self.hover[0] == "frame":
+            return self.canvas.window.uvw_tools.tip(self.hover[1])
         if self.hover[0] == "picture":
             return self.canvas.window.picture_tools.tip(self.hover[1])
         if self.hover[0] == "pull":
@@ -221,6 +226,8 @@ class EditGizmos:
         if found[0] == "line":
             return self._press_line(event, found)
         window.activate_viewport(self.canvas.state.viewport_id)
+        if found[0] == "frame" and not window.uvw_tools.press(self.canvas, found[1], event.position()):
+            return False
         if found[0] == "size" and not window.shape_sizer.begin(self.canvas, found[1], event.position()):
             return False
         self.held, self._start = found, event.position()
@@ -313,6 +320,8 @@ class EditGizmos:
         window = self.canvas.window
         if self.held[0] == "size":
             window.shape_sizer.move(position)
+        elif self.held[0] == "frame":
+            window.uvw_tools.move(position)
         elif self.held[0] == "measure":
             window.measuring.move(position)
         elif self.held[0] == "picture":
@@ -339,6 +348,9 @@ class EditGizmos:
             elif self.held[0] == "line":
                 self.held = self.hover = None
                 self.canvas.window.line_tools.finish()
+            elif self.held[0] == "frame":
+                self.held = None
+                self.canvas.window.uvw_tools.release()
             elif self.held[0] == "measure":
                 self.held = None
                 self.canvas.window.measuring.release()
@@ -375,6 +387,8 @@ class EditGizmos:
                 self.canvas.window.shape_sizer.cancel()
             elif self.held[0] == "line":
                 self.canvas.window.line_tools.cancel()
+            elif self.held[0] == "frame":
+                self.canvas.window.uvw_tools.cancel()
             elif self.held[0] == "measure":
                 self.canvas.window.measuring.cancel()
             elif self.held[0] == "picture":
@@ -433,6 +447,11 @@ class EditGizmos:
         if self.canvas.window.drag_tools.tool:
             hover = self.hover[1] if self.hover and self.hover[0] == "pull" else None
             self.canvas.window.drag_tools.draw(painter, self.canvas, hover, self._pill)
+            painter.restore()
+            return
+        if self.canvas.window.uvw_tools.shown() is not None:
+            lit = self.hover[1] if self.hover and self.hover[0] == "frame" else None
+            self.canvas.window.uvw_tools.draw(painter, self.canvas, lit, self._pill)
             painter.restore()
             return
         self._draw_size_handles(painter)

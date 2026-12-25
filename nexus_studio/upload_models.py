@@ -334,7 +334,8 @@ def version_scene(scene, made: dict, level: str):
     for object_id, versions in made.items():
         obj, mesh = shown.objects[object_id], versions.meshes[level]
         binding = obj.skin_binding
-        obj.mesh, obj.modifiers, obj.spline, obj.shape, obj.below, obj.ao_map = mesh, [], None, None, None, None
+        obj.mesh, obj.modifiers, obj.spline, obj.shape, obj.below, obj.ao_map, obj.uvw_map = (
+            mesh, [], None, None, None, None, None)
         obj.cloth_settings = obj.unresolved_skin = obj.collada_skin_controller = obj.source_metadata = None
         if level == "physics":
             obj.skin_binding = obj.material_id = None

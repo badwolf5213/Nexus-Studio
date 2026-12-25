@@ -27,6 +27,7 @@
 | `line_cuts.py` | Break and Trim for lines (2026-12-24) | Tested off-screen; not tried in the running app |
 | `uv_methods.py` | The methods of Auto Unwrap (2026-12-25). Polygons never overlap, unlike in 3ds Max | Tested off-screen; not tried in the running app |
 | `uv_pictures.py` | Put Picture on Selected Polygons (2026-12-25) | Tested off-screen; not tried in the running app |
+| `uvw_map.py`, `uvw_tools.py`, `uv_page.py` | UVW Map with its frame, and the UV / Materials tab in four boxes (2026-12-25) | Tested off-screen; not tried in the running app |
 | `text_geometry.py`, `unify_normals` in `mesh_ops.py` | 3D Text with whole letter faces, Unify Normals, Convert to Editable Poly and Mesh for every model and for flat closed lines (2026-12-25) | Tested off-screen; not tried in the running app |
 | `line_shapes.py`, `line_corners.py` | Ellipse, Polygon, Star, Helix and Text lines, and Fillet for corners of a line (2026-12-24) | Tested off-screen; not tried in the running app |
 | `part_tools.py` | Copying polygons, Exact Values and the right-click menu for selected points, edges and polygons (2026-12-24) | Tested off-screen; not tried in the running app |

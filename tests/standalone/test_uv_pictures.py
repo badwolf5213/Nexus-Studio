@@ -91,8 +91,11 @@ class WindowTests(unittest.TestCase):
     def test_two_pictures_on_one_object(self):
         from PySide6.QtGui import QColor, QImage
         window, item = self.window, self._box()
-        window.put_picture_button.click()  # nothing selected yet: it opens the Polygon level
-        self.assertEqual("face", window.scene.selection_mode)
+        self.assertEqual("Put Picture on Object…", window.put_picture_button.text())
+        window.selection_mode.setCurrentIndex(window.selection_mode.findData("face"))
+        window.put_picture_button.click()  # nothing selected yet: it only says what to do
+        self.assertEqual("Put Picture on Selected Polygons…", window.put_picture_button.text())
+        self.assertIn("Click the polygons", window.statusBar().currentMessage())
         with tempfile.TemporaryDirectory() as folder:
             paths = []
             for name in ("red", "blue"):

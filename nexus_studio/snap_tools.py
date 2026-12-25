@@ -109,6 +109,7 @@ class SnapTools:
         kinds = self.kinds() & set(POINTS)
         if (not window.snap_toggle.isChecked() or not kinds or window._gizmo_tool() != "move"
                 or window.shape_drawing.active or window.rotate_view_action.isChecked() or window.pivot_tools.on
+                or window.uvw_tools.shown() is not None
                 or window.drag_tools.tool):
             return None
         chosen = (tuple(scene.selected_vertex_indices), tuple(scene.selected_edges), tuple(scene.selected_face_indices))
