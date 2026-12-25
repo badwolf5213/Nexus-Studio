@@ -3547,7 +3547,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIs(window.shading.parent(), window.quick_access_toolbar)
             self.assertIs(window.display_menu_button.parent(), window.quick_access_toolbar)
             self.assertEqual(
-                ["Show Grid", "Edged Faces (F4)", "Show Selection Overlays", "", "Hide Selected Objects",
+                ["Show Grid", "Edged Faces (F4)", "Show Selection Overlays", "Show Reference Pictures", "", "Hide Selected Objects",
                  "Isolate Selected Objects", "Unhide All Objects"],
                 [action.text() for action in window.display_menu.actions()],
             )

@@ -1,5 +1,17 @@
 # Test results
 
+## Reference pictures (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,105 run, 1,105 passed, 0 failed, 0 skipped**. 24 tests are new, in `test_reference_pictures.py`.
+- All six sides against the cameras, placing, saving and opening, undo, refused values, Lock, and an OBJ export that is the same with and without a picture.
+- Reading PNG, JPG and BMP files, a photo larger than 2,048 pixels, a photo stored on its side, and broken files.
+- Simulated dragging, sizing and turning in the flat views, Set Size, Exact Values, Delete, Escape and right-click.
+- Pixel colors of the software-painted picture: not mirrored, turned, flipped, half strength, and in Perspective.
+- The graphics-card drawing was checked with a stand-in only. No real graphics card was used.
+- The views, the row and the panel were checked by eye in hidden pictures.
+
+Nobody has tried this in the running app yet.
+
 ## Weld for lines (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,081 run, 1,081 passed, 0 failed, 0 skipped**. 12 tests are new, in `test_line_welds.py`.

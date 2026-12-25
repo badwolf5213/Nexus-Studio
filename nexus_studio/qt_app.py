@@ -71,6 +71,8 @@ from .drag_tools import DragTools
 from .array_tools import TIPS as ARRAY_TIPS
 from .arrays import KINDS as ARRAYS
 from .measuring import TIP as MEASURE_TIP, MeasureTool
+from .picture_tools import TIP as PICTURES_TIP, PictureTools
+from .reference_pictures import bounds_of
 from .mirror_tools import SymmetryPanel
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
@@ -250,6 +252,7 @@ class ViewportCanvas(QOpenGLWidget):
         self._grid_signature = None
         self._grid_vertices = 0
         self._grid_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
+        self._picture_buffer = QOpenGLBuffer(QOpenGLBuffer.Type.VertexBuffer)
 
     def initializeGL(self):  # noqa: N802
         try:
@@ -302,6 +305,9 @@ class ViewportCanvas(QOpenGLWidget):
             if not self._grid_buffer.create():
                 raise RuntimeError("OpenGL could not allocate the viewport grid buffer")
             self._grid_buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
+            if not self._picture_buffer.create():
+                raise RuntimeError("OpenGL could not allocate the reference picture buffer")
+            self._picture_buffer.setUsagePattern(QOpenGLBuffer.UsagePattern.DynamicDraw)
             self.context().aboutToBeDestroyed.connect(self._cleanup_gl)
             self._gpu_ready = True
             self.window._log_graphics_details(self._gl)
@@ -338,6 +344,8 @@ class ViewportCanvas(QOpenGLWidget):
         self.makeCurrent()
         if self._grid_buffer.isCreated():
             self._grid_buffer.destroy()
+        if self._picture_buffer.isCreated():
+            self._picture_buffer.destroy()
         if self._program is not None:
             self._program.removeAllShaders()
         self.doneCurrent()
@@ -378,6 +386,7 @@ class ViewportCanvas(QOpenGLWidget):
             self._program.setUniformValue("u_mvp", QMatrix4x4(*sum(matrix, ())))
             self._program.setUniformValue1i("u_lighting", 0)
             self._program.setUniformValue1i("u_use_texture", 0)
+            self._draw_pictures(front=False)
             if self._grid_vertices:
                 self._gl.glDisable(0x0B71)  # grid is a background guide, not an occluder
                 self._draw(self._grid_buffer, self._grid_vertices, 7, 0x0001, 0, 0, 3)
@@ -436,12 +445,38 @@ class ViewportCanvas(QOpenGLWidget):
                 self._draw(point_buffer, self._geometry.point_vertices, 7, 0x0000, 0, 0, 3)
                 self._program.setUniformValue1f("u_point_pull", 0.0)
                 self._gl.glDepthFunc(0x0201)
+            self._draw_pictures(front=True)
             self._program.release()
             self._draw_labels()
         except Exception as exc:
             self._record_gpu_failure("rendering", exc)
             self._gpu_ready = False
             self._paint_cpu_fallback()
+
+    def _draw_pictures(self, front: bool):
+        """Reference pictures, behind everything or over everything. They never hide a model by depth."""
+        pictures = self.window.picture_tools.triangles(self, front)
+        if not pictures:
+            return
+        self._gl.glDisable(0x0B71)
+        self._gl.glEnable(0x0BE2)  # blending; the view itself stays solid
+        self._gl.glBlendFuncSeparate(0x0302, 0x0303, 1, 0x0303)
+        for asset_id, opacity, data in pictures:
+            texture, error = self.window._gpu_texture_for(asset_id)
+            if texture is None:
+                if error:
+                    self.window._gpu_texture_errors[asset_id] = error
+                continue
+            self._upload(self._picture_buffer, data)
+            texture.bind(0)
+            self._program.bind()
+            self._program.setUniformValue1i("u_use_texture", 1)
+            self._program.setUniformValue1i("u_diffuse_texture", 0)
+            self._draw(self._picture_buffer, 6, 12, 0x0004, 0, 3, 6, (1.0, 1.0, 1.0, opacity), uv_offset=10)
+            texture.release()
+        self._program.setUniformValue1i("u_use_texture", 0)
+        self._gl.glDisable(0x0BE2)
+        self._gl.glEnable(0x0B71)
 
     def _view_color(self, *rgb) -> QColor:
         return QColor(*view_color(rgb, self.window.light_mode))
@@ -635,6 +670,7 @@ class ViewportCanvas(QOpenGLWidget):
             )
             self._frame = frame
             painter.fillRect(self.rect(), self._view_color(*frame.background))
+            self.window.picture_tools.paint(painter, self, front=False)
             for line in frame.grid:
                 painter.setPen(QPen(self._view_color(*line.color), line.width))
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
@@ -659,6 +695,7 @@ class ViewportCanvas(QOpenGLWidget):
                 painter.setPen(QPen(QColor("#0d141c"), 1))
                 painter.setBrush(QColor("#39c9b7") if vertex.selected else QColor("#e4f2f4"))
                 painter.drawEllipse(QPointF(*vertex.point), 4.0, 4.0)
+            self.window.picture_tools.paint(painter, self, front=True)
             painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
             painter.setPen(QColor("#d8e9ed"))
             painter.drawText(15, 23, frame.view_name.upper())
@@ -979,6 +1016,9 @@ class ViewportCanvas(QOpenGLWidget):
                 elif show_context_menu and self.window.measuring.on:
                     show_context_menu = False
                     self.window.measuring.set_on(False)
+                elif show_context_menu and self.window.picture_tools.on:
+                    show_context_menu = False
+                    self.window.picture_tools.set_on(False)
                 elif show_context_menu and self.window.drag_tools.tool:
                     show_context_menu = False
                     self.window.drag_tools.set_tool(None)
@@ -1018,6 +1058,13 @@ class ViewportCanvas(QOpenGLWidget):
                 return
         if event.key() == Qt.Key.Key_Escape and self.window.line_tools.clicking:
             self.window.line_tools.set_adding(False)
+            event.accept()
+            return
+        if self.window.picture_tools.on and event.key() in (Qt.Key.Key_Delete, Qt.Key.Key_Escape):
+            if event.key() == Qt.Key.Key_Delete:
+                self.window.picture_tools.remove()
+            else:
+                self.window.picture_tools.step_back()
             event.accept()
             return
         if (event.key() == Qt.Key.Key_Delete and self.window.line_tools.numbers()
@@ -1308,6 +1355,7 @@ class NexusMainWindow(QMainWindow):
         self.poly_tools = PolyTools(self)
         self.part_tools = PartTools(self)
         self.measuring = MeasureTool(self)
+        self.picture_tools = PictureTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
         self._weight_paint_enabled = False
         self._weight_stroke = None
@@ -8993,6 +9041,12 @@ class NexusMainWindow(QMainWindow):
         measure.triggered.connect(lambda checked=False: self.measuring.set_on(checked))
         self.measuring.action = measure
         self._toolbar_action(toolbar, "measure", measure)
+        pictures = QAction("Reference Pictures", self)
+        pictures.setCheckable(True)
+        pictures.setToolTip(PICTURES_TIP)
+        pictures.triggered.connect(lambda checked=False: self.picture_tools.set_on(checked))
+        self.picture_tools.action = pictures
+        self._toolbar_action(toolbar, "pictures", pictures)
         toolbar.addSeparator()
         self.shading = QComboBox()
         for label, value in (("Solid", "solid"), ("Wireframe", "wireframe"),
@@ -9016,6 +9070,10 @@ class NexusMainWindow(QMainWindow):
         self.overlay_display_action = self.display_menu.addAction("Show Selection Overlays")
         self.overlay_display_action.setCheckable(True)
         self.overlay_display_action.toggled.connect(self._set_overlays_visible)
+        self.pictures_display_action = self.display_menu.addAction("Show Reference Pictures")
+        self.pictures_display_action.setCheckable(True)
+        self.pictures_display_action.setChecked(True)
+        self.pictures_display_action.toggled.connect(self.picture_tools.set_shown)
         self.display_menu.addSeparator()
         self.display_menu.addAction("Hide Selected Objects", lambda: self.set_selected_hidden(True))
         self.display_menu.addAction("Isolate Selected Objects", self.isolate_selected_objects)
@@ -9291,7 +9349,7 @@ class NexusMainWindow(QMainWindow):
         if (not self.dirty or self._auto_recovery_busy or self._read_only_assets
                 or self._live_mesh_build_busy
                 or self.drag_tools.drag is not None or self.shape_sizer.drag is not None
-                or self.line_tools.drag is not None):  # only a preview so far
+                or self.line_tools.drag is not None or self.picture_tools.drag is not None):  # only a preview so far
             return
         try:
             # Capture a detached owner-thread snapshot; archive compression, integrity
@@ -9647,7 +9705,7 @@ class NexusMainWindow(QMainWindow):
                 or self.selection_mode.currentData() != self.scene.selection_mode
                 or self.scene.active_object_id not in self.scene.selected_object_ids):
             return None
-        if self.attach_tools.on or self.measuring.on or self.drag_tools.tool or self.shape_sizer.on and self.shape_sizer.settings() is not None:
+        if self.attach_tools.on or self.measuring.on or self.picture_tools.on or self.drag_tools.tool or self.shape_sizer.on and self.shape_sizer.settings() is not None:
             return None
         tool = self.transform_tool.currentData()
         if tool in {"move", "rotate", "scale"}:
@@ -10333,6 +10391,7 @@ class NexusMainWindow(QMainWindow):
         self.attach_tools.refresh()
         self.drag_tools.refresh()
         self.measuring.refresh()
+        self.picture_tools.refresh()
         self.poly_panel.refresh()
         self.line_tools.refresh()
         self.line_panel.refresh()
@@ -11114,9 +11173,17 @@ class NexusMainWindow(QMainWindow):
             self._remove_unreferenced_asset(asset_id)
             self.report_error(str(exc))
 
+    def _store_asset(self, asset_id: str, payload: bytes, media_type: str):
+        """Keep an image with the project, as long as there is room."""
+        if asset_id in self._project_assets:
+            return
+        if sum(map(len, self._project_assets.values())) + len(payload) > _MAX_EDITABLE_PROJECT_ASSET_BYTES:
+            raise ValueError("The project already holds 512 MB of pictures and textures.")
+        self._project_assets[asset_id] = payload
+        self._project_media_types[asset_id] = media_type
+
     def _remove_unreferenced_asset(self, asset_id: str):
-        if not any(asset_id in material.texture_maps.values()
-                   for material in self.scene.materials.values()):
+        if asset_id not in self.scene.asset_ids():
             self._project_assets.pop(asset_id, None)
             self._project_media_types.pop(asset_id, None)
 
@@ -11282,11 +11349,8 @@ class NexusMainWindow(QMainWindow):
                 "role": role,
                 "asset_id": asset_id,
             })
-            if result is None and not any(
-                asset_id in material.texture_maps.values() for material in self.scene.materials.values()
-            ):
-                self._project_assets.pop(asset_id, None)
-                self._project_media_types.pop(asset_id, None)
+            if result is None:
+                self._remove_unreferenced_asset(asset_id)
         except (OSError, ValueError) as exc:
             self.report_error(f"Could not load {role} map: {exc}")
 
@@ -11404,6 +11468,7 @@ class NexusMainWindow(QMainWindow):
         self.attach_tools.set_on(False)
         self.drag_tools.set_tool(None)
         self.measuring.set_on(False)
+        self.picture_tools.set_on(False)
         self.line_tools.set_adding(False)
         self.shape_drawing.stop()
         self.shape_sizer.cancel()
@@ -12080,7 +12145,7 @@ class NexusMainWindow(QMainWindow):
         self.refresh_viewports()
 
     def frame_all(self):
-        bounds = scene_bounds(self.scene)
+        bounds = scene_bounds(self.scene) or bounds_of(self.scene.reference_pictures.values())
         if bounds is None:
             return
         minima, maxima = bounds

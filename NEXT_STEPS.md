@@ -47,6 +47,14 @@ Finished line models are remembered up to a total number of polygons (`_Remember
 
 Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab settings in `loft_tools.py`, and the handles are the "loft" tool in `drag_tools.py`. The line is the path, and `shapes` holds copies of the picked lines, each with a place in percent, a size and an angle, always in the order of the path. Shapes with equally many hard corners are matched corner to corner; others by the way around, turned so they twist least. The polygons along the path come from `_skin` in `sweeps.py`, which Sweep uses too. Levels near a tight corner are left out, so the model does not fold there. Differences from 3ds Max: the path is always selected first (no Get Path), new shapes find their own place (start, end, then the largest gap), shapes line up by themselves, and the Scale, Twist, Teeter, Bevel and Fit curves, Contour off, and shapes moved off the path are missing.
 
+## Reference pictures (2026-12-24)
+
+`reference_pictures.py` holds the record and the math, `picture_tools.py` the tool. Pictures live in `Scene.reference_pictures`, not among the objects, so they are saved and undone but never selected with a model or exported. The image itself is a project asset, made smaller when a side is over 2,048 pixels and turned upright.
+
+Differences from 3ds Max: there is no plane object to make first, and pictures can only be touched while the Reference Pictures tool is on. A flat view without its own picture shows the one of the opposite side, mirrored. Pictures are always painted behind the whole model, or in front of all of it; they never cut through it, also not in Perspective.
+
+Missing: cropping, notes and drawn guide lines. The graphics-card drawing in `ViewportCanvas._draw_pictures` was only checked with a stand-in: look at it first in the next test build. A removed picture stays in the project file, so Undo can bring it back, as removed textures do.
+
 ## Weld for lines (2026-12-24)
 
 The math is in `line_welds.py`; the handles are the "weld" click mode of `LineTools`. While Weld is on, every open end in sight has an orange ring. Drag one onto another, click one and then the other, or click where two ends touch. Weld Touching joins every end of the line, and of the lines it reaches that way, that lies within 1 mm of another end.

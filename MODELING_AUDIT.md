@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, and Weld for lines in 0.1.85. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, and reference pictures in 0.1.86. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 509 |
+| Done | 526 |
 | 🟡 Partly | 114 |
 | 🟠 Wrong | 0 |
-| Missing | 783 |
+| Missing | 766 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -1386,24 +1386,24 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 
 # 34. Reference Images and Modeling Guides 🟠
 
-- [ ] Import reference image
-- [ ] Front reference image
-- [ ] Side reference image
-- [ ] Top reference image
-- [ ] Image planes
-- [ ] Background images
-- [ ] Adjustable opacity
-- [ ] Image locking
-- [ ] Image scaling
-- [ ] Image rotation
-- [ ] Image positioning
+- [x] Import reference image
+- [x] Front reference image
+- [x] Side reference image
+- [x] Top reference image
+- [x] Image planes
+- [x] Background images
+- [x] Adjustable opacity
+- [x] Image locking
+- [x] Image scaling
+- [x] Image rotation
+- [x] Image positioning
 - [ ] Image cropping
-- [ ] Image flipping
-- [ ] Maintain image aspect ratio
-- [ ] Reference image visibility by view
-- [ ] Display in front of geometry
-- [ ] Display behind geometry
-- [ ] Calibrate image using known dimensions
+- [x] Image flipping
+- [x] Maintain image aspect ratio
+- [x] Reference image visibility by view
+- [x] Display in front of geometry
+- [x] Display behind geometry
+- [x] Calibrate image using known dimensions
 - [ ] Modeling annotations
 - [ ] Draw viewport guides
 - [ ] Erase viewport guides

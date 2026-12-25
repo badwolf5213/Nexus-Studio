@@ -70,7 +70,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 
 - [x] UV projections, UV editor, island packing, material per face
 - [ ] Unwrap with seams, Relax, Stitch
-- [ ] Reference pictures in the views, for cars and avatars
+- [x] Reference pictures in the views, for cars and avatars: drag them into place, or click two spots and type the real distance
 - [ ] LOD models, physics shapes and a land impact estimate
 - [ ] Walls, doors, windows, stairs, roofs and railings
 - [ ] FBX import and export

@@ -29,15 +29,10 @@ _DISPLAY_UNITS = frozenset({"m", "cm", "in"})
 
 def _validate_texture_references(scene: Scene, assets: Mapping[str, bytes]) -> None:
     available = set(assets)
-    missing = sorted({
-        asset_id
-        for material in scene.materials.values()
-        for asset_id in material.texture_maps.values()
-        if asset_id not in available
-    })
+    missing = sorted(scene.asset_ids() - available)
     if missing:
         raise NexusFormatError(
-            "Scene materials reference texture assets missing from the project: " + ", ".join(missing)
+            "Scene materials or reference pictures reference texture assets missing from the project: " + ", ".join(missing)
         )
 
 
@@ -150,12 +145,7 @@ def load_scene_project(path: str | os.PathLike[str]) -> SceneProject:
     except ViewportError as exc:
         raise NexusFormatError(f"Project contains invalid viewport state: {exc}") from exc
     available = set(metadata.assets)
-    missing = sorted({
-        asset_id
-        for material in scene.materials.values()
-        for asset_id in material.texture_maps.values()
-        if asset_id not in available
-    })
+    missing = sorted(scene.asset_ids() - available)
     if missing:
         raise NexusFormatError(
             "Project scene references missing texture assets: " + ", ".join(missing)

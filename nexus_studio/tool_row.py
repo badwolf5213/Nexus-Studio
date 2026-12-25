@@ -17,7 +17,9 @@ from .line_models import surface_maker
 from .line_tools import BREAK_TIP, POINT_TYPES, TOUCHING_TIP, TRIM_TIP, WELD_TIP
 from .mirrors import AXES
 from .part_tools import PartPanel
+from .picture_tools import SIZE_TIP as PICTURE_SIZE_TIP, PicturePanel
 from .poly_tool_panels import SelectPanel, TidyPanel
+from .reference_pictures import SIDES
 from .smoothing_tools import MODES
 from .snap_tools import SnapPanel
 from .sweep_tools import section_menu
@@ -201,6 +203,7 @@ class ToolRow(QWidget):
         layout.addWidget(self.mirror_offset)
         self.mirror_flip = button("Flip", "Keep the other half of the model instead", self._flip_symmetry)
         self._build_array(window, layout, button)
+        self._build_pictures(window, layout, button)
         self.section = QToolButton()
         self.section.setToolTip("Choose the shape that runs along the line")
         self.section.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -321,6 +324,87 @@ class ToolRow(QWidget):
         self.array_exact = panel_button("Exact Values", "Type the distances and angles", self.array_panel)
         layout.addWidget(self.array_exact)
 
+    def _build_pictures(self, window, layout, button):
+        tool = window.picture_tools
+        self.picture_add = QToolButton()
+        self.picture_add.setText("Add Picture")
+        self.picture_add.setToolTip("Choose which view the picture is for, and then the file")
+        self.picture_add.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.picture_add)
+        for side in SIDES:
+            menu.addAction(side.title(), lambda chosen=side: tool.add(chosen))
+        self.picture_add.setMenu(menu)
+        self.picture_choice = QToolButton()
+        self.picture_choice.setToolTip("Choose which picture to change. You can also click it in a flat view")
+        self.picture_choice.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.picture_choice.setMenu(QMenu(self.picture_choice))
+        self.picture_strength = QSpinBox()
+        self.picture_strength.setRange(5, 100)
+        self.picture_strength.setSingleStep(10)
+        self.picture_strength.setPrefix("Strength ")
+        self.picture_strength.setSuffix(" %")
+        self.picture_strength.setKeyboardTracking(False)
+        self.picture_strength.setToolTip("Lower lets more of the background through")
+        self.picture_strength.valueChanged.connect(
+            lambda value: self._loading or tool.change(opacity=value / 100.0))
+        for made in (self.picture_add, self.picture_choice, self.picture_strength):
+            layout.addWidget(made)
+        self.picture_flip = button("Flip", "Swap left and right", lambda: tool.toggle("flipped"))
+        self.picture_front = button("In Front", "On: the picture covers the model, so you can see its lines on top. "
+                                    "Off: it stands behind the model", lambda: tool.toggle("in_front"))
+        self.picture_size = button("Set Size", PICTURE_SIZE_TIP, tool.toggle_sizing)
+        self.picture_length = QDoubleSpinBox()
+        self.picture_length.setPrefix("Real Length ")
+        self.picture_length.setDecimals(3)
+        self.picture_length.setKeyboardTracking(False)
+        self.picture_length.setToolTip("How far apart the two spots are in real life")
+        self.picture_length.valueChanged.connect(
+            lambda value: self._loading or tool.set_length(value * window._unit_to_meters(window.display_unit)))
+        layout.addWidget(self.picture_length)
+        self.picture_panel = PicturePanel(window)
+        self.picture_exact = panel_button("Exact Values", "Type the position, size and turn, hide or lock the picture",
+                                          self.picture_panel)
+        layout.addWidget(self.picture_exact)
+        self.picture_remove = button("Remove", "Take this picture out of the project (Delete). Undo brings it back",
+                                     tool.remove, checkable=False)
+
+    def _refresh_pictures(self, window):
+        tool, picture = window.picture_tools, window.picture_tools.picture()
+        ready = (self.picture_choice, self.picture_strength, self.picture_flip, self.picture_front, self.picture_size,
+                 self.picture_exact, self.picture_remove)
+        for made in (self.picture_add, self.picture_length, *ready):
+            made.setVisible(False)
+        if not tool.on:
+            return
+        if tool.sizing:  # one thing at a time, which also leaves room for the length
+            self._only((self.picture_choice, self.picture_size, self.done,
+                        *((self.picture_length,) if tool.length() else ())))
+        else:
+            self._only((self.picture_add, *(ready if picture is not None else ()), self.done))
+        if picture is None:
+            return
+        self._loading = True
+        pictures, menu = list(tool.all().values()), self.picture_choice.menu()
+        self.picture_choice.setText(f"Picture {[item.id for item in pictures].index(picture.id) + 1} of {len(pictures)}")
+        menu.clear()
+        for item in pictures:
+            made = menu.addAction(f"{item.side.title()}: {item.name[:40]}", lambda chosen=item.id: tool.choose(chosen))
+            made.setCheckable(True)
+            made.setChecked(item.id == picture.id)
+        self.picture_strength.setValue(round(picture.opacity * 100))
+        self.picture_flip.setChecked(picture.flipped)
+        self.picture_front.setChecked(picture.in_front)
+        self.picture_size.setChecked(tool.sizing)
+        self.picture_size.setEnabled(not picture.locked)
+        if tool.length():
+            factor = window._unit_to_meters(window.display_unit)
+            self.picture_length.setRange(0.001, 100_000.0 / factor)
+            self.picture_length.setSingleStep(0.05 / factor)
+            self.picture_length.setSuffix(f" {window.display_unit}")
+            self.picture_length.setValue(tool.length() / factor)
+        self.picture_panel.refresh()
+        self._loading = False
+
     def _refresh_array(self, window, whole: bool, chosen: bool) -> bool:
         tools, tool = window.drag_tools, window.drag_tools.array
         kind = tool.kind if tools.tool == "array" else None
@@ -369,11 +453,14 @@ class ToolRow(QWidget):
         self.measure_clear.setEnabled(bool(measuring.tapes))
         if not measuring.on:
             return
-        kept = (self.measure_clear, self.done, self.snap_settings)
+        self._only((self.measure_clear, self.done, self.snap_settings))
+
+    def _only(self, kept):
+        """Hide everything else in the row."""
         for index in range(self.layout().count()):
             made = self.layout().itemAt(index).widget()
-            if made is not None and made not in kept:
-                made.setVisible(False)
+            if made is not None:
+                made.setVisible(made in kept and (made is not self.done or not self.done.isHidden()))
 
     def _changed_connect(self, **values):
         self.window.drag_tools.set_connect(**values)
@@ -551,6 +638,7 @@ class ToolRow(QWidget):
 
     def refresh(self):
         window, scene = self.window, self.window.scene
+        self.snap_settings.setVisible(True)  # the picture buttons hide it
         whole = scene.selection_mode == "object"
         drawing, editing = self._refresh_lines(window)
         line_chosen = window.line_tools.chosen() is not None
@@ -618,14 +706,16 @@ class ToolRow(QWidget):
         self.percent.setChecked(window.percent_snap.isChecked())
         self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on or window.attach_tools.on
                              or window.drag_tools.tool is not None or window.line_tools.clicking is not None
-                             or window.measuring.on)
+                             or window.measuring.on or window.picture_tools.on)
         self.done.setToolTip("Stop placing the pivot" if window.pivot_tools.on else
                              "Stop measuring. A right click in the view does the same." if window.measuring.on else
+                             "Leave the pictures where they are and go on modeling" if window.picture_tools.on else
                              "Stop joining objects" if window.attach_tools.on else
                              "Stop this tool. A right click in the view does the same."
                              if window.drag_tools.tool or window.line_tools.clicking else
                              "Finish the line and stop drawing" if window.shape_drawing.kind == "line" else
                              "Stop drawing shapes. A right click in the view does the same.")
         self._refresh_measuring(window)
+        self._refresh_pictures(window)
         for canvas in window._canvases.values():
             canvas.update()

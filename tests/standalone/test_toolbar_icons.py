@@ -32,7 +32,7 @@ class ToolbarIconTests(unittest.TestCase):
         from PySide6.QtCore import Qt
 
         self.assertEqual(Qt.ToolButtonStyle.ToolButtonIconOnly, self.bar.toolButtonStyle())
-        self.assertEqual(19, len(self.actions))
+        self.assertEqual(20, len(self.actions))
         for look in (False, True):
             self.window.set_light_mode(look)
             for action in self.actions.values():

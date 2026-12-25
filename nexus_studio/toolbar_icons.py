@@ -130,6 +130,12 @@ def _measure(p):
     p.path((18.4, 2.2), (21.2, 4.5), (18.4, 6.8), accent=True)
 
 
+def _pictures(p):
+    p.box(2.5, 4.5, 19, 15)
+    p.oval(8, 9.5, 1.7, 1.7, accent=True, filled=True)
+    p.path((4.5, 17), (10, 12.5), (13, 15), (17, 10), (19.7, 13), accent=True)
+
+
 def _display(p):
     outline = QPainterPath(QPointF(2.5, 12))
     outline.quadTo(12, 1.5, 21.5, 12)
@@ -181,7 +187,7 @@ def _restore(p):
 _DRAWINGS = {
     "undo": _undo, "redo": _redo, "select": _select, "move": _move, "rotate": _rotate, "scale": _scale,
     "rotate_view": _rotate_view, "frame_selected": _frame_selected, "frame_all": _frame_all,
-    "knife": _knife, "loop": _loop, "measure": _measure, "display": _display, "light": _light, "dark": _dark,
+    "knife": _knife, "loop": _loop, "measure": _measure, "pictures": _pictures, "display": _display, "light": _light, "dark": _dark,
     "views_1": _views(1), "views_2": _views(2), "views_3": _views(3), "views_4": _views(4),
     "maximize": _maximize, "restore": _restore,
 }

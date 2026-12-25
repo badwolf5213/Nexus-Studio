@@ -20,8 +20,8 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, deforms, groups, joining, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, splines, sweeps, symmetry
-from .viewport_render import rotate_object_world, translate_object_world
+from . import arrays, deforms, groups, joining, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
+from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
 MAX_BATCH_OPERATIONS = 256
@@ -341,6 +341,7 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     target.selected_face_indices = source.selected_face_indices
     target.selection_sets = source.selection_sets
     target.units = source.units
+    target.reference_pictures = source.reference_pictures
 
 
 def _history_guard_state(state: Mapping[str, Any]) -> dict[str, Any]:
@@ -1001,6 +1002,17 @@ class OperationEngine:
 
         def weld_touching_ends(scene: Scene, args: Mapping[str, Any]):
             return (), line_welds.weld_touching(scene, args["object_id"], args.get("distance", line_welds.TOUCHING))
+
+        def add_reference_picture(scene: Scene, args: Mapping[str, Any]):
+            made = reference_pictures.add(scene, args["name"], args["asset_id"], args["side"], args["aspect"],
+                                          scene_bounds(scene), args.get("picture_id"))
+            return (), {"picture_id": made.id}
+
+        def change_reference_picture(scene: Scene, args: Mapping[str, Any]):
+            return (), {"picture_id": reference_pictures.change(scene, args["picture_id"], args["settings"]).id}
+
+        def remove_reference_picture(scene: Scene, args: Mapping[str, Any]):
+            return (), {"picture_id": reference_pictures.remove(scene, args["picture_id"]).id}
 
         def set_spline_closed(scene: Scene, args: Mapping[str, Any]):
             splines.set_closed(scene, args["object_id"], bool(args["closed"]), args.get("points"))
@@ -2084,6 +2096,9 @@ class OperationEngine:
             ("weld_spline_ends", {"object_id", "point", "other_id", "other_point"}, {"keep_id"}, weld_spline_ends,
              ("object_id", "other_id")),
             ("weld_touching_ends", {"object_id"}, {"distance"}, weld_touching_ends, ("object_id",)),
+            ("add_reference_picture", {"name", "asset_id", "side", "aspect"}, {"picture_id"}, add_reference_picture, ()),
+            ("change_reference_picture", {"picture_id", "settings"}, set(), change_reference_picture, ()),
+            ("remove_reference_picture", {"picture_id"}, set(), remove_reference_picture, ()),
             ("set_spline_closed", {"object_id", "closed"}, {"points"}, set_spline_closed, ("object_id",)),
             ("set_spline_steps", {"object_id", "steps"}, set(), set_spline_steps, ("object_id",)),
             ("extrude_spline", {"object_id", "amount"}, {"segments", "cap_start", "cap_end"},

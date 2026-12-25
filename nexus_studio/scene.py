@@ -25,6 +25,7 @@ from .avatar_rig import create_classic_skeleton
 from .deforms import DEFAULTS as DEFORMS, deformed, settings_problem as deform_problem
 from .line_models import DEFAULTS as LINE_MODIFIERS, shape_problem
 from .symmetry import DEFAULTS as SYMMETRY, settings_problem as symmetry_problem, symmetrical
+from .reference_pictures import MOST as MOST_PICTURES, PictureError, ReferencePicture
 from .shapes import (
     LINE_SHAPES,
     box_geometry, fingerprint, fitted_settings, plane_geometry, readable_record, shape_record,
@@ -2006,6 +2007,12 @@ class Scene:
     selected_face_indices: list[int] = field(default_factory=list)
     selection_sets: dict[str, dict[str, Any]] = field(default_factory=dict)
     units: str = "meters"
+    reference_pictures: dict[str, ReferencePicture] = field(default_factory=dict)  # in the order they were added
+
+    def asset_ids(self) -> set[str]:
+        """Every embedded image this scene needs."""
+        return ({asset_id for material in self.materials.values() for asset_id in material.texture_maps.values()}
+                | {picture.asset_id for picture in self.reference_pictures.values()})
 
     def create_skeleton(self, name: str, skeleton_id: str | None = None) -> Skeleton:
         if not isinstance(name, str) or not name.strip() or len(name) > 256:
@@ -5451,6 +5458,15 @@ class Scene:
             self.protected_components, self.selection_sets
         )):
             raise SceneError("Scene objects, materials, protection, and selection sets must be maps")
+        if not isinstance(self.reference_pictures, dict) or len(self.reference_pictures) > MOST_PICTURES:
+            raise SceneError("Scene reference pictures are invalid or too many")
+        for picture_id, picture in self.reference_pictures.items():
+            if not isinstance(picture, ReferencePicture) or picture.id != picture_id:
+                raise SceneError("Reference picture map key does not match its stable ID")
+            try:
+                picture.checked()
+            except PictureError as exc:
+                raise SceneError(str(exc)) from exc
         if self.active_animation_clip_id is not None and self.active_animation_clip_id not in self.animation_clips:
             raise SceneError("Active animation clip does not exist")
         if isinstance(self.animation_frame, bool) or not isinstance(self.animation_frame, (int, float)) or not math.isfinite(self.animation_frame):
@@ -5642,6 +5658,9 @@ class Scene:
             "animation_clips": [self.animation_clips[key].to_dict() for key in sorted(self.animation_clips)],
             "active_animation_clip_id": self.active_animation_clip_id,
             "animation_frame": self.animation_frame,
+            # Only when there are any, so other projects are saved exactly as before.
+            **({"reference_pictures": [item.to_dict() for item in self.reference_pictures.values()]}
+               if self.reference_pictures else {}),
         }
 
     @classmethod
@@ -5704,5 +5723,16 @@ class Scene:
             if clip.id in scene.animation_clips:
                 raise SceneError(f"Duplicate animation clip ID: {clip.id}")
             scene.animation_clips[clip.id] = clip
+        pictures = data.get("reference_pictures", [])
+        if not isinstance(pictures, list):
+            raise SceneError("Scene reference pictures must be a list")
+        for item in pictures:
+            try:
+                picture = ReferencePicture.from_dict(item)
+            except PictureError as exc:
+                raise SceneError(str(exc)) from exc
+            if picture.id in scene.reference_pictures:
+                raise SceneError(f"Duplicate reference picture ID: {picture.id}")
+            scene.reference_pictures[picture.id] = picture
         scene.validate()
         return scene

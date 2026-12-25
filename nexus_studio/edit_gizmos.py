@@ -105,7 +105,7 @@ class EditGizmos:
 
     def __init__(self, canvas):
         self.canvas = canvas
-        self.hover = None  # ("knob",), ("line", spot), ("size", setting), ("pull", what), ("grab", spot) or ("handle", part)
+        self.hover = None  # ("knob",), ("line", spot), ("size", setting), ("pull", what), ("grab", spot), ("picture", what) or ("handle", part)
         self.held = None
         self._start = QPointF()
         self._start_value = 0.0
@@ -149,6 +149,9 @@ class EditGizmos:
         """Return what the pointer is on; the handles come first, then the ring's knob."""
         if self.canvas._view_controls.button_at(point) is not None or self.canvas.window.measuring.on:
             return None
+        if self.canvas.window.picture_tools.on:
+            what = self.canvas.window.picture_tools.handle_at(self.canvas, point)
+            return ("picture", what) if what else None
         if not self._editing() or self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on:
             return None
         if self.canvas.window.drag_tools.tool:
@@ -189,6 +192,8 @@ class EditGizmos:
             return _SIZE_TIP
         if self.hover[0] == "line":
             return self.canvas.window.line_tools.tip(self.hover[1])
+        if self.hover[0] == "picture":
+            return self.canvas.window.picture_tools.tip(self.hover[1])
         if self.hover[0] == "pull":
             return DRAG_TOOLS[self.canvas.window.drag_tools.tool][3] if self.canvas.window.drag_tools.tool else ""
         tips = PIVOT_TIPS if self.canvas.window.pivot_tools.on else _TIPS
@@ -200,6 +205,8 @@ class EditGizmos:
         if event.button() != Qt.MouseButton.LeftButton:
             return self.held is not None
         if self.canvas.window.measuring.on:
+            return self._press_measure(event)
+        if self.canvas.window.picture_tools.on:
             return self._press_measure(event)
         tools = self.canvas.window.drag_tools
         if tools.tool:
@@ -230,8 +237,12 @@ class EditGizmos:
                 or self.canvas._view_controls.button_at(event.position()) is not None):
             return False
         window.activate_viewport(self.canvas.state.viewport_id)
-        window.measuring.press(self.canvas, event.position())
-        self.held = ("measure",)
+        if window.picture_tools.on:
+            window.picture_tools.press(self.canvas, event.position())
+            self.held = ("picture", None)
+        else:
+            window.measuring.press(self.canvas, event.position())
+            self.held = ("measure",)
         event.accept()
         return True
 
@@ -285,7 +296,7 @@ class EditGizmos:
     def _plain_cursor(self):
         if (self.canvas.window.shape_drawing.active or self.canvas.window.attach_tools.on
                 or self.canvas.window.drag_tools.tool or self.canvas.window.line_tools.clicking
-                or self.canvas.window.measuring.on):
+                or self.canvas.window.measuring.on or self.canvas.window.picture_tools.sizing):
             self.canvas.setCursor(Qt.CursorShape.CrossCursor)
         elif self.canvas.window.rotate_view_action.isChecked():
             self.canvas.setCursor(Qt.CursorShape.OpenHandCursor)
@@ -298,6 +309,8 @@ class EditGizmos:
             window.shape_sizer.move(position)
         elif self.held[0] == "measure":
             window.measuring.move(position)
+        elif self.held[0] == "picture":
+            window.picture_tools.move(position)
         elif self.held[0] == "line":
             window.line_tools.move(position)
         elif self.held[0] == "pull":
@@ -323,6 +336,9 @@ class EditGizmos:
             elif self.held[0] == "measure":
                 self.held = None
                 self.canvas.window.measuring.release()
+            elif self.held[0] == "picture":
+                self.held = None
+                self.canvas.window.picture_tools.release()
             elif self.held[0] == "pull":
                 self.held = None
                 if self.canvas.window.drag_tools.drag is not None:
@@ -354,6 +370,8 @@ class EditGizmos:
                 self.canvas.window.line_tools.cancel()
             elif self.held[0] == "measure":
                 self.canvas.window.measuring.cancel()
+            elif self.held[0] == "picture":
+                self.canvas.window.picture_tools.cancel()
             elif self.held[0] == "pull":
                 self.canvas.window.drag_tools.cancel()
             self.held = None
@@ -391,6 +409,14 @@ class EditGizmos:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             painter.setFont(_font(12))
             self.canvas.window.measuring.draw(painter, self.canvas, self._pill)
+            painter.restore()
+            return
+        if self.canvas.window.picture_tools.on:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setFont(_font(12))
+            self.canvas.window.picture_tools.draw(
+                painter, self.canvas, self.hover[1] if self.hover and self.hover[0] == "picture" else None, self._pill)
             painter.restore()
             return
         if not self._editing() or self.canvas.window.line_tools.clicking:  # clicks do something else then
