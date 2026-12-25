@@ -52,6 +52,8 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Loop and Ring for polygons, and Target Weld for edges at open borders
 - [x] Chamfer Depth: flat, round, sharp or hollow. Segments and Depth also change the chamfer you just made
 - [x] Repeat Last: the last polygon change again, on what is selected now
+- [x] Swift Loop: a new loop follows the mouse, and a click adds it. Loop Tools: Straight, Circle and Space for rows of edges
+- [x] Turn and Split for edges, and Create to make a polygon by clicking its corners
 - [x] Paint: a round brush that pulls, pushes and smooths a surface, or puts it back
 
 ## Stage 4: Shapes and modifiers

@@ -102,24 +102,39 @@ class Surface:
         away, corner = min((math.dist(spot, (x, y)), corner) for corner, spot in zip(face, flat))
         if away <= reach:
             return "point", corner
+        away, start, end, part = self._on_edge(face, flat, x, y)
+        if away <= reach:
+            if middle and math.dist((x, y), self.on_screen(position(self.mesh, ("edge", start, end, 0.5)))) <= 1.5 * reach:
+                part = 0.5
+            return ("edge", start, end, part) if 1e-6 < part < 1.0 - 1e-6 else ("point", start if part < 0.5 else end)
+        place = place_on(self.mesh, self.matrix, index, x, y)
+        return ("face", index, *map(float, place)) if place is not None else None
+
+    def _on_edge(self, face, flat, x: float, y: float):
+        """(distance on the screen, start, end, part) of the closest place on the sides of a polygon."""
         found = []
-        for number, start in enumerate(face):
+        for number in range(len(face)):
             (ax, ay), (bx, by) = flat[number], flat[(number + 1) % len(face)]
             length = (bx - ax) ** 2 + (by - ay) ** 2
             part = min(1.0, max(0.0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / length)) if length > 1e-12 else 0.0
             found.append((math.dist((x, y), (ax + part * (bx - ax), ay + part * (by - ay))), number, part))
         away, number, part = min(found)
-        if away <= reach:
-            start, end = face[number], face[(number + 1) % len(face)]
-            near, far = self.depth[start], self.depth[end]  # what is halfway on the screen is not halfway in space
-            part = float(part * near / (part * near + (1.0 - part) * far))
-            if middle and math.dist((x, y), self.on_screen(position(self.mesh, ("edge", start, end, 0.5)))) <= 1.5 * reach:
-                part = 0.5
-            if start > end:
-                start, end, part = end, start, 1.0 - part
-            return ("edge", start, end, part) if 1e-6 < part < 1.0 - 1e-6 else ("point", start if part < 0.5 else end)
-        place = place_on(self.mesh, self.matrix, index, x, y)
-        return ("face", index, *map(float, place)) if place is not None else None
+        start, end = face[number], face[(number + 1) % len(face)]
+        near, far = self.depth[start], self.depth[end]  # what is halfway on the screen is not halfway in space
+        part = float(part * near / (part * near + (1.0 - part) * far))
+        return (away, start, end, part) if start < end else (away, end, start, 1.0 - part)
+
+    def nearest_edge(self, index: int, x: float, y: float, middle: bool = False, reach: float = 14.0):
+        """The closest place on any side of a polygon, however far. ``middle`` sticks to the middle of the side."""
+        face = self.mesh.faces[index]
+        flat = [tuple(map(float, self.flat[corner])) for corner in face]
+        if any(not math.isfinite(value) for spot in flat for value in spot):
+            return None
+        _away, start, end, part = self._on_edge(face, flat, x, y)
+        if middle:
+            places = [self.on_screen(position(self.mesh, ("edge", start, end, value))) for value in (part, 0.5)]
+            part = 0.5 if None not in places and math.dist(*places) <= reach else part
+        return "edge", start, end, part
 
     def _ways(self, index: int, start, way):
         """Where a line on the screen meets the sides of a polygon: [(distance along it, spot)], nearest first."""

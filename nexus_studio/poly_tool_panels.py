@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from .constraints import KINDS as CONSTRAINTS
+from .loop_clicks import CREATE_TIP, SWIFT_TIP
+from .loops import ADJUST
 from .preserve_uvs import TIP as PRESERVE_TIP
 from .shape_drawing import _START, _size
 from .soft_selection import component_vertices
@@ -32,14 +34,18 @@ _REPEATS = {"bevel_selected_edges": ("Chamfer", "edge", "edges"), "connect_edges
             "triangulate_faces": ("Triangulate", "face", "face_indices"),
             "extrude_boundary_edges": ("Extrude Edges", "edge", "edges"),
             "collapse_selection": ("Collapse", None, "indices"), "remove_selection": ("Remove", None, "indices"),
+            "turn_edges": ("Turn", "edge", "edges"), "split_edges": ("Split", "edge", "edges"),
+            "adjust_loops": ("Loop Tools", None, "indices"),
             "make_planar": ("Make Planar", None, "indices"), "relax_mesh": ("Relax", None, "vertex_indices")}
 _LEVELS = {"vertex": "points", "edge": "edges", "face": "polygons"}
 _DRAGGED = {"extrude": "extrude", "bevel": "bevel", "inset": "inset", "chamfer": "chamfer", "connect": "connect",
-            "weld": "target", "cut": "cut", "paint": "paint"}  # button -> its tool in the views
-_ALWAYS = ("repeat", "collapse", "cut", "paint")  # in Edit Geometry
+            "weld": "target", "cut": "cut", "swift": "swift", "create": "create", "paint": "paint"}  # button -> its tool in the views
+_ALWAYS = ("repeat", "collapse", "cut", "swift", "create", "paint")  # in Edit Geometry
 REPEAT_TIP = "Do the last change again, with the same settings, on what is selected now (;)"
 _LINE, _LIT = QColor("#ffb347"), QColor("#ffe14d")
 REMOVE_TIP = "Take the selected points or edges away without leaving a hole (Backspace)"
+TURN_TIP = "Turn the selected edges to the next corners of the polygons beside them. Click again to turn on"
+SPLIT_TIP = "Open the model along the selected edges, so you can pull the two sides apart"
 _NOTHING = "Select some points, edges or polygons first."
 
 
@@ -139,6 +145,8 @@ class PolyTools:
             found = _REPEATS.get(operation)
         if found is not None:
             name, level, key = found
+            if operation == "adjust_loops":
+                name = next(label for how, label, _tip in ADJUST if how == settings["how"])
             self.last = name, operation, level, {item: value for item, value in settings.items()
                                                  if item not in ("object_id", "mode", "preserve_uvs", key)}
 
@@ -168,6 +176,34 @@ class PolyTools:
             settings.update(mode=mode, indices=parts)
         if self.window._run(operation, {"object_id": obj.id, **settings}) is not None:
             self.window.statusBar().showMessage(f"Repeated {name}", 4000)
+
+    def turn(self):
+        result = self._edges("turn_edges")
+        if result is not None:
+            count, stuck = len(result.details["edges"]), result.details["not_turned"]
+            self.window.statusBar().showMessage(f"Turned {count} edge{'' if count == 1 else 's'}" + (
+                f". {stuck} had no room to turn" if stuck else ""), 5000)
+
+    def split(self):
+        if self._edges("split_edges") is not None:
+            self.window.statusBar().showMessage("Split. One side is selected: move it to open the gap.", 8000)
+
+    def _edges(self, operation: str):
+        found = self.selection()
+        if found is None or found[1] != "edge":
+            self.window.report_error("Select some edges first.")
+            return None
+        self.window._leave_view_tools()
+        return self.window._run(operation, {"object_id": found[0].id, "edges": [list(edge) for edge in found[2]]})
+
+    def adjust(self, how: str):
+        """Loop Tools: Straight, Circle or Space."""
+        found = self.selection()
+        if found is None or found[1] == "vertex":
+            self.window.report_error("Select a row of edges, or some polygons, first.")
+            return
+        self.window._leave_view_tools()
+        self._run("adjust_loops", how=how)
 
     def make_planar(self, axis: str | None = None):
         self._run("make_planar", **({"axis": axis} if axis else {}))
@@ -223,7 +259,7 @@ class SelectPanel(QWidget):
 
 
 class TidyPanel(QWidget):
-    """Remove, Collapse, Make Planar and Relax."""
+    """Remove, Collapse, Make Planar, Loop Tools and Relax."""
 
     def __init__(self, window, collapse: bool = True):
         super().__init__()
@@ -259,6 +295,12 @@ class TidyPanel(QWidget):
         for index, made in enumerate(self.planar):
             row.addWidget(made, 0 if index else 1)
         layout.addLayout(row)
+        row = QHBoxLayout()
+        self.loops = [button(label, f"Loop Tools: {tip}", lambda chosen=how: tools.adjust(chosen)) for how, label, tip in ADJUST]
+        layout.addWidget(QLabel("Loop Tools"))
+        for made in self.loops:
+            row.addWidget(made)
+        layout.addLayout(row)
         self.relax = button("Relax", "Even out bumps by moving points toward their neighbors. Click again for more. "
                             "Without a selection it works on the whole object", tools.relax)
         layout.addWidget(self.relax)
@@ -291,6 +333,8 @@ class TidyPanel(QWidget):
         for field, value in ((self.amount, tools.amount), (self.iterations, tools.iterations)):
             if field.value() != value:
                 field.setValue(value)
+        for made in self.loops:
+            made.setEnabled(tools.selection() is not None and tools.selection()[1] != "vertex")
         self.hold.setChecked(tools.hold)
         self.keep.setChecked(tools.keep_points)
         found = tools.selection()
@@ -322,6 +366,8 @@ class PolyPanel(QWidget):
                 ("flip", "Flip", "Turn the selected polygons to face the other way", window.flip_selected_faces, ("face",)),
                 ("chamfer", "Chamfer", "Cut off or round the selected edges", lambda: drag("chamfer"), ("edge",)),
                 ("connect", "Connect", "Put new edges between the selected edges or points", tools.connect, ("vertex", "edge")),
+                ("turn", "Turn", TURN_TIP, tools.turn, ("edge",)),
+                ("split", "Split", SPLIT_TIP, tools.split, ("edge",)),
                 ("weld", "Target Weld", "Drag a point onto another one, or an open border edge onto another one, to join them",
                  lambda: drag("target"), ("vertex", "edge")),
                 ("remove", "Remove", REMOVE_TIP, tools.remove, ("vertex", "edge")),
@@ -333,6 +379,8 @@ class PolyPanel(QWidget):
                 ("delete", "Delete", "Delete what is selected. This leaves a hole", self._delete, ("vertex", "face")),
                 ("cut", "Cut", "Click spots on the model to cut its polygons along a line",
                  lambda: drag("cut"), ("vertex", "edge", "face")),
+                ("swift", "Swift Loop", SWIFT_TIP, lambda: drag("swift"), ("vertex", "edge", "face")),
+                ("create", "Create", CREATE_TIP, lambda: drag("create"), ("vertex", "edge", "face")),
                 ("paint", "Paint", "Pull, push or smooth the surface with a brush",
                  lambda: drag("paint"), ("vertex", "edge", "face")),
                 ("repeat", "Repeat Last", REPEAT_TIP, tools.repeat, ("vertex", "edge", "face")),

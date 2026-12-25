@@ -23,6 +23,7 @@ from .deforms import NAMES as DEFORMS
 from .ffd_tools import TIP as FFD_TIP, FfdTool
 from .groups import selection_target
 from .line_corners import corners, largest, round_corners
+from .loop_clicks import CREATE_TIP, SWIFT_TIP, CreatePolygon, SwiftLoop
 from .line_models import LEAST, lathe_places, surface_maker, with_maker
 from .loft_tools import nearest_place
 from .lofts import MAX_ANGLE, changed, loft_places, loft_track, room
@@ -55,6 +56,9 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
     "target": ("Target Weld", ("vertex", "edge"), "Join two points, or two edges at open borders",
                "Drag one onto the other, or click one and then the other."),
     "cut": ("Cut", PARTS, CUT_TIP, "Click where the cut starts, then where it goes. A right click finishes it."),
+    "swift": ("Swift Loop", PARTS, SWIFT_TIP, "Point at an edge: the line shows where the new loop goes. Click to add it."),
+    "create": ("Create", PARTS, CREATE_TIP,
+               "Click the marked points around the gap one after the other, then the first one again."),
     "paint": ("Paint", PARTS, PAINT_TIP, "Drag over the model. Choose Pull, Push, Smooth Out or Put Back above the views."),
     "fillet": ("Fillet", "vertex", "Round off the selected corners of this line",
                "Drag the orange square away from the corner, or drag any corner up. Ctrl + click selects more corners."),
@@ -92,7 +96,7 @@ _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline":
           "fillet": "Radius", "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide",
           "offset": "Offset", "plane": "Mirror",
           "place": "Place", "loft_size": "Size", "loft_angle": "Angle"}
-CLICKING = ("target", "cut", "paint", "ffd")  # these have no handles of their own
+CLICKING = ("target", "cut", "swift", "create", "paint", "ffd")  # these have no handles of their own
 _ARROWS = ("extrude", "height", "amount")
 
 
@@ -111,12 +115,19 @@ class DragTools:
         self.radius = 0.1  # of Fillet, in meters
         self.weld = TargetWeld(window)
         self.cutter = CutTool(window)
+        self.swift = SwiftLoop(window)
+        self.creator = CreatePolygon(window)
         self.painter = PaintTool(window)
         self.deforms = DeformHandles(window)
         self.ffd = FfdTool(window)
         self.mirror = MirrorTool(window)
         self.symmetry = SymmetryHandles(window)
         self.array = ArrayTool(window)
+
+    @property
+    def line(self):
+        """The tool that collects clicked spots until it is finished: Cut or Create."""
+        return self.creator if self.tool == "create" else self.cutter
 
     # -- choosing ---------------------------------------------------------
 
@@ -439,7 +450,8 @@ class DragTools:
         if self.tool == "array":
             self.array.stop()
         self.weld.clear()
-        self.cutter.clear()
+        for clicked in (self.cutter, self.swift, self.creator):
+            clicked.clear()
         self.painter.stop()
         self.ffd.clear()
         self.tool, self._last = tool, None
@@ -645,8 +657,8 @@ class DragTools:
 
     def press(self, canvas, point: QPointF, sizing: bool = False) -> bool:
         """Start on a handle, or on a polygon or edge, which is selected first when needed."""
-        if self.tool == "cut":
-            return self.cutter.press(canvas, point)
+        if self.tool in ("cut", "swift", "create"):
+            return self._own(self.tool).press(canvas, point)
         if self.tool == "paint":
             used = self.painter.press(canvas, point, sizing)
             if self.painter.stroke is not None or sizing and used:
@@ -706,8 +718,8 @@ class DragTools:
 
     def hover(self, canvas, point: QPointF):
         """The mouse moves without a button."""
-        if self.tool == "cut" and not self.window.rotate_view_action.isChecked():
-            self.cutter.hover(canvas, point)
+        if self.tool in ("cut", "swift", "create") and not self.window.rotate_view_action.isChecked():
+            self._own(self.tool).hover(canvas, point)
         elif self.tool == "paint" and not self.window.rotate_view_action.isChecked():
             self.painter.hover(canvas, point)
         elif self.tool == "ffd" and not self.window.rotate_view_action.isChecked():
@@ -951,7 +963,7 @@ class DragTools:
 
     def _own(self, tool: str):
         """What looks after the mouse for one of the ``CLICKING`` tools."""
-        return {"cut": self.cutter, "paint": self.painter, "target": self.weld, "ffd": self.ffd}[tool]
+        return {"cut": self.cutter, "swift": self.swift, "create": self.creator, "paint": self.painter, "target": self.weld, "ffd": self.ffd}[tool]
 
     def _restore(self):
         self.drag["object"].mesh, self.drag["object"].modifiers = self.drag["shown"], self.drag["modifiers"]

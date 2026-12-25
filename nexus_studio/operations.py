@@ -21,8 +21,8 @@ import zlib
 from .preserve_uvs import preserved
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
-from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
+from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
+from .viewport_render import object_world_matrix, rotate_object_world, scene_bounds, translate_object_world
 
 
 MAX_BATCH_OPERATIONS = 256
@@ -2017,6 +2017,37 @@ class OperationEngine:
                                           made if level in ("edge", "object") else [])
             return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in made]}
 
+        def swift_loop(scene: Scene, args: Mapping[str, Any]):
+            level = scene.selection_mode if scene.component_object_id == args["object_id"] else "edge"
+            level = "edge" if level == "object" else level
+            made = loops.swift_loop(editable_mesh(scene, args["object_id"]), args["edge"], args.get("part", 0.5))
+            scene.set_component_selection(args["object_id"], level, made if level == "edge" else [])
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in made]}
+
+        def turn_edges(scene: Scene, args: Mapping[str, Any]):
+            made, stuck = loops.turn_edges(editable_mesh(scene, args["object_id"]), args["edges"])
+            scene.set_component_selection(args["object_id"], "edge", made)
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in made], "not_turned": stuck}
+
+        def split_edges(scene: Scene, args: Mapping[str, Any]):
+            made = loops.split_edges(editable_mesh(scene, args["object_id"]), args["edges"])
+            scene.set_component_selection(args["object_id"], "edge", made)
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in made]}
+
+        def create_polygon(scene: Scene, args: Mapping[str, Any]):
+            level = scene.selection_mode if scene.component_object_id == args["object_id"] else "face"
+            level = "face" if level == "object" else level
+            made = loops.create_polygon(editable_mesh(scene, args["object_id"]), args["vertex_indices"])
+            scene.set_component_selection(args["object_id"], level, [made] if level == "face" else [])
+            return (), {"object_id": args["object_id"], "face": made}
+
+        def adjust_loops(scene: Scene, args: Mapping[str, Any]):
+            indices, places = loops.adjusted(scene._object(args["object_id"]).mesh, args["mode"], args["indices"],
+                                             args["how"], object_world_matrix(scene, args["object_id"]))
+            with preserved(scene, args["object_id"], args.get("preserve_uvs", False)):
+                scene.set_component_positions(args["object_id"], indices, places)
+            return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
+
         def connect_vertices(scene: Scene, args: Mapping[str, Any]):
             chosen = list(args["vertex_indices"])
             made = poly_tools.connect_vertices(editable_mesh(scene, args["object_id"]), chosen)
@@ -2521,6 +2552,11 @@ class OperationEngine:
             ("shrink_selection", set(), set(), shrink_selection, ()),
             ("connect_edges", {"object_id", "edges"}, {"segments", "pinch", "slide"}, connect_edges, ("object_id",)),
             ("cut_polygons", {"object_id", "path"}, {"closed"}, cut_polygons, ("object_id",)),
+            ("swift_loop", {"object_id", "edge"}, {"part"}, swift_loop, ("object_id",)),
+            ("turn_edges", {"object_id", "edges"}, set(), turn_edges, ("object_id",)),
+            ("split_edges", {"object_id", "edges"}, set(), split_edges, ("object_id",)),
+            ("create_polygon", {"object_id", "vertex_indices"}, set(), create_polygon, ("object_id",)),
+            ("adjust_loops", {"object_id", "mode", "indices", "how"}, {"preserve_uvs"}, adjust_loops, ("object_id",)),
             ("connect_vertices", {"object_id", "vertex_indices"}, set(), connect_vertices, ("object_id",)),
             ("target_weld", {"object_id", "source", "target"}, set(), target_weld, ("object_id",)),
             ("collapse_selection", {"object_id", "mode", "indices"}, set(), collapse_selection, ("object_id",)),

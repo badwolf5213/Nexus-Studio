@@ -237,7 +237,8 @@ class DragToolWindowTests(unittest.TestCase):
     def test_each_level_shows_its_own_buttons(self):
         row, pulls = self.window.tool_row, self.window.tool_row.pulls
         for level, shown in (("object", {"paint"}), ("vertex", {"target", "cut", "paint"}),
-                             ("edge", {"chamfer", "connect", "cut"}), ("border", {"chamfer", "connect", "cut"}),
+                             ("edge", {"chamfer", "connect", "cut", "swift"}),
+                             ("border", {"chamfer", "connect", "cut", "swift"}),
                              ("face", {"extrude", "inset", "bevel", "cut"}),
                              ("element", {"extrude", "inset", "bevel", "cut"})):
             with self.subTest(level):

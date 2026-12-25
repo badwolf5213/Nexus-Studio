@@ -18,7 +18,7 @@ TIP = ("On: a picture on the model stays in place while you move points, edges o
        "Off: it stretches along with them")
 # Changes that only move points. Each takes ``preserve_uvs``.
 MOVES = frozenset({"set_component_positions", "move_vertices", "move_edges", "transform_vertices", "transform_edges",
-                   "make_planar", "relax_mesh"})
+                   "make_planar", "relax_mesh", "adjust_loops"})
 _SAME = 1e-9
 
 

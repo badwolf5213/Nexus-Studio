@@ -1095,7 +1095,7 @@ class ViewportCanvas(QOpenGLWidget):
                     self.window.picture_tools.set_on(False)
                 elif show_context_menu and self.window.drag_tools.tool:
                     show_context_menu = False
-                    if not self.window.drag_tools.cutter.finish():  # the first right click ends the cut, as in 3ds Max
+                    if not self.window.drag_tools.line.finish():  # the first right click ends the cut, as in 3ds Max
                         self.window.drag_tools.set_tool(None)
         finally:
             self._press_point = None
@@ -1131,9 +1131,9 @@ class ViewportCanvas(QOpenGLWidget):
                 self.window.shape_drawing.pen.end()
                 event.accept()
                 return
-        if self.window.drag_tools.cutter.first is not None and event.key() in (
+        if self.window.drag_tools.line.first is not None and event.key() in (
                 Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            cutter = self.window.drag_tools.cutter
+            cutter = self.window.drag_tools.line
             {Qt.Key.Key_Escape: cutter.drop, Qt.Key.Key_Backspace: cutter.undo_point}.get(event.key(), cutter.finish)()
             event.accept()
             return
@@ -11663,7 +11663,7 @@ class NexusMainWindow(QMainWindow):
         if not keep_pivot:
             self.pivot_tools.set_on(False)
         self.attach_tools.set_on(False)
-        self.drag_tools.cutter.finish()
+        self.drag_tools.line.finish()
         self.drag_tools.set_tool(None)
         self.measuring.set_on(False)
         self.picture_tools.set_on(False)
@@ -12964,7 +12964,7 @@ class NexusMainWindow(QMainWindow):
         if self.shape_drawing.penned and self.shape_drawing.pen.points:
             self.shape_drawing.pen.undo_point()
             return
-        if self.drag_tools.cutter.undo_point():
+        if self.drag_tools.line.undo_point():
             return
         self.stop_animation_playback()
         if self._weight_stroke is not None:

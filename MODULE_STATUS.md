@@ -4,6 +4,7 @@
 
 | Module | What it does | State |
 | --- | --- | --- |
+| `loops.py`, `loop_clicks.py` | Swift Loop, Loop Tools (Straight, Circle, Space), Turn, Split and Create (2026-12-25) | Tested off-screen; not tried in the running app |
 | `poly_remove.py`, `constraints.py` | Remove, and Constraints for moving points along edges, surfaces or normals (2026-12-25) | Tested off-screen; not tried in the running app |
 | `preserve_uvs.py` | Preserve UVs: pictures stay in place while points move (2026-12-25) | Tested off-screen; not tried in the running app |
 | `poly_tools.py`, `poly_tool_panels.py` | Grow, Shrink, Loop, Ring, Connect, Target Weld, Collapse, Make Planar, Relax and Repeat Last (2026-12-25) | Tested off-screen; not tried in the running app |

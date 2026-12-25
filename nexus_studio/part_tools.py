@@ -178,7 +178,9 @@ class PartTools:
             made.setEnabled(ready)
             return made
 
-        from .poly_tool_panels import REPEAT_TIP, repeat_text
+        from .loop_clicks import CREATE_TIP, SWIFT_TIP
+        from .loops import ADJUST
+        from .poly_tool_panels import REPEAT_TIP, SPLIT_TIP, TURN_TIP, repeat_text
         if tools.last is not None:
             add(repeat_text(tools), tools.repeat, REPEAT_TIP)
             menu.addSeparator()
@@ -192,6 +194,8 @@ class PartTools:
         elif level == "edge":
             add("Chamfer", lambda: pull("chamfer"), "Cut off or round the selected edges")
             add("Connect", tools.connect, "Put new edges between the selected ones")
+            add("Turn", tools.turn, TURN_TIP)
+            add("Split", tools.split, SPLIT_TIP)
             add("Target Weld", lambda: pull("target"), "Drag an open border edge onto another one to join them", True)
             add("Bridge", window.bridge_selected_boundaries, "Join two open borders with new polygons")
             add("Mark Seam", lambda: window.uv_tools.mark("add"), "Cut the model open here when it is unwrapped")
@@ -201,6 +205,14 @@ class PartTools:
             add("Connect", tools.connect, "Put an edge between two selected points of the same polygon")
             add("Target Weld", lambda: pull("target"), "Drag a point onto another one to join them", True)
         add("Cut", lambda: pull("cut"), "Click spots on the model to cut its polygons along a line", True)
+        add("Swift Loop", lambda: pull("swift"), SWIFT_TIP, True)
+        add("Create", lambda: pull("create"), CREATE_TIP, True)
+        if level != "vertex":
+            row = menu.addMenu("Loop Tools")
+            row.setToolTipsVisible(True)
+            row.setEnabled(some)
+            for how, label, tip in ADJUST:
+                add(label, lambda chosen=how: tools.adjust(chosen), tip, some, row)
         add("Paint", lambda: pull("paint"), "Pull, push or smooth the surface with a brush. A selection limits it", True)
         if level != "face":
             from .poly_tool_panels import REMOVE_TIP

@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 582 |
+| Done | 591 |
 | 🟡 Partly | 113 |
 | 🟠 Wrong | 0 |
-| Missing | 650 |
+| Missing | 641 |
 | ⚪ Not needed | 68 |
 | Total | 1413 |
 
@@ -402,21 +402,21 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Dissolve edge
 - [x] Dissolve edge loop
 - [x] Collapse edge
-- [ ] Split edge
+- [x] Split edge
 - [ ] Rip edge
 - [x] Edge slide
-- [ ] Edge rotation / Spin
-- [ ] Flip diagonal
+- [x] Edge rotation / Spin
+- [x] Flip diagonal
 - [x] Edge bevel
 - [x] Edge chamfer
 - [x] Bridge edges
 - [x] Bridge edge loops
 - [x] Fill edge loop
 - [x] Weld edges
-- [ ] Straighten edges
+- [x] Straighten edges
 - [ ] 🟡 Relax edge loops (partly: Relax works on selected edges, but does not keep them on their path)
-- [ ] Circularize edge loop
-- [ ] Space edge loops evenly
+- [x] Circularize edge loop
+- [x] Space edge loops evenly
 - [ ] 🟡 Set exact edge length (partly: with Exact Values, for edges that run along X, Y or Z)
 - [ ] Edge crease
 - [ ] Bevel weight
@@ -431,8 +431,8 @@ I've included foundational tools, professional modeling essentials, editing oper
 
 # 10. Face and Polygon Modeling Tools 🔴
 
-- [ ] Create face from selection
-- [ ] Create polygon interactively
+- [x] Create face from selection
+- [x] Create polygon interactively
 - [x] Delete face
 - [ ] Delete faces while preserving edges
 - [x] Duplicate face
@@ -648,7 +648,7 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] Bulge
 - [ ] Spherize / To Sphere
 - [x] Flatten
-- [ ] Circularize
+- [x] Circularize
 - [ ] 🟡 Shrink / Fatten (partly: only in the clothing fit tools)
 - [ ] Inflate
 - [ ] Deflate

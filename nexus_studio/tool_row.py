@@ -110,7 +110,7 @@ class ToolRow(QWidget):
         self.size = button("Size", "Show orange squares that change the size of a starter shape, wall, door, window, staircase, railing or roof",
                            window.shape_sizer.toggle)
         self.undo_point = button("Undo Point", "Take back the last point of the line (Backspace)",
-                                 lambda: window.drag_tools.cutter.undo_point() or window.shape_drawing.pen.undo_point(),
+                                 lambda: window.drag_tools.line.undo_point() or window.shape_drawing.pen.undo_point(),
                                  checkable=False)
         lines = window.line_tools
         self.points = button("Edit Points", "Show the points of this line, to select and drag them",
@@ -238,8 +238,8 @@ class ToolRow(QWidget):
         layout.addWidget(self.separate)
         self.connect_points = button("Connect", "Put an edge between two selected points of the same polygon",
                                      window.poly_tools.connect, checkable=False)
-        self.tidy = panel_button("Tidy Up", "Remove takes points or edges away without a hole, Collapse shrinks the selected part to one point, Make Planar flattens it, and "
-                                 "Relax evens out bumps",
+        self.tidy = panel_button("Tidy Up", "Remove takes points or edges away without a hole, Collapse shrinks the selected part to one point, Make Planar flattens it, "
+                                 "Loop Tools make a row of edges straight, round or evenly spaced, and Relax evens out bumps",
                                  TidyPanel(window))
         layout.addWidget(self.tidy)
         self.constraints = QToolButton()
@@ -549,8 +549,8 @@ class ToolRow(QWidget):
         self.select.setVisible(shown or tool == "connect")
         self.tidy.setVisible(shown)
         kind = window.poly_tools.constraint
-        # Polygons have many buttons already, so there it is in the right-click menu until it is on.
-        self.constraints.setVisible(shown and (kind != "none" or window.scene.selection_mode != "face"))
+        # Edges and polygons have many buttons already. There it is in the Modify tab and the right-click menu until it is on.
+        self.constraints.setVisible(shown and (kind != "none" or window.scene.selection_mode == "vertex"))
         self.constraints.setText("Constraints" if kind == "none" else f"Constraint: {kind.title()}")
         for made, (own, _label, _tip) in zip(self.constraints.menu().actions(), CONSTRAINTS):
             made.setChecked(own == kind)
@@ -685,9 +685,9 @@ class ToolRow(QWidget):
         lines, pen = window.line_tools, window.shape_drawing.pen
         drawing = window.shape_drawing.penned
         line, editing = lines.chosen(), lines.editing() is not None and not window.shape_drawing.active
-        cutting = window.drag_tools.tool == "cut"
+        cutting = window.drag_tools.tool in ("cut", "create")
         self.undo_point.setVisible(drawing or cutting)
-        self.undo_point.setEnabled(bool(pen.points) or cutting and window.drag_tools.cutter.first is not None)
+        self.undo_point.setEnabled(bool(pen.points) or cutting and window.drag_tools.line.first is not None)
         self.points.setVisible(line is not None and not window.shape_drawing.active)
         self.points.setChecked(editing)
         for made in (self.point_type, self.add_point, self.delete_point, self.line_menu):
@@ -783,6 +783,10 @@ class ToolRow(QWidget):
                 made.setVisible(False)
         if scene.selection_mode == "edge" and window.drag_tools.tool != "target":
             self.pulls["target"].setVisible(False)  # no room: at this level it is in the Modify tab and the right-click menu
+        for tool, level in (("swift", "edge"), ("create", None)):  # elsewhere in the Modify tab and the right-click menu
+            if window.drag_tools.tool != tool and (
+                    scene.selection_mode != level or window.drag_tools.tool is not None or window.poly_tools.constraint != "none"):
+                self.pulls[tool].setVisible(False)
         if scene.selection_mode == "edge" and window.poly_tools.constraint != "none":
             self.smooth.setVisible(False)  # its button needs the room here too
         self.size.setVisible(whole and not drawing and not sweeping and not lofting and not deforming
@@ -810,6 +814,7 @@ class ToolRow(QWidget):
                              "Hide the orange frame. The picture stays as it is" if window.uvw_tools.on else
                              "Stop joining objects" if window.attach_tools.on else
                              "Make this cut and stop the tool" if window.drag_tools.tool == "cut" else
+                             "Make this polygon and stop the tool" if window.drag_tools.tool == "create" else
                              "Stop this tool. A right click in the view does the same."
                              if window.drag_tools.tool or window.line_tools.clicking else
                              "Finish the line and stop drawing" if window.shape_drawing.penned else

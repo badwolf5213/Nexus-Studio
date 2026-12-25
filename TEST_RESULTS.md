@@ -1,5 +1,15 @@
 # Test results
 
+## Swift Loop, Loop Tools, Turn, Split and Create (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,498 run, 1,498 passed, 0 failed, 0 skipped**. 26 tests are new, in `test_loops.py`. One test that lists the buttons of each level was changed.
+- Swift Loop was tried on every edge of a divided box, Turn and Split on random edges of solids. Models stayed whole, and every refusal left the model unchanged.
+- Tested in a hidden window: the loop preview and click at the Vertex, Edge and Polygon levels, closing a gap with Create, Undo Point, Escape, and all the buttons.
+- The previews and the Modify boxes were checked by eye in off-screen pictures, with Qt's software renderer. No graphics card was used.
+- At the Edge level the Constraints button left the row above the views to make room for Swift Loop. It is still in the Modify tab and the right-click menu, and comes back while a constraint is on.
+- Different from 3ds Max: Turn works on edges you can see, one step per click. Create uses points at open borders and does not add new points in empty space. Swift Loop has no extra keys.
+- Nothing here was tried in the running app or beside 3ds Max.
+
 ## Lights and Paint Light (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,472 run, 1,472 passed, 0 failed, 0 skipped**. 22 tests are new, in `test_lights.py`. Two tests that list the Display menu and the UV / Materials boxes were changed.
