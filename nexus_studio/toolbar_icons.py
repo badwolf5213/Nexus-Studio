@@ -184,7 +184,63 @@ def _restore(p):
     p.path((8, 9), (8, 4), (21, 4), (21, 15), (15, 15), accent=True)
 
 
+def _page_create(p):
+    p.path((12, 4), (12, 20), accent=True)
+    p.path((4, 12), (20, 12), accent=True)
+    p.path((6.5, 6.5), (17.5, 17.5))
+    p.path((17.5, 6.5), (6.5, 17.5))
+
+
+def _page_modify(p):
+    p.arc(12, 19, 8.5, 14, 0, 180)
+    p.path((3.5, 19), (20.5, 19))
+    p.arc(12, 19, 4, 14, 0, 180, accent=True)
+
+
+def _page_uv(p):
+    p.box(4, 4, 16, 16)
+    p.box(4, 4, 8, 8, accent=True, filled=True)
+    p.box(12, 12, 8, 8, accent=True, filled=True)
+
+
+def _page_hierarchy(p):
+    p.box(9, 3.5, 6, 5, accent=True)
+    p.path((12, 8.5), (12, 12), (6, 12), (6, 15.5))
+    p.path((12, 12), (18, 12), (18, 15.5))
+    p.box(3, 15.5, 6, 5)
+    p.box(15, 15.5, 6, 5)
+
+
+def _page_motion(p):
+    p.oval(14, 12, 6.5, 6.5)
+    p.oval(14, 12, 1.5, 1.5, accent=True, filled=True)
+    p.path((2.5, 8), (6, 8), accent=True)
+    p.path((1.5, 12), (5, 12), accent=True)
+    p.path((2.5, 16), (6, 16), accent=True)
+
+
+def _page_display(p):
+    p.box(3, 4.5, 18, 12)
+    p.path((12, 16.5), (12, 20))
+    p.path((8, 20), (16, 20))
+    p.oval(12, 10.5, 2.5, 2.5, accent=True, filled=True)
+
+
+def _page_utilities(p):
+    p.path((10.5, 10.5), (4.5, 19.5))
+    p.path((8, 4), (17, 4), (20.5, 7.5), accent=True)
+    p.path((7, 8), (10, 4), (14, 8), (11, 11.5), closed=True)
+
+
+def _page_avatar(p):
+    p.oval(12, 7, 3.6, 3.6, accent=True)
+    p.arc(12, 20.5, 7.5, 7.5, 0, 180)
+    p.path((4.5, 20.5), (19.5, 20.5))
+
+
 _DRAWINGS = {
+    "page_create": _page_create, "page_modify": _page_modify, "page_uv": _page_uv, "page_hierarchy": _page_hierarchy,
+    "page_motion": _page_motion, "page_display": _page_display, "page_utilities": _page_utilities, "page_avatar": _page_avatar,
     "undo": _undo, "redo": _redo, "select": _select, "move": _move, "rotate": _rotate, "scale": _scale,
     "rotate_view": _rotate_view, "frame_selected": _frame_selected, "frame_all": _frame_all,
     "knife": _knife, "loop": _loop, "measure": _measure, "pictures": _pictures, "display": _display, "light": _light, "dark": _dark,

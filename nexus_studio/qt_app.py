@@ -96,6 +96,7 @@ from .soft_selection import (
     SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
 )
 from .view_rotation_controls import ViewRotationControls
+from . import command_column
 from .uv_checker import CHECKER, CheckerView, checker_picture
 from .uv_editor_window import UvEditorPanel, help_for
 from .lod_tools import LodPanel, LodTools
@@ -1562,6 +1563,7 @@ class NexusMainWindow(QMainWindow):
             if target is self.appearance_action:
                 name = "dark" if self.light_mode else "light"
             target.setIcon(toolbar_icon(name, self.light_mode))
+        self.command_tabs.show_icons(lambda name: toolbar_icon(name, self.light_mode))
         self._refresh_material_swatch()
         for canvas in (*self._canvases.values(), self.uv_canvas):
             canvas.update()
@@ -1583,9 +1585,17 @@ class NexusMainWindow(QMainWindow):
         state = self.settings.value("standalone/window_state")
         if isinstance(state, QByteArray) and state:
             self.restoreState(state, 1)
+            if not self.settings.value("standalone/has_nexus_tab", False, type=bool):  # saved before there was a Nexus tab
+                if not self.command_dock.isFloating():
+                    self.tabifyDockWidget(self.command_dock, self.nexus_dock)
+                    if self.alice_dock in self.tabifiedDockWidgets(self.command_dock):
+                        self.tabifyDockWidget(self.nexus_dock, self.alice_dock)
+                    self.command_dock.raise_()
         self._ensure_window_visible()
         try:
             index = int(self.settings.value("standalone/command_tab", 0))
+            if index > 4 and not self.settings.value("standalone/has_nexus_tab", False, type=bool):
+                index += 1  # Display came in front of these
             if 0 <= index < self.command_tabs.count():
                 self.command_tabs.setCurrentIndex(index)
         except (TypeError, ValueError):
@@ -1625,12 +1635,11 @@ class NexusMainWindow(QMainWindow):
         self.setWindowState(Qt.WindowState.WindowMaximized)
 
     def _command_sections(self) -> dict[str, CollapsibleSection]:
-        """Map "tab/section" titles to the sections of every command tab."""
-        return {
-            f"{self.command_tabs.tabText(index)}/{section.toggle.text()}": section
-            for index in range(self.command_tabs.count())
-            for section in self.command_tabs.widget(index).findChildren(CollapsibleSection)
-        }
+        """Map "tab/section" titles to the sections of every command tab and of the Nexus tab."""
+        pages = [(self.command_tabs.tabText(index), self.command_tabs.widget(index))
+                 for index in range(self.command_tabs.count())] + [("Nexus", self.nexus_scroll)]
+        return {f"{title}/{section.name}": section
+                for title, page in pages for section in page.findChildren(CollapsibleSection)}
 
     def _restore_command_panel(self):
         try:
@@ -1722,6 +1731,7 @@ class NexusMainWindow(QMainWindow):
             rect = self.normalGeometry() if resized else self.geometry()
             self.settings.setValue("standalone/window_normal_rect", json.dumps(list(rect.getRect())))
         self.settings.setValue("standalone/window_state", self.saveState(1))
+        self.settings.setValue("standalone/has_nexus_tab", True)
         self.settings.setValue("standalone/command_tab", self.command_tabs.currentIndex())
         self.settings.setValue(
             "standalone/command_panel", json.dumps(self._command_panel_state(), separators=(",", ":")))
@@ -1770,7 +1780,6 @@ class NexusMainWindow(QMainWindow):
             "snap/angle_step": self.angle_step,
             "snap/percent": self.percent_snap,
             "snap/percent_step": self.percent_step,
-            "modifier/type": self.modifier_type,
             "modifier/axis": self.modifier_axis,
             "modifier/mirror_merge": self.modifier_mirror_merge,
             "modifier/bevel_width": self.modifier_bevel_width,
@@ -3346,38 +3355,60 @@ class NexusMainWindow(QMainWindow):
         self.explorer_dock.setMinimumWidth(165)
 
     def _build_command_panel(self):
-        tabs = QTabWidget()
-        tabs.setTabPosition(QTabWidget.TabPosition.North)
+        tabs = command_column.IconTabs()
         self._report_start("Building the Create tab", 0.07)
-        tabs.addTab(self._command_scroll(self._create_page()), "Create")
+        tabs.add(self._command_scroll(self._create_page()), "Create")
         # A wrapped form label can be squeezed narrower than its longest word.
         self.dimensions_label.setWordWrap(False)
         self._report_start("Building the Modify tab", 0.08)
         modify_scroll = self._command_scroll(self._modify_page())
         self.modify_scroll = modify_scroll
-        tabs.addTab(modify_scroll, "Modify")
+        tabs.add(modify_scroll, "Modify")
         self._report_start("Building the UV and Materials tab", 0.12)
-        uv_material_scroll = self._command_scroll(uv_page.build(self, "UV Mapping and Materials"))
+        uv_material_scroll = self._command_scroll(uv_page.build(self, "UV / Materials"))
         self.uv_material_scroll = uv_material_scroll
-        tabs.addTab(uv_material_scroll, "UV / Materials")
+        tabs.add(uv_material_scroll, "UV / Materials")
         self._report_start("Building the Hierarchy tab", 0.13)
-        tabs.addTab(self._command_scroll(self._hierarchy_page()), "Hierarchy")
+        tabs.add(self._command_scroll(self._hierarchy_page()), "Hierarchy")
         self._report_start("Building the Motion tab", 0.14)
-        tabs.addTab(self._command_scroll(self._motion_page()), "Motion")
+        tabs.add(self._command_scroll(self._motion_page()), "Motion")
+        tabs.add(self._command_scroll(command_column.display_page(self, *self._page_layout("Display"))), "Display")
         self._report_start("Building the Utilities tab", 0.17)
         self.utilities_scroll = self._command_scroll(self._utilities_page())
-        tabs.addTab(self.utilities_scroll, "Utilities")
+        tabs.add(self.utilities_scroll, "Utilities")
         self._report_start("Building the Avatar tab", 0.18)
-        tabs.addTab(self._command_scroll(self._avatar_page()), "Avatar")
+        tabs.add(self._command_scroll(self._avatar_page()), "Avatar")
         self.command_tabs = tabs
         tabs.currentChanged.connect(lambda _index: self.uv_tools.update_views())
-        tabs.currentChanged.connect(lambda _index: self.lod_tools.level != "high" and self.lod_tools.update_views())
-        self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.command_dock = self._dock("Command", tabs, Qt.DockWidgetArea.RightDockWidgetArea,
+                                       object_name="NexusDockCommandPanel")
         # Keep the command panel useful without letting its pages force the
         # dock to the widest child control's size hint.
         self.command_dock.setMinimumWidth(220)
-        self.command_dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
-                                      QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+        self.nexus_scroll = self._command_scroll(self._nexus_page())
+        self.nexus_dock = self._dock("Nexus", self.nexus_scroll, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.nexus_dock.setMinimumWidth(220)
+        for dock in (self.command_dock, self.nexus_dock):
+            dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable |
+                             QDockWidget.DockWidgetFeature.DockWidgetFloatable)
+        self.setTabPosition(Qt.DockWidgetArea.RightDockWidgetArea, QTabWidget.TabPosition.South)
+        self.tabifyDockWidget(self.command_dock, self.nexus_dock)
+        self.nexus_in_front = False
+        self.nexus_dock.visibilityChanged.connect(self._nexus_shown)
+
+    def _nexus_shown(self, shown: bool):
+        """The Nexus tab came to the front, or another one did."""
+        self.nexus_in_front = bool(shown)
+        if self.lod_tools.level != "high":  # its simpler models are only drawn while its box is there
+            self.lod_tools.update_views()
+
+    def show_nexus_tab(self):
+        self.nexus_dock.raise_()
+        self._nexus_shown(True)
+
+    def show_command_tab(self):
+        self.command_dock.raise_()
+        self._nexus_shown(False)
 
     @staticmethod
     def _command_scroll(content: QWidget) -> QScrollArea:
@@ -3416,12 +3447,12 @@ class NexusMainWindow(QMainWindow):
         return page, layout
 
     def _create_page(self):
-        page, layout = self._page_layout("Create Geometry")
+        page, layout = self._page_layout("Create")
+        self.create_name = QLineEdit("Object")
+        self.create_name.setToolTip("What the next object is called")
         form = QFormLayout()
         # Drop the three dimension fields below their label when space is tight.
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        self.create_name = QLineEdit("Object")
-        form.addRow("Name", self.create_name)
         self.dimensions = [self._number(2.0, 0.001, 100_000.0) for _ in range(3)]
         dims = QWidget()
         row = QHBoxLayout(dims)
@@ -3432,28 +3463,29 @@ class NexusMainWindow(QMainWindow):
         self.dimensions_label = QLabel()
         self.dimensions_label.setText(f"Dimensions ({self.display_unit})")
         form.addRow(self.dimensions_label, dims)
-        layout.addLayout(form)
-        box = QGroupBox("Standard Primitives")
-        grid = QGridLayout(box)
-        for index, (label, op, tip) in enumerate((
+        self._last_primitive = "box"
+        basic, more = QWidget(), QWidget()
+        grids = QGridLayout(basic), QGridLayout(more)
+        for grid in grids:
+            grid.setContentsMargins(0, 0, 0, 0)
+        extended = ("capsule", "prism", "wedge", "rounded_box")
+        for label, op, tip in (
             ("Box", "box", ""), ("Sphere", "sphere", ""), ("Cylinder", "cylinder", ""),
             ("Cone", "cone", ""), ("Plane", "plane", ""), ("Torus", "torus", ""),
             ("Capsule", "capsule", ""), ("Tube", "tube", "A pipe with a wall, for rings and round frames"),
             ("Pyramid", "pyramid", "Four sides that meet in a point, for roofs and spikes"),
             ("Prism", "prism", "A gable roof. The Size button has a square to move its ridge"),
             ("Wedge", "wedge", "A ramp or a roof that slopes one way"),
-            ("Rounded Box", "rounded_box", "A box with soft edges. The Size button has a square for the rounding"),
-        )):
+            ("Rounded Box", "rounded_box", "A box with soft edges, the ChamferBox of 3ds Max. The Size button has a square "
+                                           "for the rounding"),
+        ):
             button = QPushButton(label)
             button.setToolTip(tip)
-            button.clicked.connect(lambda checked=False, operation=op: (
-                self.shape_drawing.start(operation) if self.draw_in_view.isChecked()
-                else self.create_primitive(operation)))
-            grid.addWidget(button, index // 2, index % 2)
+            button.clicked.connect(lambda checked=False, operation=op, name=label: self._primitive_clicked(operation, name))
+            grid = grids[op in extended]
+            grid.addWidget(button, grid.count() // 2, grid.count() % 2)
         self.draw_in_view = draw_in_view_box()
-        grid.addWidget(self.draw_in_view, 6, 0, 1, 2)
-        layout.addWidget(CollapsibleSection.from_group(box, expanded=True))
-        splines = QGroupBox("Lines and Curves")
+        splines = QGroupBox()
         spline_grid = QGridLayout(splines)
         for index, (label, kind, tip) in enumerate((
                 ("Line", "line", "Click for corners, press and drag for curves. Click the first point to close it"),
@@ -3485,14 +3517,10 @@ class NexusMainWindow(QMainWindow):
         spline_grid.addWidget(self.line_text, 6, 1)
         spline_grid.addWidget(QLabel("Font"), 7, 0)
         spline_grid.addWidget(self.line_font, 7, 1)
-        layout.addWidget(CollapsibleSection.from_group(splines, expanded=True))
         self.wall_box = WallBox(self)
-        layout.addWidget(CollapsibleSection.from_group(self.wall_box, expanded=True))
         self.roof_box = RoofBox(self)
-        layout.addWidget(CollapsibleSection.from_group(self.roof_box, expanded=True))
         self.stair_box = StairBox(self)
-        layout.addWidget(CollapsibleSection.from_group(self.stair_box, expanded=True))
-        line_group = QGroupBox("Straight Tube")
+        line_group = QGroupBox()
         line_form = QFormLayout(line_group)
         self.line_start = [self._number(0.0) for _ in range(3)]
         self.line_end = [self._number(2.0 if axis == 0 else 0.0) for axis in range(3)]
@@ -3512,8 +3540,7 @@ class NexusMainWindow(QMainWindow):
         create_line.setToolTip("Create a UV-mapped tube mesh along the entered 3D line.")
         create_line.clicked.connect(self.create_line_object)
         line_form.addRow(create_line)
-        layout.addWidget(CollapsibleSection.from_group(line_group))
-        text_group = QGroupBox("3D Text")
+        text_group = QGroupBox()
         text_form = QFormLayout(text_group)
         self.text_content = QLineEdit("Nexus Studio")
         self.text_object_name = QLineEdit("3D Text")
@@ -3536,9 +3563,54 @@ class NexusMainWindow(QMainWindow):
         create_text = QPushButton("Create 3D Text Mesh")
         create_text.clicked.connect(self.create_text_object)
         text_form.addRow(create_text)
-        layout.addWidget(CollapsibleSection.from_group(text_group))
+        for made in (self.wall_box, self.roof_box, self.stair_box):
+            made.setTitle("")  # the list above already says it
+        self.object_types = command_column.ObjectTypes([
+            ("Geometry", "Standard Primitives", basic), ("Geometry", "Extended Primitives", more),
+            ("Geometry", "Compound Objects", self._boolean_box()),
+            ("Geometry", "Walls, Doors and Windows", self.wall_box), ("Geometry", "Roofs", self.roof_box),
+            ("Geometry", "Stairs and Railings", self.stair_box), ("Geometry", "3D Text", text_group),
+            ("Geometry", "Straight Tube", line_group), ("Shapes", "Lines and Curves", splines)])
+        layout.addWidget(self.object_types)
+        layout.addWidget(CollapsibleSection("Name", command_column.plain(self.create_name), expanded=True))
+        self.draw_in_view.setToolTip("On: click a shape, then drag it in a view. "
+                                     "Off: a click makes it at once, at the size in Keyboard Entry")
+        layout.addWidget(CollapsibleSection("Creation Method", command_column.plain(self.draw_in_view), expanded=True))
+        self.create_by_size = command_column.button(
+            "Create Box", "Make the shape you clicked last, exactly this size", lambda: self.create_primitive(self._last_primitive))
+        layout.addWidget(CollapsibleSection("Keyboard Entry", command_column.plain(form, self.create_by_size), expanded=True))
         layout.addStretch(1)
         return page
+
+    def _boolean_box(self) -> QGroupBox:
+        boolean_group = QGroupBox()
+        boolean_layout = QFormLayout(boolean_group)
+        self.boolean_mode = QComboBox()
+        for label, value in (("Union", "union"), ("Difference (Target − Cutter)", "difference"),
+                             ("Intersection", "intersection")):
+            self.boolean_mode.addItem(label, value)
+        boolean_layout.addRow("Operation", self.boolean_mode)
+        self.boolean_remove_cutter = QCheckBox("Delete cutter after success")
+        self.boolean_remove_cutter.setToolTip(
+            "Off by default so the source mesh stays available. Protected cutters cannot be removed."
+        )
+        boolean_layout.addRow(self.boolean_remove_cutter)
+        boolean_button = QPushButton("Boolean")
+        boolean_button.setToolTip(
+            "Use the active object as target and the other selected mesh as cutter. "
+            "Both objects must be closed shapes with no holes. Each surface keeps its material, and UV data is carried through the result."
+        )
+        boolean_button.clicked.connect(self.boolean_selected_meshes)
+        boolean_layout.addRow(boolean_button)
+        return boolean_group
+
+    def _primitive_clicked(self, primitive: str, label: str):
+        self._last_primitive = primitive
+        self.create_by_size.setText(f"Create {label}")
+        if self.draw_in_view.isChecked():
+            self.shape_drawing.start(primitive)
+        else:
+            self.create_primitive(primitive)
 
     @staticmethod
     def _number(value: float, minimum: float = -100_000.0, maximum: float = 100_000.0):
@@ -3680,6 +3752,7 @@ class NexusMainWindow(QMainWindow):
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
         self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "wall", "railing", "roof", "symmetry", "ffd", *DEFORMS))  # these work at once
+        self.modify_boxes.refresh()
         if self.drag_tools.tool in (*DEFORMS, "symmetry", "ffd"):  # another one of the same kind may be chosen now
             self._refresh_tool_row()
         if modifier is None:
@@ -3725,6 +3798,8 @@ class NexusMainWindow(QMainWindow):
             self.report_error("Select an object before adding a modifier.")
             return
         kind = self.modifier_type.currentData()
+        if kind is None:
+            return
         if kind == "edit_poly":
             self.add_edit_poly(obj.id)
             return
@@ -3868,26 +3943,25 @@ class NexusMainWindow(QMainWindow):
             self.modifier_actions.move(self.modifier_stack.currentData(), delta)
 
     def _modify_page(self):
-        page, layout = self._page_layout("Selected Object")
+        page, layout = self._page_layout("Modify")
+        nothing = QLabel("Select an object to change it.")
+        layout.addWidget(nothing)
         self.object_name = QLineEdit()
-        name_row = QHBoxLayout()
-        name_row.addWidget(self.object_name, 1)
-        rename = QPushButton("Rename")
-        rename.clicked.connect(self.rename_active)
-        name_row.addWidget(rename)
-        layout.addLayout(name_row)
+        self.object_name.setPlaceholderText("Name")
+        self.object_name.setToolTip("The name of the selected object. Type another one and press Enter")
+        self.object_name.editingFinished.connect(self._name_typed)
+        layout.addWidget(self.object_name)
+        boxes = {}
         self.shape_panel = ShapeSettingsPanel(self)
-        layout.addWidget(CollapsibleSection("Size and Segments", self.shape_panel, expanded=True))
+        boxes["shape"] = CollapsibleSection("Parameters", self.shape_panel, expanded=True)
         self.line_panel = LinePanel(self)
-        layout.addWidget(CollapsibleSection("Line", self.line_panel, expanded=True))
-        modifier_content = QWidget()
-        modifier_layout = QVBoxLayout(modifier_content)
-        modifier_layout.setContentsMargins(0, 0, 0, 0)
+        boxes["line"] = CollapsibleSection("Line", self.line_panel, expanded=True)
         self.modifier_stack = ModifierList()
         self.modifier_actions = ModifierActions(self)
-        modifier_layout.addWidget(self.modifier_stack)
-        add_row = QHBoxLayout()
         self.modifier_type = QComboBox()
+        self.modifier_type.setToolTip("Choose a modifier to put it on the selected object")
+        self.modifier_type.setMaxVisibleItems(24)
+        self.modifier_type.addItem("Modifier List", None)
         for label, value in (("Edit Poly", "edit_poly"), ("Mirror", "mirror"), ("Symmetry", "symmetry"), ("Bevel", "bevel"),
                              ("Shell", "shell"), ("Subdivision", "subdivision"),
                              *((label, kind) for kind, label in DEFORM_NAMES.items()), ("FFD (cage)", "ffd"),
@@ -3895,31 +3969,24 @@ class NexusMainWindow(QMainWindow):
                              ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep"),
                              ("Loft (lines)", "loft"), ("Wall (lines)", "wall"), ("Railing (lines)", "railing"), ("Roof (closed lines)", "roof")):
             self.modifier_type.addItem(label, value)
-        add_row.addWidget(self.modifier_type, 1)
-        add_modifier = QPushButton("Add")
-        add_modifier.clicked.connect(self.add_modifier)
-        add_row.addWidget(add_modifier)
-        remove_modifier = QPushButton("Remove")
-        remove_modifier.clicked.connect(self.remove_modifier)
-        add_row.addWidget(remove_modifier)
-        modifier_layout.addLayout(add_row)
+        self.modifier_type.activated.connect(self._modifier_picked)
+        layout.addWidget(self.modifier_type)
+        layout.addWidget(self.modifier_stack)
         order_row = QHBoxLayout()
-        for label, delta in (("Up", 1), ("Down", -1)):  # the newest modifier is on top
-            button = QPushButton(label)
-            button.setToolTip(f"Move the chosen modifier {label.lower()} in the list")
-            button.clicked.connect(lambda checked=False, amount=delta: self.move_modifier(amount))
-            order_row.addWidget(button)
+        for label, tip, action in (("Up", "Move the chosen modifier up in the list", lambda: self.move_modifier(1)),
+                                   ("Down", "Move the chosen modifier down in the list", lambda: self.move_modifier(-1)),
+                                   ("Remove", "Take the chosen modifier away", self.remove_modifier)):
+            order_row.addWidget(command_column.button(label, tip, action))  # the newest modifier is on top
         self.modifier_collapse = QPushButton("Collapse")
         self.modifier_collapse.setToolTip("Make modifiers permanent, so what they made can be edited")
         collapse_menu = QMenu(self.modifier_collapse)
         collapse_menu.aboutToShow.connect(lambda: self.modifier_actions.fill_collapse_menu(collapse_menu))
         self.modifier_collapse.setMenu(collapse_menu)
         order_row.addWidget(self.modifier_collapse)
+        layout.addLayout(order_row)
         self.modifier_enabled = QCheckBox("Enabled")
         self.modifier_enabled.setChecked(True)
         self.modifier_enabled.toggled.connect(self._modifier_switched)
-        order_row.addWidget(self.modifier_enabled)
-        modifier_layout.addLayout(order_row)
         self.modifier_axis = QComboBox()
         self.modifier_axis.addItems(["X", "Y", "Z"])
         self.modifier_mirror_merge = self._number(0.0001, 0.0, 1000.0)
@@ -4012,42 +4079,33 @@ class NexusMainWindow(QMainWindow):
                  ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), ("wall",), ("railing",), ("roof",), tuple(DEFORMS),
                  ("symmetry",), ("ffd",))
         self.modifier_rows = tuple(enumerate(kinds))
-        modifier_layout.addLayout(modifier_form)
         apply_modifier = QPushButton("Apply Modifier Settings")
         apply_modifier.clicked.connect(self.apply_modifier_parameters)
         self.modifier_apply = apply_modifier
-        modifier_layout.addWidget(apply_modifier)
         self.modifier_stack.currentIndexChanged.connect(self._modifier_clicked)
-        layout.addWidget(CollapsibleSection("Modifier Stack", modifier_content, expanded=True))
-        edit_level = QWidget()
-        edit_level_layout = QVBoxLayout(edit_level)
-        edit_level_layout.setContentsMargins(0, 0, 0, 0)
-        mode_row = QHBoxLayout()
-        mode_row.addWidget(QLabel("Edit Level"))
+        self.modifier_stack.setMaximumHeight(130)
+        boxes["modifier"] = CollapsibleSection("Modifier Settings", command_column.plain(
+            self.modifier_enabled, modifier_form, apply_modifier), expanded=True)
         self.selection_mode = QComboBox()
         self.selection_mode.addItem("Object", "object")
         self.selection_mode.addItem("Vertex", "vertex")
         self.selection_mode.addItem("Edge", "edge")
         self.selection_mode.addItem("Polygon / Face", "face")
         self.selection_mode.currentIndexChanged.connect(self._set_selection_mode)
-        mode_row.addWidget(self.selection_mode, 1)
-        edit_level_layout.addLayout(mode_row)
-        edit_level_buttons = QGridLayout()
+        edit_level_buttons, self.level_buttons = QGridLayout(), {}
         for index, (label, level, key) in enumerate((
                 ("Vertex", "vertex", "1"), ("Edge", "edge", "2"), ("Border", "border", "3"),
                 ("Polygon", "face", "4"), ("Element", "element", "5"), ("Object", "object", "6"))):
-            button = QPushButton(label)
-            button.setToolTip(f"{label} level (key {key})")
-            button.clicked.connect(lambda checked=False, chosen=level: self.set_edit_level(chosen))
+            button = command_column.button(label, f"{label} level (key {key})", lambda chosen=level: self.set_edit_level(chosen))
+            button.setCheckable(True)
+            self.level_buttons[level] = button
             edit_level_buttons.addWidget(button, index // 3, index % 3)
-        edit_level_layout.addLayout(edit_level_buttons)
-        layout.addWidget(CollapsibleSection("Edit Level", edit_level, expanded=True))
         self.poly_panel = PolyPanel(self)
-        layout.addWidget(CollapsibleSection("Polygon Tools", self.poly_panel, expanded=True))
-        layout.addWidget(CollapsibleSection("Attach and Detach", self.attach_tools.panel(), expanded=True))
+        self.selection_mode.hide()  # the buttons do its work; it only remembers the level
+        boxes["selection"] = CollapsibleSection("Selection", command_column.plain(
+            self.selection_mode, edit_level_buttons, self.poly_panel.select), expanded=True)
+        boxes["soft"] = CollapsibleSection("Soft Selection", self._soft_selection_panel())
         self.smoothing_panel = SmoothingPanel(self)
-        layout.addWidget(CollapsibleSection("Smoothing Groups", self.smoothing_panel, expanded=True))
-        layout.addWidget(CollapsibleSection("Soft Selection", self._soft_selection_panel(), expanded=True))
         self.transform_fields: dict[str, list[QDoubleSpinBox]] = {}
         self.transform_unit_boxes: list[QGroupBox] = []
         transform_content = QWidget()
@@ -4069,8 +4127,8 @@ class NexusMainWindow(QMainWindow):
         apply_transform = QPushButton("Apply Numeric Transform")
         apply_transform.clicked.connect(self.apply_transform)
         transform_layout.addWidget(apply_transform)
-        layout.addWidget(CollapsibleSection("Transform", transform_content, expanded=True))
-        selection_sets = QGroupBox("Selection Sets")
+        boxes["transform"] = CollapsibleSection("Transform", transform_content, expanded=True)
+        selection_sets = QGroupBox()
         selection_set_layout = QVBoxLayout(selection_sets)
         self.selection_set_name = QLineEdit("Selection Set")
         self.selection_set_name.setMaxLength(128)
@@ -4095,7 +4153,7 @@ class NexusMainWindow(QMainWindow):
         invert_selection.setToolTip("Invert the current object, vertex, edge, or polygon selection")
         invert_selection.clicked.connect(self.invert_selection)
         selection_set_layout.addWidget(invert_selection)
-        layout.addWidget(CollapsibleSection("Selection Sets", selection_sets))
+        self.selection_set_box = selection_sets  # in the Utilities tab
         face_form = QFormLayout()
         face_content = QWidget()
         face_content_layout = QVBoxLayout(face_content)
@@ -4117,22 +4175,11 @@ class NexusMainWindow(QMainWindow):
         inset.clicked.connect(self.inset_selected_face)
         face_buttons.addWidget(extrude)
         face_buttons.addWidget(inset)
-        triangulate = QPushButton("Triangulate")
-        triangulate.setToolTip("Split selected planar polygons into triangles while preserving their UV corners.")
-        triangulate.clicked.connect(self.triangulate_selected_faces)
-        face_buttons.addWidget(triangulate)
-        delete_faces = QPushButton("Delete Polygons")
-        delete_faces.clicked.connect(self.delete_selected_faces)
-        face_buttons.addWidget(delete_faces)
-        flip_faces = QPushButton("Flip Normals")
-        flip_faces.clicked.connect(self.flip_selected_faces)
-        face_buttons.addWidget(flip_faces)
         face_content_layout.addLayout(face_buttons)
         unify = QPushButton("Unify Normals")
         unify.setToolTip("Turn every polygon that faces the wrong way, in the whole object. "
                          "Use it when Shell or Bevel says that polygons face the wrong way")
         unify.clicked.connect(self.unify_normals)
-        face_content_layout.addWidget(unify)
         knife_form = QFormLayout()
         self.knife_first_edge = QSpinBox()
         self.knife_first_edge.setRange(0, 4095)
@@ -4152,7 +4199,6 @@ class NexusMainWindow(QMainWindow):
         )
         knife_cut.clicked.connect(self.knife_cut_selected_face)
         face_content_layout.addWidget(knife_cut)
-        layout.addWidget(CollapsibleSection("Polygon Editing", face_content, expanded=True))
         cloth_content = QWidget()
         cloth_layout = QVBoxLayout(cloth_content)
         cloth_layout.setContentsMargins(0, 0, 0, 0)
@@ -4192,8 +4238,8 @@ class NexusMainWindow(QMainWindow):
         cloth_buttons.addWidget(make_cloth)
         cloth_buttons.addWidget(simulate_cloth)
         cloth_layout.addLayout(cloth_buttons)
-        layout.addWidget(CollapsibleSection("Cloth Simulation", cloth_content))
-        shell_group = QGroupBox("Shell / Solidify")
+        self.cloth_box = cloth_content  # in the Nexus tab
+        shell_group = QGroupBox()
         shell_layout = QFormLayout(shell_group)
         self.shell_thickness = self._number(0.05, 0.000001, 100_000.0)
         self.shell_thickness_label = QLabel(f"Total thickness ({self.display_unit})")
@@ -4204,8 +4250,7 @@ class NexusMainWindow(QMainWindow):
         )
         shell_button.clicked.connect(self.solidify_active_mesh)
         shell_layout.addRow(shell_button)
-        layout.addWidget(CollapsibleSection("Shell / Solidify", shell_group))
-        weld_group = QGroupBox("Editable Mesh")
+        weld_group = QGroupBox()
         weld_layout = QFormLayout(weld_group)
         self.bevel_width = self._number(0.05, 0.000001, 100_000.0)
         self.bevel_width_label = QLabel(f"Bevel width ({self.display_unit})")
@@ -4236,26 +4281,6 @@ class NexusMainWindow(QMainWindow):
         )
         selected_bevel.clicked.connect(self.bevel_selected_edges)
         weld_layout.addRow(selected_bevel)
-        boolean_group = QGroupBox("Boolean (Closed Meshes)")
-        boolean_layout = QFormLayout(boolean_group)
-        self.boolean_mode = QComboBox()
-        for label, value in (("Union", "union"), ("Difference (Target − Cutter)", "difference"),
-                             ("Intersection", "intersection")):
-            self.boolean_mode.addItem(label, value)
-        boolean_layout.addRow("Operation", self.boolean_mode)
-        self.boolean_remove_cutter = QCheckBox("Delete cutter after success")
-        self.boolean_remove_cutter.setToolTip(
-            "Off by default so the source mesh stays available. Protected cutters cannot be removed."
-        )
-        boolean_layout.addRow(self.boolean_remove_cutter)
-        boolean_button = QPushButton("Apply to Active Target")
-        boolean_button.setToolTip(
-            "Use the active object as target and the other selected mesh as cutter. "
-            "Both objects must be closed shapes with no holes. Each surface keeps its material, and UV data is carried through the result."
-        )
-        boolean_button.clicked.connect(self.boolean_selected_meshes)
-        boolean_layout.addRow(boolean_button)
-        weld_layout.addRow(boolean_group)
         self.weld_distance = self._number(0.001, 0.000001, 100_000.0)
         self.weld_distance_label = QLabel(f"Weld distance ({self.display_unit})")
         weld_layout.addRow(self.weld_distance_label, self.weld_distance)
@@ -4269,8 +4294,7 @@ class NexusMainWindow(QMainWindow):
         )
         merge_selected.clicked.connect(self.merge_selected_vertices)
         weld_layout.addRow(merge_selected)
-        layout.addWidget(CollapsibleSection("Editable Mesh Tools", weld_group))
-        vertex_group = QGroupBox("Component Editing")
+        vertex_group = QGroupBox()
         vertex_layout = QVBoxLayout(vertex_group)
         self.vertex_delta_label = QLabel(f"Move selected vertices / edge endpoints ({self.display_unit})")
         vertex_layout.addWidget(self.vertex_delta_label)
@@ -4286,9 +4310,6 @@ class NexusMainWindow(QMainWindow):
         move_edges = QPushButton("Move Selected Edges")
         move_edges.clicked.connect(self.move_selected_edges)
         vertex_layout.addWidget(move_edges)
-        delete_vertices = QPushButton("Delete Selected Vertices and Attached Polygons")
-        delete_vertices.clicked.connect(self.delete_selected_vertices)
-        vertex_layout.addWidget(delete_vertices)
         select_element = QPushButton("Select Connected Element")
         select_element.setToolTip(
             "Expand selected polygons across shared mesh edges to their connected surface element."
@@ -4331,15 +4352,6 @@ class NexusMainWindow(QMainWindow):
         )
         extrude_boundary.clicked.connect(self.extrude_selected_boundary_edges)
         vertex_layout.addWidget(extrude_boundary)
-        fill_boundary = QPushButton("Fill Selected Boundary")
-        fill_boundary.clicked.connect(self.fill_selected_boundary)
-        vertex_layout.addWidget(fill_boundary)
-        bridge_boundaries = QPushButton("Bridge Selected Boundaries")
-        bridge_boundaries.setToolTip(
-            "Connect exactly two equally sized open boundary loops on the active mesh."
-        )
-        bridge_boundaries.clicked.connect(self.bridge_selected_boundaries)
-        vertex_layout.addWidget(bridge_boundaries)
         transform_form = QFormLayout()
         self.vertex_scale_fields = [self._number(1.0, -1000.0, 1000.0) for _ in range(3)]
         self.vertex_rotation_fields = [self._number(0.0, -36_000.0, 36_000.0) for _ in range(3)]
@@ -4350,7 +4362,14 @@ class NexusMainWindow(QMainWindow):
         transform_vertices = QPushButton("Scale / Rotate Selected Components")
         transform_vertices.clicked.connect(self.transform_selected_components)
         vertex_layout.addWidget(transform_vertices)
-        layout.addWidget(CollapsibleSection("Component Editing", vertex_group))
+        # The same work as the buttons, but with typed numbers. Each belongs to some levels.
+        self.number_boxes = {("face",): face_content, ("vertex", "edge"): vertex_group}
+        boxes["part"] = CollapsibleSection("Edit Part", command_column.plain(
+            self.poly_panel, CollapsibleSection("Type Numbers", command_column.plain(face_content, vertex_group))), expanded=True)
+        boxes["geometry"] = CollapsibleSection("Edit Geometry", command_column.plain(
+            self.attach_tools.panel(), self.poly_panel.geometry_box, unify,
+            CollapsibleSection("Bevel, Weld and Shell", command_column.plain(weld_group, shell_group))), expanded=True)
+        boxes["smoothing"] = CollapsibleSection("Smoothing Groups", self.smoothing_panel)
         object_buttons = QHBoxLayout()
         duplicate = QPushButton("Duplicate")
         duplicate.clicked.connect(self.duplicate_active)
@@ -4360,7 +4379,10 @@ class NexusMainWindow(QMainWindow):
         object_buttons.addWidget(delete)
         object_actions = QWidget()
         object_actions.setLayout(object_buttons)
-        layout.addWidget(CollapsibleSection("Object Actions", object_actions))
+        boxes["object"] = CollapsibleSection("Object Actions", object_actions, expanded=True)
+        for name in ("shape", "line", "modifier", "selection", "soft", "part", "geometry", "smoothing", "transform", "object"):
+            layout.addWidget(boxes[name])
+        self.modify_boxes = command_column.ModifyBoxes(self, nothing, boxes)
         layout.addStretch(1)
         return page
 
@@ -4396,15 +4418,15 @@ class NexusMainWindow(QMainWindow):
         return widget
 
     def _hierarchy_page(self):
-        page, layout = self._page_layout("Object Relationships")
+        page, layout = self._page_layout("Hierarchy")
         layout.addWidget(CollapsibleSection.from_group(self.pivot_tools.panel(), expanded=True))
         layout.addWidget(CollapsibleSection.from_group(self.group_tools.panel(), expanded=True))
-        parent_group = QGroupBox("Parenting")
+        parent_group = QGroupBox("Link")
         parent_layout = QVBoxLayout(parent_group)
         parent_layout.addWidget(QLabel("Select one or more child objects in Scene Explorer, then select a parent."))
-        parent = QPushButton("Parent Selected to Active")
+        parent = QPushButton("Link Selected to Active")
         parent.clicked.connect(self.parent_selected)
-        unparent = QPushButton("Unparent Selected")
+        unparent = QPushButton("Unlink Selected")
         unparent.clicked.connect(self.unparent_selected)
         parent_layout.addWidget(parent)
         parent_layout.addWidget(unparent)
@@ -4450,15 +4472,20 @@ class NexusMainWindow(QMainWindow):
         return page
 
     def _motion_page(self):
-        page, layout = self._page_layout("Animation and Motion")
+        page, layout = self._page_layout("Motion")
         layout.addWidget(self._notice_label(
-            "Create a clip, pose a bound skeleton in the Avatar tab, and key the selected bone at the chosen frame. "
-            "Supported legacy Blender pose-bone Action curves can also be imported. Playback and frame stepping preview translation and Euler/quaternion rotation. "
-            "Second Life .anim export supports documented rotation and mPelvis translation tracks. BVH export can bake the selected clip with a chosen sample rate. "
-            "Review exported animation in a compatible viewer before use; it has not been validated in-world."
+            "Make a clip, pose a bone in the Avatar tab, then click Key Selected Bone Pose here. "
+            "Try exported animations in your Viewer first: they were not tested in-world yet."
         ))
-        clip_group = QGroupBox("Animation Clip")
-        clip_form = QFormLayout(clip_group)
+        groups = {}
+
+        def group_form(title: str) -> QFormLayout:
+            groups[title] = QGroupBox(title)
+            return QFormLayout(groups[title])
+
+        clip_form = group_form("Animation Clip")
+        play_form, key_form = group_form("Playback"), group_form("Key Info")
+        file_form, example_form = group_form("Import and Export"), group_form("Second Life Examples")
         self.animation_clip_name = QLineEdit("New Animation")
         self.animation_clip_fps = self._number(24.0, 0.001, 1000.0)
         clip_form.addRow("Name", self.animation_clip_name)
@@ -4486,11 +4513,11 @@ class NexusMainWindow(QMainWindow):
         target_buttons.append(self.add_viewer_animation_target_button)
         target_buttons.append(self.viewer_arm_raise_button)
         target_buttons.append(self.viewer_walk_button)
-        clip_form.addRow("Canonical SL target", target_buttons)
+        example_form.addRow("Canonical SL target", target_buttons)
         self.motion_bone_combo = QComboBox()
-        clip_form.addRow("Target joint for pose key", self.motion_bone_combo)
+        key_form.addRow("Target joint for pose key", self.motion_bone_combo)
         self.animation_frame_control = self._number(1.0, -1_000_000.0, 1_000_000.0)
-        clip_form.addRow("Frame", self.animation_frame_control)
+        play_form.addRow("Frame", self.animation_frame_control)
         playback = _ButtonGrid(3)
         self.animation_play_button = QPushButton("Play")
         self.animation_pause_button = QPushButton("Pause")
@@ -4506,7 +4533,7 @@ class NexusMainWindow(QMainWindow):
                        self.animation_stop_button, self.animation_previous_button,
                        self.animation_next_button):
             playback.append(button)
-        clip_form.addRow("Playback", playback)
+        play_form.addRow(playback)
         playback_options = QHBoxLayout()
         self.animation_loop_checkbox = QCheckBox("Loop")
         self.animation_loop_checkbox.setChecked(True)
@@ -4517,7 +4544,7 @@ class NexusMainWindow(QMainWindow):
         playback_options.addWidget(self.animation_loop_checkbox)
         playback_options.addWidget(QLabel("Speed"))
         playback_options.addWidget(self.animation_speed_combo)
-        clip_form.addRow("Playback options", playback_options)
+        play_form.addRow("Playback options", playback_options)
         self.animation_export_priority = QComboBox()
         for priority in range(5):
             self.animation_export_priority.addItem(f"Priority {priority}", priority)
@@ -4530,17 +4557,17 @@ class NexusMainWindow(QMainWindow):
         export_options.addWidget(self.animation_export_ease_in)
         export_options.addWidget(QLabel("Ease out (s)"))
         export_options.addWidget(self.animation_export_ease_out)
-        clip_form.addRow("Second Life export", export_options)
+        file_form.addRow("Second Life export", export_options)
         export_anim = QPushButton("Export Second Life .anim…")
         export_anim.clicked.connect(self.export_sl_animation)
-        clip_form.addRow(export_anim)
+        file_form.addRow(export_anim)
         import_anim = QPushButton("Import Second Life .anim to selected target…")
         import_anim.setToolTip(
             "Imports supported Viewer rotation and mPelvis position tracks onto the explicitly selected, "
             "canonical Viewer animation skeleton. Imported DAE controller skeletons are not retargeted."
         )
         import_anim.clicked.connect(self.import_sl_animation)
-        clip_form.addRow(import_anim)
+        file_form.addRow(import_anim)
         self.bvh_target_combo = QComboBox()
         self.bvh_target_combo.addItem("General BVH (Z-up, meters)", "generic")
         self.bvh_target_combo.addItem("SL-style BVH (Z-up, inches; verify target)", "sl_upload")
@@ -4550,21 +4577,22 @@ class NexusMainWindow(QMainWindow):
         bvh_options.addWidget(self.bvh_target_combo, 2)
         bvh_options.addWidget(QLabel("Sample rate"))
         bvh_options.addWidget(self.bvh_sample_rate, 1)
-        clip_form.addRow("BVH target", bvh_options)
+        file_form.addRow("BVH target", bvh_options)
         export_bvh_button = QPushButton("Export BVH…")
         export_bvh_button.clicked.connect(self.export_bvh_animation)
-        clip_form.addRow(export_bvh_button)
+        file_form.addRow(export_bvh_button)
         key_pose = QPushButton("Key Selected Bone Pose")
         key_pose.setToolTip("Store the selected bone's current translation and Euler rotation as six editable animation curves.")
         key_pose.clicked.connect(self.key_selected_bone_pose)
-        clip_form.addRow(key_pose)
+        key_form.addRow(key_pose)
         set_frame = QPushButton("Evaluate Frame")
         set_frame.clicked.connect(self.evaluate_animation_frame)
-        clip_form.addRow(set_frame)
+        play_form.addRow(set_frame)
         self.animation_status = QLabel("No animation clips in this project.")
         self.animation_status.setWordWrap(True)
         clip_form.addRow(self.animation_status)
-        layout.addWidget(CollapsibleSection.from_group(clip_group, expanded=True))
+        for title, made in groups.items():
+            layout.addWidget(CollapsibleSection.from_group(made, expanded=title in ("Animation Clip", "Playback", "Key Info")))
         test_group = QGroupBox("Avatar / Clothing Test Animations (up to 3)")
         test_form = QFormLayout(test_group)
         self.animation_test_slots = []
@@ -8409,7 +8437,7 @@ class NexusMainWindow(QMainWindow):
         return page
 
     def _utilities_page(self):
-        page, layout = self._page_layout("Project and Interchange")
+        page, layout = self._page_layout("Utilities")
         interchange_group = QGroupBox("Import, Export and Recovery")
         interchange_layout = QVBoxLayout(interchange_group)
         for label, callback in (("Import Model…", self.import_model),
@@ -8422,8 +8450,18 @@ class NexusMainWindow(QMainWindow):
             button.clicked.connect(callback)
             interchange_layout.addWidget(button)
         layout.addWidget(CollapsibleSection.from_group(interchange_group, expanded=True))
-        layout.addWidget(CollapsibleSection("LOD and Physics", LodPanel(self.lod_tools), expanded=True))
-        live_mesh_group = QGroupBox("Viewer Live Mesh Preview")
+        layout.addWidget(self._notice_label(
+            "Available standalone formats: FBX, BLEND mesh subset, DAE, glTF/GLB, MA mesh subset, OBJ, STL and 3DS. "
+            "MAX and STEP files cannot be opened. Export them as FBX in the program they come from."
+        ))
+        layout.addWidget(CollapsibleSection("Selection Sets", self.selection_set_box, expanded=True))
+        layout.addStretch(1)
+        return page
+
+    def _nexus_page(self):
+        """What only this program has. Large extras, such as a script builder, get a tab of their own beside it."""
+        page, layout = self._page_layout("Nexus")
+        live_mesh_group = QGroupBox("Live Mesh")
         live_mesh_layout = QVBoxLayout(live_mesh_group)
         live_mesh_layout.addWidget(self._notice_label(
             "Works with Northern Lights Grid Viewer and Aurora Viewer. Log in to your grid there first and turn on the preview in its Live Mesh window. Nexus sends only to the Viewer's authenticated local preview; "
@@ -8452,7 +8490,7 @@ class NexusMainWindow(QMainWindow):
         self.live_mesh_status = QLabel("Stopped")
         self.live_mesh_status.setWordWrap(True)
         live_mesh_layout.addWidget(self.live_mesh_status)
-        self.live_mesh_auto = QCheckBox("Automatically send selected edits (debounced)")
+        self.live_mesh_auto = QCheckBox("Send my changes automatically")
         self.live_mesh_auto.setToolTip(
             "Builds a scene snapshot in a worker thread after edits and sends it to the authenticated local Viewer connection."
         )
@@ -8468,11 +8506,9 @@ class NexusMainWindow(QMainWindow):
         for button in (self.live_mesh_start_button, self.live_mesh_send_button, self.live_mesh_stop_button):
             live_mesh_buttons.addWidget(button)
         live_mesh_layout.addLayout(live_mesh_buttons)
-        layout.addWidget(CollapsibleSection.from_group(live_mesh_group))
-        layout.addWidget(self._notice_label(
-            "Available standalone formats: FBX, BLEND mesh subset, DAE, glTF/GLB, MA mesh subset, OBJ, STL and 3DS. "
-            "MAX and STEP files cannot be opened. Export them as FBX in the program they come from."
-        ))
+        layout.addWidget(CollapsibleSection.from_group(live_mesh_group, expanded=True))
+        layout.addWidget(CollapsibleSection("LOD and Physics", LodPanel(self.lod_tools), expanded=True))
+        layout.addWidget(CollapsibleSection("Cloth", self.cloth_box))
         layout.addStretch(1)
         return page
 
@@ -8677,7 +8713,7 @@ class NexusMainWindow(QMainWindow):
         layout.addStretch(1)
         self.alice_dock = self._dock("Nyx", self.alice_panel, Qt.DockWidgetArea.RightDockWidgetArea,
                                      object_name="NexusDockAlice")
-        self.tabifyDockWidget(self.command_dock, self.alice_dock)
+        self.tabifyDockWidget(self.nexus_dock, self.alice_dock)
         self.command_dock.raise_()
         self.alice_dock.setMinimumHeight(150)
         self.refresh_alice_provider_status()
@@ -9059,6 +9095,7 @@ class NexusMainWindow(QMainWindow):
         self.gray_frozen_action.setChecked(True)
         self.gray_frozen_action.toggled.connect(self._set_gray_frozen)
         self.display_menu_button.setMenu(self.display_menu)
+        command_column.fill_display_boxes(self)
         toolbar.addWidget(self.display_menu_button)
         self._toolbar_icons.append((self.display_menu_button, "display"))
         toolbar.addSeparator()
@@ -9117,6 +9154,7 @@ class NexusMainWindow(QMainWindow):
         return None
 
     def _focus_transform_control(self, key: str):
+        self.show_command_tab()
         self.command_tabs.setCurrentIndex(1)
         fields = self.transform_fields.get(key, ())
         if fields:
@@ -9217,7 +9255,7 @@ class NexusMainWindow(QMainWindow):
         view_menu.addAction(self.appearance_action)
         view_menu.addSeparator()
         for dock in self._docks.values():
-            if dock is not self.command_dock:
+            if dock not in (self.command_dock, self.nexus_dock):
                 view_menu.addAction(dock.toggleViewAction())
         view_menu.addSeparator()
         reset_workspace = view_menu.addAction("Reset Workspace")
@@ -10716,6 +10754,7 @@ class NexusMainWindow(QMainWindow):
             self.statusBar().showMessage(
                 "Border: click an open edge to select its whole border." if level == "border" else
                 "Element: click a polygon to select everything connected to it.", 5000)
+        self.modify_boxes.refresh()
 
     def whole_part(self, object_id: str, hit):
         """Return every edge of a clicked border, or every polygon of a clicked element."""
@@ -10816,6 +10855,7 @@ class NexusMainWindow(QMainWindow):
         if self.active_object().spline is not None and mode != "vertex":
             self.report_error(_LINE_HAS_POINTS if is_flat(self.active_object()) else _MADE_FROM_LINE)
             return
+        self.show_command_tab()
         self.command_tabs.setCurrentIndex(1)
         if hasattr(self, "modify_scroll"):
             self.modify_scroll.verticalScrollBar().setValue(0)
@@ -11696,6 +11736,21 @@ class NexusMainWindow(QMainWindow):
             except ValueError as exc:
                 self.report_error(str(exc))
 
+    def _name_typed(self):
+        if self.object_name.isModified():  # not when the field was only left
+            self.object_name.setModified(False)
+            obj, name = self.active_object(), self.object_name.text().strip()
+            if obj is not None and name and name != obj.name:
+                self.rename_active()
+            else:
+                self.object_name.setText(obj.name if obj is not None else "")
+
+    def _modifier_picked(self, _index: int):
+        """As in 3ds Max: choosing a modifier in the list adds it."""
+        if self.modifier_type.currentData() is not None:
+            self.add_modifier()
+            self.modifier_type.setCurrentIndex(0)
+
     def rename_active(self):
         obj = self.active_object()
         if obj:
@@ -12224,6 +12279,7 @@ class NexusMainWindow(QMainWindow):
             blocker = QSignalBlocker(self.overlay_display_action)
             self.overlay_display_action.setChecked(state.overlays_visible)
             del blocker
+        command_column.sync_display_boxes(self)
 
     def _set_grid_visible(self, visible: bool):
         state = self._active_view()

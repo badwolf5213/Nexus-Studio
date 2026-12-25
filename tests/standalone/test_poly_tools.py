@@ -380,10 +380,10 @@ class PolyToolWindowTests(unittest.TestCase):
         self._solid_view()
         window, panel = self.window, self.window.poly_panel
         self.window.set_edit_level("object")
-        self.assertFalse(panel.note.isHidden())
+        self.assertTrue(panel.select.isHidden())
         self.assertFalse(panel.select.buttons["grow"].isEnabled())
         self._choose("edge", [self._separate_edge()])
-        self.assertTrue(panel.note.isHidden())
+        self.assertFalse(panel.select.isHidden())
         self.assertTrue(panel.select.buttons["ring"].isEnabled())
         panel.select.buttons["ring"].click()
         self.assertEqual(4, len(window.scene.selected_edges))

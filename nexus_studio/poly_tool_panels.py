@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Buttons for the everyday polygon tools, and joining points by dragging one onto another.
 
-The same buttons are in the row above the views and in the Polygon Tools box of the Modify tab.
+The same buttons are in the row above the views and in the boxes of the Modify tab.
 """
 
 from __future__ import annotations
@@ -34,6 +34,9 @@ _REPEATS = {"bevel_selected_edges": ("Chamfer", "edge", "edges"), "connect_edges
             "collapse_selection": ("Collapse", None, "indices"), "remove_selection": ("Remove", None, "indices"),
             "make_planar": ("Make Planar", None, "indices"), "relax_mesh": ("Relax", None, "vertex_indices")}
 _LEVELS = {"vertex": "points", "edge": "edges", "face": "polygons"}
+_DRAGGED = {"extrude": "extrude", "bevel": "bevel", "inset": "inset", "chamfer": "chamfer", "connect": "connect",
+            "weld": "target", "cut": "cut", "paint": "paint"}  # button -> its tool in the views
+_ALWAYS = ("repeat", "collapse", "cut", "paint")  # in Edit Geometry
 REPEAT_TIP = "Do the last change again, with the same settings, on what is selected now (;)"
 _LINE, _LIT = QColor("#ffb347"), QColor("#ffe14d")
 REMOVE_TIP = "Take the selected points or edges away without leaving a hole (Backspace)"
@@ -298,74 +301,107 @@ class TidyPanel(QWidget):
 
 
 class PolyPanel(QWidget):
-    """The Polygon Tools box in the Modify tab."""
+    """Edit Vertices, Edit Edges or Edit Polygons in the Modify tab: the buttons of the current level.
+
+    It also makes the parts of the Selection and Edit Geometry boxes: ``select`` and ``geometry``.
+    """
 
     def __init__(self, window):
         super().__init__()
         self.window, tools = window, window.poly_tools
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        self.note = QLabel("Choose Vertex, Edge or Polygon in Edit Level first.")
-        self.note.setWordWrap(True)
-        layout.addWidget(self.note)
         self.select, self.tidy = SelectPanel(window), TidyPanel(window, collapse=False)
-        layout.addWidget(self.select)
-        row = QGridLayout()
+        self.grid, self.shown = QGridLayout(), None
         self.actions = {}
+        drag = window.drag_tools.toggle
         for name, label, tip, action, levels in (
+                ("extrude", "Extrude", "Pull polygons out or push them in", lambda: drag("extrude"), ("face",)),
+                ("bevel", "Bevel", "Pull polygons out, then make their end smaller or larger", lambda: drag("bevel"), ("face",)),
+                ("inset", "Inset", "Make a smaller polygon inside the selected ones", lambda: drag("inset"), ("face",)),
+                ("flip", "Flip", "Turn the selected polygons to face the other way", window.flip_selected_faces, ("face",)),
+                ("chamfer", "Chamfer", "Cut off or round the selected edges", lambda: drag("chamfer"), ("edge",)),
                 ("connect", "Connect", "Put new edges between the selected edges or points", tools.connect, ("vertex", "edge")),
                 ("weld", "Target Weld", "Drag a point onto another one, or an open border edge onto another one, to join them",
-                 lambda: window.drag_tools.toggle("target"), ("vertex", "edge")),
-                ("cut", "Cut", "Click spots on the model to cut its polygons along a line",
-                 lambda: window.drag_tools.toggle("cut"), ("vertex", "edge", "face")),
-                ("paint", "Paint", "Pull, push or smooth the surface with a brush",
-                 lambda: window.drag_tools.toggle("paint"), ("vertex", "edge", "face")),
+                 lambda: drag("target"), ("vertex", "edge")),
                 ("remove", "Remove", REMOVE_TIP, tools.remove, ("vertex", "edge")),
+                ("cap", "Cap", "Close a hole: select its open border, then click this", window.fill_selected_boundary, ("edge",)),
+                ("bridge", "Bridge", "Join two open borders that have the same number of edges",
+                 window.bridge_selected_boundaries, ("edge",)),
+                ("triangulate", "Triangulate", "Split the selected polygons into triangles", window.triangulate_selected_faces,
+                 ("face",)),
+                ("delete", "Delete", "Delete what is selected. This leaves a hole", self._delete, ("vertex", "face")),
+                ("cut", "Cut", "Click spots on the model to cut its polygons along a line",
+                 lambda: drag("cut"), ("vertex", "edge", "face")),
+                ("paint", "Paint", "Pull, push or smooth the surface with a brush",
+                 lambda: drag("paint"), ("vertex", "edge", "face")),
                 ("repeat", "Repeat Last", REPEAT_TIP, tools.repeat, ("vertex", "edge", "face")),
                 ("collapse", "Collapse", "Shrink the selected part to one point", tools.collapse,
                  ("vertex", "edge", "face"))):
             made = QPushButton(label)
             made.setToolTip(tip)
             made.clicked.connect(lambda _checked=False, do=action: (do(), self.refresh()))
-            row.addWidget(made, len(self.actions) // 3, len(self.actions) % 3)
+            made.setCheckable(name in _DRAGGED)
             self.actions[name] = made, levels
-        for name in ("connect", "weld", "cut", "paint"):
-            self.actions[name][0].setCheckable(True)
-        layout.addLayout(row)
+        layout.addLayout(self.grid)
+        layout.addWidget(self.tidy.keep)
         self.constraint = QComboBox()
         for index, (kind, label, tip) in enumerate(CONSTRAINTS):
             self.constraint.addItem(label, kind)
             self.constraint.setItemData(index, tip, Qt.ItemDataRole.ToolTipRole)
         self.constraint.setToolTip("Keep the points you move on their edges or on the surface, so the model keeps its form")
         self.constraint.activated.connect(lambda _index: tools.constrain(self.constraint.currentData()))
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Constraints"))
-        row.addWidget(self.constraint, 1)
-        layout.addLayout(row)
         self.preserve = QCheckBox("Preserve UVs")
         self.preserve.setToolTip(PRESERVE_TIP)
         self.preserve.clicked.connect(lambda on: tools.set_preserve_uvs(on))
-        layout.addWidget(self.preserve)
-        layout.addWidget(self.tidy)
+        self.geometry_box = QWidget()
+        column, grid, row = QVBoxLayout(self.geometry_box), QGridLayout(), QHBoxLayout()
+        column.setContentsMargins(0, 0, 0, 0)
+        for index, name in enumerate(_ALWAYS):
+            grid.addWidget(self.actions[name][0], index // 2, index % 2)
+        row.addWidget(QLabel("Constraints"))
+        row.addWidget(self.constraint, 1)
+        column.addLayout(grid)
+        column.addLayout(row)
+        column.addWidget(self.preserve)
+        column.addWidget(self.tidy)
         for part in (self.select, self.tidy):
             part.layout().setContentsMargins(0, 0, 0, 0)
         self.refresh()
 
+    def _delete(self):
+        window = self.window
+        (window.delete_selected_vertices if window.scene.selection_mode == "vertex" else window.delete_selected_faces)()
+
+    def _show_level(self, level: str):
+        """Lay out the buttons of this level again, so no gaps are left."""
+        if level == self.shown or level == "object":
+            return
+        self.shown, place = level, 0
+        for name, (made, levels) in self.actions.items():
+            if name not in _ALWAYS:
+                self.grid.removeWidget(made)
+                made.setParent(self)
+                if level in levels:
+                    self.grid.addWidget(made, place // 2, place % 2)
+                    place += 1
+                made.setVisible(level in levels)
+        self.tidy.keep.setVisible(level == "edge")
+
     def refresh(self):
         window = self.window
         found, tool = window.poly_tools.selection(), window.drag_tools.tool
-        self.note.setVisible(window.scene.selection_mode == "object")
+        self._show_level(window.scene.selection_mode)
         self.select.refresh()
         self.tidy.refresh()
         self.preserve.setChecked(window.poly_tools.preserve_uvs)
         self.constraint.setCurrentIndex(self.constraint.findData(window.poly_tools.constraint))
         for name, (made, levels) in self.actions.items():
-            made.setEnabled(window.drag_tools.fits({"weld": "target"}.get(name, name)) if name in ("weld", "cut", "paint") else found is not None and found[1] in levels)
+            made.setEnabled(window.drag_tools.fits(_DRAGGED[name]) if name in _DRAGGED and name != "connect"
+                            else found is not None and found[1] in levels)
         self.actions["repeat"][0].setEnabled(found is not None and window.poly_tools.last is not None)
-        self.actions["connect"][0].setChecked(tool == "connect")
-        self.actions["weld"][0].setChecked(tool == "target")
-        for name in ("cut", "paint"):
-            self.actions[name][0].setChecked(tool == name)
+        for name, own in _DRAGGED.items():
+            self.actions[name][0].setChecked(tool == own)
 
 
 class TargetWeld:

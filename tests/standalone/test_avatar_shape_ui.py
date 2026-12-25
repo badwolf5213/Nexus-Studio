@@ -54,11 +54,14 @@ class AvatarShapePanelTests(unittest.TestCase):
         from PySide6.QtWidgets import QGroupBox
         from nexus_studio.qt_app import CollapsibleSection
         self.window.show()
+        self.window.scene.set_active(self.mesh_id)  # Modify shows its boxes only for a selected object
+        self.window.refresh_scene()
         tabs = self.window.command_tabs
         for index in range(tabs.count()):
             tabs.setCurrentIndex(index)
             self.app.processEvents()
-            sections = tabs.widget(index).findChildren(CollapsibleSection)
+            sections = [section for section in tabs.widget(index).findChildren(CollapsibleSection)
+                        if section.isVisibleTo(tabs.widget(index))]  # Modify hides what does not fit
             with self.subTest(tab=tabs.tabText(index)):
                 self.assertGreaterEqual(len(sections), 2)
                 self.assertTrue(sections[0].expanded)
@@ -66,7 +69,8 @@ class AvatarShapePanelTests(unittest.TestCase):
                 self.assertEqual(len(titles), len(set(titles)))
                 self.assertNotIn("", titles)
                 for group in tabs.widget(index).findChildren(QGroupBox):
-                    self.assertTrue(any(section.isAncestorOf(group) for section in sections), group.title())
+                    self.assertTrue(any(section.isAncestorOf(group) for section in
+                                        tabs.widget(index).findChildren(CollapsibleSection)), group.title())
                 for section in sections:
                     before = section.expanded
                     self.assertEqual(before, section.content.isVisible())

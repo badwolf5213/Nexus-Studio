@@ -354,7 +354,7 @@ class WindowTests(unittest.TestCase):
     def test_one_click_shows_numbers_and_the_simpler_models(self):
         window, item = self.window, self._ball()
         panel, tools = window.lod_tools.panel, window.lod_tools
-        window.command_tabs.setCurrentWidget(window.utilities_scroll)
+        window.show_nexus_tab()
         full = len(window.scene.objects[item].mesh.faces)
         self.assertIn("Not made yet", panel.note.text())
         panel.make.click()
@@ -371,9 +371,9 @@ class WindowTests(unittest.TestCase):
             window._gpu_geometry_for(self.canvas.state)
             self.canvas.grab()
         self.assertEqual(full, len(window.scene.objects[item].mesh.faces))  # the model itself did not change
-        window.command_tabs.setCurrentWidget(window.modify_scroll)
+        window.show_command_tab()
         self.assertEqual(full, self._faces(item))
-        window.command_tabs.setCurrentWidget(window.utilities_scroll)
+        window.show_nexus_tab()
         window._run("move_object_world", {"object_id": item, "delta": (5.0, 0.0, 0.0)})
         self.assertEqual(5.0, window.scene.objects[item].position[0])
         self.assertIsNotNone(tools.made(item))  # moving it changes nothing

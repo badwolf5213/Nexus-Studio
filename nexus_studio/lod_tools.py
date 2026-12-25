@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The LOD and Physics box of the Utilities tab, and showing those models in the 3D views.
+"""The LOD and Physics box of the Nexus tab, and showing those models in the 3D views.
 
 The work itself is in upload_models.py and runs in the background, through the worker of UvTools.
 """
@@ -110,7 +110,7 @@ class LodTools(QObject):
     def showing(self) -> bool:
         window = self.window
         return (self.level != "high" and window.scene.selection_mode == "object"
-                and window.command_tabs.currentWidget() is window.utilities_scroll)
+                and window.nexus_in_front)
 
     def set_level(self, level: str):
         self.level = level

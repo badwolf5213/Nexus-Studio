@@ -45,7 +45,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Extrude, inset, bevel edges, bridge, cap, weld, loop cut, edge loop
 - [x] Extrude, inset, bevel and chamfer by dragging, with a live preview: buttons above the views at the Polygon and Edge levels, orange handles in the view
 - [x] Cut freely across several polygons: click spots along the way, on corners, edges or inside; a closed line cuts out a window
-- [x] Grow, Shrink, Loop, Ring, Connect with a square to slide the new edges, Target Weld by dragging, Collapse, Relax, Make Planar: buttons above the views and in the Polygon Tools box
+- [x] Grow, Shrink, Loop, Ring, Connect with a square to slide the new edges, Target Weld by dragging, Collapse, Relax, Make Planar: buttons above the views and in the Modify tab
 - [x] Remove: take points or edges away without leaving a hole, in Tidy Up above the views
 - [x] Constraints: moved points stay on their edges, on the surface or on their normal
 - [x] Preserve UVs: pictures stay in place while points, edges and polygons move
@@ -84,7 +84,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] UV Editor like Edit UVWs: Freeform, Align, Straighten, Break, Weld, Pack, Rescale Elements and a Checker on the model
 - [x] AO Map: one click makes a picture of the soft shadows in corners and folds
 - [x] Reference pictures in the views, for cars and avatars: drag them into place, or click two spots and type the real distance
-- [x] LOD models, physics shapes and a land impact estimate: one click in the Utilities tab
+- [x] LOD models, physics shapes and a land impact estimate: one click in the Nexus tab
 - [x] Walls, doors and windows: draw a room, then click doors and windows onto it. The wall opens by itself
 - [x] Stairs and railings: straight, L-shaped, U-shaped and spiral stairs, and railings along a line or a staircase
 - [x] Roofs: gable, hip, shed and flat. Click a room and the roof fits it and follows it

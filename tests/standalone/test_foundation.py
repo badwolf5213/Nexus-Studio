@@ -3398,12 +3398,14 @@ class DesktopShellWiringTests(unittest.TestCase):
         window._confirm_discard = lambda: True
         try:
             self.assertIn("Nexus Studio", window.windowTitle())
-            self.assertEqual("Command Panel", window.command_dock.windowTitle())
+            self.assertEqual("Command", window.command_dock.windowTitle())
             self.assertEqual("Scene Explorer", window.explorer_dock.windowTitle())
             self.assertEqual("Nyx", window.alice_dock.windowTitle())
             # The first object name stays so saved window layouts still find the panel.
             self.assertEqual("NexusDockAlice", window.alice_dock.objectName())
-            self.assertIn(window.command_dock, window.tabifiedDockWidgets(window.alice_dock))
+            self.assertEqual("NexusDockCommandPanel", window.command_dock.objectName())
+            self.assertEqual("Nexus", window.nexus_dock.windowTitle())
+            self.assertEqual({window.command_dock, window.nexus_dock}, set(window.tabifiedDockWidgets(window.alice_dock)))
             self.assertIn("subdivision", [window.modifier_type.itemData(index)
                                             for index in range(window.modifier_type.count())])
             quick_access = {action.text() for action in window.quick_access_toolbar.actions()}
@@ -3422,7 +3424,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIn("Knife Cut Selected Polygon", button_labels)
             self.assertIn("Insert Quad Loop Cut", button_labels)
             self.assertEqual(
-                ["Create", "Modify", "UV / Materials", "Hierarchy", "Motion", "Utilities", "Avatar"],
+                ["Create", "Modify", "UV / Materials", "Hierarchy", "Motion", "Display", "Utilities", "Avatar"],
                 [window.command_dock.widget().tabText(index)
                  for index in range(window.command_dock.widget().count())],
             )
@@ -3472,7 +3474,7 @@ class DesktopShellWiringTests(unittest.TestCase):
         window = self._new_window()
         window._confirm_discard = lambda: True
         try:
-            window.command_tabs.setCurrentIndex(6)
+            window.command_tabs.setCurrentIndex(7)
             buttons = {button.text() for button in window.findChildren(self.push_button_class)}
             self.assertTrue({"Create Custom Skeleton", "Create Classic Avatar Skeleton (26 joints)",
                              "Add Bone", "Bind Active Mesh", "Unbind Active Mesh",
@@ -3555,8 +3557,8 @@ class DesktopShellWiringTests(unittest.TestCase):
             )
             self.assertTrue(window.grid_display_action.isCheckable())
             self.assertTrue(window.overlay_display_action.isCheckable())
-            self.assertNotIn("Display", [window.command_tabs.tabText(index)
-                                          for index in range(window.command_tabs.count())])
+            self.assertIn("Display", [window.command_tabs.tabText(index)
+                                       for index in range(window.command_tabs.count())])
             state = window._active_view()
             original_grid = state.grid_visible
             window.grid_display_action.setChecked(not original_grid)
@@ -4722,16 +4724,16 @@ class DesktopShellWiringTests(unittest.TestCase):
 
         first = open_window()
         sections = first._command_sections()
-        self.assertTrue(sections["Create/Standard Primitives"].expanded)
+        self.assertTrue(sections["Create/Object Type"].expanded)
         self.assertFalse(sections["Avatar/Clothing Fit Diagnostics"].expanded)
-        sections["Create/Standard Primitives"].toggle.click()
+        sections["Create/Object Type"].toggle.click()
         sections["Modify/Transform"].toggle.click()
         sections["Avatar/Clothing Fit Diagnostics"].toggle.click()
         self.assertTrue(first._session_save_timer.isActive())
-        first.command_tabs.setCurrentIndex(6)
+        first.command_tabs.setCurrentIndex(7)
         for _ in range(5):
             self.app.processEvents()
-        bar = first.command_tabs.widget(6).verticalScrollBar()
+        bar = first.command_tabs.widget(7).verticalScrollBar()
         self.assertGreater(bar.maximum(), 300)
         bar.setValue(300)
         expected = {key: section.expanded for key, section in sections.items()}
@@ -4747,18 +4749,18 @@ class DesktopShellWiringTests(unittest.TestCase):
         third = open_window()
         try:
             self.assertEqual(0, third.command_tabs.currentIndex())
-            third.command_tabs.setCurrentIndex(6)
+            third.command_tabs.setCurrentIndex(7)
             for _ in range(5):
                 self.app.processEvents()
-            self.assertEqual(300, third.command_tabs.widget(6).verticalScrollBar().value())
+            self.assertEqual(300, third.command_tabs.widget(7).verticalScrollBar().value())
         finally:
             close_window(third)
 
         for damaged in ("not json", "[]", '{"expanded":[],"scroll":7}',
-                        '{"expanded":{"Create/Standard Primitives":"no","Gone/Old":true},"scroll":{"Avatar":"x"}}'):
+                        '{"expanded":{"Create/Object Type":"no","Gone/Old":true},"scroll":{"Avatar":"x"}}'):
             settings.setValue("standalone/command_panel", damaged)
             window = open_window()
-            self.assertTrue(window._command_sections()["Create/Standard Primitives"].expanded)
+            self.assertTrue(window._command_sections()["Create/Object Type"].expanded)
             close_window(window)
 
     def test_command_tabs_fit_narrow_panel_without_horizontal_scrolling(self):

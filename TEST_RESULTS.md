@@ -1,5 +1,13 @@
 # Test results
 
+## The command column in the 3ds Max style (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,450 run, 1,450 passed, 0 failed, 0 skipped**. 9 tests are new, in `test_command_column.py`. Tests that looked for the old tab names and places were changed.
+- Tested in a hidden window: Command, Nexus and Nyx at the bottom; the Modify boxes at every level; adding from the Modifier List; Keyboard Entry; Hide and Freeze; opening with a window layout saved before there was a Nexus tab.
+- Every page except Avatar's lower boxes was checked by eye in off-screen pictures, dark, and Hierarchy also light.
+- Different from 3ds Max: UV / Materials and Avatar have their own icons, and there are no Lights, Cameras or Helpers to create.
+- Nothing here was tried in the running app or beside 3ds Max.
+
 ## The UV Editor in the 3ds Max style (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,441 run, 1,441 passed, 0 failed, 0 skipped**. 17 tests are new, in `test_uv_edit.py`.

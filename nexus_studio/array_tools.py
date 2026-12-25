@@ -72,7 +72,7 @@ class ArrayTool:
             window.report_error("Select something to copy first.")
             return False
         if kind == "path" and not any(obj.spline is not None and obj.id not in ids for obj in scene.objects.values()):
-            window.report_error("Draw a line first: Create tab, Lines and Curves. Then select what to copy and try again.")
+            window.report_error("Draw a line first: Create tab, Shapes. Then select what to copy and try again.")
             return False
         active = scene.active_object_id if scene.active_object_id in ids else ids[-1]
         canvas = window._canvases.get(window.layout.active_viewport_id) or next(iter(window._canvases.values()))

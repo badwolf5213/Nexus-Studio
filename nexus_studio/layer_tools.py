@@ -173,6 +173,14 @@ class LayerPanel(QWidget):
         elif self.window._run("set_objects_frozen", {"object_ids": chosen, "frozen": True}) is not None:
             self._say(f"Froze {_count(len(chosen))}. Display > Unfreeze All Objects frees everything again.")
 
+    def freeze_unselected(self):
+        chosen = set(self._chosen())
+        others = [item for item, obj in self.window.scene.objects.items() if item not in chosen and not obj.frozen]
+        if not chosen:
+            self.window.report_error("Select what should stay free first.")
+        elif others and self.window._run("set_objects_frozen", {"object_ids": others, "frozen": True}) is not None:
+            self._say(f"Froze {_count(len(others))}. Unfreeze All frees everything again.")
+
     def unfreeze_all(self):
         done = self.window._run("unfreeze_all", {})
         if done is not None:
