@@ -58,6 +58,7 @@ from .shapes import SHAPES, shape_name
 from .attach_tools import AttachTools
 from .axis_tools import AxisTools
 from .constraints import Constraint
+from .preserve_uvs import KeptUvs, MOVES as PRESERVING
 from .group_tools import GroupTools
 from .groups import contents_of, selection_target, selection_targets, surfaces_of
 from .line_models import is_flat, surface_maker
@@ -10051,6 +10052,10 @@ class NexusMainWindow(QMainWindow):
             if self._move_drag["copying"] and not self.part_tools.begin_copy(self._move_drag):
                 self._move_drag = None
                 return True  # the press is used up, so the reason and the selection stay
+            if self.poly_tools.preserve_uvs and obj.mesh.uv_maps and not self._move_drag["copying"]:
+                _matrix, points, indices, _weights = self._move_drag["component"]
+                self._move_drag["original_uvs"] = obj.mesh.uv_maps
+                self._move_drag["kept_uvs"] = KeptUvs(points, obj.mesh.faces, obj.mesh.uv_maps, indices)
             kind = self.poly_tools.constraint
             if kind != "none" and obj.spline is None and not self._move_drag["copying"]:
                 _matrix, points, indices, _weights = self._move_drag["component"]
@@ -10276,6 +10281,8 @@ class NexusMainWindow(QMainWindow):
                 obj.position, obj.rotation_degrees, obj.scale = state
                 if "original_vertices" in drag:
                     obj.mesh.vertices = drag["original_vertices"]
+                if "original_uvs" in drag:
+                    obj.mesh.uv_maps = drag["original_uvs"]
         self.dirty = drag["dirty_before"]
         self._update_window_title()
 
@@ -10298,7 +10305,11 @@ class NexusMainWindow(QMainWindow):
                 vertices = list(drag["original_vertices"])
                 for index, position in zip(*self._component_positions(drag, operation_id, parameters)):
                     vertices[index] = position
-                self.scene.objects[drag["object_id"]].mesh.vertices = vertices
+                mesh = self.scene.objects[drag["object_id"]].mesh
+                mesh.vertices = vertices
+                if "kept_uvs" in drag:
+                    matrix, _points, indices, _weights = drag["component"]
+                    mesh.uv_maps = drag["kept_uvs"].after(world_points(matrix, [vertices[index] for index in indices]))
             elif parameters is not None:
                 if drag["copying"]:
                     self._show_originals(drag)
@@ -11586,6 +11597,8 @@ class NexusMainWindow(QMainWindow):
         self._cancel_unresolved_skin_preview()
         if not self._ensure_editable():
             return None
+        if self.poly_tools.preserve_uvs and operation_id in PRESERVING:
+            parameters = {**parameters, "preserve_uvs": True}
         try:
             result = self.engine.execute(operation_id, parameters)
             self.poly_tools.remember(operation_id, parameters)

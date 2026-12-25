@@ -388,7 +388,7 @@ class PolyToolWindowTests(unittest.TestCase):
         panel.select.buttons["ring"].click()
         self.assertEqual(4, len(window.scene.selected_edges))
         self._choose("face", [0])
-        self.assertFalse(panel.select.buttons["ring"].isEnabled())
+        self.assertTrue(panel.select.buttons["ring"].isEnabled())
         self.assertFalse(panel.actions["weld"][0].isEnabled())
         panel.select.buttons["grow"].click()
         self.assertGreater(len(window.scene.selected_face_indices), 1)

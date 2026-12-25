@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Everyday polygon tools with the names 3ds Max uses.
 
-Selecting: Grow, Shrink, Loop, Ring. Changing: Connect, Target Weld, Collapse, Make Planar, Relax.
+Selecting: Grow, Shrink, Loop, Ring (edges and polygons). Changing: Connect, Target Weld, Collapse, Make Planar, Relax.
 """
 
 from __future__ import annotations
@@ -110,6 +110,57 @@ def edge_loop(mesh: MeshData, edges) -> list[tuple[int, int]]:
                 found.add(following[0])
                 pending.append(following[0])
     return sorted(found)
+
+
+def face_rows(mesh: MeshData, faces, how: str, matrix=None) -> list[int]:
+    """Loop follows the row the selected polygons lie in, Ring goes across it. Both need four corners.
+
+    One polygon alone has no row yet: Loop then goes level and Ring the other way. ``matrix`` turns
+    the object's directions into those of the world.
+    """
+    if how not in ("loop", "ring"):
+        raise SceneError("Polygons can be selected by Loop or Ring")
+    chosen = _picked(len(mesh.faces), faces, "polygons")
+    uses, picked = _edge_uses(mesh), set(chosen)
+
+    def across(index, side):
+        """The polygon behind one side of another, and which of its sides that is."""
+        face = mesh.faces[index]
+        edge = _edge(face[side], face[(side + 1) % 4])
+        others = [(start, other) for start, _end, other in uses[edge] if other != index]
+        if len(uses[edge]) != 2 or len(others) != 1:
+            return None
+        start, other = others[0]
+        return (other, mesh.faces[other].index(start)) if len(mesh.faces[other]) == 4 else None
+
+    turn = np.eye(3) if matrix is None else np.asarray(matrix, dtype=float)[:3, :3]
+    pending = []
+    for index in chosen:
+        if len(mesh.faces[index]) != 4:
+            continue
+        ways = {side % 2 for side in range(4) if (across(index, side) or (None,))[0] in picked}
+        if not ways:
+            spots = np.array([mesh.vertices[vertex] for vertex in mesh.faces[index]]) @ turn.T
+            slopes = []
+            for way in (0, 1):  # from the middle of one side to the middle of the opposite one
+                along = spots[[way + 2, (way + 3) % 4]].sum(axis=0) - spots[[way, way + 1]].sum(axis=0)
+                along = np.abs(along) / max(1e-30, float(np.linalg.norm(along)))
+                slopes.append((round(float(along[2]), 6), round(float(along[1]), 6)))
+            ways = {0 if slopes[0] <= slopes[1] else 1}
+        pending += [(index, way if how == "loop" else 1 - way) for way in ways]
+    if not pending:
+        raise SceneError("Loop and Ring need polygons with four corners")
+    found = set(pending)
+    while pending:
+        index, way = pending.pop()
+        for side in (way, way + 2):
+            behind = across(index, side)
+            if behind is not None:
+                state = behind[0], behind[1] % 2
+                if state not in found:
+                    found.add(state)
+                    pending.append(state)
+    return sorted(picked | {index for index, _way in found})
 
 
 # -- Connect ------------------------------------------------------------------
@@ -386,6 +437,28 @@ def target_weld(mesh: MeshData, source: int, target: int) -> int:
         if not {source, target} <= open_ends:
             raise SceneError("These points have to be joined by an edge, or both lie on an open border")
     return _join(mesh, [([target, source], mesh.vertices[target])])[0]
+
+
+def target_weld_edges(mesh: MeshData, source, target) -> tuple[int, int]:
+    """Join one open border edge to another, which stays in place. Returns the edge that is left."""
+    uses = _edge_uses(mesh)
+    source, target = _picked_edges(uses, [source])[0], _picked_edges(uses, [target])[0]
+    if source == target:
+        raise SceneError("Drag the edge onto another edge")
+    if len(uses[source]) != 1 or len(uses[target]) != 1:
+        raise SceneError("Only edges at an open border can be joined: those with a polygon on one side only")
+    a, b = uses[source][0][:2]
+    c, d = uses[target][0][:2]
+    spots = mesh.vertices
+    # Beside each other the borders run in opposite directions, so a goes to d and b to c.
+    if a == c or b == d or (math.dist(spots[a], spots[c]) + math.dist(spots[b], spots[d])
+                            < (math.dist(spots[a], spots[d]) + math.dist(spots[b], spots[c])) * (1.0 - 1e-9)):
+        raise SceneError("Joining these edges would twist the model. Choose edges that face each other. If one part is "
+                         "inside out, flip its polygons first")
+    left = _join(mesh, [([d] if a == d else [d, a], spots[d]), ([c] if b == c else [c, b], spots[c])])
+    if len(left) != 2:
+        raise SceneError("Nothing would be left of these edges")
+    return _edge(*left)
 
 
 def collapse(mesh: MeshData, mode: str, selected) -> list[int]:

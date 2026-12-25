@@ -192,6 +192,7 @@ class PartTools:
         elif level == "edge":
             add("Chamfer", lambda: pull("chamfer"), "Cut off or round the selected edges")
             add("Connect", tools.connect, "Put new edges between the selected ones")
+            add("Target Weld", lambda: pull("target"), "Drag an open border edge onto another one to join them", True)
             add("Bridge", window.bridge_selected_boundaries, "Join two open borders with new polygons")
             add("Mark Seam", lambda: window.uv_tools.mark("add"), "Cut the model open here when it is unwrapped")
             add("Clear Seam", lambda: window.uv_tools.mark("remove"), "No longer cut the model here")
@@ -223,7 +224,7 @@ class PartTools:
         select.setToolTipsVisible(True)
         from .poly_tool_panels import SELECTING
         for how, label, tip, only in SELECTING:
-            if only in (None, level):
+            if only is None or level in only:
                 add(label, lambda chosen=how: tools.select(chosen), tip, some, select)
         if level == "face":
             add("Whole Element", window.select_connected_element, "Select everything connected to the selection",

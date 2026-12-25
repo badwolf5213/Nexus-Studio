@@ -151,7 +151,7 @@ class ToolRow(QWidget):
         self.attach = button("Attach", "Click other lines to make them part of this one. "
                              "A closed line inside another one becomes a hole",
                              lambda: window.attach_tools.set_on(not window.attach_tools.on))
-        self.select = panel_button("Select", "Make the selection larger or smaller, or follow a row of edges",
+        self.select = panel_button("Select", "Make the selection larger or smaller, or follow a row of edges or polygons",
                                    SelectPanel(window))
         layout.addWidget(self.select)
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
@@ -244,7 +244,7 @@ class ToolRow(QWidget):
         layout.addWidget(self.tidy)
         self.constraints = QToolButton()
         self.constraints.setToolTip("Constraints: keep the points you move on their edges or on the surface, so the "
-                                    "model keeps its form")
+                                    "model keeps its form. Preserve UVs keeps pictures in place")
         self.constraints.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.constraints.setMenu(constraint_menu(QMenu(self.constraints), window.poly_tools))
         layout.addWidget(self.constraints)
@@ -554,6 +554,7 @@ class ToolRow(QWidget):
         self.constraints.setText("Constraints" if kind == "none" else f"Constraint: {kind.title()}")
         for made, (own, _label, _tip) in zip(self.constraints.menu().actions(), CONSTRAINTS):
             made.setChecked(own == kind)
+        self.constraints.menu().actions()[-1].setChecked(window.poly_tools.preserve_uvs)
         ready = not whole and window.part_tools.selected() is not None
         self.part_exact.setVisible(not whole and tool is None and not window.shape_drawing.active
                                    and not window.line_tools.clicking)
@@ -780,6 +781,8 @@ class ToolRow(QWidget):
         if polygons and window.poly_tools.constraint != "none":  # its button needs the room; copies ignore it anyway
             for made in (self.copy, self.smooth, self.pulls["cut"]):
                 made.setVisible(False)
+        if scene.selection_mode == "edge" and window.drag_tools.tool != "target":
+            self.pulls["target"].setVisible(False)  # no room: at this level it is in the Modify tab and the right-click menu
         if scene.selection_mode == "edge" and window.poly_tools.constraint != "none":
             self.smooth.setVisible(False)  # its button needs the room here too
         self.size.setVisible(whole and not drawing and not sweeping and not lofting and not deforming

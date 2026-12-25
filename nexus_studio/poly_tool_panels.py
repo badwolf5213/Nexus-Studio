@@ -15,14 +15,17 @@ from PySide6.QtWidgets import (
 )
 
 from .constraints import KINDS as CONSTRAINTS
+from .preserve_uvs import TIP as PRESERVE_TIP
 from .shape_drawing import _START, _size
 from .soft_selection import component_vertices
 from .viewport_render import _transform_point, object_world_matrix, pick_scene, project_world_point
 
 SELECTING = (("grow", "Grow", "Also select everything beside the selection", None),
              ("shrink", "Shrink", "Drop the outermost part of the selection", None),
-             ("loop", "Loop", "Select the edges that follow the selected one, end to end", "edge"),
-             ("ring", "Ring", "Select the edges that lie side by side with the selected one", "edge"))
+             ("loop", "Loop", "Select the whole row: edges that follow each other end to end, or the row of polygons two "
+              "selected neighbors lie in", ("edge", "face")),
+             ("ring", "Ring", "Select across: edges that lie side by side, or the row of polygons that crosses the Loop",
+              ("edge", "face")))
 # operation: (what the button calls it, the level it works on, the setting that holds the selection)
 _REPEATS = {"bevel_selected_edges": ("Chamfer", "edge", "edges"), "connect_edges": ("Connect", "edge", "edges"),
             "connect_vertices": ("Connect", "vertex", "vertex_indices"), "extrude_faces": ("Extrude", "face", "face_indices"),
@@ -45,6 +48,7 @@ class PolyTools:
         self.amount, self.iterations, self.hold = 0.5, 1, True  # Relax
         self.keep_points = False  # Remove
         self.last = None  # the newest change Repeat Last can do again: (name, operation, level, settings)
+        self.preserve_uvs = False  # see preserve_uvs.py
         self.constraint = "none"  # what moved points stick to, see constraints.py
 
     def selection(self):
@@ -70,10 +74,14 @@ class PolyTools:
         if found is None:
             self.window.report_error(_NOTHING)
             return
-        obj, _mode, parts = found
-        operation = {"grow": "grow_selection", "shrink": "shrink_selection", "loop": "select_edge_loop",
-                     "ring": "select_edge_ring"}[how]
-        if self.window._run(operation, {"object_id": obj.id, "edges": parts} if how in ("loop", "ring") else {}) is None:
+        obj, mode, parts = found
+        operation, values = {"grow": "grow_selection", "shrink": "shrink_selection", "loop": "select_edge_loop",
+                             "ring": "select_edge_ring"}[how], {}
+        if how in ("loop", "ring"):
+            values = {"object_id": obj.id, "edges": parts}
+            if mode == "face":
+                operation, values = "select_face_row", {"object_id": obj.id, "face_indices": parts, "how": how}
+        if self.window._run(operation, values) is None:
             return
         found = self.selection()
         self.window.statusBar().showMessage(f"{len(found[2]) if found else 0} selected", 4000)
@@ -93,6 +101,13 @@ class PolyTools:
         if self.window._move_drag is not None:
             self.window._cancel_transform_drag()
         self.constraint = kind
+        self.window._refresh_tool_row()
+        self.window.poly_panel.refresh()
+
+    def set_preserve_uvs(self, on: bool):
+        if self.window._move_drag is not None:
+            self.window._cancel_transform_drag()
+        self.preserve_uvs = bool(on)
         self.window._refresh_tool_row()
         self.window.poly_panel.refresh()
 
@@ -122,7 +137,7 @@ class PolyTools:
         if found is not None:
             name, level, key = found
             self.last = name, operation, level, {item: value for item, value in settings.items()
-                                                 if item not in ("object_id", "mode", key)}
+                                                 if item not in ("object_id", "mode", "preserve_uvs", key)}
 
     def repeat(self):
         found = self.selection()
@@ -177,6 +192,11 @@ def constraint_menu(menu: QMenu, tools: PolyTools) -> QMenu:
         made.setToolTip(tip)
         made.setCheckable(True)
         made.setChecked(tools.constraint == kind)
+    menu.addSeparator()
+    made = menu.addAction("Preserve UVs", lambda: tools.set_preserve_uvs(not tools.preserve_uvs))
+    made.setToolTip(PRESERVE_TIP)
+    made.setCheckable(True)
+    made.setChecked(tools.preserve_uvs)
     return menu
 
 
@@ -188,7 +208,7 @@ class SelectPanel(QWidget):
         self.buttons = {}
         for index, (name, label, tip, level) in enumerate(SELECTING):
             made = QPushButton(label)
-            made.setToolTip(tip + (". Works at the Edge level" if level else ""))
+            made.setToolTip(tip + (". Works at the Edge and Polygon levels" if level else ""))
             made.clicked.connect(lambda _checked=False, how=name: window.poly_tools.select(how))
             grid.addWidget(made, index // 2, index % 2)
             self.buttons[name] = made
@@ -196,7 +216,7 @@ class SelectPanel(QWidget):
     def refresh(self):
         found = self.window.poly_tools.selection()
         for name, _label, _tip, level in SELECTING:
-            self.buttons[name].setEnabled(found is not None and level in (None, found[1]))
+            self.buttons[name].setEnabled(found is not None and (level is None or found[1] in level))
 
 
 class TidyPanel(QWidget):
@@ -294,8 +314,8 @@ class PolyPanel(QWidget):
         self.actions = {}
         for name, label, tip, action, levels in (
                 ("connect", "Connect", "Put new edges between the selected edges or points", tools.connect, ("vertex", "edge")),
-                ("weld", "Target Weld", "Drag a point onto another one to join them",
-                 lambda: window.drag_tools.toggle("target"), ("vertex",)),
+                ("weld", "Target Weld", "Drag a point onto another one, or an open border edge onto another one, to join them",
+                 lambda: window.drag_tools.toggle("target"), ("vertex", "edge")),
                 ("cut", "Cut", "Click spots on the model to cut its polygons along a line",
                  lambda: window.drag_tools.toggle("cut"), ("vertex", "edge", "face")),
                 ("paint", "Paint", "Pull, push or smooth the surface with a brush",
@@ -322,6 +342,10 @@ class PolyPanel(QWidget):
         row.addWidget(QLabel("Constraints"))
         row.addWidget(self.constraint, 1)
         layout.addLayout(row)
+        self.preserve = QCheckBox("Preserve UVs")
+        self.preserve.setToolTip(PRESERVE_TIP)
+        self.preserve.clicked.connect(lambda on: tools.set_preserve_uvs(on))
+        layout.addWidget(self.preserve)
         layout.addWidget(self.tidy)
         for part in (self.select, self.tidy):
             part.layout().setContentsMargins(0, 0, 0, 0)
@@ -333,6 +357,7 @@ class PolyPanel(QWidget):
         self.note.setVisible(window.scene.selection_mode == "object")
         self.select.refresh()
         self.tidy.refresh()
+        self.preserve.setChecked(window.poly_tools.preserve_uvs)
         self.constraint.setCurrentIndex(self.constraint.findData(window.poly_tools.constraint))
         for name, (made, levels) in self.actions.items():
             made.setEnabled(window.drag_tools.fits({"weld": "target"}.get(name, name)) if name in ("weld", "cut", "paint") else found is not None and found[1] in levels)
@@ -344,7 +369,7 @@ class PolyPanel(QWidget):
 
 
 class TargetWeld:
-    """Drag a point onto another, or click one and then the other. Used by DragTools."""
+    """Drag a point or an open border edge onto another, or click one and then the other. Used by DragTools."""
 
     def __init__(self, window):
         self.window = window
@@ -356,23 +381,40 @@ class TargetWeld:
         self.moving = False
 
     def _at(self, canvas, point):
+        scene = self.window.scene
         try:
-            hit = pick_scene(self.window.scene, canvas.state, *_size(canvas), point.x(), point.y(), "vertex",
+            hit = pick_scene(scene, canvas.state, *_size(canvas), point.x(), point.y(), scene.selection_mode,
                              validate_scene=False)
         except (ValueError, KeyError):
             return None
         return hit[1] if hit else None
+
+    def _inside(self, hit) -> bool:
+        """Whether this is an edge with polygons on both sides, which cannot be joined to another one."""
+        if not isinstance(hit, tuple):
+            return False
+        scene, ends = self.window.scene, set(hit)
+        found = sum(ends <= set(face) and any({a, b} == ends for a, b in zip(face, face[1:] + face[:1]))
+                    for face in scene.objects[scene.component_object_id].mesh.faces)
+        return found != 1
 
     def press(self, canvas, point) -> bool:
         hit = self._at(canvas, point)
         if hit is None:
             self.clear()
             return False
+        if self._inside(hit):
+            self.clear()
+            self.window.statusBar().showMessage("Target Weld joins edges at an open border. This edge has a polygon on "
+                                                "both sides.", 6000)
+            return True
         if self.first is not None and hit != self.first:
             self._weld(self.first, hit)
             return True
         self.first, self.canvas, self.start, self.point, self.moving = hit, canvas, point, point, False
-        self.window.statusBar().showMessage("Now drag it onto another point, or click the other point.", 8000)
+        self.window.statusBar().showMessage(
+            "Now drag it onto another edge at an open border, or click that edge." if isinstance(hit, tuple) else
+            "Now drag it onto another point, or click the other point.", 8000)
         return True
 
     def move(self, point):
@@ -382,7 +424,7 @@ class TargetWeld:
         self.moving = self.moving or math.hypot(away.x(), away.y()) >= _START
         self.point = point
         hit = self._at(self.canvas, point) if self.moving else None
-        self.over = hit if hit != self.first else None
+        self.over = hit if hit != self.first and not (hit is not None and self._inside(hit)) else None
         self.canvas.update()
 
     def finish(self):
@@ -399,12 +441,14 @@ class TargetWeld:
     def _weld(self, source, target):
         self.clear()
         scene = self.window.scene
-        self.window._run("target_weld", {"object_id": scene.component_object_id, "source": source, "target": target})
+        self.window._run("target_weld", {"object_id": scene.component_object_id, "source": list(source) if isinstance(source, tuple) else source,
+                                         "target": list(target) if isinstance(target, tuple) else target})
 
     def draw(self, painter, canvas, pill):
         scene = self.window.scene
         obj = scene.objects.get(scene.component_object_id)
-        if self.first is None or obj is None or self.first >= len(obj.mesh.vertices):
+        edges = isinstance(self.first, tuple)
+        if self.first is None or obj is None or (max(self.first) if edges else self.first) >= len(obj.mesh.vertices):
             return
         matrix = object_world_matrix(scene, obj.id)
 
@@ -412,6 +456,9 @@ class TargetWeld:
             found = project_world_point(canvas.state, *_size(canvas), _transform_point(matrix, obj.mesh.vertices[index]))
             return QPointF(*found[0]) if found else None
 
+        if edges:
+            self._draw_edges(painter, canvas, pill, spot)
+            return
         first = spot(self.first)
         if first is None:
             return
@@ -425,4 +472,21 @@ class TargetWeld:
         if self.over is not None and end is not None:
             painter.setPen(QPen(_LIT, 3.0))
             painter.drawEllipse(end, 10, 10)
+            pill(painter, QPointF(end.x() + 14, end.y() + 12), "Weld")
+
+    def _draw_edges(self, painter, canvas, pill, spot):
+        first = [spot(index) for index in self.first]
+        over = [spot(index) for index in self.over] if self.over is not None else None
+        if None in first or over is not None and None in over:
+            return
+        middle = (first[0] + first[1]) / 2.0
+        end = (over[0] + over[1]) / 2.0 if over else self.point if self.moving and canvas is self.canvas else None
+        if end is not None:
+            painter.setPen(QPen(_LINE, 2.0, Qt.PenStyle.DashLine))
+            painter.drawLine(middle, end)
+        painter.setPen(QPen(_LINE, 4.0))
+        painter.drawLine(*first)
+        if over:
+            painter.setPen(QPen(_LIT, 5.0))
+            painter.drawLine(*over)
             pill(painter, QPointF(end.x() + 14, end.y() + 12), "Weld")

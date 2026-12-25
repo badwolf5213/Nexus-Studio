@@ -5,6 +5,7 @@
 | Module | What it does | State |
 | --- | --- | --- |
 | `poly_remove.py`, `constraints.py` | Remove, and Constraints for moving points along edges, surfaces or normals (2026-12-25) | Tested off-screen; not tried in the running app |
+| `preserve_uvs.py` | Preserve UVs: pictures stay in place while points move (2026-12-25) | Tested off-screen; not tried in the running app |
 | `poly_tools.py`, `poly_tool_panels.py` | Grow, Shrink, Loop, Ring, Connect, Target Weld, Collapse, Make Planar, Relax and Repeat Last (2026-12-25) | Tested off-screen; not tried in the running app |
 | `shapes.py` | Starter shapes; new are Tube, Pyramid, Prism, Wedge and Rounded Box (2026-12-24) | Tested off-screen; the new ones were not tried in the running app |
 | `modifier_list.py`, `modifier_stack.py` | The Modifier Stack as a list, with collapse (2026-12-24) | Tested off-screen; not tried in the running app |

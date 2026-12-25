@@ -18,6 +18,7 @@ from typing import Any, Callable, Iterable, Mapping
 import uuid
 import zlib
 
+from .preserve_uvs import preserved
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
 from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, walls
@@ -694,7 +695,7 @@ class OperationEngine:
                 created, details = self._specs[operation_id].handler(self.scene, parameters)
                 walls.refresh(self.scene)
                 if laid_out:
-                    uv_layouts.after_edit(self.scene, operation_id, laid_out)
+                    uv_layouts.after_edit(self.scene, operation_id, laid_out, parameters.get("preserve_uvs", False))
                 made = [item for item in created if item in self.scene.objects]
                 if made and operation_id.startswith("create_"):
                     layers.receive(self.scene, made)
@@ -1247,7 +1248,8 @@ class OperationEngine:
 
         def move_vertices(scene: Scene, args: Mapping[str, Any]):
             indices = args["vertex_indices"]
-            scene.move_vertices(args["object_id"], indices, args["delta"])
+            with preserved(scene, args["object_id"], args.get("preserve_uvs", False)):
+                scene.move_vertices(args["object_id"], indices, args["delta"])
             return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
 
         def apply_clothing_fit_geometry(scene: Scene, args: Mapping[str, Any]):
@@ -1261,26 +1263,30 @@ class OperationEngine:
 
         def set_component_positions(scene: Scene, args: Mapping[str, Any]):
             indices = args["vertex_indices"]
-            scene.set_component_positions(args["object_id"], indices, args["positions"])
+            with preserved(scene, args["object_id"], args.get("preserve_uvs", False)):
+                scene.set_component_positions(args["object_id"], indices, args["positions"])
             return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
 
         def move_edges(scene: Scene, args: Mapping[str, Any]):
             edges = args["edges"]
-            scene.move_edges(args["object_id"], edges, args["delta"])
+            with preserved(scene, args["object_id"], args.get("preserve_uvs", False)):
+                scene.move_edges(args["object_id"], edges, args["delta"])
             return (), {"object_id": args["object_id"], "moved_edges": len(edges)}
 
         def transform_vertices(scene: Scene, args: Mapping[str, Any]):
             indices = args["vertex_indices"]
-            scene.transform_vertices(args["object_id"], indices,
-                                     args.get("scale_factors", (1.0, 1.0, 1.0)),
-                                     args.get("rotation_degrees", (0.0, 0.0, 0.0)))
+            with preserved(scene, args["object_id"], args.get("preserve_uvs", False)):
+                scene.transform_vertices(args["object_id"], indices,
+                                         args.get("scale_factors", (1.0, 1.0, 1.0)),
+                                         args.get("rotation_degrees", (0.0, 0.0, 0.0)))
             return (), {"object_id": args["object_id"], "transformed_vertices": len(indices)}
 
         def transform_edges(scene: Scene, args: Mapping[str, Any]):
             edges = args["edges"]
-            scene.transform_edges(args["object_id"], edges,
-                                  args.get("scale_factors", (1.0, 1.0, 1.0)),
-                                  args.get("rotation_degrees", (0.0, 0.0, 0.0)))
+            with preserved(scene, args["object_id"], args.get("preserve_uvs", False)):
+                scene.transform_edges(args["object_id"], edges,
+                                      args.get("scale_factors", (1.0, 1.0, 1.0)),
+                                      args.get("rotation_degrees", (0.0, 0.0, 0.0)))
             return (), {"object_id": args["object_id"], "transformed_edges": len(edges)}
 
         def weld_vertices(scene: Scene, args: Mapping[str, Any]):
@@ -1938,6 +1944,10 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in edges],
                         "selected_count": len(edges)}
 
+        def select_face_row(scene: Scene, args: Mapping[str, Any]):
+            faces = scene.select_face_row(args["object_id"], args["face_indices"], args["how"])
+            return (), {"object_id": args["object_id"], "face_indices": faces, "selected_count": len(faces)}
+
         def grow_selection(scene: Scene, _args: Mapping[str, Any]):
             return (), {"selected_count": scene.resize_selection(True)}
 
@@ -1974,7 +1984,12 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in made]}
 
         def target_weld(scene: Scene, args: Mapping[str, Any]):
-            left = poly_tools.target_weld(editable_mesh(scene, args["object_id"]), args["source"], args["target"])
+            mesh = editable_mesh(scene, args["object_id"])
+            if isinstance(args["source"], (list, tuple)):
+                edge = poly_tools.target_weld_edges(mesh, args["source"], args["target"])
+                scene.set_component_selection(args["object_id"], "edge", [edge])
+                return (), {"object_id": args["object_id"], "edge": list(edge)}
+            left = poly_tools.target_weld(mesh, args["source"], args["target"])
             scene.set_component_selection(args["object_id"], "vertex", [left])
             return (), {"object_id": args["object_id"], "vertex": left}
 
@@ -1993,14 +2008,16 @@ class OperationEngine:
         def make_planar(scene: Scene, args: Mapping[str, Any]):
             indices, places = poly_tools.planar(scene._object(args["object_id"]).mesh, args["mode"], args["indices"],
                                                 args.get("axis"))
-            scene.set_component_positions(args["object_id"], indices, places)
+            with preserved(scene, args["object_id"], args.get("preserve_uvs", False)):
+                scene.set_component_positions(args["object_id"], indices, places)
             return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
 
         def relax_mesh(scene: Scene, args: Mapping[str, Any]):
             indices, places = poly_tools.relaxed(
                 scene._object(args["object_id"]).mesh, args["vertex_indices"], args.get("amount", 0.5),
                 args.get("iterations", 1), args.get("hold_boundary", True))
-            scene.set_component_positions(args["object_id"], indices, places)
+            with preserved(scene, args["object_id"], args.get("preserve_uvs", False)):
+                scene.set_component_positions(args["object_id"], indices, places)
             return (), {"object_id": args["object_id"], "moved_vertices": len(indices)}
 
         def select_open_boundaries(scene: Scene, args: Mapping[str, Any]):
@@ -2309,16 +2326,16 @@ class OperationEngine:
             ("scale_object", {"object_id", "factors"}, set(), scale, ("object_id",)),
             ("set_object_modifiers", {"object_id", "modifiers"}, set(), set_modifiers, ("object_id",)),
             ("move_vertex", {"object_id", "vertex_index", "delta"}, set(), move_vertex, ("object_id",)),
-            ("move_vertices", {"object_id", "vertex_indices", "delta"}, set(), move_vertices, ("object_id",)),
+            ("move_vertices", {"object_id", "vertex_indices", "delta"}, {"preserve_uvs"}, move_vertices, ("object_id",)),
             ("apply_clothing_fit_geometry", {"object_id", "vertex_indices", "positions", "expected_fingerprint"},
              {"reference_body_id"}, apply_clothing_fit_geometry, ("object_id", "reference_body_id")),
-            ("set_component_positions", {"object_id", "vertex_indices", "positions"}, set(),
+            ("set_component_positions", {"object_id", "vertex_indices", "positions"}, {"preserve_uvs"},
              set_component_positions, ("object_id",)),
-            ("move_edges", {"object_id", "edges", "delta"}, set(), move_edges, ("object_id",)),
+            ("move_edges", {"object_id", "edges", "delta"}, {"preserve_uvs"}, move_edges, ("object_id",)),
             ("transform_vertices", {"object_id", "vertex_indices"},
-             {"scale_factors", "rotation_degrees"}, transform_vertices, ("object_id",)),
+             {"scale_factors", "rotation_degrees", "preserve_uvs"}, transform_vertices, ("object_id",)),
             ("transform_edges", {"object_id", "edges"},
-             {"scale_factors", "rotation_degrees"}, transform_edges, ("object_id",)),
+             {"scale_factors", "rotation_degrees", "preserve_uvs"}, transform_edges, ("object_id",)),
             ("weld_vertices", {"object_id", "distance"}, set(), weld_vertices, ("object_id",)),
             ("merge_vertices", {"object_id", "vertex_indices"}, set(), merge_vertices, ("object_id",)),
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
@@ -2450,6 +2467,7 @@ class OperationEngine:
             ("select_connected_element", {"object_id", "face_indices"}, set(), select_connected_element, ()),
             ("select_edge_loop", {"object_id", "edges"}, set(), select_edge_loop, ()),
             ("select_edge_ring", {"object_id", "edges"}, set(), select_edge_ring, ()),
+            ("select_face_row", {"object_id", "face_indices", "how"}, set(), select_face_row, ()),
             ("grow_selection", set(), set(), grow_selection, ()),
             ("shrink_selection", set(), set(), shrink_selection, ()),
             ("connect_edges", {"object_id", "edges"}, {"segments", "pinch", "slide"}, connect_edges, ("object_id",)),
@@ -2458,9 +2476,9 @@ class OperationEngine:
             ("target_weld", {"object_id", "source", "target"}, set(), target_weld, ("object_id",)),
             ("collapse_selection", {"object_id", "mode", "indices"}, set(), collapse_selection, ("object_id",)),
             ("remove_selection", {"object_id", "mode", "indices"}, {"keep_points"}, remove_selection, ("object_id",)),
-            ("make_planar", {"object_id", "mode", "indices"}, {"axis"}, make_planar, ("object_id",)),
-            ("relax_mesh", {"object_id", "vertex_indices"}, {"amount", "iterations", "hold_boundary"}, relax_mesh,
-             ("object_id",)),
+            ("make_planar", {"object_id", "mode", "indices"}, {"axis", "preserve_uvs"}, make_planar, ("object_id",)),
+            ("relax_mesh", {"object_id", "vertex_indices"}, {"amount", "iterations", "hold_boundary", "preserve_uvs"},
+             relax_mesh, ("object_id",)),
             ("select_open_boundaries", {"object_id"}, set(), select_open_boundaries, ()),
             ("set_parent", {"object_id", "parent_id"}, set(), parent, ("object_id",)),
             ("rename_object", {"object_id", "name"}, set(), rename, ("object_id",)),

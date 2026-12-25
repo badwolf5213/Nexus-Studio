@@ -4857,7 +4857,7 @@ class Scene:
             x, y, z = x * sx, y * sy, z * sz
             y, z = y * cx - z * snx, y * snx + z * cx
             x, z = x * cy + z * sny, -x * sny + z * cy
-            x, y = x * cnz - y * snz, x * snz + y * cnz
+            x, y = x * cz - y * snz, x * snz + y * cz
             candidate[index] = _vector((center[0] + x, center[1] + y, center[2] + z), 3,
                                        "Transformed vertex position")  # type: ignore[assignment]
 
@@ -5464,6 +5464,14 @@ class Scene:
         from .poly_tools import edge_ring
         result = edge_ring(self._object(object_id).mesh, seed_edges)
         self.set_component_selection(object_id, "edge", result)
+        return result
+
+    def select_face_row(self, object_id: str, seed_faces: list[int], how: str) -> list[int]:
+        """Loop or Ring for polygons."""
+        from .poly_tools import face_rows
+        from .viewport_render import object_world_matrix
+        result = face_rows(self._object(object_id).mesh, seed_faces, how, object_world_matrix(self, object_id))
+        self.set_component_selection(object_id, "face", result)
         return result
 
     def resize_selection(self, larger: bool) -> int:

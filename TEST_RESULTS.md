@@ -1,5 +1,15 @@
 # Test results
 
+## Preserve UVs, Loop and Ring for polygons, Target Weld for edges (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,367 run, 1,367 passed, 0 failed, 0 skipped**. 18 tests are new, in `test_preserve_uvs.py`.
+- Preserve UVs: pictures stay in place on flat models for random moves, also far past the neighbors, and on a turned and stretched box where every side has its own picture. Separate pieces stay separate. The preview while dragging equals the result. Undo brings everything back.
+- Loop and Ring for polygons on a grid and around a box; they stop at polygons that do not have four corners.
+- Target Weld for edges: by dragging and by clicking, in a hidden window; edges inside the surface and joins that would twist the model are refused without changes.
+- Fixed: typing a turn or scale for selected points or edges in the Modify tab stopped with an error.
+
+Nobody has tried this in the running app or on a graphics card, compared it with 3ds Max side by side, or looked at it in-world.
+
 ## Remove, Constraints, chamfer depth and Repeat Last (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,349 run, 1,349 passed, 0 failed, 0 skipped**. 24 tests are new, in `test_poly_remove.py`, `test_constraints.py` and `test_chamfer_depth.py`.

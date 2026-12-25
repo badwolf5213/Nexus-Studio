@@ -107,14 +107,15 @@ def before_edit(scene) -> dict:
             for obj in scene.objects.values() if obj.mesh.seams or obj.ao_map}
 
 
-def after_edit(scene, operation_id: str, earlier: dict) -> None:
+def after_edit(scene, operation_id: str, earlier: dict, preserved: bool = False) -> None:
+    """``preserved``: Preserve UVs kept every picture in place, so an AO map still fits."""
     for object_id, (points, faces, seams, below, ao_map, uvs) in earlier.items():
         obj = scene.objects.get(object_id)
         if obj is None:
             continue
         mesh = obj.mesh
         if ao_map and obj.ao_map == ao_map and obj.below == below and operation_id != "set_ao_map" \
-                and _active_uvs(mesh) != uvs:
+                and not preserved and _active_uvs(mesh) != uvs:
             obj.ao_map = None  # its shadows would land in the wrong places
         if operation_id in _KEEP or below == obj.below and mesh.faces == faces and mesh.seams == seams:
             continue

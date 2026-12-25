@@ -52,7 +52,8 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
                 "Drag the orange square away from the edge, or drag any edge up."),
     "connect": ("Connect", "edge", "Put new edges between the selected ones. Ring selects edges that fit together",
                 "Drag the orange square to slide the new edges. Segments sets how many there are."),
-    "target": ("Target Weld", "vertex", "Join two points", "Drag a point onto another one, or click one and then the other."),
+    "target": ("Target Weld", ("vertex", "edge"), "Join two points, or two edges at open borders",
+               "Drag one onto the other, or click one and then the other."),
     "cut": ("Cut", PARTS, CUT_TIP, "Click where the cut starts, then where it goes. A right click finishes it."),
     "paint": ("Paint", PARTS, PAINT_TIP, "Drag over the model. Choose Pull, Push, Smooth Out or Put Back above the views."),
     "fillet": ("Fillet", "vertex", "Round off the selected corners of this line",
@@ -124,7 +125,8 @@ class DragTools:
         if TOOLS[tool][1] == PARTS:
             obj = scene.objects.get(scene.component_object_id)
             return scene.selection_mode in ("vertex", "edge", "face") and obj is not None and obj.spline is None
-        if scene.selection_mode != TOOLS[tool][1]:
+        level = TOOLS[tool][1]
+        if scene.selection_mode not in (level if isinstance(level, tuple) else (level,)):
             return False
         if tool in ("target", "fillet"):  # lines have points of their own kind
             obj = scene.objects.get(scene.component_object_id)
