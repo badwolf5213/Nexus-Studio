@@ -25,6 +25,7 @@
 | `reference_pictures.py`, `picture_tools.py` | Photos and drawings behind the model (2026-12-24) | Tested off-screen; the graphics-card drawing only with a stand-in; not tried in the running app |
 | `line_welds.py` | Weld for the ends of lines (2026-12-24) | Tested off-screen; not tried in the running app |
 | `line_cuts.py` | Break and Trim for lines (2026-12-24) | Tested off-screen; not tried in the running app |
+| `text_geometry.py`, `unify_normals` in `mesh_ops.py` | 3D Text with whole letter faces, Unify Normals, Convert to Editable Poly and Mesh for every model and for flat closed lines (2026-12-25) | Tested off-screen; not tried in the running app |
 | `line_shapes.py`, `line_corners.py` | Ellipse, Polygon, Star, Helix and Text lines, and Fillet for corners of a line (2026-12-24) | Tested off-screen; not tried in the running app |
 | `part_tools.py` | Copying polygons, Exact Values and the right-click menu for selected points, edges and polygons (2026-12-24) | Tested off-screen; not tried in the running app |
 | `arrays.py`, `array_tools.py` | Array: rows, grids, circles and copies along a line, with handles (2026-12-24) | Tested off-screen; not tried in the running app |

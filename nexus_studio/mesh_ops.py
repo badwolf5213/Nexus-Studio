@@ -16,7 +16,7 @@ from .smoothing import auto_groups
 _BEVEL_BLEND = 60.0  # a two-step bevel turns 53 degrees at a time
 _FLAT = math.cos(math.radians(0.5))  # polygons this close to one plane have no edge between them
 _LIMIT = 2_000_000
-_TOO_FAR = "That is too far: edges would cross each other. Use a smaller amount"
+TOO_FAR = "That is too far: edges would cross each other. Use a smaller amount"
 
 
 # -- small vector helpers -------------------------------------------------
@@ -96,7 +96,7 @@ def _check_outline(points, normal):
     """Refuse a polygon that turned over or whose sides cross. ``normal`` is the one it had."""
     count = len(points)
     if _dot3(_area_normal(points), normal) <= 1e-14:
-        raise SceneError(_TOO_FAR)
+        raise SceneError(TOO_FAR)
     if not 4 <= count <= 256:
         return
     drop = max(range(3), key=lambda axis: abs(normal[axis]))
@@ -116,7 +116,7 @@ def _check_outline(points, normal):
                     or max(a[1], b[1]) < min(c[1], d[1]) or max(c[1], d[1]) < min(a[1], b[1])):
                 continue
             if side(a, b, c) * side(a, b, d) < -1e-24 and side(c, d, a) * side(c, d, b) < -1e-24:
-                raise SceneError(_TOO_FAR)
+                raise SceneError(TOO_FAR)
 
 
 def _replace(mesh: MeshData, candidate: MeshData) -> None:
@@ -228,7 +228,7 @@ def bevel_faces(mesh: MeshData, face_indices: list[int], height: float, outline:
                 after = (corner + 1) % len(face)
                 old = _sub(mesh.vertices[face[after]], mesh.vertices[face[corner]])
                 if _dot3(_sub(flat[after], flat[corner]), old) <= 1e-9 * _dot3(old, old):
-                    raise SceneError(_TOO_FAR)
+                    raise SceneError(TOO_FAR)
     for start, end, index in boundary:
         faces.append((start, end, moved[find((index, end))], moved[find((index, start))]))
 
@@ -586,7 +586,7 @@ class _Chamfer:
                 side = _sub(old[after], old[corner])
                 gap = _sub(self.vertices[new[after][0]], self.vertices[points[-1]])
                 if _dot3(gap, side) <= 1e-9 * _dot3(side, side):
-                    raise SceneError(_TOO_FAR)
+                    raise SceneError(TOO_FAR)
             faces[index] = tuple(item for points in new for item in points)
             _check_outline([self.vertices[item] for item in faces[index]], self._area(index))
             for name, maps in mesh.uv_maps.items():
@@ -603,7 +603,7 @@ class _Chamfer:
             if self.depth < 0.0:  # a hollow reaches further along the edge than its ends do
                 along = _sub(mesh.vertices[end], mesh.vertices[start])
                 if any(_dot3(_sub(self.vertices[two], self.vertices[one]), along) <= 0.0 for one, two in zip(near, far)):
-                    raise SceneError(_TOO_FAR)
+                    raise SceneError(TOO_FAR)
             if self.segments > 1 or steps == 1:
                 pieces = [(near[step:step + 2], far[step:step + 2]) for step in range(self.segments)]
             else:  # one end holds an extra point, so the strip stays in one piece
@@ -664,7 +664,7 @@ def _check_uses(edge, pair):
     if len(pair) > 2:
         raise SceneError("Three or more polygons share one of these edges")
     if pair[0][:2] != pair[1][1::-1]:
-        raise SceneError("Bevel requires a consistent polygon winding. Try Flip Normals on the odd polygon first")
+        raise SceneError("Some polygons face the wrong way, and Bevel needs a consistent polygon winding. Click Unify Normals in the Modify tab first")
 
 
 def bevel_all_edges(mesh: MeshData, width: float, segments: int = 1) -> None:
@@ -713,3 +713,46 @@ def bevel_selected_edges(
     candidate, result = _Chamfer(mesh, inner, width, segments, uses, depth).build()
     _replace(mesh, candidate)
     return tuple(result)
+
+
+def unify_normals(mesh: MeshData) -> int:
+    """Turn polygons so neighbors face the same way, and closed pieces face outward. Returns how many turned."""
+    beside: dict[int, list[tuple[int, bool]]] = {index: [] for index in range(len(mesh.faces))}
+    border = set()
+    for edge, pair in _edge_uses(mesh).items():
+        if len(pair) == 2:
+            (a, b, one), (c, d, two) = pair
+            beside[one].append((two, (a, b) == (c, d)))
+            beside[two].append((one, (a, b) == (c, d)))
+        else:
+            border.update(item[2] for item in pair)
+    turned, seen = set(), {}
+    for first in beside:
+        if first in seen:
+            continue
+        seen[first], piece = False, [first]
+        for index in piece:
+            for other, odd in beside[index]:
+                if other not in seen:
+                    seen[other] = seen[index] != odd
+                    piece.append(other)
+        if border.isdisjoint(piece):
+            origin, volume = mesh.vertices[mesh.faces[first][0]], 0.0
+            for index in piece:
+                points = [tuple(value - start for value, start in zip(mesh.vertices[item], origin))
+                          for item in mesh.faces[index]]
+                part = _dot3(points[0], _area_normal(points))
+                volume += -part if seen[index] else part
+            inside_out = volume < 0.0
+        else:  # an open surface has no outside: the side most polygons show wins
+            inside_out = 2 * sum(seen[index] for index in piece) > len(piece)
+        turned.update(index for index in piece if seen[index] != inside_out)
+    if turned:
+        candidate = MeshData(
+            list(mesh.vertices), [face[::-1] if index in turned else face for index, face in enumerate(mesh.faces)],
+            {name: [list(reversed(uvs)) if index in turned else list(uvs) for index, uvs in enumerate(maps)]
+             for name, maps in mesh.uv_maps.items()}, mesh.active_uv_map)
+        candidate.validate()
+        mesh._inherit_face_data(candidate)
+        _replace(mesh, candidate)
+    return len(turned)

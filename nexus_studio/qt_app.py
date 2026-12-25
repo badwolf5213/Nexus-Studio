@@ -3846,9 +3846,30 @@ class NexusMainWindow(QMainWindow):
         name = {"mirror": "Mirror", "bevel": "Bevel", "shell": "Shell",
                 "subdivision": "Catmull-Clark"}[kind]
         modifiers = [dict(item, parameters=dict(item["parameters"])) for item in obj.modifiers]
+        if kind == "bevel" and obj.spline is None:  # letters and other small parts need less than the usual width
+            fitting = self._fitting_bevel(obj, parameters["width"])
+            if fitting < parameters["width"]:
+                parameters["width"] = fitting
+                self.statusBar().showMessage("The Bevel was made narrower, so it fits the small parts of this object", 6000)
         modifiers.append({"id": str(uuid.uuid4()), "name": name, "type": kind,
                           "enabled": True, "parameters": parameters})
         self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
+
+    @staticmethod
+    def _fitting_bevel(obj, width: float) -> float:
+        """The width, halved until the bevel fits. The same width when none does, to show why."""
+        from .mesh_ops import TOO_FAR
+        from .scene import SceneError
+        shown, tried = obj.shown_mesh(), width
+        for _ in range(8):
+            try:
+                copy.deepcopy(shown).bevel_all_edges(tried)
+                return tried
+            except SceneError as exc:
+                if str(exc) != TOO_FAR:
+                    return width
+                tried /= 2.0
+        return width
 
     def apply_modifier_parameters(self, *_args):
         obj, modifier = self._selected_modifier()
@@ -4161,6 +4182,11 @@ class NexusMainWindow(QMainWindow):
         flip_faces.clicked.connect(self.flip_selected_faces)
         face_buttons.addWidget(flip_faces)
         face_content_layout.addLayout(face_buttons)
+        unify = QPushButton("Unify Normals")
+        unify.setToolTip("Turn every polygon that faces the wrong way, in the whole object. "
+                         "Use it when Shell or Bevel says that polygons face the wrong way")
+        unify.clicked.connect(self.unify_normals)
+        face_content_layout.addWidget(unify)
         knife_form = QFormLayout()
         self.knife_first_edge = QSpinBox()
         self.knife_first_edge.setRange(0, 4095)
@@ -11041,31 +11067,42 @@ class NexusMainWindow(QMainWindow):
                 menu.addAction("Roof", lambda: self._run("roof_spline", {"object_id": object_id}))
             if "parts" in obj.spline:
                 menu.addAction("Separate Lines", lambda: self._run("separate_pieces", {"object_id": object_id}))
-            if not is_flat(obj):
+            if is_flat(obj):
+                if obj.spline["closed"]:
+                    self._convert_actions(menu, object_id)
+            else:
                 self._edit_poly_action(menu, object_id)
-                menu.addAction("Convert to Editable Poly", lambda: self._run(
-                    "convert_to_editable_poly", {"object_id": object_id}))
+                self._convert_actions(menu, object_id)
                 self._deform_menu(menu, object_id)
             menu.addSeparator()
             return self._general_object_actions(menu, object_id)
-        mesh = menu.addAction("Edit as Editable Mesh (Vertex Level)")
-        mesh.setToolTip("Nexus stores geometry as an editable mesh; enter vertex-level editing.")
-        mesh.triggered.connect(lambda: self.set_component_edit_mode("vertex", object_id))
-        poly = menu.addAction("Edit as Editable Poly (Polygon Level)")
-        poly.setToolTip("Keep polygon boundaries and enter polygon-level editing.")
-        poly.triggered.connect(lambda: self.set_component_edit_mode("face", object_id))
+        self._convert_actions(menu, object_id)
         menu.addAction("Edit Vertices", lambda: self.set_component_edit_mode("vertex", object_id))
         menu.addAction("Edit Edges", lambda: self.set_component_edit_mode("edge", object_id))
         menu.addAction("Edit Polygons / Faces", lambda: self.set_component_edit_mode("face", object_id))
         menu.addAction("UV Mapping…", lambda: self._open_uv_editor_for_object(object_id))
         self._deform_menu(menu, object_id)
         self._edit_poly_action(menu, object_id)
-        if obj.modifiers or obj.below:
-            made = menu.addAction("Convert to Editable Poly", lambda: self._run(
-                "convert_to_editable_poly", {"object_id": object_id}))
-            made.setToolTip("Make the result of all modifiers permanent, so every polygon can be edited")
         menu.addSeparator()
         return self._general_object_actions(menu, object_id)
+
+    def _convert_actions(self, menu: QMenu, object_id: str):
+        for label, level, first in (("Convert to Editable Poly", "face", "polygons"),
+                                    ("Convert to Editable Mesh", "vertex", "points")):
+            made = menu.addAction(label, lambda chosen=level: self.convert_to_editable(object_id, chosen))
+            made.setToolTip("Make the size settings, line and modifiers of this object permanent, "
+                            f"and start editing its {first}")
+
+    def convert_to_editable(self, object_id: str, level: str = "face"):
+        """Make an object an ordinary model, as 3ds Max does, and open it at its polygons or points."""
+        obj = self.scene.objects.get(object_id)
+        if obj is None:
+            return
+        self._leave_view_tools()
+        if ((obj.spline is not None or obj.shape is not None or obj.modifiers or obj.below)
+                and self._run("convert_to_editable_poly", {"object_id": object_id}) is None):
+            return
+        self.set_component_edit_mode(level, object_id)
 
     def _edit_poly_action(self, menu: QMenu, object_id: str):
         made = menu.addAction("Add Edit Poly", lambda: self.add_edit_poly(object_id))
@@ -11927,6 +11964,15 @@ class NexusMainWindow(QMainWindow):
             self.report_error("Select a mesh object before adding a shell.")
             return
         thickness = self.shell_thickness.value() * self._unit_to_meters(self.display_unit)
+        if obj.spline is not None and not is_flat(obj):  # the line makes the surface, so Shell goes on top of it
+            self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": [*obj.modifiers, {
+                "id": str(uuid.uuid4()), "name": "Shell", "type": "shell", "enabled": True,
+                "parameters": {"thickness": thickness}}]})
+            return
+        if obj.spline is not None:
+            self.report_error("This is still a flat line. Click Extrude to make it solid, or right-click it and choose "
+                              "Convert to Editable Poly, and then add the Shell.")
+            return
         self._run("solidify_mesh", {"object_id": obj.id, "thickness": thickness})
 
     def make_selected_cloth(self):
@@ -12040,6 +12086,18 @@ class NexusMainWindow(QMainWindow):
         if result is not None:
             flipped = result.details.get("flipped_faces", 0)
             self.statusBar().showMessage(f"Flipped winding on {flipped} polygon{'s' if flipped != 1 else ''}", 4000)
+
+    def unify_normals(self):
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select an object first.")
+            return
+        result = self._run("unify_normals", {"object_id": obj.id})
+        if result is not None:
+            turned = result.details["flipped_faces"]
+            self.statusBar().showMessage(
+                f"Turned {turned:,} polygon{'s' if turned != 1 else ''} the right way" if turned
+                else "All polygons already face the right way", 5000)
 
     def weld_active_mesh(self):
         obj = self.active_object()

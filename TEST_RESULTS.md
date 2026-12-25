@@ -1,5 +1,13 @@
 # Test results
 
+## Text can be edited (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,385 run, 1,385 passed, 0 failed, 0 skipped**. 11 tests are new, in `test_text_editing.py`.
+- Fault: the side walls of 3D Text faced the opposite way from its front and back, so Shell and Bevel refused it, and its front was cut into triangles. Now it is closed, faces outward and has whole letter faces.
+- 379 of the fonts installed on the laptop, text "Bag 8&Qx", 2 m high: Shell worked on 378 and Bevel on 360. The others are rough or decorative fonts, and 13 of them do not give a closed model. Five very rough fonts (Camouflage) were left out because they are slow (up to 32 s), and time ran out before the rest.
+- Largest Bevel of "Nexus Studio" in Arial, 2 m high: 15 mm, before 0.6 mm.
+- Nothing here was tried in the running app.
+
 ## Live Mesh finds both Viewers (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,374 run, 1,374 passed, 0 failed, 0 skipped**. 7 tests are new, in `test_live_mesh_viewers.py`.

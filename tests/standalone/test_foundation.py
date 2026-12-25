@@ -43,7 +43,7 @@ from nexus_studio.obj_io import ObjFormatError, export_obj, import_obj
 from nexus_studio.scene_project import load_scene_project, save_scene_project
 from nexus_studio.source_documents import SourceDocument
 from nexus_studio.scene import Material, MeshData, Scene, SceneError
-from nexus_studio.text_geometry import _cap_triangle_faces, _ring_groups, create_text_mesh
+from nexus_studio.text_geometry import _joined, _ring_groups, create_text_mesh
 from nexus_studio.stl_io import StlFormatError, export_stl, import_stl
 from nexus_studio.three_ds_io import ThreeDSFormatError, import_3ds
 from nexus_studio.universal_import import UniversalImportError, import_asset
@@ -1183,10 +1183,11 @@ class ViewportProjectionTests(unittest.TestCase):
 
 class TextOutlineTests(unittest.TestCase):
     def test_disconnected_glyph_caps_use_their_own_vertex_pairs(self):
-        self.assertEqual(
-            ((22, 24, 26), (27, 25, 23)),
-            _cap_triangle_faces(10, (1, 2, 3)),
-        )
+        for first in (0, 10):
+            joined = _joined([(first, first + 1, first + 2), (first, first + 2, first + 3)],
+                             [(0, 0)] * first + [(0, 0), (1, 0), (1, 1), (0, 1)])
+            self.assertEqual(1, len(joined))
+            self.assertEqual({first, first + 1, first + 2, first + 3}, set(joined[0]))
 
     def test_font_contours_separate_outer_holes_and_islands(self):
         rings = [
@@ -3438,7 +3439,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIn("Save as Selection Set…", menu_actions)
             self.assertIn("Rename…", menu_actions)
             self.assertIn("Delete Object", menu_actions)
-            menu_actions["Edit as Editable Poly (Polygon Level)"].trigger()
+            menu_actions["Convert to Editable Poly"].trigger()
             self.assertEqual("face", window.scene.selection_mode)
             self.assertEqual("Modify", window.command_tabs.tabText(window.command_tabs.currentIndex()))
             self.assertEqual("UVMap_Nexus", window.uv_map_name.text())

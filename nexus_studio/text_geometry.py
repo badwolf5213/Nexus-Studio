@@ -10,6 +10,9 @@ from .scene import MeshData, SceneError
 from .smoothing import auto_groups
 
 
+_THIN = 0.002  # how far the outline may move, as a part of the height of the text
+
+
 def _area(ring: list[tuple[float, float]]) -> float:
     return sum(
         current[0] * following[1] - following[0] * current[1]
@@ -78,12 +81,111 @@ def _ring_groups(rings: list[list[tuple[float, float]]]):
         yield outer, holes
 
 
-def _cap_triangle_faces(pair_base: int, triangle: tuple[int, int, int]):
-    a, b, c = triangle
-    return (
-        ((pair_base + a) * 2, (pair_base + b) * 2, (pair_base + c) * 2),
-        ((pair_base + c) * 2 + 1, (pair_base + b) * 2 + 1, (pair_base + a) * 2 + 1),
-    )
+def _joined(triangles, points, limit: int = 1000) -> list[tuple[int, ...]]:
+    """Join the triangles of flat letters into as few whole polygons as possible.
+
+    A letter with a hole needs at least two, because a polygon cannot go around a hole. The cuts
+    that stay are the ones with the most room around them, so Bevel can move their ends.
+    """
+    beside = {(face[i], face[(i + 1) % 3]): number for number, face in enumerate(triangles) for i in range(3)}
+
+    def room(a, b, tip):
+        (ax, ay), (bx, by), (x, y) = points[a], points[b], points[tip]
+        along = (bx - ax) ** 2 + (by - ay) ** 2
+        share = min(1.0, max(0.0, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / along)) if along else 0.0
+        return math.dist((x, y), (ax + share * (bx - ax), ay + share * (by - ay)))
+
+    cuts = []
+    for (a, b), one in beside.items():
+        two = beside.get((b, a))
+        if two is not None and one < two:
+            tips = [next(corner for corner in triangles[number] if corner not in (a, b)) for number in (one, two)]
+            cuts.append((min(room(a, b, tip) for tip in tips), a, b, one, two))
+    owner = list(range(len(triangles)))
+    loops = {number: list(face) for number, face in enumerate(triangles)}
+    corners = {number: set(face) for number, face in enumerate(triangles)}
+
+    def find(number):
+        while owner[number] != number:
+            owner[number] = number = owner[owner[number]]
+        return number
+
+    for _room, a, b, one, two in sorted(cuts):
+        one, two = find(one), find(two)
+        if (one == two or len(corners[one]) + len(corners[two]) - 2 > limit
+                or corners[one] & corners[two] != {a, b}):
+            continue
+        first, second = loops[one], loops.pop(two)
+        start, other = first.index(b), second.index(a)
+        loops[one] = first[start:] + first[:start] + (second[other:] + second[:other])[1:-1]
+        corners[one] |= corners.pop(two)
+        owner[two] = one
+    return [tuple(loop) for loop in loops.values()]
+
+
+def whole_polygons(faces, points) -> list[tuple[int, ...]]:
+    """The same flat surface with its triangles joined. Larger polygons stay as they are."""
+    return [face for face in faces if len(face) > 3] + _joined([face for face in faces if len(face) == 3], points)
+
+
+def _thinned(ring, tolerance: float):
+    """The outline without points that hardly change it. Tiny steps stop Bevel and waste polygons."""
+    import numpy as np
+    points = np.asarray(ring)
+    if len(points) < 5:
+        return ring
+    first = int(np.argmin(points.sum(axis=1)))
+    points = np.roll(points, -first, axis=0)
+    far = int(np.argmax(((points - points[0]) ** 2).sum(axis=1)))
+    loop, keep = np.concatenate((points, points[:1])), {0, far}
+    waiting = [(0, far), (far, len(points))]
+    while waiting:
+        a, b = waiting.pop()
+        if b - a < 2:
+            continue
+        along = loop[b] - loop[a]
+        away = loop[a + 1:b] - loop[a]
+        share = np.clip(away @ along / max(float(along @ along), 1e-30), 0.0, 1.0)
+        gaps = np.linalg.norm(away - share[:, None] * along, axis=1)
+        worst = int(np.argmax(gaps))
+        if gaps[worst] > tolerance:
+            keep.add(a + 1 + worst)
+            waiting += [(a, a + 1 + worst), (a + 1 + worst, b)]
+    kept = []
+    for index in sorted(keep):
+        if not kept or math.dist(points[kept[-1]], points[index]) > 2.0 * tolerance:
+            kept.append(index)
+    while len(kept) > 3 and math.dist(points[kept[-1]], points[0]) <= 2.0 * tolerance:
+        kept.pop()
+    return [tuple(points[index].tolist()) for index in kept] if len(kept) > 2 else ring
+
+
+def _letter_crosses(rings) -> bool:
+    import numpy as np
+    from .line_models import _crosses
+    return sum(map(len, rings)) <= 3000 and _crosses([np.asarray(ring) for ring in rings])
+
+
+def _letter_faces(rings) -> list[tuple[int, ...]]:
+    """Polygons that fill one letter. The first ring runs counterclockwise and its holes the other way."""
+    import numpy as np
+    from .line_models import _triangles
+    corners = [point for ring in rings for point in ring]
+    starts = np.cumsum([0, *map(len, rings)])
+    crosses = _letter_crosses(rings)
+    if len(rings) == 1 and len(corners) <= 1000 and not crosses:
+        return [tuple(range(len(corners)))]
+    triangles = None
+    if len(corners) <= 1000 and not crosses:
+        triangles = _triangles(np.asarray(corners), [list(range(a, b)) for a, b in zip(starts, starts[1:])])
+    if triangles is None:
+        import mapbox_earcut as earcut
+        numbers = earcut.triangulate_float64(np.asarray(corners, dtype=np.float64), starts[1:].astype(np.uint32))
+        triangles = []
+        for a, b, c in np.asarray(numbers).reshape(-1, 3).tolist():
+            (ax, ay), (bx, by), (cx, cy) = corners[a], corners[b], corners[c]
+            triangles.append((a, b, c) if (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) > 0.0 else (c, b, a))
+    return _joined(triangles, corners)
 
 
 def create_text_mesh(font_path: str | Path, text: str, height: float, depth: float, name: str) -> MeshData:
@@ -103,8 +205,7 @@ def create_text_mesh(font_path: str | Path, text: str, height: float, depth: flo
     try:
         from PySide6.QtCore import QPointF, Qt
         from PySide6.QtGui import QFont, QFontDatabase, QPainterPath
-        import mapbox_earcut as earcut
-        import numpy as np
+        import mapbox_earcut  # noqa: F401
     except ImportError as exc:
         raise SceneError("3D text needs the optional Qt font and polygon triangulation components") from exc
 
@@ -132,29 +233,31 @@ def create_text_mesh(font_path: str | Path, text: str, height: float, depth: flo
         half = thickness * 0.5
         vertices: list[tuple[float, float, float]] = []
         faces: list[tuple[int, ...]] = []
-        for outer, holes in _ring_groups(rings):
-            contour_indices = [outer, *holes]
-            flat = [point for ring_index in contour_indices for point in rings[ring_index]]
-            ends = np.asarray(np.cumsum([len(rings[index]) for index in contour_indices]), dtype=np.uint32)
-            coordinates = np.asarray(flat, dtype=np.float64)
-            triangles = earcut.triangulate_float64(coordinates, ends)
-            base = len(vertices) // 2
-            for x, y in flat:
-                planar = ((x - bounds.left()) * scale, (bounds.bottom() - y) * scale)
-                vertices.append((planar[0], -half, planar[1]))
-                vertices.append((planar[0], half, planar[1]))
-            for offset in range(0, len(triangles), 3):
-                a, b, c = (int(triangles[offset + index]) for index in range(3))
-                faces.extend(_cap_triangle_faces(base, (a, b, c)))
-            ring_start = 0
-            for ring_index in contour_indices:
-                count = len(rings[ring_index])
+        tolerance = _THIN * bounds.height()
+        rings = [_thinned(ring, tolerance) for ring in rings]
+        letters = [[rings[index] for index in (outer, *holes)] for outer, holes in _ring_groups(rings)]
+        if any(map(_letter_crosses, letters)):  # strokes that overlap: use only their common outline
+            outline.setFillRule(Qt.FillRule.WindingFill)
+            rings = [_thinned(ring, tolerance) for ring in _contours(outline.simplified())] or rings
+            letters = [[rings[index] for index in (outer, *holes)] for outer, holes in _ring_groups(rings)]
+        for letter in letters:
+            # Seen from the front, the outer line runs counterclockwise and holes the other way.
+            placed = []
+            for number, ring in enumerate(letter):
+                ring = [((x - bounds.left()) * scale, (bounds.bottom() - y) * scale) for x, y in ring]
+                placed.append(ring if (_area(ring) > 0.0) == (number == 0) else ring[::-1])
+            base = len(vertices)
+            for x, z in (point for ring in placed for point in ring):
+                vertices += [(x, -half, z), (x, half, z)]
+            for polygon in _letter_faces(placed):
+                faces.append(tuple(base + 2 * corner for corner in polygon))
+                faces.append(tuple(base + 2 * corner + 1 for corner in reversed(polygon)))
+            for ring in placed:
+                count = len(ring)
                 for index in range(count):
-                    current = base + ring_start + index
-                    following = base + ring_start + (index + 1) % count
-                    faces.append((current * 2, following * 2,
-                                  following * 2 + 1, current * 2 + 1))
-                ring_start += count
+                    here, following = base + 2 * index, base + 2 * ((index + 1) % count)
+                    faces.append((following, here, here + 1, following + 1))
+                base += 2 * count
         if not vertices or not faces:
             raise SceneError("Font outlines could not be triangulated into text geometry")
         if len(vertices) > 100_000 or len(faces) > 100_000:

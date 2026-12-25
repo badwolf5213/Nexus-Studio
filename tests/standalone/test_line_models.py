@@ -391,8 +391,9 @@ class LineModelTests(unittest.TestCase):
         for operation, values in (("bevel_mesh", {"width": 0.1}), ("make_cloth", {})):
             with self.assertRaises((OperationError, KeyError)):
                 self._run(operation, object_id=item, **values)
-        with self.assertRaisesRegex(OperationError, "Use Extrude"):
-            self._run("convert_to_editable_poly", object_id=other)
+        self._run("convert_to_editable_poly", object_id=other)  # a flat closed line is filled, as in 3ds Max
+        self.assertEqual(1, len(self.scene.objects[other].mesh.faces))
+        self.engine.undo()
         self._run("convert_to_editable_poly", object_id=item)
         obj = self.scene.objects[item]
         self.assertEqual((None, [], None), (obj.spline, obj.modifiers, obj.shape))
@@ -594,7 +595,7 @@ class LineModelWindowTests(unittest.TestCase):
         self.assertEqual(4 * 4 + 1, len(self.scene.objects[item].shown_mesh().faces))
         window.modifier_enabled.setChecked(False)
         self.assertEqual([], self.scene.objects[item].shown_mesh().faces)
-        self.assertFalse(window.line_panel.to_poly.isEnabled())
+        self.assertTrue(window.line_panel.to_poly.isEnabled())  # a flat closed line converts to a filled shape
         window.modifier_enabled.setChecked(True)
         window.remove_modifier()
         self.assertEqual([], self.scene.objects[item].modifiers)

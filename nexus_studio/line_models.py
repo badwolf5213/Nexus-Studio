@@ -502,8 +502,11 @@ def _finished(points, sides, caps):
                     {UV_MAP: [uv for _face, uv, _group in parts]}, UV_MAP, [], [group for *_rest, group in parts])
 
 
-def extruded(vertices, spline, settings):
-    """Pull lines along a direction. Closed ones become solid, open ones a wall."""
+def extruded(vertices, spline, settings, whole: bool = False):
+    """Pull lines along a direction. Closed ones become solid, open ones a wall.
+
+    ``whole`` joins the triangles of ends with holes. Models on top of a line count on them, so only Convert does.
+    """
     up = np.array(settings["direction"], dtype=float)
     up /= np.linalg.norm(up)
     amount, segments = settings["amount"], settings["segments"]
@@ -530,6 +533,9 @@ def extruded(vertices, spline, settings):
         flat = _flattened(points, up)
         spots = (flat - flat.min(axis=0)).tolist()
         filled = _caps(lines, groups, up) or ()
+        if whole:
+            from .text_geometry import whole_polygons
+            filled = whole_polygons(filled, spots)
         for wanted, base, backward in ((settings["cap_start"], 0, not back),
                                        (settings["cap_end"], segments * count, back)):
             for corners in filled if wanted else ():
@@ -702,6 +708,28 @@ def _aligned(obj, direction, align) -> list[float]:
     return (middle + across * (place - middle @ across)).tolist()
 
 
+def filled(obj):
+    """The flat surface inside closed lines, as 3ds Max makes when it converts them."""
+    from .scene import SceneError
+    if not all(single(obj.spline, part)["closed"] for part in parts_of(obj.spline)):
+        raise SceneError(f"{obj.name} is an open line, so there is nothing to fill. Close it, or use Extrude or Sweep on it")
+    lines = _lines_or_error(obj.mesh.vertices, obj.spline)
+    points = np.concatenate([line.points for line in lines])
+    up = _facing(lines)
+    if np.ptp(points @ up) > 1e-5 * max(1.0, float(np.ptp(points, axis=0).max())):
+        raise SceneError(f"{obj.name} is not flat, so it cannot be filled. Use Extrude or Sweep on it")
+    lines, groups = _regions(lines, up)
+    caps = _caps(lines, groups, up) if groups else None
+    if caps is None:
+        raise SceneError(f"The lines of {obj.name} cross each other, so they cannot be filled")
+    from .text_geometry import whole_polygons
+    points = np.concatenate([line.points for line in lines])
+    flat = _flattened(points, up)
+    spots = (flat - flat.min(axis=0)).tolist()
+    return _finished(points, [], [(face, [tuple(spots[index]) for index in face], 0)
+                                  for face in whole_polygons(caps, spots)])
+
+
 def to_editable_poly(scene, object_id: str, trial=None) -> None:
     """Keep the surface an object shows and drop the line and modifiers it came from.
 
@@ -711,12 +739,14 @@ def to_editable_poly(scene, object_id: str, trial=None) -> None:
     obj = scene._object(object_id)
     if obj.group:
         raise SceneError("Open the group and select an object in it first")
-    if is_flat(trial or obj):
-        raise SceneError(f"{obj.name} is a line and has no surface. Use Extrude on it first")
+    flat = filled(obj) if is_flat(trial or obj) else None
     if obj.modifiers and (obj.skin_binding is not None or obj.unresolved_skin is not None
                           or obj.collada_skin_controller is not None or obj.cloth_settings is not None):
         raise SceneError(f"{obj.name} is attached to a skeleton or is cloth, which its modifiers would break")
-    obj.mesh = (trial or obj).shown_mesh()
+    kinds = [item["type"] for item in obj.modifiers if item["enabled"]]
+    if flat is None and trial is None and obj.spline is not None and kinds == ["extrude"]:
+        flat = extruded(obj.mesh.vertices, obj.spline, surface_maker(obj, "extrude")["parameters"], whole=True)
+    obj.mesh = flat or (trial or obj).shown_mesh()
     obj.modifiers, obj.spline, obj.shape, obj.below = [], None, None, None
     if scene.component_object_id == object_id:
         scene.set_object_selection(list(scene.selected_object_ids), scene.active_object_id)

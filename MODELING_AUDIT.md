@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 580 |
+| Done | 582 |
 | 🟡 Partly | 113 |
 | 🟠 Wrong | 0 |
-| Missing | 652 |
+| Missing | 650 |
 | ⚪ Not needed | 68 |
 | Total | 1413 |
 
@@ -848,7 +848,7 @@ This should be a core architectural feature of Nexus Studio if professional mode
 - [ ] Recalculate normals outside
 - [ ] Recalculate normals inside
 - [x] Flip normals
-- [ ] Unify normals
+- [x] Unify normals
 - [ ] Average normals
 - [ ] 🟡 Split normals (partly: with smoothing groups)
 - [ ] Merge normals
@@ -1040,7 +1040,7 @@ This is one of the most commonly underestimated areas of modeling software.
 - [ ] Horizontal alignment
 - [ ] Vertical alignment
 - [x] Text extrusion
-- [ ] Text bevel
+- [x] Text bevel
 - [ ] Bevel resolution
 - [x] Text thickness
 - [ ] Text along curve

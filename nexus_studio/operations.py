@@ -1427,6 +1427,10 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "cut_edges": [list(edge) for edge in edges],
                         "vertices": len(mesh.vertices), "faces": len(mesh.faces)}
 
+        def unify_normals(scene: Scene, args: Mapping[str, Any]):
+            from .mesh_ops import unify_normals as unify
+            return (), {"object_id": args["object_id"], "flipped_faces": unify(editable_mesh(scene, args["object_id"]))}
+
         def flip_face_winding(scene: Scene, args: Mapping[str, Any]):
             count = scene.flip_face_winding(args["object_id"], args["face_indices"])
             return (), {"object_id": args["object_id"], "flipped_faces": count}
@@ -2358,6 +2362,7 @@ class OperationEngine:
             ("knife_cut_face", {"object_id", "face_index", "first_edge_index", "first_factor",
                                  "second_edge_index", "second_factor"}, set(), knife_cut_face, ("object_id",)),
             ("loop_cut", {"object_id", "seed_edges"}, {"factor"}, loop_cut, ("object_id",)),
+            ("unify_normals", {"object_id"}, set(), unify_normals, ("object_id",)),
             ("flip_face_winding", {"object_id", "face_indices"}, set(), flip_face_winding, ("object_id",)),
             ("create_planar_uv_map", {"object_id", "map_name"}, {"axis", "projection"}, create_uv_map, ("object_id",)),
             ("create_material", {"name"}, {"diffuse_color", "material_id"}, create_material, ()),

@@ -441,7 +441,8 @@ class MeshData:
                 raise SceneError("Cannot shell non-manifold edges shared by more than two polygons")
             if len(occurrences) == 2:
                 if occurrences[0] != occurrences[1][::-1]:
-                    raise SceneError("Cannot shell adjacent polygons with inconsistent winding")
+                    raise SceneError("Some polygons face the wrong way, so Shell cannot work. "
+                                     "Click Unify Normals in the Modify tab first")
             else:
                 boundary_edges.append(occurrences[0])
 

@@ -639,8 +639,8 @@ class LinePanel(QWidget):
         self.extrude = button("Extrude", "Give the line a height by dragging an arrow in the view",
                               lambda: window.drag_tools.toggle("raise"))
         self.extrude.setCheckable(True)
-        self.to_poly = button("Convert to Editable Poly", "Keep the model and drop the line, so you can edit its "
-                              "polygons, edges and vertices", tools.to_poly)
+        self.to_poly = button("Convert to Editable Poly", "Drop the line and keep its model, or the filled shape of a flat closed line, "
+                              "so you can edit its polygons, edges and vertices", tools.to_poly)
         self.lathe = button("Lathe", "Spin the line around an axis, for vases, glasses and table legs",
                             lambda: window.drag_tools.toggle("lathe"))
         self.lathe.setCheckable(True)
@@ -684,7 +684,7 @@ class LinePanel(QWidget):
         self.sweep.setChecked(self.window.drag_tools.tool == "sweep")
         self.loft.setEnabled(obj is not None)
         self.loft.setChecked(self.window.drag_tools.tool == "loft")
-        self.to_poly.setEnabled(obj is not None and not is_flat(obj))
+        self.to_poly.setEnabled(obj is not None and (obj.spline["closed"] or not is_flat(obj)))
         self.points.setEnabled(obj is not None)
         self.points.setChecked(editing is not None)
         for kind, made in self.types.items():

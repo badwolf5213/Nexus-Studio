@@ -217,6 +217,7 @@ class PartTools:
             for mode, label, tip in MODES:
                 add(label, lambda chosen=mode: window.smoothing_tools.apply(chosen), tip, some, smooth)
             add("Flip", window.flip_selected_faces, "Turn the selected polygons inside out")
+            add("Unify Normals", window.unify_normals, "Turn every polygon that faces the wrong way, in the whole object", True)
         menu.addSeparator()
         add("Exact Values…", lambda: QTimer.singleShot(0, window.tool_row, window.tool_row.part_exact.showMenu),
             "Type the position, turn or size of the selected part")
