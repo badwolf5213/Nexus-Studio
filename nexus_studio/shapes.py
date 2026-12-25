@@ -49,6 +49,44 @@ def _count(key, label, default, low, high):
     return Setting(key, label, default, low, high)
 
 
+def _opening(width, height, *more, leaf="Leaf", thick=0.04, rail=0.1, across=1, up=1):
+    """The settings of a door or window; ``more`` are those only this kind has."""
+    return (Setting("width", "Width", width, 0.05, 100.0), Setting("height", "Height", height, 0.05, 100.0),
+            Setting("depth", "Depth", 0.2, 0.005, 100.0), Setting("frame", "Frame width", 0.05, 0.001, 10.0),
+            Setting("leaf", f"{leaf} thickness", thick, 0.002, 10.0), Setting("rail", "Rail width", rail, 0.002, 10.0),
+            _count("panels_across", "Panels across", across, 0 if leaf == "Leaf" else 1, 12),
+            _count("panels_up", "Panels up", up, 0 if leaf == "Leaf" else 1, 12), *more)
+
+
+def _open(label, high):
+    return Setting("open", label, 0.0, 0.0, high, True)
+
+
+_GLASS = Setting("glass", "Glass panels", False)
+_DOUBLE = Setting("double", "Double", False)
+_HINGE = Setting("hinge", "Hinge on the other side", False)
+_SWING = Setting("swing", "Open to the other side", False)
+_SASH = {"leaf": "Sash", "rail": 0.04}
+OPENINGS = {  # these cut a hole into the wall they are linked to, see walls.py
+    "pivot_door": _opening(1.0, 2.2, _open("Open (\u00b0)", 180.0), _GLASS, _DOUBLE, _HINGE, _SWING, up=2),
+    "sliding_door": _opening(1.8, 2.2, _open("Open (%)", 100.0), Setting("glass", "Glass panels", True),
+                             Setting("hinge", "Slide the other leaf", False),
+                             Setting("swing", "Other leaf in front", False)),
+    "bifold_door": _opening(1.0, 2.2, _open("Open (\u00b0)", 89.0), _GLASS, _DOUBLE,
+                            Setting("hinge", "Fold to the other end", False),
+                            Setting("swing", "Fold to the other side", False), up=2),
+    "doorway": (Setting("width", "Width", 1.0, 0.05, 100.0), Setting("height", "Height", 2.2, 0.05, 100.0),
+                Setting("depth", "Depth", 0.2, 0.005, 100.0), Setting("frame", "Frame width", 0.05, 0.001, 10.0)),
+    "fixed_window": _opening(1.2, 1.2, across=2, up=2, **_SASH),
+    "casement_window": _opening(1.2, 1.2, _open("Open (\u00b0)", 180.0), Setting("double", "Double", True), _HINGE, _SWING,
+                                **_SASH),
+    "awning_window": _opening(1.2, 0.6, _open("Open (\u00b0)", 90.0), Setting("hinge", "Hinge at the bottom", False),
+                              _SWING, **_SASH),
+    "pivoted_window": _opening(0.9, 1.2, _open("Open (\u00b0)", 90.0), Setting("flat", "Turn over the top", False), **_SASH),
+    "sliding_window": _opening(1.4, 1.2, _open("Open (%)", 100.0), Setting("hung", "Slide up and down", False),
+                               Setting("hinge", "Slide the other sash", False),
+                               Setting("swing", "Other sash in front", False), **_SASH),
+}
 SHAPES: dict[str, tuple[Setting, ...]] = {
     "box": (Setting("width", "Width", 1.0), Setting("depth", "Depth", 1.0), Setting("height", "Height", 1.0),
             _count("width_segments", "Width segments", 1, 1, 200),
@@ -108,12 +146,13 @@ SHAPES: dict[str, tuple[Setting, ...]] = {
              Setting("size", "Letter height", 0.5), Setting("spacing", "Spacing (%)", 100.0, 50.0, 400.0, True),
              Setting("bold", "Bold", False), Setting("italic", "Italic", False)),
 }
+SHAPES.update(OPENINGS)
 LINE_SHAPES = ("rectangle", "circle", "arc", "ellipse", "polygon", "star", "helix", "text")  # these are lines without polygons, see splines.py
 
 
 def shape_name(kind: str) -> str:
     """What the user sees: Rounded Box for rounded_box."""
-    return kind.replace("_", " ").title()
+    return "BiFold Door" if kind == "bifold_door" else kind.replace("_", " ").title()
 
 
 def default_settings(kind: str) -> dict[str, Any]:
@@ -160,6 +199,10 @@ def fitted_settings(kind: str, values: Mapping[str, Any]) -> dict[str, Any]:
         result["rounding"] = min(result["rounding"], 0.49 * min(result[key] for key in ("width", "depth", "height")))
     elif kind == "rectangle":
         result["corner_radius"] = min(result["corner_radius"], result["width"] / 2, result["depth"] / 2)
+    elif kind in OPENINGS:  # the frame leaves room for a leaf, and the leaf fits into the frame
+        result["frame"] = min(result["frame"], 0.25 * min(result["width"], result["height"]))
+        if "leaf" in result:
+            result["leaf"] = min(result["leaf"], (0.45 if kind.startswith("sliding") else 0.9) * result["depth"])
     elif kind in ("polygon", "star"):
         from .line_shapes import fit_rounding
         fit_rounding(kind, result)
@@ -171,6 +214,8 @@ def fitted_settings(kind: str, values: Mapping[str, Any]) -> dict[str, Any]:
 def _face_count(kind: str, s: Mapping[str, Any]) -> int:
     if kind in LINE_SHAPES:
         return 0
+    if kind in OPENINGS:
+        return 100 + 60 * s.get("panels_across", 0) * s.get("panels_up", 0)
     if kind == "box":
         x, y, z = s["width_segments"], s["depth_segments"], s["height_segments"]
         return 2 * (x * y + y * z + x * z)
@@ -346,6 +391,9 @@ class SizeHandle:
 
 def size_handles(kind: str, s: Mapping[str, Any]) -> tuple[SizeHandle, ...]:
     """Spots to drag. Width and depth grow both ways; height grows from the base."""
+    if kind in OPENINGS:
+        from .doors_windows import handles
+        return handles(kind, s)
     x, front, z = (1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0)  # the sides the starting view shows
     if kind in ("box", "plane"):
         sides = (SizeHandle("width", "Width", (s["width"] / 2, 0.0, 0.0), x, 2.0),

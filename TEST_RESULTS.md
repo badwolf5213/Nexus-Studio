@@ -1,5 +1,16 @@
 # Test results
 
+## Walls, doors and windows (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,261 run, 1,261 passed, 0 failed, 0 skipped**. 30 tests are new, in `test_walls.py`.
+- Walls: closed surface and the right volume for rooms, straight, sharp-cornered and round walls, thickness to the left, center and right, and a material for each side.
+- All nine kinds of doors and windows are closed in every combination of their switches, shut, partly open and open.
+- Openings follow moving, resizing, copying, mirroring, arrays, undo and redo, and stay when a door is edited by hand.
+- With the mouse in a hidden window: drawing a room, placing doors and windows from the side and from above, and dragging the Slide, Open, Height and Thickness squares.
+- A room, all kinds of doors and windows, and the panels were checked by eye in pictures.
+
+Nobody has tried this in the running app or on a graphics card, or walked through a doorway in-world.
+
 ## LOD models, physics shapes and land impact (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,231 run, 1,231 passed, 0 failed, 0 skipped**. 17 tests are new, in `test_upload_models.py`.

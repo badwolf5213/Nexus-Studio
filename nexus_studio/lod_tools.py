@@ -243,4 +243,8 @@ class LodPanel(QWidget):
                     f"(download {cost['download']:.1f}, physics {cost['physics']:.1f}, server {cost['server']:.1f}).")
             for obj, item in zip(objects, made):
                 text += "".join(f"\n{obj.name}: {remark}" for remark in remarks(item))
+                if self.settings()["physics"] != "surface" and any(
+                        modifier["type"] == "wall" and modifier["parameters"]["openings"] for modifier in obj.modifiers):
+                    text += (f"\n{obj.name}: this physics shape closes the doorways. Choose Follow the Model, "
+                             "so avatars can walk through them.")
         self.note.setText(text)

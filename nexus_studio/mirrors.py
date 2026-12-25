@@ -41,9 +41,10 @@ def mirror_objects(scene, object_ids, axis: str = "X", offset: float = 0.0, clon
     ``directions`` are the world directions that X, Y and Z stand for. ``offset`` moves the
     result along every mirrored direction. What is linked to an object goes along with it.
     """
-    from .groups import _roots, with_members
+    from .groups import _roots
     from .pivots import settle
     from .viewport_render import _world_matrices
+    from .walls import together
     ids = _roots(scene, object_ids)
     if not ids:
         raise SceneError("Select something to mirror")
@@ -59,7 +60,7 @@ def mirror_objects(scene, object_ids, axis: str = "X", offset: float = 0.0, clon
     if np.abs(ways @ ways.T - np.eye(3)).max() > 1e-6:
         raise SceneError("The Mirror directions must stand square to each other")
     middle = np.array(center_of(scene, ids) if center is None else _spots(center, "The Mirror center"))
-    for item in with_members(scene, ids):
+    for item in together(scene, ids):
         obj = scene.objects[item]
         if obj.skin_binding is not None or obj.unresolved_skin is not None or obj.collada_skin_controller is not None:
             raise SceneError(f"{obj.name} is attached to a skeleton, so it cannot be mirrored")

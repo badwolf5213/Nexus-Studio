@@ -235,7 +235,7 @@ class ModifierActions:
             menu.addAction("Turn Off" if item["enabled"] else "Turn On",
                            lambda: self.change(chosen, enabled=not item["enabled"]))
             copying = menu.addAction("Make a Copy", lambda: self.duplicate(chosen))
-            copying.setEnabled(item["type"] not in ("extrude", "lathe", "sweep", "loft"))
+            copying.setEnabled(item["type"] not in ("extrude", "lathe", "sweep", "loft", "wall"))
             menu.addSeparator()
         more = QMenu(menu)
         self.fill_collapse_menu(more)

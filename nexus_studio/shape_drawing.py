@@ -13,13 +13,17 @@ import numpy as np
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox, QFormLayout, QLabel, QLineEdit, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFontComboBox, QFormLayout, QLabel, QLineEdit, QPushButton, QSpinBox,
+    QVBoxLayout, QWidget,
 )
 
+from .doors_windows import slide_handle
 from .line_drawing import LinePen
 from .pivots import pivot_matrix
 from .scene import Scene
-from .shapes import LINE_SHAPES, SHAPES, default_settings, fitted_settings, shape_name, size_handles
+from .wall_tools import OpeningPen, slide, wall_handles, wall_settings
+from .walls import slide_opening, wall_line, wall_of
+from .shapes import LINE_SHAPES, OPENINGS, SHAPES, default_settings, fitted_settings, shape_name, size_handles
 from .line_shapes import text_width
 from .splines import curves
 from .viewport_render import (
@@ -83,6 +87,7 @@ class ShapeDrawing:
         self.window = window
         self.kind = None
         self.pen = LinePen(self)
+        self.placing = OpeningPen(self)
         self._reset()
 
     def _reset(self):
@@ -99,6 +104,11 @@ class ShapeDrawing:
     def active(self) -> bool:
         return self.kind is not None
 
+    @property
+    def penned(self) -> bool:
+        """Whether points are clicked one by one."""
+        return self.kind in ("line", "wall")
+
     def start(self, kind: str):
         window = self.window
         window._leave_view_tools()
@@ -114,6 +124,7 @@ class ShapeDrawing:
                 return
         self.kind = kind
         self.pen.reset()
+        self.placing.reset()
         self._reset()
         for canvas in window._canvases.values():
             canvas.setCursor(Qt.CursorShape.CrossCursor)
@@ -135,6 +146,7 @@ class ShapeDrawing:
         if self.pen.points:
             self.pen.end()
         self.pen.reset()
+        self.placing.reset()
         self._reset()
         self.window.snapping.clear()
         for canvas in self.window._canvases.values():
@@ -148,7 +160,7 @@ class ShapeDrawing:
 
         With ``drop`` off, as for a right click, a line keeps the points it has.
         """
-        if self.kind == "line" and self.pen.points:
+        if self.penned and self.pen.points:
             if drop:
                 self.pen.reset()
                 self.pen._tell()
@@ -161,8 +173,10 @@ class ShapeDrawing:
             self.stop()
 
     def hint(self) -> str:
-        if self.kind == "line":
+        if self.penned:
             return self.pen.hint()
+        if self.kind in OPENINGS:
+            return self.placing.hint()
         name = shape_name(self.kind)
         if self.second:
             return f"{name}: move the mouse to set the {_SECOND[self.kind][1]}, then click"
@@ -171,8 +185,11 @@ class ShapeDrawing:
     # -- mouse; positions are view pixels ----------------------------------
 
     def press(self, canvas, point: QPointF, *, square: bool = False, straight: bool = False):
-        if self.kind == "line":
+        if self.penned:
             self.pen.press(canvas, point, square=square, straight=straight)
+            return
+        if self.kind in OPENINGS:
+            self.placing.press(canvas, point)
             return
         if self.second and canvas is self.canvas:
             self.move(canvas, point, square=square)
@@ -186,8 +203,11 @@ class ShapeDrawing:
         self.canvas, self._press, self._anchor = canvas, point, spot
 
     def move(self, canvas, point: QPointF, *, square: bool = False, straight: bool = False):
-        if self.kind == "line":
+        if self.penned:
             self.pen.move(canvas, point, square=square, straight=straight)
+            return
+        if self.kind in OPENINGS:
+            self.placing.move(canvas, point)
             return
         if self.canvas is None and self.window.snap_toggle.isChecked():  # show where the shape would start
             before = self.window.snapping.shown
@@ -203,8 +223,10 @@ class ShapeDrawing:
             self._show()
 
     def release(self, canvas, point: QPointF, *, square: bool = False, straight: bool = False):
-        if self.kind == "line":
+        if self.penned:
             self.pen.release(canvas, point, square=square, straight=straight)
+            return
+        if self.kind in OPENINGS:
             return
         if canvas is not self.canvas or self.second:
             return
@@ -355,7 +377,7 @@ class ShapeDrawing:
     # -- preview -----------------------------------------------------------
 
     def readout(self) -> str:
-        if self.kind == "line":
+        if self.penned:
             return self.pen.readout()
         if self.settings is None:
             return ""
@@ -367,8 +389,11 @@ class ShapeDrawing:
             f" {self.window.display_unit}")
 
     def draw(self, painter, canvas):
-        if self.kind == "line":
+        if self.penned:
             self.pen.draw(painter, canvas)
+            return
+        if self.kind in OPENINGS:
+            self.placing.draw(painter, canvas)
             return
         if self.settings is None:
             return
@@ -413,6 +438,10 @@ def _preview_scene(kind, settings) -> Scene:
     return scene
 
 
+# What a drag can change, to put it back.
+_KEPT = ("mesh", "shape", "position", "rotation_degrees", "scale", "parent_id", "pivot", "spline", "modifiers", "opening")
+
+
 class ShapeSizer:
     """Drag the sides of a finished starter shape to resize it."""
 
@@ -432,6 +461,34 @@ class ShapeSizer:
             self._known = (obj.shape, obj.mesh, obj.mesh.vertices, scene.shape_settings(obj.id))
         return self._known[3]
 
+    def _wall(self):
+        """The selected object when it is a wall."""
+        scene = self.window.scene
+        obj = scene.objects.get(scene.active_object_id)
+        if obj is None or scene.selection_mode != "object" or obj.id not in scene.selected_object_ids:
+            return None
+        return obj if wall_settings(obj) is not None else None
+
+    def shown(self):
+        """Like ``settings``, with those of a wall."""
+        found, wall = self.settings(), self._wall()
+        if wall is None:
+            return found
+        return (found[0] if found else "wall", {**(found[1] if found else {}), **wall_settings(wall)})
+
+    def caption(self, handle) -> str:
+        """The label beside a square."""
+        kind, values = self.shown()
+        window = self.window
+        if handle.key == "slide":
+            return handle.label
+        value = values[handle.key]
+        if handle.key == "ridge" or handle.key == "open" and kind.startswith("sliding"):
+            return f"{handle.label} {value:.0f} %"
+        if handle.key == "open":
+            return f"{handle.label} {value:.0f}\u00b0"
+        return f"{handle.label} {value / window._unit_to_meters(window.display_unit):.2f} {window.display_unit}"
+
     def toggle(self):
         turn_on = not self.on
         self.window._leave_view_tools()
@@ -439,14 +496,18 @@ class ShapeSizer:
 
     def handles(self, canvas):
         """Return [(handle, screen spot, world direction)] for every size in sight."""
-        shown = self.settings() if self.on else None
-        if shown is None:
+        if not self.on or self.shown() is None:
             return []
-        scene = self.window.scene
-        matrix = (np.array(object_world_matrix(scene, scene.active_object_id))
-                  @ pivot_matrix(scene.objects[scene.active_object_id])).tolist()
+        scene, shown, wall = self.window.scene, self.settings(), self._wall()
+        obj = scene.objects[scene.active_object_id]
+        world = np.array(object_world_matrix(scene, obj.id))
+        squares = list(size_handles(*shown)) if shown else []
+        if shown and shown[0] in OPENINGS and wall_of(scene, obj):
+            squares.append(slide_handle(shown[1]))
+        items = [((world @ pivot_matrix(obj)).tolist(), handle) for handle in squares]
+        items += [(world.tolist(), handle) for handle in (wall_handles(wall) if wall else ())]
         found = []
-        for handle in size_handles(*shown):
+        for matrix, handle in items:
             world = _transform_point(matrix, handle.place)
             spot = project_world_point(canvas.state, *_size(canvas), world)
             direction = tuple(sum(matrix[row][column] * handle.direction[column] for column in range(3))
@@ -463,13 +524,23 @@ class ShapeSizer:
             return False
         handle, _spot, world, direction = next(item for item in self.handles(canvas) if item[0].key == key)
         self.drag = {"canvas": canvas, "handle": handle, "world": world, "direction": direction, "start": point,
-                     "object": obj, "before": (obj.mesh, obj.shape, obj.position, obj.pivot, obj.spline), "settings": self.settings()[1],
+                     "object": obj, "before": {name: getattr(obj, name) for name in _KEPT}, "settings": self.shown()[1],
                      "dirty": window.dirty, "new": None,
                      "targets": window.snapping.others([obj.id]) if window.snap_toggle.isChecked() else None}
         return True
 
     def move(self, point: QPointF):
         drag, window = self.drag, self.window
+        if drag["handle"].key == "slide":
+            self._restore()
+            try:
+                drag["new"] = slide(window, drag["canvas"], point, drag["object"]) or drag["new"]
+                if drag["new"]:
+                    slide_opening(window.scene, **drag["new"])
+            except ValueError:
+                self._restore()
+            window._refresh_transform_preview()
+            return
         travel = _travel_along(drag["canvas"], drag["world"], drag["direction"], drag["start"], point)
         if travel is None:
             return
@@ -480,27 +551,46 @@ class ShapeSizer:
             travel = (sum((target.point[i] - drag["world"][i]) * direction[i] for i in range(3))
                       / sum(part * part for part in direction))
         value = drag["settings"][handle.key] + travel * handle.ratio
-        if target is None and window.snap_toggle.isChecked() and "grid" in window.snapping.kinds():
-            value = max(window.snap_spacing.value(), window.snapping.step(value))
-        value = max(_SMALLEST, value)
+        if handle.key == "open":
+            kind = drag["object"].shape["kind"]
+            value = min(max(0.0, value), next(item.high for item in OPENINGS[kind] if item.key == "open"))
+            if window.angle_snap.isChecked():
+                value = round(value / window.angle_step.value()) * window.angle_step.value()
+        else:
+            if target is None and window.snap_toggle.isChecked() and "grid" in window.snapping.kinds():
+                value = max(window.snap_spacing.value(), window.snapping.step(value))
+            value = max(_SMALLEST, value)
         self._restore()
         try:
-            window.scene.set_shape(drag["object"].id, {handle.key: value})
+            if self._for_wall(handle.key):
+                wall_line(window.scene, drag["object"].id, **{handle.key: value})
+            else:
+                window.scene.set_shape(drag["object"].id, {handle.key: value})
         except ValueError:
             return
         drag["new"] = value
         window._refresh_transform_preview()
 
+    def _for_wall(self, key: str) -> bool:
+        return key in ("height", "thickness") and wall_settings(self.drag["object"]) is not None
+
     def _restore(self):
-        obj = self.drag["object"]
-        obj.mesh, obj.shape, obj.position, obj.pivot, obj.spline = self.drag["before"]
+        for name, value in self.drag["before"].items():
+            setattr(self.drag["object"], name, value)
 
     def finish(self):
         drag = self.drag
         self._restore()
+        for_wall = self._for_wall(drag["handle"].key)
         self.drag = None
         self.window.snapping.clear()
-        if drag["new"] is not None and drag["new"] != drag["settings"][drag["handle"].key]:
+        if drag["handle"].key == "slide":
+            if drag["new"] is not None:
+                self.window._run("slide_opening", drag["new"])
+        elif for_wall:
+            if drag["new"] is not None:
+                self.window._run("wall_spline", {"object_id": drag["object"].id, drag["handle"].key: drag["new"]})
+        elif drag["new"] is not None and drag["new"] != drag["settings"][drag["handle"].key]:
             self.window.apply_shape_setting(drag["handle"].key, drag["new"])
         self.window._refresh_transform_preview()
 
@@ -525,6 +615,12 @@ class ShapeSettingsPanel(QWidget):
         layout.addWidget(self.note)
         self.form = QFormLayout()
         layout.addLayout(self.form)
+        self.separate = QPushButton("Make Leaves Separate")
+        self.separate.setToolTip("Turn each door leaf or window sash into an object of its own, linked to the frame, so a "
+                                 "script can open it in-world.\nSet the size first: it cannot be changed here afterwards")
+        self.separate.clicked.connect(lambda _checked=False: window._run(
+            "separate_leaves", {"object_id": window.scene.active_object_id}))
+        layout.addWidget(self.separate)
         self.kind = None
         self.fields = {}
 
@@ -532,6 +628,7 @@ class ShapeSettingsPanel(QWidget):
         window = self.window
         shown = window.shape_sizer.settings() if window.shape_sizer.drag is None else None
         obj = window.scene.objects.get(window.scene.active_object_id)
+        self.separate.setVisible(shown is not None and "leaf" in shown[1])
         if shown is None:
             self._build(None)
             self.note.setText(

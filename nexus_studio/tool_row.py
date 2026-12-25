@@ -105,7 +105,7 @@ class ToolRow(QWidget):
 
         self.copy = button("Copy", "Click, then drag an arrow, ring or box to place a copy. "
                            "Shift + drag does the same.", window.toggle_copy_next)
-        self.size = button("Size", "Show orange squares that change the size of a box, sphere or other starter shape",
+        self.size = button("Size", "Show orange squares that change the size of a starter shape, wall, door or window",
                            window.shape_sizer.toggle)
         self.undo_point = button("Undo Point", "Take back the last point of the line (Backspace)",
                                  lambda: window.drag_tools.cutter.undo_point() or window.shape_drawing.pen.undo_point(),
@@ -652,7 +652,7 @@ class ToolRow(QWidget):
 
     def _refresh_lines(self, window):
         lines, pen = window.line_tools, window.shape_drawing.pen
-        drawing = window.shape_drawing.kind == "line"
+        drawing = window.shape_drawing.penned
         line, editing = lines.chosen(), lines.editing() is not None and not window.shape_drawing.active
         cutting = window.drag_tools.tool == "cut"
         self.undo_point.setVisible(drawing or cutting)
@@ -755,7 +755,7 @@ class ToolRow(QWidget):
             self.points.setVisible(False)
         self.copy.setEnabled(whole and chosen or window.part_tools.can_copy())
         self.copy.setChecked(window._copy_next)
-        self.size.setEnabled(window.shape_sizer.drag is not None or window.shape_sizer.settings() is not None)
+        self.size.setEnabled(window.shape_sizer.drag is not None or window.shape_sizer.shown() is not None)
         self.size.setChecked(window.shape_sizer.on)
         self.soft.setEnabled(not whole)
         self.soft.setChecked(window.soft_enabled.isChecked())
@@ -772,7 +772,7 @@ class ToolRow(QWidget):
                              "Make this cut and stop the tool" if window.drag_tools.tool == "cut" else
                              "Stop this tool. A right click in the view does the same."
                              if window.drag_tools.tool or window.line_tools.clicking else
-                             "Finish the line and stop drawing" if window.shape_drawing.kind == "line" else
+                             "Finish the line and stop drawing" if window.shape_drawing.penned else
                              "Stop drawing shapes. A right click in the view does the same.")
         self._refresh_brush(window)
         self._refresh_measuring(window)

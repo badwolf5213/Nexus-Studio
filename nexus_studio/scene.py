@@ -31,6 +31,7 @@ from .layers import MAIN, MOST as MOST_LAYERS, Layer, LayerError, frozen_object_
 from .reference_pictures import MOST as MOST_PICTURES, PictureError, ReferencePicture
 from .shapes import (
     LINE_SHAPES,
+    OPENINGS,
     box_geometry, fingerprint, fitted_settings, plane_geometry, readable_record, shape_record,
     solid_geometry,
 )
@@ -153,8 +154,8 @@ class MeshData:
                 result.vertices = formed(result.vertices, params)
             elif kind == "symmetry":
                 result = symmetrical(result, params)
-            elif kind in ("extrude", "lathe", "sweep", "loft"):
-                raise SceneError("Extrude, Lathe, Sweep and Loft work on a line, and one of them has to be its first modifier")
+            elif kind in LINE_MODIFIERS:
+                raise SceneError("Extrude, Lathe, Sweep, Loft and Wall work on a line, and one of them has to be its first modifier")
             else:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
         return result
@@ -1840,6 +1841,9 @@ class SceneObject:
     below: str | None = None  # what is under an open Edit Poly, see edit_levels.py
     ao_map: str | None = None  # the picture made by AO Map, see ao_bake.py
     upload: dict[str, Any] | None = None  # how to make its LOD models and physics shape, see upload_models.py
+    # Width, depth and height of the hole a door or window cuts into its wall, see walls.py. It stays
+    # when the door is edited by hand, so the hole does too.
+    opening: list[float] | None = None
 
     def shown_mesh(self) -> MeshData:
         """The surface to draw, pick and export: the mesh after its modifiers."""
@@ -1902,6 +1906,9 @@ class SceneObject:
             wrong = upload_problem(self.upload)
             if wrong:
                 raise SceneError(wrong)
+        if self.opening is not None and (not isinstance(self.opening, list)
+                                         or min(_vector(self.opening, 3, "Door or window size")) <= 0.0):
+            raise SceneError("A door or window needs a size")
         if self.source_metadata is not None:
             if not isinstance(self.source_metadata, dict):
                 raise SceneError("Object source metadata must be an object")
@@ -1999,6 +2006,7 @@ class SceneObject:
             **({"below": self.below} if self.below is not None else {}),
             **({"ao_map": self.ao_map} if self.ao_map is not None else {}),
             **({"upload": dict(self.upload)} if self.upload is not None else {}),
+            **({"opening": list(self.opening)} if self.opening is not None else {}),
         }
 
     @classmethod
@@ -2034,6 +2042,7 @@ class SceneObject:
             below=data.get("below"),
             ao_map=data.get("ao_map"),
             upload=data.get("upload"),
+            opening=(list(data["opening"]) if isinstance(data.get("opening"), (list, tuple)) else data.get("opening")),
         )
         obj.validate()
         return obj
@@ -4335,6 +4344,9 @@ class Scene:
             obj = self._add_object(name, MeshData(vertices, []))
             obj.spline, obj.shape = spline, shape_record(kind, s, vertices, [])
             return obj
+        if kind in OPENINGS:
+            from .doors_windows import add
+            return add(self, kind, name, s)
         if kind == "box":
             return self.add_box(name, (s["width"], s["depth"], s["height"]),
                                 segments=(s["width_segments"], s["depth_segments"], s["height_segments"]))
@@ -4441,7 +4453,13 @@ class Scene:
             obj.spline = {**made.spline, "steps": obj.spline["steps"]}
             if self.component_object_id == object_id and len(made.mesh.vertices) != len(obj.mesh.vertices):
                 self.set_component_selection(object_id, self.selection_mode, [])
-        if made.mesh.faces == obj.mesh.faces:  # only sizes changed: textures stay as they are
+        if obj.opening is not None and kind in OPENINGS:
+            from .doors_windows import refit
+            cleared = refit(self, obj, made, kind, before)
+            obj.opening = made.opening
+            if len(made.mesh.faces) != len(obj.mesh.faces) and self.component_object_id == object_id:
+                self.set_component_selection(object_id, self.selection_mode, [])
+        elif made.mesh.faces == obj.mesh.faces:  # only sizes changed: textures stay as they are
             made.mesh.uv_maps, made.mesh.active_uv_map = obj.mesh.uv_maps, obj.mesh.active_uv_map
             made.mesh.face_material_ids = obj.mesh.face_material_ids
             made.mesh.face_smoothing = obj.mesh.face_smoothing
@@ -4462,12 +4480,12 @@ class Scene:
         that is as long as the angle in degrees.
         A copied child stays with the copy of its parent, and a group takes along what is in it.
         """
-        from .groups import with_members
         from .viewport_render import rotate_object_world, translate_object_world
+        from .walls import together
         for object_id in object_ids:
             self._object(object_id)
         asked = dict.fromkeys(object_ids)
-        sources = [self.objects[object_id] for object_id in with_members(self, asked)]
+        sources = [self.objects[object_id] for object_id in together(self, asked)]
         if not sources:
             raise SceneError("Select something to copy")
         if type(count) is not int or not 1 <= count <= 200:
@@ -4630,6 +4648,15 @@ class Scene:
                     self.delete_object(item)
             drop_empty(self)
             self._select_after_delete()
+            return
+        from .walls import together
+        fittings = together(self, [object_id])[1:]  # the doors and windows of a wall go with it
+        if any(item in self.protected_components for item in fittings):
+            raise SceneError("A door or window in this wall is protected and cannot be deleted")
+        for item in reversed(fittings):
+            if item in self.objects:
+                self.delete_object(item)
+        if object_id not in self.objects:
             return
         children = [obj.name for obj in self.objects.values() if obj.parent_id == object_id]
         if children:

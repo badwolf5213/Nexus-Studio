@@ -243,11 +243,12 @@ def radius_of(spot, center, axis) -> float:
 
 def sources(scene, object_ids) -> list[str]:
     """The objects to copy, without those that go along with another one. Refuses what cannot be moved freely."""
-    from .groups import _roots, with_members
+    from .groups import _roots
+    from .walls import together
     ids = _roots(scene, object_ids)
     if not ids:
         raise SceneError("Select something to copy")
-    for item in with_members(scene, ids):
+    for item in together(scene, ids):
         obj = scene.objects[item]
         if obj.skin_binding is not None or obj.unresolved_skin is not None or obj.collada_skin_controller is not None:
             raise SceneError(f"{obj.name} is attached to a skeleton, so Array cannot copy it")
@@ -266,16 +267,16 @@ def place(scene, obj, local) -> None:
 
 def array_objects(scene, object_ids, kind: str, directions=WORLD, **settings) -> list[list[str]]:
     """Make the copies and return their IDs, one list for every place. The originals stay where they are."""
-    from .groups import with_members
     from .mirrors import center_of
     from .viewport_render import _world_matrices
+    from .walls import together
     ids = sources(scene, object_ids)
     if not isinstance(directions, (list, tuple)) or len(directions) != 3:
         raise SceneError("Array needs three directions")
     ways = np.array([_three(way, "An Array direction") for way in directions])
     if np.abs(ways @ ways.T - np.eye(3)).max() > 1e-6:
         raise SceneError("The Array directions must stand square to each other")
-    parts = with_members(scene, ids)
+    parts = together(scene, ids)
     if kind == "path" and settings.get("path_id") in parts:
         raise SceneError("Choose another line than the one that is copied")
     places = placements(scene, center_of(scene, ids), kind, settings, ways)

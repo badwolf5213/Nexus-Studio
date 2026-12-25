@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry, upload_models, uv_layouts
+from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry, upload_models, uv_layouts, walls
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -691,6 +691,7 @@ class OperationEngine:
                 protected_before = _protected_fingerprint(self.scene)
                 laid_out = uv_layouts.before_edit(self.scene)
                 created, details = self._specs[operation_id].handler(self.scene, parameters)
+                walls.refresh(self.scene)
                 if laid_out:
                     uv_layouts.after_edit(self.scene, operation_id, laid_out)
                 made = [item for item in created if item in self.scene.objects]
@@ -873,7 +874,7 @@ class OperationEngine:
             label = self.protected_components[blocked[0]]
             raise OperationError(f"Operation rejected: protected component {label!r} cannot be modified")
         if operation_id == "delete_object":  # a group goes together with everything in it
-            targets.update(groups.with_members(self.scene, targets))
+            targets.update(walls.together(self.scene, targets))
         try:
             layers.refuse_frozen(self.scene, sorted(targets))
         except layers.LayerError as exc:
@@ -991,6 +992,8 @@ class OperationEngine:
                                    args.get("steps", splines.STEPS))
             obj.position = tuple(args.get("position", obj.position))
             obj.rotation_degrees = tuple(args.get("rotation_degrees", obj.rotation_degrees))
+            if "wall" in args:
+                walls.wall_line(scene, obj.id, **args["wall"])
             return (obj.id,), {"object_name": obj.name, "points": len(args["points"])}
 
         def set_spline_point_type(scene: Scene, args: Mapping[str, Any]):
@@ -1105,6 +1108,22 @@ class OperationEngine:
         def set_spline_steps(scene: Scene, args: Mapping[str, Any]):
             splines.set_steps(scene, args["object_id"], args["steps"])
             return (), {"object_id": args["object_id"], "steps": args["steps"]}
+
+        def wall_spline(scene: Scene, args: Mapping[str, Any]):
+            walls.wall_line(scene, **args)
+            return (), {"object_id": args["object_id"]}
+
+        def create_opening(scene: Scene, args: Mapping[str, Any]):
+            made = walls.create_opening(scene, **args)
+            return (made,), {"object_name": scene.objects[made].name, "wall_id": args["wall_id"]}
+
+        def slide_opening(scene: Scene, args: Mapping[str, Any]):
+            walls.slide_opening(scene, **args)
+            return (), {"object_id": args["object_id"], "wall_id": args["wall_id"]}
+
+        def separate_leaves(scene: Scene, args: Mapping[str, Any]):
+            made = doors_windows.separate_leaves(scene, args["object_id"])
+            return tuple(made), {"object_id": args["object_id"], "leaves": len(made)}
 
         def create_shape(scene: Scene, args: Mapping[str, Any]):
             obj = scene.add_shape(args["kind"], args["name"], args["settings"])
@@ -1999,7 +2018,7 @@ class OperationEngine:
             }
 
         def duplicate_object(scene: Scene, args: Mapping[str, Any]):
-            if scene._object(args["object_id"]).group:
+            if scene._object(args["object_id"]).group or len(walls.together(scene, [args["object_id"]])) > 1:
                 made = scene.copy_objects([args["object_id"]], 1, "move", args.get("offset", (0, 0, 0)))
                 obj = scene.objects[scene.active_object_id]
                 obj.name = args["name"]
@@ -2032,7 +2051,7 @@ class OperationEngine:
                 raise OperationError("Isolate selection contains duplicate object IDs")
             for object_id in object_ids:
                 scene._object(object_id)
-            selected = set(groups.with_members(scene, object_ids))
+            selected = set(walls.together(scene, object_ids))
             for object_id in object_ids:
                 parent_id = scene.objects[object_id].parent_id
                 while parent_id is not None:
@@ -2182,7 +2201,14 @@ class OperationEngine:
             ("create_box", {"name", "dimensions"}, set(), create_box, ()),
             ("create_plane", {"name", "width", "depth"}, set(), create_plane, ()),
             ("create_shape", {"kind", "name", "settings"}, {"position", "rotation_degrees"}, create_shape, ()),
-            ("create_spline", {"name", "points"}, {"closed", "steps", "position", "rotation_degrees"},
+            ("wall_spline", {"object_id"}, {*line_models.DEFAULTS["wall"]} - {"openings", "direction"},
+             wall_spline, ("object_id",)),
+            ("create_opening", {"wall_id", "kind", "name", "settings", "part", "along", "bottom"}, {"side"},
+             create_opening, ("wall_id",)),
+            ("slide_opening", {"object_id", "wall_id", "part", "along", "bottom"}, {"side"},
+             slide_opening, ("object_id", "wall_id")),
+            ("separate_leaves", {"object_id"}, set(), separate_leaves, ("object_id",)),
+            ("create_spline", {"name", "points"}, {"closed", "steps", "position", "rotation_degrees", "wall"},
              create_spline, ()),
             ("set_spline_point_type", {"object_id", "points", "type"}, set(), set_spline_point_type, ("object_id",)),
             ("set_spline_handles", {"object_id", "point", "incoming", "outgoing"}, {"free"},

@@ -22,6 +22,7 @@ from .deforms import DEFAULTS as DEFORMS, moved as moved_deform
 from .ffd import moved as moved_ffd
 from .symmetry import moved as moved_symmetry
 from .splines import _segment_ends, controls, curve, curves, handles, parts_of, single
+from .walls import DEFAULTS as WALL, moved as moved_wall, settings_problem as wall_problem, walled
 
 LEAST = 1e-6  # shortest height in meters
 MOST = 100_000.0
@@ -42,8 +43,9 @@ DEFAULTS = {
     # ``shapes`` are copies of picked lines: {"place": percent of the path, "shape", "scale", "angle"}
     "loft": {"shapes": [], "steps": 8, "linear": False, "smooth_section": True, "smooth_path": True, "banking": True,
              "flip": False, "cap_start": True, "cap_end": True, "mirror": False, "direction": [0.0, 0.0, 1.0]},
+    "wall": WALL,
 }
-NAMES = {"extrude": "Extrude", "lathe": "Lathe", "sweep": "Sweep", "loft": "Loft"}
+NAMES = {"extrude": "Extrude", "lathe": "Lathe", "sweep": "Sweep", "loft": "Loft", "wall": "Wall"}
 
 
 def surface_maker(obj, kind: str | None = None) -> dict | None:
@@ -59,6 +61,8 @@ def shape_problem(kind: str, values) -> str | None:
     if kind == "loft":
         from .lofts import settings_problem
         return settings_problem(values)
+    if kind == "wall":
+        return wall_problem(values)
 
     def number(value):
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
@@ -113,7 +117,7 @@ def problem(obj) -> str | None:
     if not makers:
         return f"{obj.name} is a line and has no surface. Use Extrude on it first"
     if kinds[0] not in DEFAULTS or len(makers) > 1:
-        return "Extrude, Lathe, Sweep or Loft makes the surface, so there can be only one and it has to be the first modifier"
+        return "Extrude, Lathe, Sweep, Loft or Wall makes the surface, so there can be only one and it has to be the first modifier"
     if is_flat(obj):
         return None
     name, corners = NAMES[kinds[0]], sum(len(line.points) for line in curves(obj.mesh.vertices, obj.spline))
@@ -180,7 +184,7 @@ def _make(vertices, spline: str, modifiers: str):
     stack = json.loads(modifiers)
     from .lofts import lofted
     from .sweeps import swept
-    maker = {"extrude": extruded, "lathe": lathed, "sweep": swept, "loft": lofted}[stack[0]["type"]]
+    maker = {"extrude": extruded, "lathe": lathed, "sweep": swept, "loft": lofted, "wall": walled}[stack[0]["type"]]
     mesh = maker(vertices, json.loads(spline), stack[0]["parameters"])
     return mesh.evaluated(stack[1:]) if len(stack) > 1 else mesh
 
@@ -402,7 +406,7 @@ def _triangles(flat, rings):
 def ends_stay_open(obj) -> bool:
     """Whether Cap Start and Cap End cannot work because the outlines cross."""
     maker = surface_maker(obj)
-    if is_flat(obj) or maker is None:
+    if is_flat(obj) or maker is None or maker["type"] == "wall":
         return False
     if maker["type"] == "sweep":
         from .sweeps import section_crosses
@@ -724,6 +728,8 @@ def shifted(modifiers, shift) -> list[dict]:
         elif item["type"] == "loft":
             from .lofts import moved
             item = {**item, "parameters": moved(item["parameters"], shift)}
+        elif item["type"] == "wall":
+            item = {**item, "parameters": moved_wall(item["parameters"], shift)}
         elif item["type"] in DEFORMS:
             item = {**item, "parameters": moved_deform(item["parameters"], shift)}
         elif item["type"] == "edit_poly":

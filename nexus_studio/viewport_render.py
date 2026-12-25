@@ -655,19 +655,21 @@ def project_mesh_preview_edges(scene: Scene, object_id: str, local_vertices,
     return tuple(lines)
 
 
-def drawing_point(viewport: ViewportState, width: int, height: int, x: float, y: float, normal: Vec3,
-                  through: Vec3 = (0.0, 0.0, 0.0)) -> Vec3 | None:
-    """Return where a screen point meets a plane, or ``None`` above the horizon."""
+def view_ray(viewport: ViewportState, width: int, height: int, x: float, y: float):
+    """(start, direction) of the line of sight through a screen point."""
     camera = _camera(viewport, width, height)
     across, down = x - width * 0.5, height * 0.5 - y
     if camera.perspective:
-        start = camera.position
-        ray = tuple(camera.forward[i] * camera.focal_pixels + camera.right[i] * across + camera.up[i] * down
-                    for i in range(3))
-    else:
-        start = tuple(camera.position[i] + (camera.right[i] * across + camera.up[i] * down) / camera.pixels_per_unit
-                      for i in range(3))
-        ray = camera.forward
+        return camera.position, tuple(camera.forward[i] * camera.focal_pixels + camera.right[i] * across + camera.up[i] * down
+                                      for i in range(3))
+    return tuple(camera.position[i] + (camera.right[i] * across + camera.up[i] * down) / camera.pixels_per_unit
+                 for i in range(3)), camera.forward
+
+
+def drawing_point(viewport: ViewportState, width: int, height: int, x: float, y: float, normal: Vec3,
+                  through: Vec3 = (0.0, 0.0, 0.0)) -> Vec3 | None:
+    """Return where a screen point meets a plane, or ``None`` above the horizon."""
+    camera, (start, ray) = _camera(viewport, width, height), view_ray(viewport, width, height, x, y)
     toward = _dot(ray, normal)
     if abs(toward) < 1e-9:
         return None

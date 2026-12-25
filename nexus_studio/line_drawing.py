@@ -66,7 +66,8 @@ class LinePen:
         if closed and not self.can_close():
             return False
         middle = [(min(p[0][i] for p in points) + max(p[0][i] for p in points)) / 2 for i in range(2)]
-        plain = self.window.line_click_type.currentData()
+        wall = self.drawing.kind == "wall"
+        plain = "corner" if wall else self.window.line_click_type.currentData()
         described = []
         for (x, y), handle in points:
             x, y = x - middle[0], y - middle[1]
@@ -74,14 +75,15 @@ class LinePen:
             described.append(((x, y, 0.0), "bezier" if handle else plain,
                               (x - dx, y - dy, 0.0), (x + dx, y + dy, 0.0)))
         right, up, _normal, turn = frame
-        name, generated = self.window._new_shape_name("line")
+        name, generated = self.window._new_shape_name("wall" if wall else "line")
         result = self.window._run("create_spline", {
             "name": name, "points": described, "closed": closed, "rotation_degrees": turn,
+            **({"wall": self.window.wall_box.settings()} if wall else {}),
             "position": tuple(right[i] * middle[0] + up[i] * middle[1] for i in range(3))})
         if result is None:
             return False
         if generated:
-            self.window._advance_shape_name("line")
+            self.window._advance_shape_name("wall" if wall else "line")
         self.reset()
         self._tell()
         return True
@@ -92,6 +94,10 @@ class LinePen:
         from .shape_drawing import drawing_frame
         if self.frame is None:
             self.frame = drawing_frame(canvas.state)
+            if self.drawing.kind == "wall" and abs(self.frame[2][2]) < 0.5:
+                self.frame = None
+                self.window.statusBar().showMessage("Draw walls in the Perspective or Top view.", 6000)
+                return
         if self.can_close() and self._near_first(canvas, point):
             self.held = "close"
             self._show()
@@ -191,9 +197,10 @@ class LinePen:
         right, up = self.frame[:2]
         return tuple(right[i] * spot[0] + up[i] * spot[1] for i in range(3))
 
-    def _screen(self, canvas, spot):
+    def _screen(self, canvas, spot, level: float = 0.0):
         from .shape_drawing import _size
-        found = project_world_point(canvas.state, *_size(canvas), self._world(spot))
+        place = tuple(value + level * way for value, way in zip(self._world(spot), self.frame[2]))
+        found = project_world_point(canvas.state, *_size(canvas), place)
         return found[0] if found else None
 
     def _near_first(self, canvas, point) -> bool:
@@ -205,13 +212,14 @@ class LinePen:
 
     def _tell(self):
         self.window._refresh_tool_row()
-        if self.drawing.kind == "line":
+        if self.drawing.penned:
             self.window.statusBar().showMessage(self.hint())
         self._show()
 
     def hint(self) -> str:
         if not self.points:
-            return "Line: click to place the first point"
+            return ("Wall: click to place the first corner" if self.drawing.kind == "wall" else
+                    "Line: click to place the first point")
         if len(self.points) < 2:
             return "Click for a corner, or press and drag for a curve"
         end = "right-click or Done to finish"
@@ -219,7 +227,7 @@ class LinePen:
 
     def readout(self) -> str:
         if self.cursor == "close" or self.held == "close":
-            return "Click to close the line"
+            return "Click to close the room" if self.drawing.kind == "wall" else "Click to close the line"
         if self.held or not self.points or self.cursor is None:
             return ""
         start = self.points[-1][0]
@@ -230,7 +238,8 @@ class LinePen:
     def draw(self, painter, canvas):
         if not self.points:
             return
-        plain = self.window.line_click_type.currentData()
+        wall = self.drawing.kind == "wall"
+        plain = "corner" if wall else self.window.line_click_type.currentData()
         closing = "close" in (self.cursor, self.held)
         shown = list(self.points)
         if not self.held and not closing and self.cursor is not None:
@@ -248,6 +257,10 @@ class LinePen:
             for first, second in zip(spots, spots[1:]):
                 if first and second:
                     painter.drawLine(QPointF(*first), QPointF(*second))
+            if wall:
+                from .wall_tools import draw_wall
+                draw_wall(painter, lambda spot, level: self._screen(canvas, spot, level), line.points, closing,
+                          self.window.wall_box.settings(), 1.0 if self.frame[2][2] > 0.0 else -1.0)
         for index, (spot, _handle) in enumerate(self.points):
             place = self._screen(canvas, spot)
             if place is None:

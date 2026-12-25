@@ -58,7 +58,7 @@ from .shapes import SHAPES, shape_name
 from .attach_tools import AttachTools
 from .axis_tools import AxisTools
 from .group_tools import GroupTools
-from .groups import contents_of, selection_target, selection_targets, surfaces_of, with_members
+from .groups import contents_of, selection_target, selection_targets, surfaces_of
 from .line_models import is_flat, surface_maker
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
@@ -84,6 +84,8 @@ from .smoothing_tools import SmoothingPanel, SmoothingTools
 from .layer_tools import LayerPanel
 from .layers import frozen_object_ids, how_to_unfreeze, layer_of
 from .line_tools import LinePanel, LineTools, line_weights
+from .wall_tools import WallBox, WallPanel
+from .walls import shown_scene as with_openings, together
 from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box, font_box
 from .soft_selection import (
     SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
@@ -1060,7 +1062,7 @@ class ViewportCanvas(QOpenGLWidget):
             self.window.shape_drawing.step_back()
             event.accept()
             return
-        if self.window.shape_drawing.kind == "line" and self.window.shape_drawing.pen.points:
+        if self.window.shape_drawing.penned and self.window.shape_drawing.pen.points:
             if event.key() == Qt.Key.Key_Backspace:
                 self.window.shape_drawing.pen.undo_point()
                 event.accept()
@@ -1807,7 +1809,7 @@ class NexusMainWindow(QMainWindow):
 
     def _drawn_scene(self):
         """The scene as the views show it, with stand-ins for models that are being previewed."""
-        return self.lod_tools.shown_scene(self.ready_made_weights.shown_scene(self.scene))
+        return self.lod_tools.shown_scene(self.ready_made_weights.shown_scene(with_openings(self.scene)))
 
     def _gpu_geometry_for(self, viewport: ViewportState):
         selection_signature = (
@@ -3527,6 +3529,8 @@ class NexusMainWindow(QMainWindow):
         spline_grid.addWidget(QLabel("Font"), 7, 0)
         spline_grid.addWidget(self.line_font, 7, 1)
         layout.addWidget(CollapsibleSection.from_group(splines, expanded=True))
+        self.wall_box = WallBox(self)
+        layout.addWidget(CollapsibleSection.from_group(self.wall_box, expanded=True))
         line_group = QGroupBox("Straight Tube")
         line_form = QFormLayout(line_group)
         self.line_start = [self._number(0.0) for _ in range(3)]
@@ -3612,6 +3616,7 @@ class NexusMainWindow(QMainWindow):
         self.settings.setValue("standalone/display_unit", new_unit)
         self._schedule_session_save()
         self.dimensions_label.setText(f"Dimensions ({new_unit})")
+        self.wall_box.show_unit()
         self.face_distance_label.setText(f"Extrude distance ({new_unit})")
         self.inset_amount_label.setText(f"Inset amount ({new_unit})")
         self.weld_distance_label.setText(f"Weld distance ({new_unit})")
@@ -3703,13 +3708,14 @@ class NexusMainWindow(QMainWindow):
             widget.setEnabled(enabled and modifier["type"] in kind.split())
         self.sweep_panel.refresh()
         self.loft_panel.refresh()
+        self.wall_panel.refresh()
         self.deform_panel.refresh()
         self.symmetry_panel.refresh()
         self.ffd_panel.refresh()
         self.modifier_form.setRowVisible(self.edit_poly_note, chosen is not None and chosen["type"] == "edit_poly")
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
-        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "symmetry", "ffd", *DEFORMS))  # these work at once
+        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "wall", "symmetry", "ffd", *DEFORMS))  # these work at once
         if self.drag_tools.tool in (*DEFORMS, "symmetry", "ffd"):  # another one of the same kind may be chosen now
             self._refresh_tool_row()
         if modifier is None:
@@ -3776,6 +3782,12 @@ class NexusMainWindow(QMainWindow):
                 self._run("sweep_spline", {"object_id": obj.id})
             else:
                 self.report_error("This line already has Sweep. Choose it in the list above to change it.")
+            return
+        if kind == "wall":
+            if surface_maker(obj, "wall") is None:
+                self._run("wall_spline", {"object_id": obj.id})
+            else:
+                self.report_error("This line already is a Wall. Choose it in the list above to change it.")
             return
         if kind == "loft":
             if surface_maker(obj, "loft") is None:
@@ -3884,7 +3896,7 @@ class NexusMainWindow(QMainWindow):
                              *((label, kind) for kind, label in DEFORM_NAMES.items()), ("FFD (cage)", "ffd"),
                              ("Extrude (lines)", "extrude"),
                              ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep"),
-                             ("Loft (lines)", "loft")):
+                             ("Loft (lines)", "loft"), ("Wall (lines)", "wall")):
             self.modifier_type.addItem(label, value)
         add_row.addWidget(self.modifier_type, 1)
         add_modifier = QPushButton("Add")
@@ -3982,6 +3994,8 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.sweep_panel)
         self.loft_panel = LoftPanel(self)
         modifier_form.addRow(self.loft_panel)
+        self.wall_panel = WallPanel(self)
+        modifier_form.addRow(self.wall_panel)
         self.deform_panel = DeformPanel(self)
         modifier_form.addRow(self.deform_panel)
         self.symmetry_panel = SymmetryPanel(self)
@@ -3994,7 +4008,7 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.edit_poly_note)
         self.modifier_form = modifier_form
         kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
-                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), tuple(DEFORMS),
+                 ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), ("wall",), tuple(DEFORMS),
                  ("symmetry",), ("ffd",))
         self.modifier_rows = tuple(enumerate(kinds))
         modifier_layout.addLayout(modifier_form)
@@ -9786,7 +9800,7 @@ class NexusMainWindow(QMainWindow):
                 or self.selection_mode.currentData() != self.scene.selection_mode
                 or self.scene.active_object_id not in self.scene.selected_object_ids):
             return None
-        if self.attach_tools.on or self.measuring.on or self.picture_tools.on or self.drag_tools.tool or self.shape_sizer.on and self.shape_sizer.settings() is not None:
+        if self.attach_tools.on or self.measuring.on or self.picture_tools.on or self.drag_tools.tool or self.shape_sizer.on and self.shape_sizer.shown() is not None:
             return None
         tool = self.transform_tool.currentData()
         if tool in {"move", "rotate", "scale"}:
@@ -10260,7 +10274,7 @@ class NexusMainWindow(QMainWindow):
     def _show_originals(self, drag):
         """While a copy is dragged, stand-ins show the originals where they were."""
         if not drag["stand_ins"]:
-            ids = with_members(self.scene, self.scene.selected_object_ids)
+            ids = together(self.scene, self.scene.selected_object_ids)
             for object_id in ids:
                 twin = copy.copy(self.scene.objects[object_id])
                 twin.id = str(uuid.uuid4())
@@ -10927,6 +10941,8 @@ class NexusMainWindow(QMainWindow):
         if obj.group:
             count = len(contents_of(self.scene, [object_id]))
             question = f"Delete the group {obj.name!r} and the {count} object{'' if count == 1 else 's'} in it?"
+        elif surface_maker(obj, "wall") is not None and len(together(self.scene, [object_id])) > 1:
+            question = f"Delete {obj.name!r} with its doors and windows?"
         if QMessageBox.question(self, "Delete Object", question) == QMessageBox.StandardButton.Yes:
             self._run("delete_object", {"object_id": object_id})
 
@@ -10953,6 +10969,8 @@ class NexusMainWindow(QMainWindow):
             menu.addAction("Lathe", lambda: self._line_tool(object_id, "lathe"))
             menu.addAction("Sweep", lambda: self._line_tool(object_id, "sweep"))
             menu.addAction("Loft", lambda: self._line_tool(object_id, "loft"))
+            if surface_maker(obj, "wall") is None:
+                menu.addAction("Wall", lambda: self._run("wall_spline", {"object_id": object_id}))
             if "parts" in obj.spline:
                 menu.addAction("Separate Lines", lambda: self._run("separate_pieces", {"object_id": object_id}))
             if not is_flat(obj):
@@ -11564,7 +11582,7 @@ class NexusMainWindow(QMainWindow):
         """Return the name for a new shape and whether Nexus made it up."""
         entered = self.create_name.text().strip() or "Object"
         # A name Nexus made up in an earlier session is not one the user chose.
-        made_up = re.fullmatch(rf"({'|'.join(map(shape_name, (*SHAPES, 'line')))})_\d{{3,}}", entered, re.IGNORECASE)
+        made_up = re.fullmatch(rf"({'|'.join(map(shape_name, (*SHAPES, 'line', 'wall')))})_\d{{3,}}", entered, re.IGNORECASE)
         if entered not in ("Object", self._last_generated_create_name) and not made_up:
             return entered, False
         taken = {obj.name for obj in self.scene.objects.values()}
@@ -12834,7 +12852,7 @@ class NexusMainWindow(QMainWindow):
             self.report_error(str(exc))
 
     def undo(self):
-        if self.shape_drawing.kind == "line" and self.shape_drawing.pen.points:
+        if self.shape_drawing.penned and self.shape_drawing.pen.points:
             self.shape_drawing.pen.undo_point()
             return
         if self.drag_tools.cutter.undo_point():

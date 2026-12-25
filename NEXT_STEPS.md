@@ -57,6 +57,18 @@ FFD is a modifier type of its own: `ffd.py` has the math and `ffd_tools.py` the 
 
 Edit Poly is in `edit_levels.py`. The tools always change `SceneObject.mesh`, so an object is opened at one level: the open Edit Poly lives in the usual fields, and what is under it is packed as text in `SceneObject.below`. Every other Edit Poly is a modifier in `modifiers`. Use `edit_levels.stack(obj)` for all modifiers of an object; `obj.modifiers` only has the ones above the open level. `shown_mesh()` is the finished model at every level. Clicking a row opens its level through the `open_modifier` operation, which is an undo step. Each edited point is tied to the nearest spot on the model below, turns with it and keeps its distance. Differences from 3ds Max: a change below that leaves another number of points is refused instead of spoiling the edits, and there is no Show End Result switch.
 
+## Walls, doors and windows (2026-12-25)
+
+Wall is the fifth first modifier of a line. `walls.py` has the math and the links, `doors_windows.py` the door and window models, and `wall_tools.py` the box in the Create tab, the placing and the Wall settings. No Qt in the first two.
+
+A door or window is a starter shape (`OPENINGS` in `shapes.py`) that is a child of its wall. `SceneObject.opening` holds the size of its hole and stays when the door is edited by hand. After every operation `walls.refresh` works out the holes and stores them in the Wall settings, so a wall can be built from its own numbers. While something is dragged, `walls.shown_scene` gives the views a copy of the wall instead; the scene itself must not change then, or undo refuses.
+
+`walls.together` lists what is copied, deleted and isolated along with an object: the doors and windows of a wall and the leaves of a door. Unlike in 3ds Max, deleting a wall deletes its doors and windows too.
+
+Openings are rectangles. Walls are upright and equally high everywhere. Two walls that meet as separate objects run into each other; draw rooms as one line for clean corners.
+
+Not there yet: stairs, railings, roofs, gables, round-topped openings, and joining separate walls.
+
 ## LOD models, physics shapes and land impact (2026-12-25)
 
 `simplify.py` takes triangles out of a model, `upload_models.py` makes the versions, the estimate and the files, and `lod_tools.py` is the LOD and Physics box in the Utilities tab. No Qt in the first two. The project keeps only the settings (`SceneObject.upload`); the models are made again at every export, so they never lag behind.
