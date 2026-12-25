@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
+from . import arrays, cuts, deforms, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -1067,6 +1067,9 @@ class OperationEngine:
 
         def symmetry_object(scene: Scene, args: Mapping[str, Any]):
             return (), {"object_id": args["object_id"], "modifier_id": symmetry.symmetry_object(scene, **args)}
+
+        def ffd_object(scene: Scene, args: Mapping[str, Any]):
+            return (), {"object_id": args["object_id"], "modifier_id": ffd.ffd_object(scene, **args)}
 
         def mirror_objects(scene: Scene, args: Mapping[str, Any]):
             before = set(scene.objects)
@@ -2178,6 +2181,8 @@ class OperationEngine:
              deform_object, ("object_id",)),
             ("symmetry_object", {"object_id"}, {"modifier_id", "new", "align", "enabled", "axis", "flip", "slice", "weld",
                                                 "threshold", "center"}, symmetry_object, ("object_id",)),
+            ("ffd_object", {"object_id"}, {"size", "modifier_id", "new", "offsets", "reset", "outside", "enabled"},
+             ffd_object, ("object_id",)),
             ("mirror_objects", {"object_ids"}, {"axis", "offset", "clone", "directions", "center"}, mirror_objects, ()),
             ("array_objects", {"object_ids", "kind"},
              {"directions", *(name for values in arrays.DEFAULTS.values() for name in values)}, array_objects, ()),

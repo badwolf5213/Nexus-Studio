@@ -19,6 +19,7 @@ import uuid
 import numpy as np
 
 from .deforms import DEFAULTS as DEFORMS, moved as moved_deform
+from .ffd import moved as moved_ffd
 from .symmetry import moved as moved_symmetry
 from .splines import _segment_ends, controls, curve, curves, handles, parts_of, single
 
@@ -725,6 +726,8 @@ def shifted(modifiers, shift) -> list[dict]:
             item = {**item, "parameters": moved(item["parameters"], shift)}
         elif item["type"] in DEFORMS:
             item = {**item, "parameters": moved_deform(item["parameters"], shift)}
+        elif item["type"] == "ffd":
+            item = {**item, "parameters": moved_ffd(item["parameters"], shift)}
         elif item["type"] == "symmetry":
             item = {**item, "parameters": moved_symmetry(item["parameters"], shift)}
         elif item["type"] == "extrude":

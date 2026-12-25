@@ -1,5 +1,14 @@
 # Test results
 
+## FFD (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,173 run, 1,173 passed, 0 failed, 0 skipped**. 12 tests are new, in `test_ffd.py`.
+- All three sizes: a new cage changes nothing, and moving or doubling the whole cage moves or doubles the model exactly. Points outside the box, flat models, models made from lines, saving, undo, refused values and a pivot that moves, turns or changes size.
+- Simulated clicks, Ctrl + clicks, dragging a point, an arrow and a selection box, Escape, Reset, the menus and the Modify tab.
+- The cage, its points and the button row were checked by eye in a hidden picture, and Noise as well.
+
+Nobody has tried this in the running app yet.
+
 ## Modifier list and Noise (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,161 run, 1,161 passed, 0 failed, 0 skipped**. 14 tests are new, in `test_modifier_list.py` and `test_noise.py`.

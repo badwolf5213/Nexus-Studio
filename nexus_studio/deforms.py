@@ -211,6 +211,20 @@ def _placed(points, settings, align: str) -> list[float]:
     return (spot @ _frame(settings)).tolist()
 
 
+def refusal(obj, name: str) -> str | None:
+    """Why a modifier that moves points cannot be put on this object, or ``None``."""
+    from .line_models import is_flat
+    if obj.group:
+        return f"Open the group and select an object in it first. {name} works on one object"
+    if is_flat(obj):
+        return f"{obj.name} is a line and has no surface yet. Use Extrude, Lathe, Sweep or Loft on it first"
+    if obj.skin_binding is not None or obj.unresolved_skin is not None or obj.collada_skin_controller is not None:
+        return f"{obj.name} is attached to a skeleton, so {name} cannot change its form"
+    if obj.cloth_settings is not None:
+        return f"{obj.name} is cloth. Use {name} before turning an object into cloth"
+    return None
+
+
 def deform_object(scene, object_id: str, kind: str, modifier_id: str | None = None, new: bool = False,
                   align: str | None = None, **settings) -> str:
     """Add one of these modifiers, or change one. Returns its ID.
@@ -218,20 +232,14 @@ def deform_object(scene, object_id: str, kind: str, modifier_id: str | None = No
     Without ``modifier_id`` the last one of this kind is changed. ``align`` puts the center at the
     ``min`` or ``max`` end of the axis or in its ``center``.
     """
-    from .line_models import is_flat
     from .scene import SceneError
     obj = scene._object(object_id)
     if kind not in DEFAULTS:
         raise SceneError("Choose bend, twist, taper, stretch or noise")
     name = NAMES[kind]
-    if obj.group:
-        raise SceneError(f"Open the group and select an object in it first. {name} works on one object")
-    if is_flat(obj):
-        raise SceneError(f"{obj.name} is a line and has no surface yet. Use Extrude, Lathe, Sweep or Loft on it first")
-    if obj.skin_binding is not None or obj.unresolved_skin is not None or obj.collada_skin_controller is not None:
-        raise SceneError(f"{obj.name} is attached to a skeleton, so {name} cannot change its form")
-    if obj.cloth_settings is not None:
-        raise SceneError(f"{obj.name} is cloth. Use {name} before turning an object into cloth")
+    reason = refusal(obj, name)
+    if reason:
+        raise SceneError(reason)
     if align not in (None, "min", "center", "max"):
         raise SceneError("Put the center at min, center or max")
     unknown = set(settings) - (set(DEFAULTS[kind]) - {"turn"})

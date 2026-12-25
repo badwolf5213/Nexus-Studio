@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 551 |
+| Done | 553 |
 | 🟡 Partly | 113 |
 | 🟠 Wrong | 0 |
-| Missing | 742 |
+| Missing | 740 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -657,7 +657,7 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] Randomize
 - [x] Noise displacement
 - [ ] Texture displacement
-- [ ] Lattice deformation
+- [x] Lattice deformation
 - [ ] Curve deformation
 - [ ] Surface deformation
 - [ ] Mesh deformation
@@ -800,7 +800,7 @@ This should be a core architectural feature of Nexus Studio if professional mode
 - [x] Simple Deform
 - [ ] Displace
 - [ ] Curve
-- [ ] Lattice
+- [x] Lattice
 - [ ] Screw
 - [ ] Skin
 - [ ] Wireframe
@@ -1798,7 +1798,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 32 | Apply transformations | 🔴 | ❌ Missing |
 | 33 | Negative scale normal correction | 🔴 | ✅ Done |
 | 34 | Live mirror with center clipping | 🔴 | 🟡 Partly: a modifier that joins the middle, no clipping |
-| 35 | Non-destructive modifier stack | 🟠 | 🟡 Partly: a list to click through with collapse; no Edit Poly or FFD yet |
+| 35 | Non-destructive modifier stack | 🟠 | 🟡 Partly: a list to click through with collapse; no Edit Poly yet |
 | 36 | Non-destructive Boolean operations | 🟠 | ❌ Missing |
 | 37 | Edge creasing | 🟠 | ❌ Missing |
 | 38 | Weighted normals | 🟠 | ❌ Missing |

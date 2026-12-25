@@ -23,6 +23,7 @@ from .rigging import (
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
 from .deforms import DEFAULTS as DEFORMS, deformed, settings_problem as deform_problem
+from .ffd import DEFAULTS as FFD, formed, settings_problem as ffd_problem
 from .line_models import DEFAULTS as LINE_MODIFIERS, shape_problem
 from .symmetry import DEFAULTS as SYMMETRY, settings_problem as symmetry_problem, symmetrical
 from .layers import MAIN, MOST as MOST_LAYERS, Layer, LayerError, frozen_object_ids
@@ -142,6 +143,8 @@ class MeshData:
                     result.subdivide_catmull_clark()
             elif kind in DEFORMS:
                 result.vertices = deformed(result.vertices, kind, params)
+            elif kind == "ffd":
+                result.vertices = formed(result.vertices, params)
             elif kind == "symmetry":
                 result = symmetrical(result, params)
             elif kind in ("extrude", "lathe", "sweep", "loft"):
@@ -1726,6 +1729,7 @@ _MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
     **LINE_MODIFIERS,
     **DEFORMS,
     **SYMMETRY,
+    **FFD,
 }
 
 
@@ -1774,6 +1778,10 @@ def validate_modifiers(modifiers: Any) -> None:
                 raise SceneError(wrong)
         elif kind in DEFORMS:
             wrong = deform_problem(kind, parameters)
+            if wrong:
+                raise SceneError(wrong)
+        elif kind in FFD:
+            wrong = ffd_problem(parameters)
             if wrong:
                 raise SceneError(wrong)
         elif kind in SYMMETRY:

@@ -20,6 +20,7 @@ from .array_tools import TIP as ARRAY_TIP, ArrayTool
 from .cut_tools import TIP as CUT_TIP, CutTool
 from .deform_tools import TIPS as DEFORM_TIPS, WORDS as DEFORM_WORDS, DeformHandles
 from .deforms import NAMES as DEFORMS
+from .ffd_tools import TIP as FFD_TIP, FfdTool
 from .groups import selection_target
 from .line_corners import corners, largest, round_corners
 from .line_models import LEAST, lathe_places, surface_maker, with_maker
@@ -76,6 +77,8 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
                "Drag the Offset square to move the result. Done keeps it, Cancel takes it back."),
     "symmetry": ("Symmetry", "object", SYMMETRY_TIP,
                  "Drag the Mirror square to move the mirror. Then edit the points of one half; the other half follows."),
+    "ffd": ("FFD", "object", FFD_TIP, "Drag a control point. Ctrl + click chooses more of them, and dragging over an empty "
+                                      "spot chooses all points inside the box."),
     "array": ("Array", "object", ARRAY_TIP, "Drag the orange squares. Done keeps the copies, Cancel takes them back."),
 }
 MIRRORS = ("mirror", "symmetry")
@@ -88,7 +91,7 @@ _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline":
           "fillet": "Radius", "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide",
           "offset": "Offset", "plane": "Mirror",
           "place": "Place", "loft_size": "Size", "loft_angle": "Angle"}
-CLICKING = ("target", "cut", "paint")  # these have no handles of their own
+CLICKING = ("target", "cut", "paint", "ffd")  # these have no handles of their own
 _ARROWS = ("extrude", "height", "amount")
 
 
@@ -109,6 +112,7 @@ class DragTools:
         self.cutter = CutTool(window)
         self.painter = PaintTool(window)
         self.deforms = DeformHandles(window)
+        self.ffd = FfdTool(window)
         self.mirror = MirrorTool(window)
         self.symmetry = SymmetryHandles(window)
         self.array = ArrayTool(window)
@@ -127,7 +131,7 @@ class DragTools:
             return obj is not None and (obj.spline is None) == (tool == "target")
         if tool in ("mirror", "array"):
             return bool(self.mirror.selected())
-        if tool in DEFORMS or tool == "symmetry":
+        if tool in DEFORMS or tool in ("symmetry", "ffd"):
             return self.deforms.model() is not None
         return tool not in _FOR_LINES or self._line() is not None
 
@@ -150,6 +154,9 @@ class DragTools:
             return
         if wanted == "symmetry":
             self.start_symmetry()
+            return
+        if wanted == "ffd":
+            self.start_ffd()
             return
         if wanted == "mirror":
             if self.window.scene.selection_mode != "object":
@@ -194,6 +201,25 @@ class DragTools:
         self.set_tool(kind)
         if said.startswith("This model has few"):  # that matters more than what to drag
             window.statusBar().showMessage(said, 12000)
+
+    def start_ffd(self, size: int | None = None, new: bool = False):
+        """Show the control points, and put FFD on the selected model when it has none of this size yet."""
+        window = self.window
+        window._leave_view_tools()
+        if window.scene.selection_mode != "object":
+            window.set_edit_level("object")
+        self.set_tool(None)
+        item = None if new else self.ffd.item(size)
+        if item is None or not item["enabled"]:
+            wanted = {"object_id": window.scene.active_object_id, **(
+                {"new": True, "size": size or 2} if item is None else {"modifier_id": item["id"]})}
+            result = window._run("ffd_object", wanted) if self.deforms.model() is not None else None
+            if result is None:
+                return
+            self.deforms.choose(result.details["modifier_id"])
+        else:
+            self.deforms.choose(item["id"])
+        self.set_tool("ffd")
 
     def start_symmetry(self, new: bool = False):
         """Show the mirror, and put Symmetry on the selected model when it has none yet."""
@@ -413,9 +439,12 @@ class DragTools:
         self.weld.clear()
         self.cutter.clear()
         self.painter.stop()
+        self.ffd.clear()
         self.tool, self._last = tool, None
         if tool == "paint":
             self.painter.start()
+        if tool == "ffd":
+            self.ffd.refresh()
         for canvas in self.window._canvases.values():
             canvas._edit_gizmos.hover = None
             canvas._edit_gizmos._plain_cursor()
@@ -424,6 +453,7 @@ class DragTools:
             self.window.statusBar().showMessage(TOOLS[tool][3], 10000)
         self.window.deform_panel.refresh()
         self.window.symmetry_panel.refresh()
+        self.window.ffd_panel.refresh()
 
     def set_separate(self, on: bool):
         self.separate, self._last = bool(on), None
@@ -435,7 +465,10 @@ class DragTools:
             self.set_tool(None)
         if self.tool in DEFORMS and self.deforms.item(self.tool) is None:  # undone, removed, or another model
             self.set_tool(None)
+        if self.tool == "ffd":
+            self.ffd.refresh()
         if (self.tool == "symmetry" and self.symmetry.item() is None
+                or self.tool == "ffd" and self.ffd.item() is None
                 or self.tool == "mirror" and self.mirror.finished()
                 or self.tool == "array" and self.array.finished()):
             self.set_tool(None)
@@ -456,7 +489,7 @@ class DragTools:
         if self.tool == "mirror":
             made = self.mirror.state["made"] if self.mirror.state else []
             return self.window.scene.objects.get(made[0]) if made else None, [0]
-        if self.tool in DEFORMS or self.tool == "symmetry":
+        if self.tool in DEFORMS or self.tool in ("symmetry", "ffd"):
             return self.deforms.model(), [0]
         scene = self.window.scene
         obj = scene.objects.get(scene.component_object_id)
@@ -617,6 +650,11 @@ class DragTools:
             if self.painter.stroke is not None or sizing and used:
                 self.drag = {"canvas": canvas, "what": "paint", "moving": False}
             return used
+        if self.tool == "ffd":
+            used = self.ffd.press(canvas, point, sizing)
+            if self.ffd.drag is not None:
+                self.drag = {"canvas": canvas, "what": "ffd", "moving": False}
+            return used
         if self.tool == "target":
             used = self.weld.press(canvas, point)
             if self.weld.start is not None:
@@ -670,6 +708,8 @@ class DragTools:
             self.cutter.hover(canvas, point)
         elif self.tool == "paint" and not self.window.rotate_view_action.isChecked():
             self.painter.hover(canvas, point)
+        elif self.tool == "ffd" and not self.window.rotate_view_action.isChecked():
+            self.ffd.hover(canvas, point)
 
     def _begin(self, canvas, what, point, on_handle) -> bool:
         window = self.window
@@ -819,7 +859,7 @@ class DragTools:
     def move(self, point: QPointF):
         drag, window = self.drag, self.window
         if drag["what"] in CLICKING:
-            (self.weld if drag["what"] == "target" else self.painter).move(point)
+            self._own(drag["what"]).move(point)
             return
         if not drag["moving"]:
             away = point - drag["start"]
@@ -906,6 +946,10 @@ class DragTools:
             return self.drag["what"] == "loft_size"
         return next(item for item in self.drag["modifiers"] if item["type"] == "sweep")["parameters"]["section"] == CUSTOM
 
+    def _own(self, tool: str):
+        """What looks after the mouse for one of the ``CLICKING`` tools."""
+        return {"cut": self.cutter, "paint": self.painter, "target": self.weld, "ffd": self.ffd}[tool]
+
     def _restore(self):
         self.drag["object"].mesh, self.drag["object"].modifiers = self.drag["shown"], self.drag["modifiers"]
         self.drag["object"].spline = self.drag["spline"]
@@ -921,7 +965,7 @@ class DragTools:
         drag, window = self.drag, self.window
         if drag["what"] in CLICKING:
             self.drag = None
-            (self.weld if drag["what"] == "target" else self.painter).finish()
+            self._own(drag["what"]).finish()
             return
         self._restore()
         if drag["what"] == "offset":
@@ -965,8 +1009,8 @@ class DragTools:
             return False
         if self.drag["what"] == "target":
             self.weld.clear()
-        elif self.drag["what"] == "paint":
-            self.painter.cancel()
+        elif self.drag["what"] in ("paint", "ffd"):
+            self._own(self.drag["what"]).cancel()
         else:
             self._restore()
         self.drag = None
@@ -1022,7 +1066,7 @@ class DragTools:
         if self.tool == "array":
             self.array.draw(painter, canvas, drag)
         if self.tool in CLICKING:
-            {"cut": self.cutter, "paint": self.painter, "target": self.weld}[self.tool].draw(painter, canvas, pill)
+            self._own(self.tool).draw(painter, canvas, pill)
             return
         if drag is not None:
             if drag["moving"] and drag["canvas"] is canvas:

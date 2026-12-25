@@ -53,6 +53,8 @@ Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab set
 
 Noise is a fifth kind in `deforms.py`, so it shares the panel, handles and pivot rules of Bend; `axis` and the limits are there but not used. The math is in `noise.py`. Differences from 3ds Max: no animation, and Strength is the most a point can move.
 
+FFD is a modifier type of its own: `ffd.py` has the math and `ffd_tools.py` the control points, which are chosen and dragged there and not through the handles of `drag_tools.py`. The cage is fitted when it is added, reset or gets another size. Differences from 3ds Max: a click in a flat view also takes the control points behind it, the cage itself cannot be moved, and the FFD box with other numbers of points and the cylinder are missing.
+
 ## Cut and Paint (2026-12-24)
 
 `cuts.py` follows a straight line on the screen from polygon to polygon (`Surface.follow`) and then divides the polygons without needing the view (`cut`); `cut_tools.py` has the clicks. A line may be continued after the view is turned, so it can run around a model. Differences from 3ds Max: the whole line is cut at once, as one undo step, when it is finished; a loose end inside a polygon is left out instead of being joined to a corner; and a closed line inside one polygon gets two extra edges, because a polygon cannot have a hole. A line that crosses itself inside one polygon is refused. Missing: QuickSlice, Slice Plane, and cutting through to the back.

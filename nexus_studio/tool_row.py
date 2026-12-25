@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from .array_tools import TIP as ARRAY_TIP, TIPS as ARRAY_TIPS, ArrayPanel
 from .arrays import KINDS as ARRAYS, MAX_COPIES
 from .deforms import NAMES as DEFORMS
+from .ffd import NAMES as CAGES
 from .drag_tools import MIRRORS, TOOLS
 from .line_models import surface_maker
 from .line_tools import BREAK_TIP, POINT_TYPES, TOUCHING_TIP, TRIM_TIP, WELD_TIP
@@ -152,7 +153,7 @@ class ToolRow(QWidget):
                                    SelectPanel(window))
         layout.addWidget(self.select)
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
-                      for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS and tool not in MIRRORS and tool != "array"}
+                      for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS and tool not in MIRRORS and tool not in ("array", "ffd")}
         self.deform = QToolButton()
         self.deform.setToolTip("Bend, Twist, Taper, Stretch or roughen the whole model. You can change or remove it later")
         self.deform.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -162,6 +163,10 @@ class ToolRow(QWidget):
             made = menu.addAction(label, lambda chosen=tool: self._deform(chosen))
             made.setToolTip(TOOLS[tool][2])
             made.setCheckable(True)
+        menu.addSeparator()
+        for size, label in CAGES.items():
+            menu.addAction(label, lambda chosen=size: (window.drag_tools.start_ffd(chosen), self.refresh())).setToolTip(
+                f"{TOOLS['ffd'][2]}. This one has {size} points along each side")
         self.deform.setMenu(menu)
         layout.addWidget(self.deform)
         self.deform_axis = QToolButton()
@@ -174,6 +179,8 @@ class ToolRow(QWidget):
         layout.addWidget(self.deform_axis)
         self.deform_limit = button("Limit Effect", "Change only the part between two orange squares. The rest follows "
                                    "without changing its form", self._toggle_limit)
+        self.ffd_reset = button("Reset", "Put all control points back, in a cage that fits the model",
+                                lambda: window.drag_tools.ffd.change(reset=True), checkable=False)
         self.mirror = QToolButton()
         self.mirror.setToolTip("Flip what is selected, or keep both halves of a model the same")
         self.mirror.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -572,9 +579,12 @@ class ToolRow(QWidget):
         item = tools.deforms.item(tools.tool)
         fits = whole and tools.fits("bend")
         self.deform.setVisible(whole and not window.shape_drawing.active and (fits or not line_chosen)
-                               and (tools.tool is None or item is not None))
+                               and (tools.tool in (None, "ffd") or item is not None))
         self.deform.setEnabled(fits)
-        self.deform.setText(DEFORMS[tools.tool] if item is not None else "Deform")
+        caged = tools.ffd.item() if tools.tool == "ffd" else None
+        self.deform.setText(DEFORMS[tools.tool] if item is not None else
+                            CAGES[caged["parameters"]["size"]] if caged is not None else "Deform")
+        self.ffd_reset.setVisible(caged is not None)
         for made, tool in zip(self.deform.menu().actions(), DEFORMS):
             made.setChecked(tools.tool == tool)
         for made in (self.deform_axis, self.deform_limit):
@@ -582,7 +592,7 @@ class ToolRow(QWidget):
         if item is not None:
             self.deform_axis.setText(f"Axis: {item['parameters']['axis']}")
             self.deform_limit.setChecked(item["parameters"]["limit"])
-        return item is not None
+        return item is not None or caged is not None
 
     def _mirror_axis(self, axis: str):
         tools = self.window.drag_tools

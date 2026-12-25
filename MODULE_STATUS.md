@@ -8,6 +8,7 @@
 | `shapes.py` | Starter shapes; new are Tube, Pyramid, Prism, Wedge and Rounded Box (2026-12-24) | Tested off-screen; the new ones were not tried in the running app |
 | `modifier_list.py`, `modifier_stack.py` | The Modifier Stack as a list, with collapse (2026-12-24) | Tested off-screen; not tried in the running app |
 | `noise.py` | The Noise modifier (2026-12-24) | Tested off-screen; not tried in the running app |
+| `ffd.py`, `ffd_tools.py` | FFD: a cage of control points around a model (2026-12-24) | Tested off-screen; not tried in the running app |
 | `cuts.py`, `cut_tools.py` | Cut across many polygons (2026-12-24) | Tested off-screen; not tried in the running app |
 | `sculpt.py`, `paint_tools.py` | Paint: a brush that pulls, pushes and smooths (2026-12-24) | Tested off-screen; not tried in the running app |
 | `layers.py`, `layer_tools.py` | Freeze, and the Layers list (2026-12-24) | Tested off-screen; not tried in the running app |

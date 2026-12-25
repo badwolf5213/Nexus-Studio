@@ -265,6 +265,8 @@ class EditGizmos:
         window = self.canvas.window
         sizing = window.drag_tools.tool == "paint" and event.modifiers() == (
             Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)  # changes the brush, as in 3ds Max
+        sizing = sizing or (window.drag_tools.tool == "ffd"
+                            and event.modifiers() == Qt.KeyboardModifier.ControlModifier)  # chooses more points
         if (event.modifiers() != Qt.KeyboardModifier.NoModifier and not sizing or window.rotate_view_action.isChecked()
                 or window._viewer_morph_reference_preview is not None or window._weight_paint_enabled
                 or self.canvas._view_controls.button_at(event.position()) is not None):

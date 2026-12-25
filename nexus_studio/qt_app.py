@@ -74,6 +74,8 @@ from .measuring import TIP as MEASURE_TIP, MeasureTool
 from .picture_tools import TIP as PICTURES_TIP, PictureTools
 from .reference_pictures import bounds_of
 from .mirror_tools import SymmetryPanel
+from .ffd import NAMES as CAGES
+from .ffd_tools import FfdPanel
 from .modifier_list import ModifierActions, ModifierList
 from .modifier_stack import base_name
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
@@ -3680,10 +3682,11 @@ class NexusMainWindow(QMainWindow):
         self.loft_panel.refresh()
         self.deform_panel.refresh()
         self.symmetry_panel.refresh()
+        self.ffd_panel.refresh()
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
-        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "symmetry", *DEFORMS))  # these work at once
-        if self.drag_tools.tool in (*DEFORMS, "symmetry"):  # another one of the same kind may be chosen now
+        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "symmetry", "ffd", *DEFORMS))  # these work at once
+        if self.drag_tools.tool in (*DEFORMS, "symmetry", "ffd"):  # another one of the same kind may be chosen now
             self._refresh_tool_row()
         if modifier is None:
             return
@@ -3750,6 +3753,9 @@ class NexusMainWindow(QMainWindow):
             return
         if kind == "symmetry":
             self.drag_tools.start_symmetry(new=True)
+            return
+        if kind == "ffd":
+            self.drag_tools.start_ffd(new=True)
             return
         parameters = {
             "mirror": {"axis": "X", "merge_distance": 0.0001 * factor},
@@ -3840,7 +3846,8 @@ class NexusMainWindow(QMainWindow):
         self.modifier_type = QComboBox()
         for label, value in (("Mirror", "mirror"), ("Symmetry", "symmetry"), ("Bevel", "bevel"),
                              ("Shell", "shell"), ("Subdivision", "subdivision"),
-                             *((label, kind) for kind, label in DEFORM_NAMES.items()), ("Extrude (lines)", "extrude"),
+                             *((label, kind) for kind, label in DEFORM_NAMES.items()), ("FFD (cage)", "ffd"),
+                             ("Extrude (lines)", "extrude"),
                              ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep"),
                              ("Loft (lines)", "loft")):
             self.modifier_type.addItem(label, value)
@@ -3944,10 +3951,12 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.deform_panel)
         self.symmetry_panel = SymmetryPanel(self)
         modifier_form.addRow(self.symmetry_panel)
+        self.ffd_panel = FfdPanel(self)
+        modifier_form.addRow(self.ffd_panel)
         self.modifier_form = modifier_form
         kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
                  ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), tuple(DEFORMS),
-                 ("symmetry",))
+                 ("symmetry",), ("ffd",))
         self.modifier_rows = tuple(enumerate(kinds))
         modifier_layout.addLayout(modifier_form)
         apply_modifier = QPushButton("Apply Modifier Settings")
@@ -10927,7 +10936,16 @@ class NexusMainWindow(QMainWindow):
         deform = menu.addMenu("Deform")
         for kind, label in DEFORM_NAMES.items():
             deform.addAction(label, lambda chosen=kind: self._line_tool(object_id, chosen))
+        deform.addSeparator()
+        for size, label in CAGES.items():
+            deform.addAction(label, lambda chosen=size: self._ffd(object_id, chosen))
         menu.addAction("Symmetry", lambda: self._line_tool(object_id, "symmetry"))
+
+    def _ffd(self, object_id: str, size: int):
+        if self.scene.selection_mode != "object" or self.scene.active_object_id != object_id:
+            self.scene.set_object_selection([object_id], object_id)
+            self.refresh_scene()
+        self.drag_tools.start_ffd(size)
 
     def _line_tool(self, object_id: str, tool: str):
         if self.scene.selection_mode != "object" or self.scene.active_object_id != object_id:
