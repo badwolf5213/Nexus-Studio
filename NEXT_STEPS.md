@@ -57,6 +57,18 @@ FFD is a modifier type of its own: `ffd.py` has the math and `ffd_tools.py` the 
 
 Edit Poly is in `edit_levels.py`. The tools always change `SceneObject.mesh`, so an object is opened at one level: the open Edit Poly lives in the usual fields, and what is under it is packed as text in `SceneObject.below`. Every other Edit Poly is a modifier in `modifiers`. Use `edit_levels.stack(obj)` for all modifiers of an object; `obj.modifiers` only has the ones above the open level. `shown_mesh()` is the finished model at every level. Clicking a row opens its level through the `open_modifier` operation, which is an undo step. Each edited point is tied to the nearest spot on the model below, turns with it and keeps its distance. Differences from 3ds Max: a change below that leaves another number of points is refused instead of spoiling the edits, and there is no Show End Result switch.
 
+## LOD models, physics shapes and land impact (2026-12-25)
+
+`simplify.py` takes triangles out of a model, `upload_models.py` makes the versions, the estimate and the files, and `lod_tools.py` is the LOD and Physics box in the Utilities tab. No Qt in the first two. The project keeps only the settings (`SceneObject.upload`); the models are made again at every export, so they never lag behind.
+
+Simplifying moves points onto a neighbor and never to a new place. LOD models therefore use UV corners and bone weights the full model has. The outermost points stay, because viewers stretch every version to the size of the full model. No material may vanish. A model that cannot get simpler without losing its form, such as a box, stays as it is.
+
+Files: `Name.dae`, `Name_LOD2.dae` (Medium), `Name_LOD1.dae` (Low), `Name_LOD0.dae` (Lowest) and `Name_PHYS.dae`. Object names, material symbols and bones are the same in every file, because viewers compare them. Keep it that way: see `material_order` and `joint_names` in `collada_export.py`.
+
+Land impact: the Second Life number follows `LLMeshCostData` in the viewer source and assumes the Convex Hull physics type a new upload starts with. OpenSim counts every object as 1 (`PrimCountModule.cs`). The size of the asset is worked out the way viewers pack it, but the order of the points can differ, so it stays an estimate.
+
+Not there yet: your own hand-made LOD models, switching by distance in the views, simplifying the model itself (ProOptimizer in 3ds Max), and LOD models for meshes that keep the skeleton of an imported DAE.
+
 ## Unwrap, seams and AO maps (2026-12-24)
 
 `uv_unwrap.py` has the math (no Qt), `uv_layouts.py` the operations, and `uv_tools.py` the Unwrap and AO Map boxes in the UV / Materials tab, the background work and the pink seam lines. Seams are edges in `MeshData.seams`. After every operation `after_edit` finds them again by place, so an edit that moves and renumbers points at once can lose some, and a beveled edge loses its seam. Auto Unwrap cuts where polygons turn more than Face Angle; Unwrap with Seams cuts only along seams. A piece that cannot lie flat gets extra cuts by itself. All pieces keep one scale. The limit is 100,000 polygons.

@@ -1,5 +1,15 @@
 # Test results
 
+## LOD models, physics shapes and land impact (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,231 run, 1,231 passed, 0 failed, 0 skipped**. 17 tests are new, in `test_upload_models.py`.
+- Simpler models: closed models stay closed, sizes and outlines stay, textures do not flip, materials do not vanish. Damaged models, loose pieces, and turned, stretched and mirrored objects.
+- Physics shapes: Wrap, Box, Wrap Each Piece and Follow the Model. Land impact was compared with numbers worked out separately from the viewer formula.
+- Files: same object names, materials and bones in every file, also for a rigged model. The LOD files were read back into Nexus.
+- Real models: chair with 9,776 triangles in about 2 seconds, cafe table in under 1 second. The simpler Ruth2 body (12,338 triangles, 2 seconds), chair and table were checked by eye in pictures, and so was the panel.
+
+Nobody has tried this in the running app or on a graphics card, uploaded the files with a Viewer, or compared the land impact in-world.
+
 ## Unwrap, seams and AO map (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,214 run, 1,214 passed, 0 failed, 0 skipped**. 23 tests are new, in `test_uv_unwrap.py`.

@@ -1839,6 +1839,7 @@ class SceneObject:
     layer: str | None = None  # ``None`` is the Main layer
     below: str | None = None  # what is under an open Edit Poly, see edit_levels.py
     ao_map: str | None = None  # the picture made by AO Map, see ao_bake.py
+    upload: dict[str, Any] | None = None  # how to make its LOD models and physics shape, see upload_models.py
 
     def shown_mesh(self) -> MeshData:
         """The surface to draw, pick and export: the mesh after its modifiers."""
@@ -1896,6 +1897,11 @@ class SceneObject:
             raise SceneError("Material ID must be a string or null")
         if self.ao_map is not None and (not isinstance(self.ao_map, str) or not self.ao_map):
             raise SceneError("The AO map must be the ID of a picture")
+        if self.upload is not None:
+            from .upload_models import problem as upload_problem
+            wrong = upload_problem(self.upload)
+            if wrong:
+                raise SceneError(wrong)
         if self.source_metadata is not None:
             if not isinstance(self.source_metadata, dict):
                 raise SceneError("Object source metadata must be an object")
@@ -1992,6 +1998,7 @@ class SceneObject:
             **({"layer": self.layer} if self.layer is not None else {}),
             **({"below": self.below} if self.below is not None else {}),
             **({"ao_map": self.ao_map} if self.ao_map is not None else {}),
+            **({"upload": dict(self.upload)} if self.upload is not None else {}),
         }
 
     @classmethod
@@ -2026,6 +2033,7 @@ class SceneObject:
             layer=data.get("layer"),
             below=data.get("below"),
             ao_map=data.get("ao_map"),
+            upload=data.get("upload"),
         )
         obj.validate()
         return obj

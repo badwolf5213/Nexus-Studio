@@ -27,6 +27,7 @@ from .operations import OperationEngine
 from .scene import Scene
 from .stl_io import export_stl
 from .universal_import import import_asset
+from .upload_models import export_versions
 
 _MAX_UV_PREVIEW_IMAGE_PIXELS = 16_777_216
 
@@ -208,6 +209,7 @@ class _ExportWorker(QRunnable):
         self.assets = assets
         self.media_types = media_types
         self.target_profile = target_profile
+        self.with_versions = False  # also write the LOD and physics files
         self.cancel_event = threading.Event()
         self.signals = _ExportSignals()
         self.signals.completed.connect(receiver)
@@ -275,6 +277,12 @@ class _ExportWorker(QRunnable):
                         cancel_event=self.cancel_event,
                         progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
                     )
+                    if self.with_versions:
+                        export_versions(
+                            staged_target, self.scene, self.object_ids, target_profile=self.target_profile,
+                            cancel_event=self.cancel_event,
+                            progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
+                        )
                 else:
                     exporter = {"obj": export_obj, "stl": export_stl}[self.extension]
                     exporter(

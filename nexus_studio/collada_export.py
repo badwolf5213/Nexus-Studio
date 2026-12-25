@@ -812,6 +812,8 @@ def export_collada(
     target_profile: str = "sl_classic",
     cancel_event=None,
     progress: ProgressCallback | None = None,
+    joint_names: Mapping[str, list[str]] | None = None,
+    material_order: Mapping[str, list] | None = None,
 ) -> Path:
     """Write a meter-based, Z-up COLLADA 1.4.1 mesh for viewer upload.
 
@@ -820,6 +822,9 @@ def export_collada(
     referenced through standard COLLADA image/material bindings. Rigged output
     uses a per-mesh joint palette and an explicit Classic, Bento, Fitted Mesh,
     or OpenSim custom profile. Animation remains a separate workflow.
+
+    ``joint_names`` and ``material_order`` give LOD models the joints and the material names of the
+    full model, by object ID: viewers compare those between the files.
     """
     try:
         scene.validate()
@@ -930,7 +935,8 @@ def export_collada(
                 and _collada_controller_review_approved(scene, scene.objects[obj.id])):
             preserve_joint_names = list(source_controller.joint_names)
         palette, palette_index, _counts, _maximum = _mesh_joint_palette(
-            rig, binding, target_profile, obj.name, preserve_joint_names=preserve_joint_names)
+            rig, binding, target_profile, obj.name,
+            preserve_joint_names=preserve_joint_names or (joint_names or {}).get(obj.id))
         controller_bind_globals = None
         if preserve_joint_names is not None:
             if binding.controller_bind_globals is None:
@@ -988,8 +994,11 @@ def export_collada(
             face_materials.append(material_id)
             face_indices_by_material.setdefault(material_id, []).append(face_index)
         slot_ids = list(dict.fromkeys(face_materials)) or [obj.material_id]
+        known = (material_order or {}).get(obj.id, [])
+        numbered = [(known.index(material_id) if material_id in known else len(known) + place, material_id)
+                    for place, material_id in enumerate(slot_ids)]
         slots = []
-        for slot_index, material_id in enumerate(slot_ids):
+        for slot_index, material_id in sorted(numbered, key=lambda item: item[0]):
             effect_index = next_effect
             next_effect += 1
             symbol = (f"material-symbol-{object_index}" if slot_index == 0

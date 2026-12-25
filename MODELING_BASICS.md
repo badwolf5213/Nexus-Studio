@@ -74,6 +74,6 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Unwrap with seams, Relax, Stitch
 - [x] AO Map: one click makes a picture of the soft shadows in corners and folds
 - [x] Reference pictures in the views, for cars and avatars: drag them into place, or click two spots and type the real distance
-- [ ] LOD models, physics shapes and a land impact estimate
+- [x] LOD models, physics shapes and a land impact estimate: one click in the Utilities tab
 - [ ] Walls, doors, windows, stairs, roofs and railings
 - [ ] FBX import and export

@@ -90,6 +90,8 @@ from .soft_selection import (
 )
 from .view_rotation_controls import ViewRotationControls
 from .uv_editor_canvas import UVEditorCanvas
+from .lod_tools import LodPanel, LodTools
+from .upload_models import companions, refusal as upload_refusal
 from .uv_tools import AoPanel, UnwrapPanel, UvTools
 from .user_data_migration import copy_missing_settings, copy_missing_user_files
 from .anim_export import AnimExportError, export_sl_anim
@@ -672,7 +674,7 @@ class ViewportCanvas(QOpenGLWidget):
             fit_view = self.window._active_fit_visualization()
             preview_edges = self.window._active_detached_mesh_preview()
             frame = project_scene(
-                self.window.ready_made_weights.shown_scene(self.window.scene), self.state,
+                self.window._drawn_scene(), self.state,
                 max(1, self.width()), max(1, self.height()),
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view, gray_frozen=self.window.gray_frozen,
@@ -739,7 +741,7 @@ class ViewportCanvas(QOpenGLWidget):
         """
         if self.state.shading == "wireframe":
             return None
-        scene = self.window.scene
+        scene = self.window._drawn_scene()
         triangles_drawn = 0
         saw_missing_uv = False
         saw_bad_image = None
@@ -1373,6 +1375,7 @@ class NexusMainWindow(QMainWindow):
         self.poly_tools = PolyTools(self)
         self.part_tools = PartTools(self)
         self.uv_tools = UvTools(self)
+        self.lod_tools = LodTools(self)
         self.measuring = MeasureTool(self)
         self.picture_tools = PictureTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
@@ -1802,6 +1805,10 @@ class NexusMainWindow(QMainWindow):
         self._schedule_session_save()
         super().moveEvent(event)
 
+    def _drawn_scene(self):
+        """The scene as the views show it, with stand-ins for models that are being previewed."""
+        return self.lod_tools.shown_scene(self.ready_made_weights.shown_scene(self.scene))
+
     def _gpu_geometry_for(self, viewport: ViewportState):
         selection_signature = (
             tuple(sorted(self.scene.selected_object_ids)), self.scene.active_object_id,
@@ -1823,7 +1830,7 @@ class NexusMainWindow(QMainWindow):
         key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature,
                weight_view, fit_view, self._weight_preview_generation,
                self._soft_selection_key(), self._edged_faces, self.gray_frozen,
-               self.drag_tools.tool == "paint")
+               self.drag_tools.tool == "paint", self.lod_tools.showing and self.lod_tools.level)
         geometry = self._gpu_geometry_cache.pop(key, None)
         if geometry is None:
             for old_key in tuple(self._gpu_geometry_cache):
@@ -1833,7 +1840,7 @@ class NexusMainWindow(QMainWindow):
             # Avoid walking every vertex/face/UV again on the interactive
             # render path, especially when several viewport styles are active.
             geometry = build_mesh_geometry(
-                self.ready_made_weights.shown_scene(self.scene), viewport, validate_scene=False, assets=self._project_assets,
+                self._drawn_scene(), viewport, validate_scene=False, assets=self._project_assets,
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view, cache=self._mesh_display_cache,
                 soft_weights=soft_view, edged_faces=self._edged_faces, gray_frozen=self.gray_frozen,
@@ -3325,11 +3332,13 @@ class NexusMainWindow(QMainWindow):
         self._report_start("Building the Motion tab", 0.14)
         tabs.addTab(self._command_scroll(self._motion_page()), "Motion")
         self._report_start("Building the Utilities tab", 0.17)
-        tabs.addTab(self._command_scroll(self._utilities_page()), "Utilities")
+        self.utilities_scroll = self._command_scroll(self._utilities_page())
+        tabs.addTab(self.utilities_scroll, "Utilities")
         self._report_start("Building the Avatar tab", 0.18)
         tabs.addTab(self._command_scroll(self._avatar_page()), "Avatar")
         self.command_tabs = tabs
         tabs.currentChanged.connect(lambda _index: self.uv_tools.update_views())
+        tabs.currentChanged.connect(lambda _index: self.lod_tools.level != "high" and self.lod_tools.update_views())
         self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
         # Keep the command panel useful without letting its pages force the
         # dock to the widest child control's size hint.
@@ -8514,6 +8523,7 @@ class NexusMainWindow(QMainWindow):
             button.clicked.connect(callback)
             interchange_layout.addWidget(button)
         layout.addWidget(CollapsibleSection.from_group(interchange_group, expanded=True))
+        layout.addWidget(CollapsibleSection("LOD and Physics", LodPanel(self.lod_tools), expanded=True))
         live_mesh_group = QGroupBox("Aurora Viewer Live Mesh Preview")
         live_mesh_layout = QVBoxLayout(live_mesh_group)
         live_mesh_layout.addWidget(self._notice_label(
@@ -10476,6 +10486,7 @@ class NexusMainWindow(QMainWindow):
         self._refresh_modifier_controls(active)
         self._sync_display_controls()
         self._refresh_uv_controls(active)
+        self.lod_tools.refresh()
         self._refresh_material_controls(active)
         self._refresh_selection_set_controls()
         self._refresh_rig_controls()
@@ -12442,7 +12453,8 @@ class NexusMainWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             self.report_error(f"Import failed; the project was not changed: {exc}")
 
-    def export_model(self, extension: str):
+    def export_model(self, extension: str, versions: bool | None = None):
+        """``versions`` adds the LOD and physics files; ``None`` does so for objects that have those settings."""
         if extension not in {"dae", "obj", "stl"}:
             self.report_error(f"Export for .{extension} is not available.")
             return
@@ -12455,10 +12467,25 @@ class NexusMainWindow(QMainWindow):
             self.report_error("Select an object with a surface to export. A line gets one with Extrude."
                               if self.scene.selected_object_ids else "Select an object to export.")
             return
+        if versions is None:
+            versions = any(self.scene.objects[item].upload is not None for item in selected)
+        versions = versions and extension == "dae"
+        wrong = next(filter(None, (upload_refusal(self.scene.objects[item]) for item in selected)), None) if versions else None
+        if wrong:
+            self.report_error(wrong)
+            return
         path, _ = QFileDialog.getSaveFileName(self, f"Export {extension.upper()}", "",
             f"{extension.upper()} (*.{extension})")
         if not path:
             return
+        if versions:
+            there = [item.name for item in companions(Path(path)).values() if item.exists()]
+            if there and QMessageBox.question(
+                    self, "Replace Files", "These files are already there and will be replaced:\n" + "\n".join(there),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                    QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
+                return
+        self._export_versions = versions
         target_profile = "sl_classic"
         if extension == "dae" and any(self.scene.objects[item].skin_binding is not None for item in selected):
             labels = [
@@ -12635,6 +12662,7 @@ class NexusMainWindow(QMainWindow):
                 dict(self._project_assets), dict(self._project_media_types),
                 self._export_model_completed, target_profile,
             )
+            worker.with_versions = getattr(self, "_export_versions", False) and extension == "dae"
             worker.used_weight_reduction = weight_report is not None
             if weight_report is not None:
                 worker.weight_reduction_summary = {
@@ -12758,6 +12786,8 @@ class NexusMainWindow(QMainWindow):
                     f"max/RMS error {reduction['maximum_displacement_m']:.6g}/"
                     f"{reduction['rms_displacement_m']:.6g} m); source weights remain unchanged"
                 )
+            if worker.with_versions:
+                message += " with its LOD and physics files"
             if worker.has_diffuse:
                 message += " with diffuse texture sidecar files"
             if worker.extra_maps:

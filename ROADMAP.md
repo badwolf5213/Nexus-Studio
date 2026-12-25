@@ -91,7 +91,7 @@ The tools a 3ds Max user expects, in five stages. The full checklist is in `MODE
 
 ### Phase 5: Virtual-world output and migration
 
-- [ ] LOD and physics models in export
+- [x] LOD and physics models in export
 - [ ] Performance Analyzer: triangles, textures, LOD, physics
 - [ ] OAR and IAR import and export
 - [ ] Live Mesh for rigged meshes and more map types

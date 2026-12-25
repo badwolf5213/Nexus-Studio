@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry, uv_layouts
+from . import arrays, cuts, deforms, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry, upload_models, uv_layouts
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -1845,6 +1845,10 @@ class OperationEngine:
             uv_layouts.set_ao_map(scene, args["object_id"], args["asset_id"])
             return (), {"object_id": args["object_id"]}
 
+        def set_upload_models(scene: Scene, args: Mapping[str, Any]):
+            upload_models.set_upload(scene, args["object_ids"], args["settings"])
+            return (), {"object_ids": list(args["object_ids"])}
+
         def set_active_object(scene: Scene, args: Mapping[str, Any]):
             scene.set_active(args["object_id"])
             return (), {"active_object_id": args["object_id"]}
@@ -2382,6 +2386,7 @@ class OperationEngine:
             ("set_uv_layout", {"object_id", "map_name", "uv_faces"}, set(), set_uv_layout, ("object_id",)),
             ("stitch_uv_edge", {"object_id", "map_name", "edge"}, set(), stitch_uv_edge, ("object_id",)),
             ("set_ao_map", {"object_id", "asset_id"}, set(), set_ao_map, ("object_id",)),
+            ("set_upload_models", {"object_ids", "settings"}, set(), set_upload_models, ("object_ids",)),
             ("set_active_object", {"object_id"}, set(), set_active_object, ()),
             ("select_objects", {"object_ids", "active_object_id"}, set(), select_objects, ()),
             ("select_components", {"object_id", "mode", "indices"}, set(), select_components, ()),
