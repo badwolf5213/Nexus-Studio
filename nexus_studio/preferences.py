@@ -18,7 +18,7 @@ DEFAULTS: dict[str, Any] = {
     "standalone/recent_project_limit": 10,
     "standalone/alice_allow_separate_api_billing": False,
     "standalone/live_mesh_viewer_port": 17655,
-    "standalone/live_mesh_target_label": "Current Aurora Viewer grid",
+    "standalone/live_mesh_target_label": "Current Viewer grid",
 }
 
 
@@ -93,9 +93,9 @@ class Preferences:
         except (TypeError, ValueError):
             port = 17655
         self.backend.setValue("standalone/live_mesh_viewer_port", min(65535, max(1, port)))
-        label = self.backend.value("standalone/live_mesh_target_label", "Current Aurora Viewer grid")
-        if not isinstance(label, str) or not label.strip():
-            label = "Current Aurora Viewer grid"
+        label = self.backend.value("standalone/live_mesh_target_label", "Current Viewer grid")
+        if not isinstance(label, str) or label.strip() in ("", "Current Aurora Viewer grid"):  # the old default
+            label = "Current Viewer grid"
         self.backend.setValue("standalone/live_mesh_target_label", label.strip()[:256])
         api_billing = self.backend.value("standalone/alice_allow_separate_api_billing", False)
         if isinstance(api_billing, str):

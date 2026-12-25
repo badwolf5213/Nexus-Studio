@@ -36,15 +36,46 @@ class LiveMeshError(ValueError):
     """Invalid scene data, transfer limits, or an incompatible viewer."""
 
 
-def token_path(port: int) -> Path:
-    """Return the Viewer token location used by its bundled Blender sender."""
-    if os.name == "nt":
-        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
-        return base / "Nexus" / "AuroraViewer" / "data" / "blender-live" / f"{port}.token"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "org.Nexus.AuroraViewer" / "blender-live" / f"{port}.token"
-    base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
-    return base / "auroraviewer" / "blender-live" / f"{port}.token"
+# Each Viewer keeps its key in a folder named after itself: (maker, program, name to show).
+# "Nexus" is where Nexus Studio 0.1.99 and older looked.
+VIEWERS = (
+    ("NLG", "NLGViewer", "Northern Lights Grid Viewer"),
+    ("Aurora", "AuroraViewer", "Aurora Viewer"),
+    ("Nexus", "AuroraViewer", "Aurora Viewer"),
+)
+TURN_ON = ("Open the Live Mesh window in Northern Lights Grid Viewer or Aurora Viewer and turn on the preview. "
+           "Nexus keeps trying.")
+
+
+def token_paths(port: int) -> list[tuple[Path, str]]:
+    """Every place a Viewer may keep the key for this port, with the Viewer's name."""
+    places = []
+    for maker, program, name in VIEWERS:
+        if os.name == "nt":
+            base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+            data = base / maker / program / "data"
+        elif sys.platform == "darwin":
+            data = Path.home() / "Library" / "Application Support" / f"org.{maker}.{program}"
+        else:
+            data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / program.lower()
+        place = (data / "blender-live" / f"{port}.token", name)
+        if place not in places:
+            places.append(place)
+    return places
+
+
+def viewer_keys(port: int) -> list[tuple[bytes, str]]:
+    """The usable keys, newest first: a Viewer that crashed can leave an old one behind."""
+    found = []
+    for path, name in token_paths(port):
+        try:
+            key, written = path.read_bytes().strip(), path.stat().st_mtime
+        except OSError:
+            continue
+        if len(key) == MAX_TOKEN_BYTES:
+            found.append((written, key, name))
+    found.sort(key=lambda item: item[0], reverse=True)
+    return [(key, name) for _written, key, name in found]
 
 
 def _normalized(vector: tuple[float, float, float]) -> tuple[float, float, float]:
@@ -427,26 +458,40 @@ class LiveMeshClient:
             raise LiveMeshError("Viewer returned an invalid Live Mesh response")
         return reply
 
+    def _connect(self):
+        """Greet the Viewer with each key until it accepts one. It hangs up on a wrong key."""
+        keys = viewer_keys(self.port)
+        if not keys:
+            raise LiveMeshError(f"No Viewer is ready for Live Mesh. {TURN_ON}")
+        for key, viewer in keys:
+            if self._stop.is_set():
+                break
+            try:
+                stream = socket.create_connection(("127.0.0.1", self.port), timeout=2.0)
+            except OSError as exc:
+                raise LiveMeshError(f"The Viewer is not answering on port {self.port}. {TURN_ON}") from exc
+            with self._lock:
+                self._connection = stream
+            try:
+                stream.settimeout(10.0)
+                stream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                stream.sendall(MAGIC + key)
+                reader = stream.makefile("rb")
+                return stream, reader, self._read_reply(reader), viewer
+            except (OSError, ValueError):
+                stream.close()
+        raise LiveMeshError("The Viewer did not accept the connection. In its Live Mesh window, "
+                            "turn the preview off and on again. Nexus keeps trying.")
+
     def _run(self) -> None:
         while not self._stop.is_set():
             stream = None
             try:
-                token_file = token_path(self.port)
-                token = token_file.read_bytes().strip()
-                if len(token) != MAX_TOKEN_BYTES:
-                    raise LiveMeshError(f"Viewer token is invalid: {token_file}")
-                stream = socket.create_connection(("127.0.0.1", self.port), timeout=2.0)
-                stream.settimeout(10.0)
-                stream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                with self._lock:
-                    self._connection = stream
-                stream.sendall(MAGIC + token)
-                reader = stream.makefile("rb")
-                hello = self._read_reply(reader)
+                stream, reader, hello, viewer = self._connect()
                 features = hello.get("features", [])
                 if hello.get("protocol") != 1 or not {"static-meshes", "packed-geometry"}.issubset(features):
                     raise LiveMeshError("Viewer does not advertise static meshes and packed geometry for Live Mesh")
-                self._set_status("Connected to Aurora Viewer")
+                self._set_status(f"Connected to {viewer}")
                 last_heartbeat = time.monotonic()
                 sent_revision = 0
                 while not self._stop.is_set():

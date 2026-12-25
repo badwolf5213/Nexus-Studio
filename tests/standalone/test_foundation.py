@@ -639,7 +639,7 @@ class LiveMeshSnapshotTests(unittest.TestCase):
 
             receiver_thread = threading.Thread(target=receiver, daemon=True)
             receiver_thread.start()
-            with patch("nexus_studio.live_mesh.token_path", return_value=token_file):
+            with patch("nexus_studio.live_mesh.token_paths", return_value=[(token_file, "Test Viewer")]):
                 client = LiveMeshClient(port_number)
                 try:
                     client.submit(snapshot)
@@ -3566,7 +3566,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             window.overlay_display_action.setChecked(not original_overlays)
             self.assertEqual(not original_overlays, state.overlays_visible)
             window.overlay_display_action.setChecked(original_overlays)
-            self.assertEqual("Current Aurora Viewer grid", window.live_mesh_grid_label.text())
+            self.assertEqual("Current Viewer grid", window.live_mesh_grid_label.text())
             window.live_mesh_grid_label.setText("Northern Lights Grid")
             window.live_mesh_viewer_port.setValue(17656)
             window._save_live_mesh_preferences()

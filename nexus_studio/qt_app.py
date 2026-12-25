@@ -8581,20 +8581,20 @@ class NexusMainWindow(QMainWindow):
             interchange_layout.addWidget(button)
         layout.addWidget(CollapsibleSection.from_group(interchange_group, expanded=True))
         layout.addWidget(CollapsibleSection("LOD and Physics", LodPanel(self.lod_tools), expanded=True))
-        live_mesh_group = QGroupBox("Aurora Viewer Live Mesh Preview")
+        live_mesh_group = QGroupBox("Viewer Live Mesh Preview")
         live_mesh_layout = QVBoxLayout(live_mesh_group)
         live_mesh_layout.addWidget(self._notice_label(
-            "Choose the target grid in Aurora Viewer and log in there first. Nexus sends only to the Viewer's authenticated local preview; "
+            "Works with Northern Lights Grid Viewer and Aurora Viewer. Log in to your grid there first and turn on the preview in its Live Mesh window. Nexus sends only to the Viewer's authenticated local preview; "
             "it does not log in to or contact a grid. The label below helps identify that Viewer session. "
             "Static geometry, UVs, diffuse colors, multiple materials, and supported images are sent; rig transfer is not implemented."
         ))
         live_mesh_target_row = QFormLayout()
         self.live_mesh_grid_label = QLineEdit(str(self.settings.value(
-            "standalone/live_mesh_target_label", "Current Aurora Viewer grid"
+            "standalone/live_mesh_target_label", "Current Viewer grid"
         )))
         self.live_mesh_grid_label.setPlaceholderText("Grid / Viewer session label")
         self.live_mesh_grid_label.setToolTip(
-            "Session label only. Select and log in to the actual grid inside Aurora Viewer before connecting."
+            "Session label only. Select and log in to the actual grid inside the Viewer before connecting."
         )
         self.live_mesh_grid_label.editingFinished.connect(self._save_live_mesh_preferences)
         live_mesh_target_row.addRow("Grid / Viewer label", self.live_mesh_grid_label)
@@ -8603,7 +8603,7 @@ class NexusMainWindow(QMainWindow):
         self.live_mesh_viewer_port.setValue(int(self.settings.value(
             "standalone/live_mesh_viewer_port", 17655
         )))
-        self.live_mesh_viewer_port.setToolTip("Port configured in the Aurora Viewer Live Mesh panel")
+        self.live_mesh_viewer_port.setToolTip("The port shown in the Live Mesh window of the Viewer")
         self.live_mesh_viewer_port.valueChanged.connect(self._save_live_mesh_preferences)
         live_mesh_target_row.addRow("Viewer local port", self.live_mesh_viewer_port)
         live_mesh_layout.addLayout(live_mesh_target_row)
@@ -8659,7 +8659,7 @@ class NexusMainWindow(QMainWindow):
         self.settings.setValue("standalone/live_mesh_viewer_port", self.live_mesh_viewer_port.value())
         self.settings.setValue(
             "standalone/live_mesh_target_label",
-            self.live_mesh_grid_label.text().strip() or "Current Aurora Viewer grid",
+            self.live_mesh_grid_label.text().strip() or "Current Viewer grid",
         )
         self.settings.sync()
 

@@ -1,5 +1,11 @@
 # Test results
 
+## Live Mesh finds both Viewers (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,374 run, 1,374 passed, 0 failed, 0 skipped**. 7 tests are new, in `test_live_mesh_viewers.py`.
+- Fault: 0.1.99 looked for the Viewer's key only in `Nexus/AuroraViewer`, a folder no Viewer uses, so Live Mesh could not connect.
+- The source connected to a running Northern Lights Grid Viewer 0.6.16.57_dev on the laptop. No model was sent. Aurora Viewer itself was not tried; its folder comes from its source code.
+
 ## Preserve UVs, Loop and Ring for polygons, Target Weld for edges (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,367 run, 1,367 passed, 0 failed, 0 skipped**. 18 tests are new, in `test_preserve_uvs.py`.

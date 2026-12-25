@@ -21,7 +21,7 @@ panel.
 
 The sender uses the Viewer receiver protocol observed in the read-only local
 `NLG-Veiwer` checkout at commit `5b30a0fc`: `AURBLD2\n`, the 64-byte session
-token stored under the Viewer user's local data folder, newline-delimited
+token stored under the Viewer user's local data folder (see "Where the key is" below), newline-delimited
 protocol-1 capability response, and little-endian length-prefixed JSON mesh
 snapshots. It connects only to `127.0.0.1`; it does not open a network listener
 or send data to a grid. The label is informational. The actual grid is selected
@@ -50,6 +50,21 @@ sender closes its connection; use the Viewer Live Mesh **Stop and remove**
 control to clear an already received local preview. Source tests establish
 snapshot structure and a local authenticated receiver handshake only; they do
 not prove that the actual Viewer accepted or rendered the mesh.
+
+## Where the key is
+
+Each Viewer writes its key to `data/blender-live/<port>.token` in its own folder
+under `%LOCALAPPDATA%`. Since 0.1.100 Nexus looks in all of these. Keep them all:
+
+| Folder | Used by |
+|---|---|
+| `NLG/NLGViewer` | Northern Lights Grid Viewer |
+| `Aurora/AuroraViewer` | Aurora Viewer (from its source, `token.rs`) |
+| `Nexus/AuroraViewer` | Where Nexus 0.1.99 and older looked; kept at Nikki's request |
+
+The newest key is tried first. A Viewer hangs up on a wrong key, and Nexus then
+tries the next one. On 2026-12-25 the source connected to a running Northern
+Lights Grid Viewer 0.6.16.57_dev. No model was sent, and Aurora Viewer was not tried.
 
 ## Viewer and licensing findings
 
