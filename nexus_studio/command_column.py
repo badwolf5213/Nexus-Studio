@@ -94,17 +94,19 @@ def pairs(*widgets) -> QGridLayout:
 
 
 class ObjectTypes(QWidget):
-    """Geometry or Shapes, a list with kinds of them, and the buttons of the chosen kind."""
+    """Geometry, Shapes or Lights, a list with kinds of them, and the buttons of the chosen kind."""
 
     def __init__(self, kinds):
-        """``kinds``: [(Geometry or Shapes, name in the list, the box with its buttons)]."""
+        """``kinds``: [(Geometry, Shapes or Lights, name in the list, the box with its buttons)]."""
         super().__init__()
         self.kinds, self.families = kinds, {}
+        self.for_shapes = []  # boxes further down that do nothing for lights
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         row, group = QHBoxLayout(), QButtonGroup(self)
         for family, tip in (("Geometry", "Solid shapes, buildings, 3D text and Boolean"),
-                            ("Shapes", "Lines and curves, to turn into models later")):
+                            ("Shapes", "Lines and curves, to turn into models later"),
+                            ("Lights", "Lamps for the views, and to paint their glow onto a model")):
             made = button(family, tip, lambda chosen=family: self.show_family(chosen))
             made.setCheckable(True)
             group.addButton(made)
@@ -136,6 +138,9 @@ class ObjectTypes(QWidget):
     def _show(self):
         for number, (_family, _name, box) in enumerate(self.kinds):
             box.setVisible(number == self.list.currentData())
+        lights = self.families["Lights"].isChecked()
+        for box in self.for_shapes:
+            box.setVisible(not lights)
 
 
 def display_page(window, page: QWidget, layout: QVBoxLayout) -> QWidget:
@@ -162,7 +167,8 @@ def fill_display_boxes(window):
                         (window.edged_faces_action, "The edges of the model on top of its surface (F4)"),
                         (window.overlay_display_action, "The marks on what is selected"),
                         (window.pictures_display_action, "The pictures you model after"),
-                        (window.gray_frozen_action, "Frozen objects lose their colors")):
+                        (window.gray_frozen_action, "Frozen objects lose their colors"),
+                        (window.scene_lights_action, "The views use the lights you placed. Off: the usual even light")):
         box = QCheckBox(action.text())
         box.setToolTip(tip)
         box.setChecked(action.isChecked())
@@ -191,10 +197,11 @@ class ModifyBoxes:
     def refresh(self):
         window, scene = self.window, self.window.scene
         obj, level = scene.objects.get(scene.active_object_id), scene.selection_mode
-        there = obj is not None and not obj.group
+        light = obj is not None and obj.light is not None
+        there = obj is not None and not obj.group and not light
         line = there and obj.spline is not None
         mesh = there and not line and bool(obj.mesh.faces)
-        shown = {"shape": there and obj.shape is not None and level == "object", "line": line,
+        shown = {"light": light and level == "object", "shape": there and obj.shape is not None and level == "object", "line": line,
                  "modifier": there and window.modifier_actions.chosen() is not None,
                  "selection": mesh, "soft": mesh and level != "object", "part": mesh and level in self.TITLES,
                  "geometry": there and not line, "smoothing": mesh and level in ("object", "face"),

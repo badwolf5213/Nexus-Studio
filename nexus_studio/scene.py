@@ -1847,6 +1847,8 @@ class SceneObject:
     # Width, depth and height of the hole a door or window cuts into its wall, see walls.py. It stays
     # when the door is edited by hand, so the hole does too.
     opening: list[float] | None = None
+    light: dict[str, Any] | None = None  # what a light shines like, see lights.py; it has no surface
+    painted_light: dict[str, Any] | None = None  # what the model wore before Paint Light
 
     def shown_mesh(self) -> MeshData:
         """The surface to draw, pick and export: the mesh after its modifiers."""
@@ -1880,6 +1882,21 @@ class SceneObject:
                     or self.skin_binding is not None):
                 raise SceneError(f"{self.name} is a group and has no surface of its own. "
                                  "Open the group and select an object in it")
+        if self.light is not None:
+            from .lights import problem as light_problem
+            if (self.mesh.vertices or self.mesh.faces or self.modifiers or self.group is not None or self.spline is not None
+                    or self.shape is not None or self.pivot is not None or self.cloth_settings is not None
+                    or self.skin_binding is not None or self.ao_map is not None or self.below is not None
+                    or self.painted_light is not None):
+                raise SceneError(f"{self.name} is a light and has no surface, so this does not work on it")
+            wrong = light_problem(self.light)
+            if wrong:
+                raise SceneError(wrong)
+        if self.painted_light is not None:
+            from .lights import painted_problem
+            wrong = painted_problem(self.painted_light)
+            if wrong:
+                raise SceneError(wrong)
         if self.spline is not None:
             from .splines import problem
             if (self.group is not None or self.mesh.faces or self.cloth_settings is not None
@@ -2016,6 +2033,8 @@ class SceneObject:
             **({"uvw_map": copy.deepcopy(self.uvw_map)} if self.uvw_map is not None else {}),
             **({"upload": dict(self.upload)} if self.upload is not None else {}),
             **({"opening": list(self.opening)} if self.opening is not None else {}),
+            **({"light": copy.deepcopy(self.light)} if self.light is not None else {}),
+            **({"painted_light": copy.deepcopy(self.painted_light)} if self.painted_light is not None else {}),
         }
 
     @classmethod
@@ -2053,6 +2072,8 @@ class SceneObject:
             uvw_map=copy.deepcopy(data.get("uvw_map")),
             upload=data.get("upload"),
             opening=(list(data["opening"]) if isinstance(data.get("opening"), (list, tuple)) else data.get("opening")),
+            light=copy.deepcopy(data.get("light")),
+            painted_light=copy.deepcopy(data.get("painted_light")),
         )
         obj.validate()
         return obj
@@ -2088,6 +2109,7 @@ class Scene:
     reference_pictures: dict[str, ReferencePicture] = field(default_factory=dict)  # in the order they were added
     layers: dict[str, Layer] = field(default_factory=dict)
     active_layer_id: str | None = None  # where new objects go; ``None`` is the Main layer
+    background_light: float = 0.3  # how bright it is where no light reaches, see lights.py
 
     def asset_ids(self) -> set[str]:
         """Every embedded image this scene needs."""
@@ -3669,6 +3691,8 @@ class Scene:
         validate_modifiers(candidate)
         if obj.group and candidate:
             raise SceneError("A group has no surface of its own. Open the group and select an object in it")
+        if obj.light is not None and candidate:
+            raise SceneError(f"{obj.name} is a light and has no surface, so modifiers do not work on it")
         # Evaluate before changing persistent state so an invalid parameter or
         # topology failure cannot leave a broken modifier stack behind.
         trial = replace(obj, modifiers=candidate)
@@ -5312,6 +5336,8 @@ class Scene:
             raise SceneError(f"{obj.name} is frozen and cannot be edited")
         if obj.group:
             raise SceneError("A group has no points of its own. Open the group and select an object in it")
+        if obj.light is not None:
+            raise SceneError(f"{obj.name} is a light. It has no points, edges or polygons")
         if obj.spline is not None and mode != "vertex":
             raise SceneError(f"{obj.name} is a line. It has points, but no edges or polygons" if not obj.modifiers else
                              f"{obj.name} is made from a line. Right-click it and choose Convert to Editable Poly first")
@@ -5536,6 +5562,8 @@ class Scene:
             raise SceneError("Scene objects, materials, protection, and selection sets must be maps")
         if not isinstance(self.layers, dict) or len(self.layers) > MOST_LAYERS:
             raise SceneError("Scene layers are invalid or too many")
+        if not 0.0 <= _number(self.background_light, "Background light") <= 1.0:
+            raise SceneError("Background light must be from 0 to 1")
         for layer_id, layer in self.layers.items():
             if not isinstance(layer, Layer) or layer.id != layer_id:
                 raise SceneError("Layer map key does not match its stable ID")
@@ -5751,6 +5779,7 @@ class Scene:
             # Only when there are any, so other projects are saved exactly as before.
             **({"reference_pictures": [item.to_dict() for item in self.reference_pictures.values()]}
                if self.reference_pictures else {}),
+            **({"background_light": self.background_light} if self.background_light != 0.3 else {}),
         }
 
     @classmethod
@@ -5825,6 +5854,7 @@ class Scene:
                 raise SceneError(f"Duplicate layer ID: {layer.id}")
             scene.layers[layer.id] = layer
         scene.active_layer_id = data.get("active_layer_id")
+        scene.background_light = data.get("background_light", 0.3)
         pictures = data.get("reference_pictures", [])
         if not isinstance(pictures, list):
             raise SceneError("Scene reference pictures must be a list")

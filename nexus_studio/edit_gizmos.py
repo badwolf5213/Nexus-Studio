@@ -168,6 +168,10 @@ class EditGizmos:
                 spot = None
             if spot is not None or self.canvas.window.line_tools.clicking:
                 return ("line", spot) if spot else None
+        if not self.canvas.window.rotate_view_action.isChecked():
+            name = self.canvas.window.light_tools.handle_at(self.canvas, point)
+            if name is not None:
+                return ("light", name)
         for handle, spot, _world, _direction in self.canvas.window.shape_sizer.handles(self.canvas):
             if math.hypot(point.x() - spot[0], point.y() - spot[1]) <= _KNOB_GRAB:
                 return ("size", handle.key)
@@ -194,6 +198,8 @@ class EditGizmos:
             return GRAB_TIP
         if self.hover[0] == "size":
             return _SIZE_TIP
+        if self.hover[0] == "light":
+            return self.canvas.window.light_tools.tip(self.hover[1])
         if self.hover[0] == "line":
             return self.canvas.window.line_tools.tip(self.hover[1])
         if self.hover[0] == "frame":
@@ -227,6 +233,8 @@ class EditGizmos:
             return self._press_line(event, found)
         window.activate_viewport(self.canvas.state.viewport_id)
         if found[0] == "frame" and not window.uvw_tools.press(self.canvas, found[1], event.position()):
+            return False
+        if found[0] == "light" and not window.light_tools.press(self.canvas, found[1], event.position()):
             return False
         if found[0] == "size" and not window.shape_sizer.begin(self.canvas, found[1], event.position()):
             return False
@@ -320,6 +328,8 @@ class EditGizmos:
         window = self.canvas.window
         if self.held[0] == "size":
             window.shape_sizer.move(position)
+        elif self.held[0] == "light":
+            window.light_tools.move(position)
         elif self.held[0] == "frame":
             window.uvw_tools.move(position)
         elif self.held[0] == "measure":
@@ -345,6 +355,9 @@ class EditGizmos:
             if self.held[0] == "size":
                 self.held = None
                 self.canvas.window.shape_sizer.finish()
+            elif self.held[0] == "light":
+                self.held = None
+                self.canvas.window.light_tools.finish()
             elif self.held[0] == "line":
                 self.held = self.hover = None
                 self.canvas.window.line_tools.finish()
@@ -385,6 +398,8 @@ class EditGizmos:
         if self.held is not None:
             if self.held[0] == "size":
                 self.canvas.window.shape_sizer.cancel()
+            elif self.held[0] == "light":
+                self.canvas.window.light_tools.cancel()
             elif self.held[0] == "line":
                 self.canvas.window.line_tools.cancel()
             elif self.held[0] == "frame":
@@ -407,6 +422,7 @@ class EditGizmos:
             painter.save()
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
             self.canvas.window.line_tools.draw(painter, self.canvas, spot[1] if spot and spot[0] == "line" else None)
+            self.canvas.window.light_tools.draw(painter, self.canvas, spot[1] if spot and spot[0] == "light" else None, self._pill)
             painter.restore()
         if drawing.active:
             painter.save()

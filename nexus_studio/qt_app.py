@@ -62,6 +62,8 @@ from .constraints import Constraint
 from .preserve_uvs import KeptUvs, MOVES as PRESERVING
 from .group_tools import GroupTools
 from .groups import contents_of, selection_target, selection_targets, surfaces_of
+from .light_tools import LightBox, LightPanel, LightTools
+from .lights import FRAGMENT as LIGHT_FRAGMENT, MOST as MOST_LIGHTS, VERTEX as LIGHT_VERTEX, uniforms as light_uniforms
 from .line_models import is_flat, surface_maker
 from .pivot_tools import PivotTools
 from .snap_tools import SnapTools
@@ -244,6 +246,17 @@ def _paint_textured_triangle(painter: QPainter, image: QImage, points, uvs) -> b
     return True
 
 
+def lit_program(owner):
+    """The shader program of lights.py, or ``None`` when the graphics driver does not take it."""
+    program = QOpenGLShaderProgram(owner)
+    if not (program.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Vertex, LIGHT_VERTEX)
+            and program.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Fragment, LIGHT_FRAGMENT)):
+        return None
+    for place, name in enumerate(("a_position", "a_normal", "a_color", "a_uv")):
+        program.bindAttributeLocation(name, place)
+    return program if program.link() else None
+
+
 class ViewportCanvas(QOpenGLWidget):
     """GPU-rasterized viewport with the CPU painter retained as a safe fallback."""
 
@@ -271,6 +284,7 @@ class ViewportCanvas(QOpenGLWidget):
         self._gpu_ready = False
         self._gpu_error = ""
         self._gpu_error_logged = False
+        self._light_program = None  # made when the first light shines; False when the driver cannot
         self._geometry_signature = None
         self._geometry = None
         self._grid_signature = None
@@ -339,6 +353,54 @@ class ViewportCanvas(QOpenGLWidget):
             self._record_gpu_failure("initialization", exc)
             self._gpu_ready = False
 
+    def _lit_program(self):
+        """The program that shines the lights of the scene, or ``None`` for the usual even light."""
+        lamps = self.window.light_tools.lamps() if self.state.shading == "solid" else []
+        if not lamps or self._light_program is False:
+            return None
+        if self._light_program is None:
+            self._light_program = lit_program(self) or False
+            if not self._light_program:
+                logging.getLogger("nexus_studio").warning("The lights cannot be shown in the views on this computer")
+                self.window.statusBar().showMessage("This computer cannot show lights in the views. Paint Light still works.", 15000)
+                return None
+        program = self._light_program
+        program.bind()
+        program.setUniformValue("u_mvp", QMatrix4x4(*sum(view_projection(
+            self.state, max(1, self.width()), max(1, self.height())), ())))
+        program.setUniformValue1f("u_background", self.window.scene.background_light)
+        program.setUniformValue1i("u_light_count", min(len(lamps), MOST_LIGHTS))
+        for name, values in light_uniforms(lamps).items():
+            program.setUniformValue(name, QVector4D(*values))
+        program.setUniformValue1i("u_use_texture", 0)
+        return program
+
+    def _draw_surfaces(self, triangle_buffer, textured_buffers):
+        """The models themselves, plain ones first and then those that wear a picture."""
+        self._program.setUniformValue1i("u_lighting", 0 if self.state.shading == "material" else 1)
+        if self._geometry.triangle_vertices:
+            self._draw(triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
+        self._gl.glDepthFunc(0x0203)  # allow texture fragments at the base pass depth
+        for asset_id, buffer in textured_buffers.items():
+            texture, error = self.window._gpu_texture_for(asset_id)
+            if texture is None:
+                if error:
+                    self.window._gpu_texture_errors[asset_id] = error
+                self._program.setUniformValue1i("u_use_texture", 0)
+                self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
+                           12, 0x0004, 0, 3, 6, uv_offset=10)
+                continue
+            texture.bind(0)
+            self._program.bind()
+            self._program.setUniformValue1i("u_use_texture", 1)
+            self._program.setUniformValue1i("u_diffuse_texture", 0)
+            self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
+                       12, 0x0004, 0, 3, 6, uv_offset=10)
+            texture.release()
+        self._program.setUniformValue1i("u_use_texture", 0)
+        self._gl.glDepthFunc(0x0201)
+        self._program.setUniformValue1i("u_lighting", 0)
+
     def _record_gpu_failure(self, stage: str, error: Exception):
         detail = str(error).strip() or type(error).__name__
         context = self.context()
@@ -370,8 +432,10 @@ class ViewportCanvas(QOpenGLWidget):
             self._grid_buffer.destroy()
         if self._picture_buffer.isCreated():
             self._picture_buffer.destroy()
-        if self._program is not None:
-            self._program.removeAllShaders()
+        for program in (self._program, self._light_program):
+            if program:
+                program.removeAllShaders()
+        self._light_program = None
         self.doneCurrent()
         self._gpu_ready = False
 
@@ -418,29 +482,13 @@ class ViewportCanvas(QOpenGLWidget):
             if self.state.shading != "wireframe" and (
                 self._geometry.triangle_vertices or self._geometry.textured_vertex_counts
             ):
-                self._program.setUniformValue1i("u_lighting", 0 if self.state.shading == "material" else 1)
-                if self._geometry.triangle_vertices:
-                    self._draw(triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
-                self._gl.glDepthFunc(0x0203)  # allow texture fragments at the base pass depth
-                for asset_id, buffer in textured_buffers.items():
-                    texture, error = self.window._gpu_texture_for(asset_id)
-                    if texture is None:
-                        if error:
-                            self.window._gpu_texture_errors[asset_id] = error
-                        self._program.setUniformValue1i("u_use_texture", 0)
-                        self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
-                                   12, 0x0004, 0, 3, 6, uv_offset=10)
-                        continue
-                    texture.bind(0)
+                usual = self._program
+                self._program = self._lit_program() or usual
+                try:
+                    self._draw_surfaces(triangle_buffer, textured_buffers)
+                finally:
+                    self._program = usual
                     self._program.bind()
-                    self._program.setUniformValue1i("u_use_texture", 1)
-                    self._program.setUniformValue1i("u_diffuse_texture", 0)
-                    self._draw(buffer, self._geometry.textured_vertex_counts[asset_id],
-                               12, 0x0004, 0, 3, 6, uv_offset=10)
-                    texture.release()
-                self._program.setUniformValue1i("u_use_texture", 0)
-                self._gl.glDepthFunc(0x0201)
-                self._program.setUniformValue1i("u_lighting", 0)
             if self._geometry.edge_vertices:
                 self._gl.glDepthFunc(0x0203)  # GL_LEQUAL keeps coplanar selection edges visible
                 if self._geometry.regular_edges:
@@ -692,7 +740,7 @@ class ViewportCanvas(QOpenGLWidget):
                 max(1, self.width()), max(1, self.height()),
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view, gray_frozen=self.window.gray_frozen,
-                all_points=self.window.drag_tools.tool != "paint",
+                all_points=self.window.drag_tools.tool != "paint", scene_lights=self.window.light_tools.shown,
             )
             self._frame = frame
             painter.fillRect(self.rect(), self._view_color(*frame.background))
@@ -1389,6 +1437,7 @@ class NexusMainWindow(QMainWindow):
         self.line_tools = LineTools(self)
         self.shape_drawing = ShapeDrawing(self)
         self.shape_sizer = ShapeSizer(self)
+        self.light_tools = LightTools(self)
         self.smoothing_tools = SmoothingTools(self)
         self.snapping = SnapTools(self)
         self.pivot_tools = PivotTools(self)
@@ -3570,15 +3619,19 @@ class NexusMainWindow(QMainWindow):
             ("Geometry", "Compound Objects", self._boolean_box()),
             ("Geometry", "Walls, Doors and Windows", self.wall_box), ("Geometry", "Roofs", self.roof_box),
             ("Geometry", "Stairs and Railings", self.stair_box), ("Geometry", "3D Text", text_group),
-            ("Geometry", "Straight Tube", line_group), ("Shapes", "Lines and Curves", splines)])
+            ("Geometry", "Straight Tube", line_group), ("Shapes", "Lines and Curves", splines),
+            ("Lights", "Standard", LightBox(self))])
         layout.addWidget(self.object_types)
-        layout.addWidget(CollapsibleSection("Name", command_column.plain(self.create_name), expanded=True))
+        boxes = self.object_types.for_shapes
+        boxes.append(CollapsibleSection("Name", command_column.plain(self.create_name), expanded=True))
         self.draw_in_view.setToolTip("On: click a shape, then drag it in a view. "
                                      "Off: a click makes it at once, at the size in Keyboard Entry")
-        layout.addWidget(CollapsibleSection("Creation Method", command_column.plain(self.draw_in_view), expanded=True))
+        boxes.append(CollapsibleSection("Creation Method", command_column.plain(self.draw_in_view), expanded=True))
         self.create_by_size = command_column.button(
             "Create Box", "Make the shape you clicked last, exactly this size", lambda: self.create_primitive(self._last_primitive))
-        layout.addWidget(CollapsibleSection("Keyboard Entry", command_column.plain(form, self.create_by_size), expanded=True))
+        boxes.append(CollapsibleSection("Keyboard Entry", command_column.plain(form, self.create_by_size), expanded=True))
+        for box in boxes:
+            layout.addWidget(box)
         layout.addStretch(1)
         return page
 
@@ -3702,7 +3755,7 @@ class NexusMainWindow(QMainWindow):
     def _refresh_modifier_controls(self, active):
         if not hasattr(self, "modifier_stack"):
             return
-        if active is None or active.group:
+        if active is None or active.group or active.light is not None:
             self.modifier_stack.show_object(None, [], None)
         else:
             self.modifier_stack.show_object(active.id, modifier_rows(active), base_name(self.scene, active))
@@ -3955,6 +4008,7 @@ class NexusMainWindow(QMainWindow):
         self.shape_panel = ShapeSettingsPanel(self)
         boxes["shape"] = CollapsibleSection("Parameters", self.shape_panel, expanded=True)
         self.line_panel = LinePanel(self)
+        boxes["light"] = CollapsibleSection("Light", LightPanel(self), expanded=True)
         boxes["line"] = CollapsibleSection("Line", self.line_panel, expanded=True)
         self.modifier_stack = ModifierList()
         self.modifier_actions = ModifierActions(self)
@@ -4380,7 +4434,7 @@ class NexusMainWindow(QMainWindow):
         object_actions = QWidget()
         object_actions.setLayout(object_buttons)
         boxes["object"] = CollapsibleSection("Object Actions", object_actions, expanded=True)
-        for name in ("shape", "line", "modifier", "selection", "soft", "part", "geometry", "smoothing", "transform", "object"):
+        for name in ("light", "shape", "line", "modifier", "selection", "soft", "part", "geometry", "smoothing", "transform", "object"):
             layout.addWidget(boxes[name])
         self.modify_boxes = command_column.ModifyBoxes(self, nothing, boxes)
         layout.addStretch(1)
@@ -9083,6 +9137,10 @@ class NexusMainWindow(QMainWindow):
         self.pictures_display_action.setCheckable(True)
         self.pictures_display_action.setChecked(True)
         self.pictures_display_action.toggled.connect(self.picture_tools.set_shown)
+        self.scene_lights_action = self.display_menu.addAction("Use Scene Lights")
+        self.scene_lights_action.setCheckable(True)
+        self.scene_lights_action.setChecked(True)
+        self.scene_lights_action.toggled.connect(self.light_tools.set_shown)
         self.display_menu.addSeparator()
         self.display_menu.addAction("Hide Selected Objects", lambda: self.set_selected_hidden(True))
         self.display_menu.addAction("Isolate Selected Objects", self.isolate_selected_objects)
@@ -9367,7 +9425,7 @@ class NexusMainWindow(QMainWindow):
     def _create_auto_recovery_snapshot(self):
         if (not self.dirty or self._auto_recovery_busy or self._read_only_assets
                 or self._live_mesh_build_busy
-                or self.drag_tools.drag is not None or self.shape_sizer.drag is not None
+                or self.drag_tools.drag is not None or self.shape_sizer.drag is not None or self.light_tools.drag is not None
                 or self.line_tools.drag is not None or self.picture_tools.drag is not None
                 or self.uvw_tools.drag is not None or self.uv_canvas.drag is not None):  # only a preview so far
             return
@@ -10336,6 +10394,8 @@ class NexusMainWindow(QMainWindow):
             return
         active_view.target = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
         largest_dimension = max(maxima[axis] - minima[axis] for axis in range(3))
+        if largest_dimension <= 0.0:  # only a light: show what is around it
+            largest_dimension = max((self.scene.objects[item].light["reach"] for item in ids if self.scene.objects[item].light), default=0.0)
         active_view.distance = max(0.05, largest_dimension * 2.4)
         self.mark_dirty()
         canvas = self._canvases.get(active_view.viewport_id)
@@ -10385,6 +10445,8 @@ class NexusMainWindow(QMainWindow):
         for obj in self.scene.objects.values():
             item = self._explorer_items[obj.id]
             label = obj.name if not obj.group else f"[{obj.name}]" + (" (open)" if obj.group == "open" else "")
+            if obj.light is not None and not obj.light["on"]:
+                label += "  (off)"
             if obj.id in self.scene.protected_components:
                 label += "  [Protected]"
             if obj.id in frozen:
@@ -10427,6 +10489,7 @@ class NexusMainWindow(QMainWindow):
             if self.scene.selection_mode == "face" and self.scene.selected_face_indices:
                 self.face_index.setValue(self.scene.selected_face_indices[0])
         self.shape_panel.refresh()
+        self.light_tools.refresh()
         self.smoothing_panel.refresh()
         self.pivot_tools.refresh()
         self.group_tools.refresh()
@@ -10690,7 +10753,7 @@ class NexusMainWindow(QMainWindow):
                 ids = self.scene.selected_object_ids
                 active_id = self.scene.active_object_id
                 self.scene.set_object_selection(ids, active_id)
-            elif active is not None and not active.group and (active.spline is None or mode == "vertex"):
+            elif active is not None and not active.group and active.light is None and (active.spline is None or mode == "vertex"):
                 self.scene.set_component_selection(active.id, mode, [])
             else:
                 blocker = QSignalBlocker(self.selection_mode)
@@ -10699,6 +10762,7 @@ class NexusMainWindow(QMainWindow):
                 self.report_error("Select a mesh object before switching to component selection." if active is None
                                   else (_LINE_HAS_POINTS if is_flat(active) else _MADE_FROM_LINE)
                                   if active.spline is not None
+                                  else "A light has no points, edges or polygons." if active.light is not None
                                   else "Open the group and select one object in it to change its points or polygons.")
                 return
             self.mark_dirty()
@@ -10852,6 +10916,9 @@ class NexusMainWindow(QMainWindow):
         if self.active_object().group:
             self.report_error("Open the group and select one object in it to change its points or polygons.")
             return
+        if self.active_object().light is not None:
+            self.report_error("A light has no points, edges or polygons.")
+            return
         if self.active_object().spline is not None and mode != "vertex":
             self.report_error(_LINE_HAS_POINTS if is_flat(self.active_object()) else _MADE_FROM_LINE)
             return
@@ -10902,6 +10969,11 @@ class NexusMainWindow(QMainWindow):
                 menu.addAction("Attach Selected", self.attach_tools.attach_selected)
             menu.addSeparator()
         if obj.group:
+            return self._general_object_actions(menu, object_id)
+        if obj.light is not None:
+            menu.addAction("Turn Off" if obj.light["on"] else "Turn On", lambda: self._run(
+                "set_light", {"object_id": object_id, "settings": {"on": not obj.light["on"]}}))
+            menu.addSeparator()
             return self._general_object_actions(menu, object_id)
         if obj.spline is not None:
             menu.addAction("Edit Points", lambda: self.set_component_edit_mode("vertex", object_id))
@@ -12318,7 +12390,7 @@ class NexusMainWindow(QMainWindow):
         extent = max(maxima[axis] - minima[axis] for axis in range(3))
         # Fit every saved view, not just the active editor, so Quad View gives
         # immediate feedback after the first object is created or imported.
-        distance = max(0.02, extent * 2.8)
+        distance = max(0.02, extent * 2.8) if extent > 0.0 else 6.0
         for viewport in self.layout.viewports:
             viewport.target = center
             viewport.distance = distance

@@ -233,7 +233,7 @@ def object_bounds(scene: Scene, object_id: str) -> tuple[Vec3, Vec3]:
     if obj.group:
         from .groups import contents_of
         boxes = [object_bounds(scene, item) for item in contents_of(scene, [object_id])
-                 if scene.objects[item].mesh.vertices]
+                 if scene.objects[item].mesh.vertices or scene.objects[item].light is not None]
         if not boxes:
             raise ViewportRenderError(f"{obj.name} is empty")
         return (tuple(min(box[0][axis] for box in boxes) for axis in range(3)),
@@ -750,10 +750,13 @@ def projected_object_rects(scene: Scene, viewport: ViewportState, width: int, he
     return result
 
 
-def _color(diffuse_color, shading: str, normal: Vec3):
+def _color(diffuse_color, shading: str, normal: Vec3, shine=None):
+    """``shine`` is what the lights of the scene multiply the color with, see lights.py."""
     rgb = tuple(max(0, min(255, round(component * 255))) for component in diffuse_color[:3])
     if shading == "material":
         return rgb
+    if shine is not None:
+        return tuple(max(0, min(255, round(component * part))) for component, part in zip(rgb, shine))
     illumination = 0.28 + 0.72 * max(0.0, _dot(normal, _LIGHT))
     return tuple(max(0, min(255, round(component * illumination))) for component in rgb)
 
@@ -804,8 +807,9 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                   weight_visualization: tuple[str, str] | None = None,
                   weight_values: dict[int, float] | None = None,
                   fit_visualization: tuple[str, dict[int, str]] | None = None,
-                  gray_frozen: bool = True, all_points: bool = True) -> ViewportFrame:
+                  gray_frozen: bool = True, all_points: bool = True, scene_lights: bool = True) -> ViewportFrame:
     """Project a validated scene into painter-friendly faces and grid lines."""
+    from .lights import is_painted, shine, shining
     if type(width) is not int or type(height) is not int or width < 1 or height < 1:
         raise ViewportRenderError("Viewport dimensions must be positive integers")
     scene.validate()
@@ -814,6 +818,16 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
     matrices = _world_matrices(scene)
     hidden = hidden_object_ids(scene)
     frozen = frozen_object_ids(scene) if gray_frozen else set()
+    lamps = shining(scene) if scene_lights and viewport.shading == "solid" else []
+
+    def light_at(obj, points, normal):
+        """What the lights do to a polygon. A picture with painted light keeps its own."""
+        if not lamps:
+            return None
+        if is_painted(obj):
+            return (1.0, 1.0, 1.0)
+        return shine(lamps, scene.background_light, tuple(sum(point[i] for point in points) / len(points) for i in range(3)), normal)
+
     faces = []
     edges = []
     vertices = []
@@ -873,7 +887,8 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                              for index in face) / len(face)
                 color = tuple(round(component * 255) for component in weight_color(amount)[:3])
             else:
-                color = _SELECTION if selected_face else _color(face_color, viewport.shading, normal)
+                color = _SELECTION if selected_face else _color(
+                    face_color, viewport.shading, normal, light_at(obj, source_points, normal))
             faces.append(ProjectedFace(
                 tuple(item[0] for item in projected if item is not None),
                 sum(item[1] for item in projected if item is not None) / len(projected),
@@ -913,10 +928,11 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                 continue
             face_material_id = (mesh.face_material_ids[face_index] if mesh.face_material_ids else None) or obj.material_id
             face_material = scene.materials.get(face_material_id) if face_material_id else None
+            normal = _scale(_face_normal(source_points), -1.0 if flipped else 1.0)
             faces.append(ProjectedFace(
                 tuple(item[0] for item in projected), sum(item[1] for item in projected) / len(projected),
-                _color(face_material.diffuse_color if face_material else base_color, viewport.shading,
-                       _scale(_face_normal(source_points), -1.0 if flipped else 1.0)), obj.id, len(mesh.faces) + face_index, False))
+                _color(face_material.diffuse_color if face_material else base_color, viewport.shading, normal,
+                       light_at(obj, source_points, normal)), obj.id, len(mesh.faces) + face_index, False))
             if viewport.shading == "wireframe":
                 for start, end in zip(projected, projected[1:] + projected[:1]):
                     edges.append(ProjectedLine(start[0], end[0], _EDGE, 1.0, "mesh", None, None))
@@ -1195,6 +1211,7 @@ def _project_vertices(vertices, world_matrix, camera, width: int, height: int):
 
 
 LINE_REACH = 7.0  # pixels
+LIGHT_REACH = 11.0
 
 
 @dataclass(frozen=True)
@@ -1310,7 +1327,16 @@ def pick_scene(
         best = int(np.argmin(distances))
         return (obj.id, tuple(edges[best].tolist())) if distances[best] <= 7.0 * 7.0 else None
 
-    if mode == "object":  # lines are drawn over everything else, so they are picked first
+    if mode == "object":  # lights and lines are drawn over everything else, so they are picked first
+        near = []
+        for obj in scene.objects.values():
+            if obj.light is not None and obj.id not in hidden:
+                spot = _project(tuple(matrices[obj.id][row][3] for row in range(3)), camera, width, height)
+                away = math.hypot(spot[0][0] - x, spot[0][1] - y) if spot is not None else math.inf
+                if away <= LIGHT_REACH:
+                    near.append((away, obj.id))
+        if near:
+            return min(near)[1]
         lines = [(found.distance, obj.id) for obj in scene.objects.values()
                  if is_flat(obj) and obj.id not in hidden
                  for line in curves(obj.mesh.vertices, obj.spline)

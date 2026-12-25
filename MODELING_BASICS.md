@@ -83,6 +83,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] UVW Map: Planar, Box, Cylindrical, Spherical and Face, with a frame to drag, Fit, Center, Tile and Flip
 - [x] UV Editor like Edit UVWs: Freeform, Align, Straighten, Break, Weld, Pack, Rescale Elements and a Checker on the model
 - [x] AO Map: one click makes a picture of the soft shadows in corners and folds
+- [x] Lights: Omni, Spot and Direct with handles in the views, and Paint Light to keep their glow on a model
 - [x] Reference pictures in the views, for cars and avatars: drag them into place, or click two spots and type the real distance
 - [x] LOD models, physics shapes and a land impact estimate: one click in the Nexus tab
 - [x] Walls, doors and windows: draw a room, then click doors and windows onto it. The wall opens by itself

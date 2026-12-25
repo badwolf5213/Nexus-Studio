@@ -411,9 +411,12 @@ class UvTools(QObject):
         found = self._ao_picture()
         if found is None:
             return
-        obj, payload = found
+        self.write_picture(*found, "Save AO Map", "AO")
+
+    def write_picture(self, obj, payload: bytes, title: str, ending: str):
+        """Ask where a picture of an object goes, and save it there."""
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", obj.name).strip(" .") or "Object"
-        filename, _kind = QFileDialog.getSaveFileName(self.window, "Save AO Map", f"{name}_AO.png", "PNG picture (*.png)")
+        filename, _kind = QFileDialog.getSaveFileName(self.window, title, f"{name}_{ending}.png", "PNG picture (*.png)")
         if not filename:
             return
         path = Path(filename)
@@ -625,7 +628,7 @@ class AoPanel(QWidget):
         obj = window.active_object()
         asset_id = obj.ao_map if obj is not None else None
         payload = window._project_assets.get(asset_id) if asset_id else None
-        self.make.setEnabled(obj is not None and obj.group is None)
+        self.make.setEnabled(obj is not None and obj.group is None and obj.light is None)
         for made in (self.save, self.wear):
             made.setEnabled(payload is not None)
         if asset_id != self._known:

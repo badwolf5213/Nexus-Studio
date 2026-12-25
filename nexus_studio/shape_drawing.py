@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 from .doors_windows import slide_handle
+from .light_tools import LightPen
+from .lights import KINDS as LIGHTS
 from .line_drawing import LinePen
 from .pivots import pivot_matrix
 from .scene import Scene
@@ -96,6 +98,7 @@ class ShapeDrawing:
         self.kind = None
         self.pen = LinePen(self)
         self.placing = OpeningPen(self)
+        self.lighting = LightPen(self)
         self.roofing = RoofPen(self)
         self._reset()
 
@@ -119,6 +122,11 @@ class ShapeDrawing:
         return "rectangle" if self.kind == "roof" else self.kind
 
     @property
+    def clicked(self):
+        """What places doors, windows or lights with a click, or ``None`` for shapes that are drawn."""
+        return self.placing if self.kind in OPENINGS else self.lighting if self.kind in LIGHTS else None
+
+    @property
     def penned(self) -> bool:
         """Whether points are clicked one by one."""
         return self.kind in ("line", "wall", "railing")
@@ -126,6 +134,8 @@ class ShapeDrawing:
     def start(self, kind: str):
         window = self.window
         window._leave_view_tools()
+        if kind in LIGHTS and window.light_tools.shown is False:
+            window.scene_lights_action.setChecked(True)  # or the new light would seem to do nothing
         if kind == "text":
             settings = self._first_settings(kind)
             if not settings["text"].strip():
@@ -139,6 +149,7 @@ class ShapeDrawing:
         self.kind = kind
         self.pen.reset()
         self.placing.reset()
+        self.lighting.reset()
         self.roofing.reset()
         self._reset()
         for canvas in window._canvases.values():
@@ -164,6 +175,7 @@ class ShapeDrawing:
             self.pen.end()
         self.pen.reset()
         self.placing.reset()
+        self.lighting.reset()
         self.roofing.reset()
         self._reset()
         self.window.snapping.clear()
@@ -193,8 +205,8 @@ class ShapeDrawing:
     def hint(self) -> str:
         if self.penned:
             return self.pen.hint()
-        if self.kind in OPENINGS:
-            return self.placing.hint()
+        if self.clicked:
+            return self.clicked.hint()
         if self.kind == "roof":
             return "Roof: click a room to put a roof on it, or drag from corner to corner beside it"
         name = shape_name(self.kind)
@@ -209,8 +221,8 @@ class ShapeDrawing:
         if self.penned:
             self.pen.press(canvas, point, square=square, straight=straight)
             return
-        if self.kind in OPENINGS:
-            self.placing.press(canvas, point)
+        if self.clicked:
+            self.clicked.press(canvas, point)
             return
         if self.second and canvas is self.canvas:
             self.move(canvas, point, square=square)
@@ -232,8 +244,8 @@ class ShapeDrawing:
         if self.penned:
             self.pen.move(canvas, point, square=square, straight=straight)
             return
-        if self.kind in OPENINGS:
-            self.placing.move(canvas, point)
+        if self.clicked:
+            self.clicked.move(canvas, point)
             return
         if self.kind == "roof" and self.canvas is None:
             self.roofing.move(canvas, point)
@@ -254,7 +266,7 @@ class ShapeDrawing:
         if self.penned:
             self.pen.release(canvas, point, square=square, straight=straight)
             return
-        if self.kind in OPENINGS:
+        if self.clicked or self.kind is None:
             return
         if canvas is not self.canvas or self.second:
             return
@@ -425,8 +437,8 @@ class ShapeDrawing:
         if self.penned:
             self.pen.draw(painter, canvas)
             return
-        if self.kind in OPENINGS:
-            self.placing.draw(painter, canvas)
+        if self.clicked:
+            self.clicked.draw(painter, canvas)
             return
         if self.settings is None:
             if self.kind == "roof":

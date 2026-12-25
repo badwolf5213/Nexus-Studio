@@ -13,6 +13,7 @@ from .operations import OperationRequest
 from .panel_widgets import CollapsibleSection
 from .uv_layouts import MAP_NAME, refusal
 from .uv_pictures import with_picture
+from .light_tools import PaintLightPanel
 from .uv_tools import AoPanel, UnwrapPanel, _button, _column
 from .uvw_tools import UvwMapPanel
 
@@ -265,7 +266,8 @@ def build(window, title: str) -> QWidget:
     layout = QVBoxLayout(page)
     layout.addWidget(QLabel(title))
     for name, content, opened in (("Material", _material_box(window), True), ("UVW Map", UvwMapPanel(window.uvw_tools), True),
-                                  ("Unwrap UVW", _unwrap_box(window), True), ("Extras", _extras_box(window), False)):
+                                  ("Unwrap UVW", _unwrap_box(window), True),
+                                  ("Paint Light", PaintLightPanel(window), False), ("Extras", _extras_box(window), False)):
         layout.addWidget(CollapsibleSection(name, content, expanded=opened))
     layout.addStretch(1)
     return page

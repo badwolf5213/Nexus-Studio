@@ -141,7 +141,7 @@ class WindowTests(unittest.TestCase):
 
     def test_the_tab_has_four_boxes_in_working_order(self):
         names = [key.split("/")[-1].strip() for key in self.window._command_sections() if key.startswith("UV / Materials/")]
-        self.assertEqual(["Material", "UVW Map", "Unwrap UVW", "Extras"],
+        self.assertEqual(["Material", "UVW Map", "Unwrap UVW", "Paint Light", "Extras"],
                          [name for name in names if name not in ("More Material Tools", "Maps and Exact Numbers")])
 
     def test_every_kind_works_with_one_click_and_shows_the_frame(self):

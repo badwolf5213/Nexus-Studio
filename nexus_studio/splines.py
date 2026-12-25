@@ -179,6 +179,8 @@ def drawn_vertices(obj) -> list:
     from .line_models import is_flat
     if is_flat(obj):
         return [tuple(spot) for line in curves(obj.mesh.vertices, obj.spline) for spot in line.points.tolist()]
+    if obj.light is not None:
+        return [(0.0, 0.0, 0.0)]  # so it can be framed, aligned and selected with a box
     return obj.shown_mesh().vertices
 
 

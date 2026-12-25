@@ -20,6 +20,7 @@ from typing import Mapping
 import numpy as np
 
 from .layers import frozen_object_ids
+from .lights import is_painted
 from .line_models import is_flat
 from .rigging import weight_color
 from .scene import Scene, Vec3
@@ -465,6 +466,7 @@ def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
     if any(mesh.face_smoothing):
         shading = cache.shading(obj.id, topology, world, normals, mesh.face_smoothing)
     vertices = topology.corners[corners]
+    painted = is_painted(obj)
     weights = (weight_visualization is not None and weight_visualization[0] == obj.id
                and (obj.skin_binding is not None or weight_values is not None))
     fit = fit_visualization is not None and fit_visualization[0] == obj.id
@@ -513,6 +515,8 @@ def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
                            else shading[corners[chosen]])
         if flipped:
             data[:, :, 3:6] *= -1.0  # a flipped object is lit from outside too
+        if painted:
+            data[:, :, 3:6] *= 2.0  # its picture has the light in it already, see lights.py
         return data
 
     asset_of_triangle = asset_of_face[owner]

@@ -13,6 +13,7 @@
 | `ffd.py`, `ffd_tools.py` | FFD: a cage of control points around a model (2026-12-24) | Tested off-screen; not tried in the running app |
 | `uv_unwrap.py`, `uv_layouts.py`, `uv_tools.py` | Auto Unwrap, seams, Unwrap with Seams, Relax and Stitch (2026-12-24) | Tested off-screen; not tried in the running app |
 | `ao_bake.py` | AO Map: a picture of the soft shadows, made with one click (2026-12-24) | Tested off-screen; not tried in the running app |
+| `lights.py`, `light_tools.py`, `light_bake.py` | Lights: Omni, Spot and Direct, their handles and settings, and Paint Light (2026-12-25) | Tested off-screen and in Qt's software renderer; not tried in the running app |
 | `walls.py`, `doors_windows.py`, `wall_tools.py` | Walls from lines, doors and windows that open their wall, placing and sizing them (2026-12-25) | Tested off-screen; not tried in the running app or in-world |
 | `stairs.py`, `railings.py`, `pieces.py`, `stair_tools.py` | Stairs of four kinds, railings along lines and stairs (2026-12-25) | Tested off-screen; not tried in the running app or in-world |
 | `fbx_file.py`, `fbx_import.py`, `fbx_export.py`, `fbx_options.py` | FBX import and export with materials, pictures, groups, skeletons, weights and bone animation (2026-12-25) | Tested off-screen, with Blender 4.2 and the Autodesk FBX Converter; not tried with 3ds Max or Unity, or in the running app |

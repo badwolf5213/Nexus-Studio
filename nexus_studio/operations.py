@@ -21,7 +21,7 @@ import zlib
 from .preserve_uvs import preserved
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
+from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -345,6 +345,7 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     target.reference_pictures = source.reference_pictures
     target.layers = source.layers
     target.active_layer_id = source.active_layer_id
+    target.background_light = source.background_light
 
 
 def _history_guard_state(state: Mapping[str, Any]) -> dict[str, Any]:
@@ -1900,6 +1901,32 @@ class OperationEngine:
             uv_layouts.set_ao_map(scene, args["object_id"], args["asset_id"])
             return (), {"object_id": args["object_id"]}
 
+        def create_light(scene: Scene, args: Mapping[str, Any]):
+            obj = lights.add(scene, args["kind"], args["name"], args.get("settings"))
+            obj.position = tuple(args.get("position", obj.position))
+            obj.rotation_degrees = tuple(args.get("rotation_degrees", obj.rotation_degrees))
+            return (obj.id,), {"object_name": obj.name}
+
+        def set_light(scene: Scene, args: Mapping[str, Any]):
+            lights.set_light(scene, args["object_id"], args["settings"])
+            return (), {"object_id": args["object_id"]}
+
+        def aim_light(scene: Scene, args: Mapping[str, Any]):
+            lights.aim(scene, args["object_id"], args["target"])
+            return (), {"object_id": args["object_id"]}
+
+        def set_background_light(scene: Scene, args: Mapping[str, Any]):
+            scene.background_light = args["value"]
+            return (), {"value": args["value"]}
+
+        def paint_light(scene: Scene, args: Mapping[str, Any]):
+            return (), {"object_id": args["object_id"],
+                        "material_id": lights.paint(scene, args["object_id"], args["asset_id"], args.get("uv_faces"))}
+
+        def remove_painted_light(scene: Scene, args: Mapping[str, Any]):
+            lights.take_off(scene, args["object_id"])
+            return (), {"object_id": args["object_id"]}
+
         def set_upload_models(scene: Scene, args: Mapping[str, Any]):
             upload_models.set_upload(scene, args["object_ids"], args["settings"])
             return (), {"object_ids": list(args["object_ids"])}
@@ -2472,6 +2499,12 @@ class OperationEngine:
             ("move_uvs", {"object_id", "map_name", "corners", "coordinates"}, set(), move_uvs, ("object_id",)),
             ("stitch_uv_edge", {"object_id", "map_name", "edge"}, set(), stitch_uv_edge, ("object_id",)),
             ("set_ao_map", {"object_id", "asset_id"}, set(), set_ao_map, ("object_id",)),
+            ("create_light", {"kind", "name"}, {"position", "rotation_degrees", "settings"}, create_light, ()),
+            ("set_light", {"object_id", "settings"}, set(), set_light, ("object_id",)),
+            ("aim_light", {"object_id", "target"}, set(), aim_light, ("object_id",)),
+            ("set_background_light", {"value"}, set(), set_background_light, ()),
+            ("paint_light", {"object_id", "asset_id"}, {"uv_faces"}, paint_light, ("object_id",)),
+            ("remove_painted_light", {"object_id"}, set(), remove_painted_light, ("object_id",)),
             ("set_upload_models", {"object_ids", "settings"}, set(), set_upload_models, ("object_ids",)),
             ("set_active_object", {"object_id"}, set(), set_active_object, ()),
             ("select_objects", {"object_ids", "active_object_id"}, set(), select_objects, ()),

@@ -129,7 +129,7 @@ def _look(way, turn, corners, spots, smooth, flat, reach, size):
     return facing, weight, weight * np.clip(1.0 - far / reach, 0.0, 1.0)
 
 
-def _spread(pixels, known, steps):
+def _spread(pixels, known, steps, rest=1.0):
     """Grow the used parts into the empty ones, so no light line shows along the seams."""
     pixels, known = pixels.copy(), known.copy()
     for _ in range(steps):
@@ -144,8 +144,25 @@ def _spread(pixels, known, steps):
             break
         pixels[new] = total[new] / count[new]
         known |= new
-    pixels[~known] = 1.0
+    pixels[~known] = rest
     return pixels
+
+
+def shared_part(texel, spots, apart, size) -> float:
+    """The part of the used picture where several polygons lie on the same spot.
+
+    Two polygons with a side in common may both claim a pixel. Only places far ``apart`` count.
+    """
+    used = np.bincount(texel, minlength=size * size) > 0
+    low, high = np.full(size * size, np.inf), np.full(size * size, -np.inf)
+    away = np.zeros(size * size)
+    for axis in range(3):
+        low.fill(np.inf)
+        high.fill(-np.inf)
+        np.minimum.at(low, texel, spots[:, axis])
+        np.maximum.at(high, texel, spots[:, axis])
+        away = np.maximum(away, np.where(used, high - low, 0.0))
+    return float((away > apart).sum()) / max(int(used.sum()), 1)
 
 
 def bake(mesh, uvs, matrix=None, *, size: int = 1024, reach: float = 0.2, directions: int = DIRECTIONS,
@@ -239,16 +256,7 @@ def bake(mesh, uvs, matrix=None, *, size: int = 1024, reach: float = 0.2, direct
     count = np.bincount(texel, minlength=size * size)
     pixels = np.bincount(texel, light, size * size) / np.maximum(count, 1)
     known = count > 0
-    # Two polygons with a side in common may both claim a pixel. Only places far apart count as shared.
-    low, high = np.full(size * size, np.inf), np.full(size * size, -np.inf)
-    away = np.zeros(size * size)
-    for axis in range(3):
-        low.fill(np.inf)
-        high.fill(-np.inf)
-        np.minimum.at(low, texel, spots[:, axis])
-        np.maximum.at(high, texel, spots[:, axis])
-        away = np.maximum(away, np.where(known, high - low, 0.0))
-    shared = float((away > 0.01 * radius).sum()) / max(int(known.sum()), 1)
+    shared = shared_part(texel, spots, 0.01 * radius, size)
     pixels = _spread(pixels.reshape(size, size), known.reshape(size, size), max(4, size // 64))
     progress(1.0, "Done")
     return AoMap(np.clip(np.rint(pixels * 255.0), 0, 255).astype(np.uint8), shared, float(known.mean()))

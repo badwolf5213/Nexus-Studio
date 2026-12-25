@@ -26,6 +26,8 @@ def _check(obj: SceneObject) -> None:
         raise SceneError(f"{obj.name} is a line. Attach and Detach work on objects with a surface")
     if obj.group:
         raise SceneError("Open the group and select an object in it first")
+    if obj.light is not None:
+        raise SceneError(f"{obj.name} is a light. Use Group to keep it with a model")
 
 
 def attach(scene: Scene, target_id: str, object_ids) -> int:

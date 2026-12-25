@@ -1,5 +1,17 @@
 # Test results
 
+## Lights and Paint Light (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,472 run, 1,472 passed, 0 failed, 0 skipped**. 22 tests are new, in `test_lights.py`. Two tests that list the Display menu and the UV / Materials boxes were changed.
+- Tested in a hidden window: placing lights, dragging Aim, Cone and Reach, one undo step per drag, the settings box, Paint Light, painting twice, and Take Off.
+- The shader that lights the views ran in Qt's software renderer. At 100 spots for each kind of light it differed from the Python rule by at most 0.5 of 255. No graphics card was used.
+- Painted light on an open floor is within 1 of 255 of the same rule. Shadows of a plate fall where they should for all three kinds.
+- Checked by eye in off-screen pictures: a small room with two lights, before and after Paint Light, and the new boxes in the dark look.
+- Painting four simple models at 1024 x 1024 took 3 to 5 seconds each.
+- Different from 3ds Max: a click hangs the light above the spot, Spot and Direct always have an Aim square instead of separate Target and Free kinds, there is always some background light, and when no light is on the views keep their usual light.
+- The views show no shadows, and use at most 8 lights at once. Paint Light uses all of them.
+- Nothing here was tried in the running app, in a viewer or in-world, or beside 3ds Max.
+
 ## The command column in the 3ds Max style (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,450 run, 1,450 passed, 0 failed, 0 skipped**. 9 tests are new, in `test_command_column.py`. Tests that looked for the old tab names and places were changed.

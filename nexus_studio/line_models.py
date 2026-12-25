@@ -739,6 +739,8 @@ def to_editable_poly(scene, object_id: str, trial=None) -> None:
     obj = scene._object(object_id)
     if obj.group:
         raise SceneError("Open the group and select an object in it first")
+    if obj.light is not None:
+        raise SceneError(f"{obj.name} is a light and has no surface")
     flat = filled(obj) if is_flat(trial or obj) else None
     if obj.modifiers and (obj.skin_binding is not None or obj.unresolved_skin is not None
                           or obj.collada_skin_controller is not None or obj.cloth_settings is not None):

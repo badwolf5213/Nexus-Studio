@@ -43,6 +43,8 @@ def own_points(scene: Scene, obj: SceneObject) -> np.ndarray:
 
 def blocker(obj: SceneObject) -> str | None:
     """Why this object's pivot cannot be changed, in words for the user."""
+    if obj.light is not None:
+        return f"{obj.name} is a light. It always turns around itself"
     if obj.skin_binding is not None or obj.unresolved_skin is not None or obj.collada_skin_controller is not None:
         return f"{obj.name} is attached to a skeleton, so its pivot has to stay where it is"
     if obj.cloth_settings is not None:
@@ -61,7 +63,7 @@ def settle(scene: Scene, obj: SceneObject, local) -> bool:
     """
     position, rotation, scale, exact = closest_transform(local, obj.scale, obj.name)
     obj.position, obj.rotation_degrees, obj.scale = position, rotation, scale
-    if exact:
+    if exact or obj.light is not None:  # a light has no shape that could bend
         return True
     if blocker(obj) or not only_extruded(obj):
         return False
