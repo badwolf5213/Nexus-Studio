@@ -39,6 +39,7 @@ class LinePen:
         self.cursor = None
         self.held = None  # "point" while a new point is dragged, "close" on the first point
         self._press = QPointF()
+        self.kind = "line"  # what is being drawn; Done ends the drawing before the line is made
 
     # -- what the user can do ------------------------------------------------
 
@@ -66,8 +67,8 @@ class LinePen:
         if closed and not self.can_close():
             return False
         middle = [(min(p[0][i] for p in points) + max(p[0][i] for p in points)) / 2 for i in range(2)]
-        wall = self.drawing.kind == "wall"
-        plain = "corner" if wall else self.window.line_click_type.currentData()
+        kind = self.kind
+        plain = "corner" if kind != "line" else self.window.line_click_type.currentData()
         described = []
         for (x, y), handle in points:
             x, y = x - middle[0], y - middle[1]
@@ -75,28 +76,33 @@ class LinePen:
             described.append(((x, y, 0.0), "bezier" if handle else plain,
                               (x - dx, y - dy, 0.0), (x + dx, y + dy, 0.0)))
         right, up, _normal, turn = frame
-        name, generated = self.window._new_shape_name("wall" if wall else "line")
+        name, generated = self.window._new_shape_name(kind)
         result = self.window._run("create_spline", {
             "name": name, "points": described, "closed": closed, "rotation_degrees": turn,
-            **({"wall": self.window.wall_box.settings()} if wall else {}),
+            **self._made(),
             "position": tuple(right[i] * middle[0] + up[i] * middle[1] for i in range(3))})
         if result is None:
             return False
         if generated:
-            self.window._advance_shape_name("wall" if wall else "line")
+            self.window._advance_shape_name(kind)
         self.reset()
         self._tell()
         return True
+
+    def _made(self) -> dict:
+        """What the line becomes when it is finished."""
+        return {"wall": {"wall": self.window.wall_box.settings()},
+                "railing": {"railing": self.window.stair_box.settings()}}.get(self.kind, {})
 
     # -- mouse ---------------------------------------------------------------
 
     def press(self, canvas, point: QPointF, *, square=False, straight=False):
         from .shape_drawing import drawing_frame
         if self.frame is None:
-            self.frame = drawing_frame(canvas.state)
-            if self.drawing.kind == "wall" and abs(self.frame[2][2]) < 0.5:
+            self.frame, self.kind = drawing_frame(canvas.state), self.drawing.kind
+            if self.drawing.kind != "line" and abs(self.frame[2][2]) < 0.5:
                 self.frame = None
-                self.window.statusBar().showMessage("Draw walls in the Perspective or Top view.", 6000)
+                self.window.statusBar().showMessage(f"Draw {self.drawing.kind}s in the Perspective or Top view.", 6000)
                 return
         if self.can_close() and self._near_first(canvas, point):
             self.held = "close"
@@ -218,8 +224,8 @@ class LinePen:
 
     def hint(self) -> str:
         if not self.points:
-            return ("Wall: click to place the first corner" if self.drawing.kind == "wall" else
-                    "Line: click to place the first point")
+            return {"wall": "Wall: click to place the first corner", "railing": "Railing: click to place its start"}.get(
+                self.drawing.kind, "Line: click to place the first point")
         if len(self.points) < 2:
             return "Click for a corner, or press and drag for a curve"
         end = "right-click or Done to finish"
@@ -227,7 +233,8 @@ class LinePen:
 
     def readout(self) -> str:
         if self.cursor == "close" or self.held == "close":
-            return "Click to close the room" if self.drawing.kind == "wall" else "Click to close the line"
+            return {"wall": "Click to close the room", "railing": "Click to close the railing"}.get(
+                self.drawing.kind, "Click to close the line")
         if self.held or not self.points or self.cursor is None:
             return ""
         start = self.points[-1][0]
@@ -238,8 +245,8 @@ class LinePen:
     def draw(self, painter, canvas):
         if not self.points:
             return
-        wall = self.drawing.kind == "wall"
-        plain = "corner" if wall else self.window.line_click_type.currentData()
+        kind = self.drawing.kind
+        plain = "corner" if kind != "line" else self.window.line_click_type.currentData()
         closing = "close" in (self.cursor, self.held)
         shown = list(self.points)
         if not self.held and not closing and self.cursor is not None:
@@ -257,7 +264,11 @@ class LinePen:
             for first, second in zip(spots, spots[1:]):
                 if first and second:
                     painter.drawLine(QPointF(*first), QPointF(*second))
-            if wall:
+            if kind == "railing":
+                from .stair_tools import draw_railing
+                draw_railing(painter, lambda spot, level: self._screen(canvas, spot, level), line.points, closing,
+                             self.window.stair_box.height_in_meters(), 1.0 if self.frame[2][2] > 0.0 else -1.0)
+            elif kind == "wall":
                 from .wall_tools import draw_wall
                 draw_wall(painter, lambda spot, level: self._screen(canvas, spot, level), line.points, closing,
                           self.window.wall_box.settings(), 1.0 if self.frame[2][2] > 0.0 else -1.0)

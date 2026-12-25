@@ -32,6 +32,7 @@ from .reference_pictures import MOST as MOST_PICTURES, PictureError, ReferencePi
 from .shapes import (
     LINE_SHAPES,
     OPENINGS,
+    STAIRS,
     box_geometry, fingerprint, fitted_settings, plane_geometry, readable_record, shape_record,
     solid_geometry,
 )
@@ -155,7 +156,7 @@ class MeshData:
             elif kind == "symmetry":
                 result = symmetrical(result, params)
             elif kind in LINE_MODIFIERS:
-                raise SceneError("Extrude, Lathe, Sweep, Loft and Wall work on a line, and one of them has to be its first modifier")
+                raise SceneError("Extrude, Lathe, Sweep, Loft, Wall and Railing work on a line, and one of them has to be its first modifier")
             else:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
         return result
@@ -4344,7 +4345,7 @@ class Scene:
             obj = self._add_object(name, MeshData(vertices, []))
             obj.spline, obj.shape = spline, shape_record(kind, s, vertices, [])
             return obj
-        if kind in OPENINGS:
+        if kind in OPENINGS or kind in STAIRS:
             from .doors_windows import add
             return add(self, kind, name, s)
         if kind == "box":
@@ -4453,7 +4454,7 @@ class Scene:
             obj.spline = {**made.spline, "steps": obj.spline["steps"]}
             if self.component_object_id == object_id and len(made.mesh.vertices) != len(obj.mesh.vertices):
                 self.set_component_selection(object_id, self.selection_mode, [])
-        if obj.opening is not None and kind in OPENINGS:
+        if obj.opening is not None and kind in OPENINGS or kind in STAIRS:
             from .doors_windows import refit
             cleared = refit(self, obj, made, kind, before)
             obj.opening = made.opening

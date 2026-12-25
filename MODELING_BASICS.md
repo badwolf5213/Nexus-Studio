@@ -76,5 +76,6 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Reference pictures in the views, for cars and avatars: drag them into place, or click two spots and type the real distance
 - [x] LOD models, physics shapes and a land impact estimate: one click in the Utilities tab
 - [x] Walls, doors and windows: draw a room, then click doors and windows onto it. The wall opens by itself
-- [ ] Stairs, railings and roofs
+- [x] Stairs and railings: straight, L-shaped, U-shaped and spiral stairs, and railings along a line or a staircase
+- [ ] Roofs
 - [ ] FBX import and export

@@ -1,5 +1,16 @@
 # Test results
 
+## Stairs and railings (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,283 run, 1,283 passed, 0 failed, 0 skipped**. 22 tests are new, in `test_stairs.py`.
+- Stairs: every part is a closed surface in all four kinds, three styles, with and without side boards and railings, turned both ways, and in odd sizes. Even steps, known volumes, materials and the floor stay when the settings change.
+- Railings: closed on open, closed, sloped and round lines with every filling; posts at ends and corners; upright on lines drawn in a side view.
+- With the mouse in a hidden window: drawing every kind of stairs and a railing, dragging the orange squares, and the settings in the Modify tab.
+- Fixed: ending a wall with Done, or by choosing another tool, left a plain line instead of a wall (since 0.1.94).
+- Stairs, railings and the panels were checked by eye in pictures.
+
+Nobody has tried this in the running app or on a graphics card, or walked up the stairs in-world.
+
 ## Walls, doors and windows (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,261 run, 1,261 passed, 0 failed, 0 skipped**. 30 tests are new, in `test_walls.py`.

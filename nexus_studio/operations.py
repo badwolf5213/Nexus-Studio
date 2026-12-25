@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry, upload_models, uv_layouts, walls
+from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, railings, reference_pictures, splines, sweeps, symmetry, upload_models, uv_layouts, walls
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -994,6 +994,8 @@ class OperationEngine:
             obj.rotation_degrees = tuple(args.get("rotation_degrees", obj.rotation_degrees))
             if "wall" in args:
                 walls.wall_line(scene, obj.id, **args["wall"])
+            if "railing" in args:
+                railings.railing_line(scene, obj.id, **args["railing"])
             return (obj.id,), {"object_name": obj.name, "points": len(args["points"])}
 
         def set_spline_point_type(scene: Scene, args: Mapping[str, Any]):
@@ -1111,6 +1113,10 @@ class OperationEngine:
 
         def wall_spline(scene: Scene, args: Mapping[str, Any]):
             walls.wall_line(scene, **args)
+            return (), {"object_id": args["object_id"]}
+
+        def railing_spline(scene: Scene, args: Mapping[str, Any]):
+            railings.railing_line(scene, **args)
             return (), {"object_id": args["object_id"]}
 
         def create_opening(scene: Scene, args: Mapping[str, Any]):
@@ -2203,12 +2209,13 @@ class OperationEngine:
             ("create_shape", {"kind", "name", "settings"}, {"position", "rotation_degrees"}, create_shape, ()),
             ("wall_spline", {"object_id"}, {*line_models.DEFAULTS["wall"]} - {"openings", "direction"},
              wall_spline, ("object_id",)),
+            ("railing_spline", {"object_id"}, {*railings.DEFAULTS} - {"direction"}, railing_spline, ("object_id",)),
             ("create_opening", {"wall_id", "kind", "name", "settings", "part", "along", "bottom"}, {"side"},
              create_opening, ("wall_id",)),
             ("slide_opening", {"object_id", "wall_id", "part", "along", "bottom"}, {"side"},
              slide_opening, ("object_id", "wall_id")),
             ("separate_leaves", {"object_id"}, set(), separate_leaves, ("object_id",)),
-            ("create_spline", {"name", "points"}, {"closed", "steps", "position", "rotation_degrees", "wall"},
+            ("create_spline", {"name", "points"}, {"closed", "steps", "position", "rotation_degrees", "wall", "railing"},
              create_spline, ()),
             ("set_spline_point_type", {"object_id", "points", "type"}, set(), set_spline_point_type, ("object_id",)),
             ("set_spline_handles", {"object_id", "point", "incoming", "outgoing"}, {"free"},

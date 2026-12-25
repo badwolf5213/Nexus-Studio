@@ -27,6 +27,7 @@ class Setting:
     low: float | int = 0.0001  # for words: the fewest and most letters
     high: float | int = _LONGEST
     is_angle: bool = False  # degrees, percent or turns, instead of meters
+    choices: tuple = ()  # (what the user sees, value) of a list to choose from
 
     @property
     def is_flag(self) -> bool:
@@ -86,6 +87,31 @@ OPENINGS = {  # these cut a hole into the wall they are linked to, see walls.py
     "sliding_window": _opening(1.4, 1.2, _open("Open (%)", 100.0), Setting("hung", "Slide up and down", False),
                                Setting("hinge", "Slide the other sash", False),
                                Setting("swing", "Other sash in front", False), **_SASH),
+}
+FILL_CHOICES = (("Nothing", "none"), ("Pickets", "pickets"), ("Solid panels", "panel"), ("Glass", "glass"))
+
+
+def _stairs(*sizes, more=(), after=()):
+    """The settings of a staircase, see stairs.py. ``more`` and ``after`` are those only this kind has."""
+    return (*sizes, Setting("height", "Height", 3.0), *more, _count("steps", "Steps", 16, 2, 200),
+            Setting("style", "Style", "closed", choices=(("Open", "open"), ("Closed", "closed"), ("Box", "box"))),
+            Setting("thickness", "Step thickness", 0.05, 0.001, 10.0), *after,
+            Setting("stringers", "Side boards", False), Setting("stringer_depth", "Side board height", 0.25, 0.01, 10.0),
+            Setting("stringer_width", "Side board thickness", 0.04, 0.002, 10.0),
+            Setting("rail_left", "Railing on the left", False), Setting("rail_right", "Railing on the right", False),
+            Setting("rail_height", "Railing height", 1.0, 0.05, 10.0),
+            Setting("fill", "Between posts", "pickets", choices=FILL_CHOICES))
+
+
+_FLIGHT = Setting("flight", "Stair width", 1.0)
+_OTHER_WAY = Setting("other_way", "Turn the other way", False)
+STAIRS = {
+    "straight_stairs": _stairs(Setting("width", "Width", 1.0), Setting("depth", "Length", 4.0)),
+    "l_stairs": _stairs(Setting("width", "Width", 3.0), Setting("depth", "Length", 3.0), more=(_FLIGHT,), after=(_OTHER_WAY,)),
+    "u_stairs": _stairs(Setting("width", "Width", 2.2), Setting("depth", "Length", 3.0), more=(_FLIGHT,), after=(_OTHER_WAY,)),
+    "spiral_stairs": _stairs(Setting("radius", "Radius", 1.0), more=(
+        Setting("flight", "Stair width", 0.9), Setting("turn", "Turn (\u00b0)", 360.0, 10.0, 3600.0, True)), after=(
+        _count("segments", "Segments per step", 3, 1, 32), Setting("pole", "Pole in the middle", True), _OTHER_WAY)),
 }
 SHAPES: dict[str, tuple[Setting, ...]] = {
     "box": (Setting("width", "Width", 1.0), Setting("depth", "Depth", 1.0), Setting("height", "Height", 1.0),
@@ -147,12 +173,14 @@ SHAPES: dict[str, tuple[Setting, ...]] = {
              Setting("bold", "Bold", False), Setting("italic", "Italic", False)),
 }
 SHAPES.update(OPENINGS)
+SHAPES.update(STAIRS)
+_NAMES = {"bifold_door": "BiFold Door", "l_stairs": "L-Shaped Stairs", "u_stairs": "U-Shaped Stairs"}
 LINE_SHAPES = ("rectangle", "circle", "arc", "ellipse", "polygon", "star", "helix", "text")  # these are lines without polygons, see splines.py
 
 
 def shape_name(kind: str) -> str:
     """What the user sees: Rounded Box for rounded_box."""
-    return "BiFold Door" if kind == "bifold_door" else kind.replace("_", " ").title()
+    return _NAMES.get(kind) or kind.replace("_", " ").title()
 
 
 def default_settings(kind: str) -> dict[str, Any]:
@@ -172,6 +200,11 @@ def fitted_settings(kind: str, values: Mapping[str, Any]) -> dict[str, Any]:
         if setting.is_flag:
             if type(value) is not bool:
                 raise ValueError(f"{setting.label} must be on or off")
+            result[setting.key] = value
+            continue
+        if setting.choices:
+            if value not in [choice for _label, choice in setting.choices]:
+                raise ValueError(f"{setting.label} must be one of: {', '.join(label for label, _choice in setting.choices)}")
             result[setting.key] = value
             continue
         if setting.is_text:
@@ -203,6 +236,9 @@ def fitted_settings(kind: str, values: Mapping[str, Any]) -> dict[str, Any]:
         result["frame"] = min(result["frame"], 0.25 * min(result["width"], result["height"]))
         if "leaf" in result:
             result["leaf"] = min(result["leaf"], (0.45 if kind.startswith("sliding") else 0.9) * result["depth"])
+    elif kind in STAIRS:
+        from .stairs import fit
+        fit(kind, result)
     elif kind in ("polygon", "star"):
         from .line_shapes import fit_rounding
         fit_rounding(kind, result)
@@ -216,6 +252,8 @@ def _face_count(kind: str, s: Mapping[str, Any]) -> int:
         return 0
     if kind in OPENINGS:
         return 100 + 60 * s.get("panels_across", 0) * s.get("panels_up", 0)
+    if kind in STAIRS:
+        return 100 + s["steps"] * (10 + 4 * s.get("segments", 1))
     if kind == "box":
         x, y, z = s["width_segments"], s["depth_segments"], s["height_segments"]
         return 2 * (x * y + y * z + x * z)
@@ -393,6 +431,9 @@ def size_handles(kind: str, s: Mapping[str, Any]) -> tuple[SizeHandle, ...]:
     """Spots to drag. Width and depth grow both ways; height grows from the base."""
     if kind in OPENINGS:
         from .doors_windows import handles
+        return handles(kind, s)
+    if kind in STAIRS:
+        from .stairs import handles
         return handles(kind, s)
     x, front, z = (1.0, 0.0, 0.0), (0.0, -1.0, 0.0), (0.0, 0.0, 1.0)  # the sides the starting view shows
     if kind in ("box", "plane"):

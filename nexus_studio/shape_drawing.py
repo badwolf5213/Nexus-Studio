@@ -21,9 +21,12 @@ from .doors_windows import slide_handle
 from .line_drawing import LinePen
 from .pivots import pivot_matrix
 from .scene import Scene
+from .railings import railing_line
+from .stair_tools import railing_handles, railing_settings, step_note
+from .stairs import count_for
 from .wall_tools import OpeningPen, slide, wall_handles, wall_settings
 from .walls import slide_opening, wall_line, wall_of
-from .shapes import LINE_SHAPES, OPENINGS, SHAPES, default_settings, fitted_settings, shape_name, size_handles
+from .shapes import LINE_SHAPES, OPENINGS, SHAPES, STAIRS, default_settings, fitted_settings, shape_name, size_handles
 from .line_shapes import text_width
 from .splines import curves
 from .viewport_render import (
@@ -37,15 +40,18 @@ _SECOND = {"box": ("height", "height"), "cylinder": ("height", "height"), "cone"
            "capsule": ("height", "height"), "torus": ("minor_radius", "tube thickness"),
            "tube": ("height", "height"), "pyramid": ("height", "height"), "prism": ("height", "height"),
            "wedge": ("height", "height"), "rounded_box": ("height", "height"), "arc": ("radius", "bend"),
-           "star": ("inner_radius", "inner corners"), "helix": ("height", "height")}
+           "star": ("inner_radius", "inner corners"), "helix": ("height", "height"),
+           **{kind: ("height", "height") for kind in STAIRS}}
 _CORNERED = ("box", "plane", "rectangle", "pyramid", "prism", "wedge", "rounded_box",
-             "ellipse")  # drawn from corner to corner
-_LATER = ("corner_radius", "top_radius", "inner_radius", "rounding", "tip_rounding", "inner_rounding")  # not set by drawing
+             "ellipse", "straight_stairs", "l_stairs", "u_stairs")  # drawn from corner to corner
+_LATER = ("corner_radius", "top_radius", "inner_radius", "rounding", "tip_rounding", "inner_rounding", "flight", "thickness",
+          "stringer_depth", "stringer_width", "rail_height")  # not set by drawing
 _FLAT = ("torus", "arc", "star")  # their second size is not a height
 _FIRST = {"box": "base", "plane": "sheet", "torus": "ring", "pyramid": "base", "prism": "base",
           "wedge": "base", "rounded_box": "base", "rectangle": "corners", "circle": "radius",
           "arc": "line from end to end", "ellipse": "corners around it", "polygon": "radius", "star": "tips",
-          "helix": "bottom circle", "text": "size from its middle"}
+          "helix": "bottom circle", "text": "size from its middle", "spiral_stairs": "circle from its middle",
+          **{kind: "floor it covers" for kind in ("straight_stairs", "l_stairs", "u_stairs")}}
 # Turns that make a shape stand on the drawing plane of a flat view.
 _TURNS = {"front": (90.0, 0.0, 0.0), "back": (90.0, 0.0, 180.0), "left": (90.0, 0.0, -90.0),
           "right": (90.0, 0.0, 90.0), "bottom": (0.0, 180.0, 0.0)}
@@ -107,7 +113,7 @@ class ShapeDrawing:
     @property
     def penned(self) -> bool:
         """Whether points are clicked one by one."""
-        return self.kind in ("line", "wall")
+        return self.kind in ("line", "wall", "railing")
 
     def start(self, kind: str):
         window = self.window
@@ -136,6 +142,8 @@ class ShapeDrawing:
         found = default_settings(kind)
         if kind == "text":
             found.update(text=self.window.line_text.text(), font=self.window.line_font.currentFont().family())
+        elif kind in STAIRS:
+            found.update(self.window.stair_box.stair_settings(kind))
         return found
 
     def stop(self):
@@ -180,7 +188,8 @@ class ShapeDrawing:
         name = shape_name(self.kind)
         if self.second:
             return f"{name}: move the mouse to set the {_SECOND[self.kind][1]}, then click"
-        return f"{name}: press and drag the {_FIRST.get(self.kind, 'width')} in any view"
+        where = "the Perspective or Top view" if self.kind in STAIRS else "any view"
+        return f"{name}: press and drag the {_FIRST.get(self.kind, 'width')} in {where}"
 
     # -- mouse; positions are view pixels ----------------------------------
 
@@ -194,6 +203,9 @@ class ShapeDrawing:
         if self.second and canvas is self.canvas:
             self.move(canvas, point, square=square)
             self._finish()
+            return
+        if self.kind in STAIRS and canvas.state.view_type not in ("perspective", "top"):
+            self.window.statusBar().showMessage("Draw stairs in the Perspective or Top view.", 6000)
             return
         spot = self._spot(canvas, point)
         self._reset()
@@ -288,6 +300,8 @@ class ShapeDrawing:
                 settings["inner_radius"] = radius * 0.8
             elif self.kind == "star":
                 settings["inner_radius"] = radius * 0.5
+            elif self.kind == "spiral_stairs":
+                settings["flight"] = max(0.5 * radius, radius - 0.1)
             elif self.kind == "helix":
                 settings["top_radius"] = radius
         if self.kind in _SECOND and self.kind not in _FLAT:
@@ -343,6 +357,8 @@ class ShapeDrawing:
             return True
         lowest = 2 * settings["radius"] if self.kind == "capsule" else _SMALLEST
         settings["height"] = max(lowest, abs(amount))
+        if self.kind in STAIRS:
+            settings["steps"] = count_for(settings["height"])
         if self.kind == "rounded_box":
             settings["rounding"] = 0.1 * min(settings[key] for key in ("width", "depth", "height"))
         self._apply(settings, math.copysign(settings["height"], amount))
@@ -442,6 +458,11 @@ def _preview_scene(kind, settings) -> Scene:
 _KEPT = ("mesh", "shape", "position", "rotation_degrees", "scale", "parent_id", "pivot", "spline", "modifiers", "opening")
 
 
+def upright_settings(obj) -> dict | None:
+    """The settings of a wall or railing."""
+    return wall_settings(obj) or railing_settings(obj)
+
+
 class ShapeSizer:
     """Drag the sides of a finished starter shape to resize it."""
 
@@ -462,19 +483,19 @@ class ShapeSizer:
         return self._known[3]
 
     def _wall(self):
-        """The selected object when it is a wall."""
+        """The selected object when it is a wall or a railing."""
         scene = self.window.scene
         obj = scene.objects.get(scene.active_object_id)
         if obj is None or scene.selection_mode != "object" or obj.id not in scene.selected_object_ids:
             return None
-        return obj if wall_settings(obj) is not None else None
+        return obj if upright_settings(obj) is not None else None
 
     def shown(self):
-        """Like ``settings``, with those of a wall."""
+        """Like ``settings``, with those of a wall or railing."""
         found, wall = self.settings(), self._wall()
         if wall is None:
             return found
-        return (found[0] if found else "wall", {**(found[1] if found else {}), **wall_settings(wall)})
+        return (found[0] if found else "wall", {**upright_settings(wall), **(found[1] if found else {})})
 
     def caption(self, handle) -> str:
         """The label beside a square."""
@@ -505,7 +526,10 @@ class ShapeSizer:
         if shown and shown[0] in OPENINGS and wall_of(scene, obj):
             squares.append(slide_handle(shown[1]))
         items = [((world @ pivot_matrix(obj)).tolist(), handle) for handle in squares]
-        items += [(world.tolist(), handle) for handle in (wall_handles(wall) if wall else ())]
+        if wall:
+            known = {handle.key for handle in squares}  # a helix has a height of its own
+            items += [(world.tolist(), handle) for handle in
+                      (wall_handles(wall) if wall_settings(wall) else railing_handles(wall)) if handle.key not in known]
         found = []
         for matrix, handle in items:
             world = _transform_point(matrix, handle.place)
@@ -563,7 +587,8 @@ class ShapeSizer:
         self._restore()
         try:
             if self._for_wall(handle.key):
-                wall_line(window.scene, drag["object"].id, **{handle.key: value})
+                change = wall_line if wall_settings(drag["object"]) else railing_line
+                change(window.scene, drag["object"].id, **{handle.key: value})
             else:
                 window.scene.set_shape(drag["object"].id, {handle.key: value})
         except ValueError:
@@ -572,7 +597,9 @@ class ShapeSizer:
         window._refresh_transform_preview()
 
     def _for_wall(self, key: str) -> bool:
-        return key in ("height", "thickness") and wall_settings(self.drag["object"]) is not None
+        obj = self.drag["object"]
+        return (key in ("height", "thickness") and upright_settings(obj) is not None
+                and not (obj.shape is not None and key in obj.shape["settings"]))
 
     def _restore(self):
         for name, value in self.drag["before"].items():
@@ -589,7 +616,7 @@ class ShapeSizer:
                 self.window._run("slide_opening", drag["new"])
         elif for_wall:
             if drag["new"] is not None:
-                self.window._run("wall_spline", {"object_id": drag["object"].id, drag["handle"].key: drag["new"]})
+                self.window._run("wall_spline" if wall_settings(drag["object"]) else "railing_spline", {"object_id": drag["object"].id, drag["handle"].key: drag["new"]})
         elif drag["new"] is not None and drag["new"] != drag["settings"][drag["handle"].key]:
             self.window.apply_shape_setting(drag["handle"].key, drag["new"])
         self.window._refresh_transform_preview()
@@ -621,6 +648,8 @@ class ShapeSettingsPanel(QWidget):
         self.separate.clicked.connect(lambda _checked=False: window._run(
             "separate_leaves", {"object_id": window.scene.active_object_id}))
         layout.addWidget(self.separate)
+        self.steps = QLabel()
+        layout.addWidget(self.steps)
         self.kind = None
         self.fields = {}
 
@@ -629,6 +658,7 @@ class ShapeSettingsPanel(QWidget):
         shown = window.shape_sizer.settings() if window.shape_sizer.drag is None else None
         obj = window.scene.objects.get(window.scene.active_object_id)
         self.separate.setVisible(shown is not None and "leaf" in shown[1])
+        self.steps.setVisible(shown is not None and shown[0] in STAIRS)
         if shown is None:
             self._build(None)
             self.note.setText(
@@ -642,12 +672,16 @@ class ShapeSettingsPanel(QWidget):
         self.note.hide()
         kind, settings = shown
         self._build(kind)
+        if kind in STAIRS:
+            self.steps.setText(step_note(window, settings))
         factor = window._unit_to_meters(window.display_unit)
         for setting in SHAPES[kind]:
             label, field = self.fields[setting.key]
             blocked = field.blockSignals(True)
             if setting.is_flag:
                 field.setChecked(settings[setting.key])
+            elif setting.choices:
+                field.setCurrentIndex(field.findData(settings[setting.key]))
             elif setting.key == "font":
                 field.setCurrentFont(QFont(settings["font"]))
             elif setting.is_text:
@@ -699,6 +733,11 @@ class ShapeSettingsPanel(QWidget):
         if setting.is_flag:
             field = QCheckBox(setting.label)
             field.toggled.connect(lambda on: self._changed(key, on, True))
+        elif setting.choices:
+            field = QComboBox()
+            for label, value in setting.choices:
+                field.addItem(label, value)
+            field.activated.connect(lambda _index: self._changed(key, field.currentData(), True))
         elif key == "font":
             field = font_box()
             field.activated.connect(lambda _index: self._changed(key, field.currentFont().family(), True))

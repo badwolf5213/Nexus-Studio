@@ -67,7 +67,15 @@ A door or window is a starter shape (`OPENINGS` in `shapes.py`) that is a child 
 
 Openings are rectangles. Walls are upright and equally high everywhere. Two walls that meet as separate objects run into each other; draw rooms as one line for clean corners.
 
-Not there yet: stairs, railings, roofs, gables, round-topped openings, and joining separate walls.
+Not there yet: roofs, gables, round-topped openings, and joining separate walls.
+
+## Stairs and railings (2026-12-25)
+
+The four kinds of stairs are starter shapes (`STAIRS` in `shapes.py`). `stairs.py` describes every staircase as a row of steps with a left and a right edge; the solid, the side boards and the railings all come from that row. Railing is the sixth first modifier of a line, and `railings.py` makes the parts for lines and stairs alike. `pieces.py` holds the closed pieces that doors, windows, stairs and railings share. `stair_tools.py` has the box in the Create tab and the Railing settings. No Qt in the first three.
+
+A `Setting` with `choices` is shown as a list in the Modify tab.
+
+Differences from 3ds Max: an L-shaped staircase always turns by 90 degrees, the landing is as wide as the stairs, side boards sit on the outside, and a railing on stairs belongs to the stairs instead of being an object of its own.
 
 ## LOD models, physics shapes and land impact (2026-12-25)
 

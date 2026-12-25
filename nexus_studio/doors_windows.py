@@ -7,57 +7,15 @@ looks along minus Y. A model is a list of closed pieces: the frame first, then e
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
 
+from .pieces import GLASS, Piece, joined
 from .shapes import OPENINGS, SizeHandle
 
-FRAME, LEAF, GLASS = "frame", "leaf", "glass"
+FRAME, LEAF = "frame", "leaf"
 UV_MAP = "UVMap"
 _GAP = 0.003  # between a leaf and its frame
 _PANE = 0.006
-
-
-@dataclass
-class Piece:
-    hinge: tuple = (0.0, 0.0, 0.0)
-    points: list = field(default_factory=list)
-    faces: list = field(default_factory=list)
-    uvs: list = field(default_factory=list)
-    parts: list = field(default_factory=list)
-    known: dict = field(default_factory=dict)
-
-    def add(self, spots, part, layer=0):
-        """Add a polygon, counterclockwise from outside. Pieces of one ``layer`` share their points."""
-        numbers = []
-        for spot in spots:
-            key = (layer, *(round(value, 9) for value in spot))
-            if key not in self.known:
-                self.known[key] = len(self.points)
-                self.points.append(tuple(map(float, spot)))
-            numbers.append(self.known[key])
-        a, b, c = spots[0], spots[1], spots[2]
-        u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
-        normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
-        main = max(range(3), key=lambda axis: abs(normal[axis]))
-        way = math.copysign(1.0, normal[main])
-        self.faces.append(tuple(numbers))
-        self.uvs.append([((way * y, z), (-way * x, z), (x, way * y))[main] for x, y, z in
-                         (tuple(map(float, spot)) for spot in spots)])
-        self.parts.append(part)
-
-    def box(self, low, high, part, layer=0):
-        (a, b, c), (x, y, z) = low, high
-        for ring in (((a, b, c), (x, b, c), (x, b, z), (a, b, z)), ((x, y, c), (a, y, c), (a, y, z), (x, y, z)),
-                     ((a, y, c), (a, b, c), (a, b, z), (a, y, z)), ((x, b, c), (x, y, c), (x, y, z), (x, b, z)),
-                     ((a, b, z), (x, b, z), (x, y, z), (a, y, z)), ((a, y, c), (x, y, c), (x, b, c), (a, b, c))):
-            self.add(ring, part, layer)
-
-    def placed(self, move, flipped=False):
-        """The same piece somewhere else. ``flipped`` when ``move`` mirrors it."""
-        step = -1 if flipped else 1
-        return Piece(tuple(map(float, move(0.0, 0.0, 0.0))), [tuple(map(float, move(*spot))) for spot in self.points],
-                     [face[::step] for face in self.faces], [uv[::step] for uv in self.uvs], list(self.parts))
 
 
 def frame(width, depth, height, wide, sill: bool) -> Piece:
@@ -216,14 +174,14 @@ def pieces(kind: str, s) -> list[Piece]:
 
 def geometry(kind: str, s):
     """(points, faces, texture corners, part of every polygon) of the whole model."""
-    points, faces, uvs, parts = [], [], [], []
-    for piece in pieces(kind, s):
-        start = len(points)
-        points += piece.points
-        faces += [tuple(start + index for index in face) for face in piece.faces]
-        uvs += piece.uvs
-        parts += piece.parts
-    return points, faces, uvs, parts
+    return _joined(kind, s)[:4]
+
+
+def _joined(kind: str, s):
+    if kind in OPENINGS:
+        return joined(pieces(kind, s))
+    from .stairs import pieces as steps
+    return joined(steps(kind, s))
 
 
 def glass_material(scene) -> str:
@@ -237,17 +195,18 @@ def glass_material(scene) -> str:
 
 def add(scene, kind: str, name: str, s):
     from .scene import MeshData
-    points, faces, uvs, parts = geometry(kind, s)
+    points, faces, uvs, parts, groups = _joined(kind, s)
     glass = glass_material(scene) if GLASS in parts else None
     obj = scene._add_object(name, MeshData(points, faces, {UV_MAP: uvs}, UV_MAP,
                                            [glass if part == GLASS else None for part in parts] if glass else []), (kind, s))
-    obj.mesh.face_smoothing = [0] * len(faces)
-    obj.opening = [s["width"], s["depth"], s["height"]]
+    obj.mesh.face_smoothing = groups
+    if kind in OPENINGS:
+        obj.opening = [s["width"], s["depth"], s["height"]]
     return obj
 
 
 def refit(scene, obj, made, kind: str, before) -> bool:
-    """Give a door or window with new settings the materials and textures it had. True if its UV map had to go."""
+    """Give a door, window or staircase with new settings the materials and textures it had. True if its UV map had to go."""
     mesh, new = obj.mesh, made.mesh
     _points, _faces, uvs, parts = geometry(kind, before)
     now = geometry(kind, made.shape["settings"])[3]

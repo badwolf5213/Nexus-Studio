@@ -376,18 +376,21 @@ def holes(scene, wall_id: str) -> list[list]:
 
 
 def _changed(scene):
-    """(wall, its modifiers with the present openings) for every wall whose doors or windows moved."""
+    """(wall, its modifiers with the present openings) for every wall whose doors or windows moved.
+
+    Railings are here too, as a material they use can be gone."""
     from .line_models import problem
     for item, obj in scene.objects.items():
-        if (obj.spline is None or not obj.modifiers or obj.modifiers[0]["type"] != "wall"
+        if (obj.spline is None or not obj.modifiers or obj.modifiers[0]["type"] not in ("wall", "railing")
                 or item in scene.protected_components):
             continue
         settings = obj.modifiers[0]["parameters"]
-        now = holes(scene, item)
+        wall = obj.modifiers[0]["type"] == "wall"
+        now = holes(scene, item) if wall else None
         names = [name if name in scene.materials else None for name in settings["materials"]]
-        if now == settings["openings"] and names == list(settings["materials"]):
+        if now == settings.get("openings") and names == list(settings["materials"]):
             continue
-        made = [{**obj.modifiers[0], "parameters": {**settings, "openings": now, "materials": names}}, *obj.modifiers[1:]]
+        made = [{**obj.modifiers[0], "parameters": {**settings, **({"openings": now} if wall else {}), "materials": names}}, *obj.modifiers[1:]]
         if len(made) == 1 or problem(replace(obj, modifiers=made)) is None:  # an Edit Poly above may not follow
             yield item, made
 
