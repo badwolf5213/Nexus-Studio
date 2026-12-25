@@ -263,12 +263,14 @@ class EditGizmos:
     def _press_tool(self, event) -> bool:
         """Extrude, Inset, Bevel or Chamfer; Ctrl, Shift and Alt still change the selection."""
         window = self.canvas.window
-        if (event.modifiers() != Qt.KeyboardModifier.NoModifier or window.rotate_view_action.isChecked()
+        sizing = window.drag_tools.tool == "paint" and event.modifiers() == (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)  # changes the brush, as in 3ds Max
+        if (event.modifiers() != Qt.KeyboardModifier.NoModifier and not sizing or window.rotate_view_action.isChecked()
                 or window._viewer_morph_reference_preview is not None or window._weight_paint_enabled
                 or self.canvas._view_controls.button_at(event.position()) is not None):
             return False
         window.activate_viewport(self.canvas.state.viewport_id)
-        if not window.drag_tools.press(self.canvas, event.position()):
+        if not window.drag_tools.press(self.canvas, event.position(), sizing):
             return False
         self.held = ("pull", None)
         event.accept()
@@ -283,6 +285,7 @@ class EditGizmos:
         if self.canvas._drag_button == Qt.MouseButton.NoButton and self.canvas.window.measuring.on:
             self.canvas.window.measuring.hover(self.canvas, event.position())
         if self.canvas._drag_button == Qt.MouseButton.NoButton:
+            self.canvas.window.drag_tools.hover(self.canvas, event.position())
             hover = self.at(event.position())
             if hover != self.hover:
                 self.hover = hover
@@ -357,6 +360,7 @@ class EditGizmos:
         return True
 
     def leave(self):
+        self.canvas.window.drag_tools.painter.leave(self.canvas)
         if self.hover is not None:
             self.hover = None
             self._plain_cursor()

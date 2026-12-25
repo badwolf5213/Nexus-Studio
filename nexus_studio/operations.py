@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, deforms, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
+from . import arrays, cuts, deforms, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -1884,6 +1884,13 @@ class OperationEngine:
             scene.set_component_selection(args["object_id"], "edge", made)
             return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in made]}
 
+        def cut_polygons(scene: Scene, args: Mapping[str, Any]):
+            level = scene.selection_mode if scene.component_object_id == args["object_id"] else "edge"
+            made = cuts.cut(editable_mesh(scene, args["object_id"]), args["path"], args.get("closed", False))
+            scene.set_component_selection(args["object_id"], level if level != "object" else "edge",
+                                          made if level in ("edge", "object") else [])
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in made]}
+
         def connect_vertices(scene: Scene, args: Mapping[str, Any]):
             chosen = list(args["vertex_indices"])
             made = poly_tools.connect_vertices(editable_mesh(scene, args["object_id"]), chosen)
@@ -2342,6 +2349,7 @@ class OperationEngine:
             ("grow_selection", set(), set(), grow_selection, ()),
             ("shrink_selection", set(), set(), shrink_selection, ()),
             ("connect_edges", {"object_id", "edges"}, {"segments", "pinch", "slide"}, connect_edges, ("object_id",)),
+            ("cut_polygons", {"object_id", "path"}, {"closed"}, cut_polygons, ("object_id",)),
             ("connect_vertices", {"object_id", "vertex_indices"}, set(), connect_vertices, ("object_id",)),
             ("target_weld", {"object_id", "source", "target"}, set(), target_weld, ("object_id",)),
             ("collapse_selection", {"object_id", "mode", "indices"}, set(), collapse_selection, ("object_id",)),

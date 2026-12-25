@@ -360,6 +360,7 @@ def build_mesh_geometry(
     soft_weights: tuple[str, np.ndarray, np.ndarray] | None = None,
     edged_faces: bool = False,
     gray_frozen: bool = True,
+    all_points: bool = True,
 ) -> GpuMeshGeometry:
     """Prepare world-space geometry streams independently from viewport grids.
 
@@ -428,13 +429,15 @@ def build_mesh_geometry(
             points[:, 3:] = (0.88, 0.94, 0.96, 1.0)
             chosen = [index for index in scene.selected_vertex_indices if 0 <= index < len(world)]
             points[chosen, 3:] = selection
+            if not all_points:  # Paint shows the surface instead
+                points = points[chosen]
         if soft_weights is not None and soft_weights[0] == obj.id and not from_line:
             _object_id, indices, strength = soft_weights
-            if len(points) != len(world):
+            if len(points) != len(world) or not all_points:
                 points = np.zeros((len(world), 7), dtype=np.float32)
                 points[:, :3] = world
             points[indices, 3:] = _soft_colors(strength)
-            if scene.selection_mode != "vertex":
+            if scene.selection_mode != "vertex" or not all_points:
                 points = points[indices]
 
     def joined(parts) -> bytes:

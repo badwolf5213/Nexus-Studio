@@ -669,6 +669,7 @@ class ViewportCanvas(QOpenGLWidget):
                 max(1, self.width()), max(1, self.height()),
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view, gray_frozen=self.window.gray_frozen,
+                all_points=self.window.drag_tools.tool != "paint",
             )
             self._frame = frame
             painter.fillRect(self.rect(), self._view_color(*frame.background))
@@ -1023,7 +1024,8 @@ class ViewportCanvas(QOpenGLWidget):
                     self.window.picture_tools.set_on(False)
                 elif show_context_menu and self.window.drag_tools.tool:
                     show_context_menu = False
-                    self.window.drag_tools.set_tool(None)
+                    if not self.window.drag_tools.cutter.finish():  # the first right click ends the cut, as in 3ds Max
+                        self.window.drag_tools.set_tool(None)
         finally:
             self._press_point = None
             self._selection_rect = None
@@ -1058,6 +1060,12 @@ class ViewportCanvas(QOpenGLWidget):
                 self.window.shape_drawing.pen.end()
                 event.accept()
                 return
+        if self.window.drag_tools.cutter.first is not None and event.key() in (
+                Qt.Key.Key_Escape, Qt.Key.Key_Backspace, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            cutter = self.window.drag_tools.cutter
+            {Qt.Key.Key_Escape: cutter.drop, Qt.Key.Key_Backspace: cutter.undo_point}.get(event.key(), cutter.finish)()
+            event.accept()
+            return
         if event.key() == Qt.Key.Key_Escape and self.window.line_tools.clicking:
             self.window.line_tools.set_adding(False)
             event.accept()
@@ -1806,7 +1814,8 @@ class NexusMainWindow(QMainWindow):
                           and self._weight_stroke["object_id"] == weight_view[0] else None))
         key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature,
                weight_view, fit_view, self._weight_preview_generation,
-               self._soft_selection_key(), self._edged_faces, self.gray_frozen)
+               self._soft_selection_key(), self._edged_faces, self.gray_frozen,
+               self.drag_tools.tool == "paint")
         geometry = self._gpu_geometry_cache.pop(key, None)
         if geometry is None:
             for old_key in tuple(self._gpu_geometry_cache):
@@ -1820,6 +1829,7 @@ class NexusMainWindow(QMainWindow):
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view, cache=self._mesh_display_cache,
                 soft_weights=soft_view, edged_faces=self._edged_faces, gray_frozen=self.gray_frozen,
+                all_points=self.drag_tools.tool != "paint",
             )
         self._gpu_geometry_cache[key] = geometry
         while len(self._gpu_geometry_cache) > 4:
@@ -11510,6 +11520,7 @@ class NexusMainWindow(QMainWindow):
         if not keep_pivot:
             self.pivot_tools.set_on(False)
         self.attach_tools.set_on(False)
+        self.drag_tools.cutter.finish()
         self.drag_tools.set_tool(None)
         self.measuring.set_on(False)
         self.picture_tools.set_on(False)
@@ -12732,6 +12743,8 @@ class NexusMainWindow(QMainWindow):
     def undo(self):
         if self.shape_drawing.kind == "line" and self.shape_drawing.pen.points:
             self.shape_drawing.pen.undo_point()
+            return
+        if self.drag_tools.cutter.undo_point():
             return
         self.stop_animation_playback()
         if self._weight_stroke is not None:

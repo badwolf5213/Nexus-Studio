@@ -192,6 +192,8 @@ class PartTools:
         else:
             add("Connect", tools.connect, "Put an edge between two selected points of the same polygon")
             add("Target Weld", lambda: pull("target"), "Drag a point onto another one to join them", True)
+        add("Cut", lambda: pull("cut"), "Click spots on the model to cut its polygons along a line", True)
+        add("Paint", lambda: pull("paint"), "Pull, push or smooth the surface with a brush. A selection limits it", True)
         add("Collapse", tools.collapse, "Shrink the selected part to one point in its middle")
         add("Make Planar", lambda: tools.make_planar(), "Flatten the selected part")
         if level != "edge":

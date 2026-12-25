@@ -1,5 +1,16 @@
 # Test results
 
+## Cut and Paint (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,147 run, 1,147 passed, 0 failed, 0 skipped**. 26 tests are new, in `test_cuts.py` and `test_painting.py`.
+- Cut: over many polygons, through corners, with bends inside polygons, closed lines, a closed line inside one polygon, dented polygons, and damaged data. Materials, smoothing groups and UV maps keep their place.
+- Cut: 120 random lines on turned and unevenly scaled boxes in Perspective. Every cut that was made left the box closed with the same volume.
+- Paint: the form of one touch, smoothing, Put Back, a selection as limit, thin plates, and turned and mirrored objects.
+- Simulated clicks, strokes, Undo Point, Escape, Backspace, Enter, right-click and the menus. The button row fits at every level.
+- The cut line, the brush and the row were checked by eye in hidden pictures.
+
+Nobody has tried these in the running app yet.
+
 ## Freeze and layers (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,121 run, 1,121 passed, 0 failed, 0 skipped**. 16 tests are new, in `test_layers.py`.

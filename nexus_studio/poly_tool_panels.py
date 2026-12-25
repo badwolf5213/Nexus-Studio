@@ -187,20 +187,24 @@ class PolyPanel(QWidget):
         layout.addWidget(self.note)
         self.select, self.tidy = SelectPanel(window), TidyPanel(window, collapse=False)
         layout.addWidget(self.select)
-        row = QHBoxLayout()
+        row = QGridLayout()
         self.actions = {}
         for name, label, tip, action, levels in (
                 ("connect", "Connect", "Put new edges between the selected edges or points", tools.connect, ("vertex", "edge")),
                 ("weld", "Target Weld", "Drag a point onto another one to join them",
                  lambda: window.drag_tools.toggle("target"), ("vertex",)),
+                ("cut", "Cut", "Click spots on the model to cut its polygons along a line",
+                 lambda: window.drag_tools.toggle("cut"), ("vertex", "edge", "face")),
+                ("paint", "Paint", "Pull, push or smooth the surface with a brush",
+                 lambda: window.drag_tools.toggle("paint"), ("vertex", "edge", "face")),
                 ("collapse", "Collapse", "Shrink the selected part to one point", tools.collapse,
                  ("vertex", "edge", "face"))):
             made = QPushButton(label)
             made.setToolTip(tip)
             made.clicked.connect(lambda _checked=False, do=action: (do(), self.refresh()))
-            row.addWidget(made)
+            row.addWidget(made, len(self.actions) // 3, len(self.actions) % 3)
             self.actions[name] = made, levels
-        for name in ("connect", "weld"):
+        for name in ("connect", "weld", "cut", "paint"):
             self.actions[name][0].setCheckable(True)
         layout.addLayout(row)
         layout.addWidget(self.tidy)
@@ -215,9 +219,11 @@ class PolyPanel(QWidget):
         self.select.refresh()
         self.tidy.refresh()
         for name, (made, levels) in self.actions.items():
-            made.setEnabled(window.drag_tools.fits("target") if name == "weld" else found is not None and found[1] in levels)
+            made.setEnabled(window.drag_tools.fits({"weld": "target"}.get(name, name)) if name in ("weld", "cut", "paint") else found is not None and found[1] in levels)
         self.actions["connect"][0].setChecked(tool == "connect")
         self.actions["weld"][0].setChecked(tool == "target")
+        for name in ("cut", "paint"):
+            self.actions[name][0].setChecked(tool == name)
 
 
 class TargetWeld:

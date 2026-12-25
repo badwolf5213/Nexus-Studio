@@ -593,6 +593,18 @@ def _project(point: Vec3, camera: _Camera, width: int, height: int):
     return (x, y), depth
 
 
+def screen_matrix(viewport: ViewportState, width: int, height: int, world):
+    """Three rows of four that turn a place in an object's space into (x * w, y * w, w) on the screen."""
+    import numpy as np
+
+    camera = _camera(viewport, width, height)
+    right, up, forward = (np.append(way, -np.dot(way, camera.position))
+                          for way in (camera.right, camera.up, camera.forward))
+    deep = forward if camera.perspective else np.array((0.0, 0.0, 0.0, 1.0))
+    size = camera.focal_pixels if camera.perspective else camera.pixels_per_unit
+    return np.stack((size * right + width * 0.5 * deep, -size * up + height * 0.5 * deep, deep)) @ np.asarray(world, float)
+
+
 def project_world_point(viewport: ViewportState, width: int, height: int, point: Vec3):
     """Project a world-space point using the same camera as rendering and picking."""
     if type(width) is not int or type(height) is not int or width < 1 or height < 1:
@@ -790,7 +802,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                   weight_visualization: tuple[str, str] | None = None,
                   weight_values: dict[int, float] | None = None,
                   fit_visualization: tuple[str, dict[int, str]] | None = None,
-                  gray_frozen: bool = True) -> ViewportFrame:
+                  gray_frozen: bool = True, all_points: bool = True) -> ViewportFrame:
     """Project a validated scene into painter-friendly faces and grid lines."""
     if type(width) is not int or type(height) is not int or width < 1 or height < 1:
         raise ViewportRenderError("Viewport dimensions must be positive integers")
@@ -821,7 +833,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
         if scene.selection_mode == "vertex" and scene.component_object_id == obj.id and obj.spline is None:
             for vertex_index, world_point in enumerate(world_vertices):
                 projected = _project(world_point, camera, width, height)
-                if projected is not None:
+                if projected is not None and (all_points or vertex_index in scene.selected_vertex_indices):
                     vertices.append(ProjectedPoint(projected[0], projected[1], obj.id, vertex_index,
                                                    vertex_index in scene.selected_vertex_indices))
         material = scene.materials.get(obj.material_id) if obj.material_id else None

@@ -44,9 +44,9 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Smoothing kept through edits, `.nexus` files, import (BLEND, DAE, glTF, OBJ, 3DS, Maya ASCII), export (DAE, OBJ) and Live Mesh
 - [x] Extrude, inset, bevel edges, bridge, cap, weld, loop cut, edge loop
 - [x] Extrude, inset, bevel and chamfer by dragging, with a live preview: buttons above the views at the Polygon and Edge levels, orange handles in the view
-- [ ] Cut freely across several polygons (today one polygon at a time)
+- [x] Cut freely across several polygons: click spots along the way, on corners, edges or inside; a closed line cuts out a window
 - [x] Grow, Shrink, Loop, Ring, Connect with a square to slide the new edges, Target Weld by dragging, Collapse, Relax, Make Planar: buttons above the views and in the Polygon Tools box
-- [ ] Paint to push, pull and smooth a surface
+- [x] Paint: a round brush that pulls, pushes and smooths a surface, or puts it back
 
 ## Stage 4: Shapes and modifiers
 

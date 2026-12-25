@@ -17,6 +17,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
 from .array_tools import TIP as ARRAY_TIP, ArrayTool
+from .cut_tools import TIP as CUT_TIP, CutTool
 from .deform_tools import TIPS as DEFORM_TIPS, WORDS as DEFORM_WORDS, DeformHandles
 from .deforms import NAMES as DEFORMS
 from .groups import selection_target
@@ -26,6 +27,7 @@ from .loft_tools import nearest_place
 from .lofts import MAX_ANGLE, changed, loft_places, loft_track, room
 from .mirror_tools import MIRROR_TIP, SYMMETRY_TIP, MirrorTool, SymmetryHandles
 from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
+from .paint_tools import TIP as PAINT_TIP, PaintTool
 from .poly_tool_panels import TargetWeld
 from .poly_tools import connect_edges, edge_places, slide_room
 from .shape_drawing import _START, _size, _travel_along
@@ -37,6 +39,7 @@ GRAB = 11.0
 _ARROW = 62.0  # pixels
 _COLOR = QColor("#ffb347")
 _LIT = QColor("#ffe14d")
+PARTS = "part"  # works on points, edges and polygons alike
 TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
     "extrude": ("Extrude", "face", "Pull polygons out or push them in",
                 "Drag the orange arrow, or drag any polygon."),
@@ -49,6 +52,8 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
     "connect": ("Connect", "edge", "Put new edges between the selected ones. Ring selects edges that fit together",
                 "Drag the orange square to slide the new edges. Segments sets how many there are."),
     "target": ("Target Weld", "vertex", "Join two points", "Drag a point onto another one, or click one and then the other."),
+    "cut": ("Cut", PARTS, CUT_TIP, "Click where the cut starts, then where it goes. A right click finishes it."),
+    "paint": ("Paint", PARTS, PAINT_TIP, "Drag over the model. Choose Pull, Push, Smooth Out or Put Back above the views."),
     "fillet": ("Fillet", "vertex", "Round off the selected corners of this line",
                "Drag the orange square away from the corner, or drag any corner up. Ctrl + click selects more corners."),
     "raise": ("Extrude", "object", "Give this line a height, so it becomes a model",
@@ -81,6 +86,7 @@ _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline":
           "fillet": "Radius", "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide",
           "offset": "Offset", "plane": "Mirror",
           "place": "Place", "loft_size": "Size", "loft_angle": "Angle"}
+CLICKING = ("target", "cut", "paint")  # these have no handles of their own
 _ARROWS = ("extrude", "height", "amount")
 
 
@@ -98,6 +104,8 @@ class DragTools:
         self.segments, self.pinch = 1, 0.0  # of Connect
         self.radius = 0.1  # of Fillet, in meters
         self.weld = TargetWeld(window)
+        self.cutter = CutTool(window)
+        self.painter = PaintTool(window)
         self.deforms = DeformHandles(window)
         self.mirror = MirrorTool(window)
         self.symmetry = SymmetryHandles(window)
@@ -107,6 +115,9 @@ class DragTools:
 
     def fits(self, tool: str) -> bool:
         scene = self.window.scene
+        if TOOLS[tool][1] == PARTS:
+            obj = scene.objects.get(scene.component_object_id)
+            return scene.selection_mode in ("vertex", "edge", "face") and obj is not None and obj.spline is None
         if scene.selection_mode != TOOLS[tool][1]:
             return False
         if tool in ("target", "fillet"):  # lines have points of their own kind
@@ -130,6 +141,8 @@ class DragTools:
             self._connect_now(wanted is None)
             return
         self.window._leave_view_tools()
+        if wanted == "paint" and self.window.scene.selection_mode == "object":
+            self.window.set_edit_level("vertex")
         if wanted in DEFORMS:
             self.start_deform(wanted)
             return
@@ -396,7 +409,11 @@ class DragTools:
         if self.tool == "array":
             self.array.stop()
         self.weld.clear()
+        self.cutter.clear()
+        self.painter.stop()
         self.tool, self._last = tool, None
+        if tool == "paint":
+            self.painter.start()
         for canvas in self.window._canvases.values():
             canvas._edit_gizmos.hover = None
             canvas._edit_gizmos._plain_cursor()
@@ -451,7 +468,7 @@ class DragTools:
         """Return [(what it changes, place, direction)] in the object's own space. Moving along
         ``direction`` by its length changes the value by one."""
         obj, parts = self._parts()
-        if obj is None or not parts or self.tool == "target":
+        if obj is None or not parts or self.tool in CLICKING:
             return []
         if self.tool in DEFORMS:
             return self.deforms.places(self.tool)
@@ -589,8 +606,15 @@ class DragTools:
 
     # -- dragging ---------------------------------------------------------
 
-    def press(self, canvas, point: QPointF) -> bool:
+    def press(self, canvas, point: QPointF, sizing: bool = False) -> bool:
         """Start on a handle, or on a polygon or edge, which is selected first when needed."""
+        if self.tool == "cut":
+            return self.cutter.press(canvas, point)
+        if self.tool == "paint":
+            used = self.painter.press(canvas, point, sizing)
+            if self.painter.stroke is not None or sizing and used:
+                self.drag = {"canvas": canvas, "what": "paint", "moving": False}
+            return used
         if self.tool == "target":
             used = self.weld.press(canvas, point)
             if self.weld.start is not None:
@@ -637,6 +661,13 @@ class DragTools:
         # The press already selected something, so it is used up even when nothing can be dragged.
         self._begin(canvas, first, point, False)
         return True
+
+    def hover(self, canvas, point: QPointF):
+        """The mouse moves without a button."""
+        if self.tool == "cut" and not self.window.rotate_view_action.isChecked():
+            self.cutter.hover(canvas, point)
+        elif self.tool == "paint" and not self.window.rotate_view_action.isChecked():
+            self.painter.hover(canvas, point)
 
     def _begin(self, canvas, what, point, on_handle) -> bool:
         window = self.window
@@ -785,8 +816,8 @@ class DragTools:
 
     def move(self, point: QPointF):
         drag, window = self.drag, self.window
-        if drag["what"] == "target":
-            self.weld.move(point)
+        if drag["what"] in CLICKING:
+            (self.weld if drag["what"] == "target" else self.painter).move(point)
             return
         if not drag["moving"]:
             away = point - drag["start"]
@@ -886,9 +917,9 @@ class DragTools:
     def finish(self):
         """Apply what the preview shows, as one undo step."""
         drag, window = self.drag, self.window
-        if drag["what"] == "target":
+        if drag["what"] in CLICKING:
             self.drag = None
-            self.weld.finish()
+            (self.weld if drag["what"] == "target" else self.painter).finish()
             return
         self._restore()
         if drag["what"] == "offset":
@@ -932,6 +963,8 @@ class DragTools:
             return False
         if self.drag["what"] == "target":
             self.weld.clear()
+        elif self.drag["what"] == "paint":
+            self.painter.cancel()
         else:
             self._restore()
         self.drag = None
@@ -986,8 +1019,8 @@ class DragTools:
             self.mirror.draw(painter, canvas, drag["value"] if drag else None)
         if self.tool == "array":
             self.array.draw(painter, canvas, drag)
-        if self.tool == "target":
-            self.weld.draw(painter, canvas, pill)
+        if self.tool in CLICKING:
+            {"cut": self.cutter, "paint": self.painter, "target": self.weld}[self.tool].draw(painter, canvas, pill)
             return
         if drag is not None:
             if drag["moving"] and drag["canvas"] is canvas:

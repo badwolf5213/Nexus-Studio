@@ -17,6 +17,7 @@ from .line_models import surface_maker
 from .line_tools import BREAK_TIP, POINT_TYPES, TOUCHING_TIP, TRIM_TIP, WELD_TIP
 from .mirrors import AXES
 from .part_tools import PartPanel
+from .paint_tools import LABELS as BRUSHES
 from .picture_tools import SIZE_TIP as PICTURE_SIZE_TIP, PicturePanel
 from .poly_tool_panels import SelectPanel, TidyPanel
 from .reference_pictures import SIDES
@@ -106,7 +107,8 @@ class ToolRow(QWidget):
         self.size = button("Size", "Show orange squares that change the size of a box, sphere or other starter shape",
                            window.shape_sizer.toggle)
         self.undo_point = button("Undo Point", "Take back the last point of the line (Backspace)",
-                                 window.shape_drawing.pen.undo_point, checkable=False)
+                                 lambda: window.drag_tools.cutter.undo_point() or window.shape_drawing.pen.undo_point(),
+                                 checkable=False)
         lines = window.line_tools
         self.points = button("Edit Points", "Show the points of this line, to select and drag them",
                              lines.toggle_points)
@@ -232,7 +234,7 @@ class ToolRow(QWidget):
                                  TidyPanel(window))
         layout.addWidget(self.tidy)
         self.part_panel = PartPanel(window)
-        self.part_exact = panel_button("Exact Values", "Type the position, turn or size of the selected part",
+        self.part_exact = panel_button("Exact", "Exact Values: type the position, turn or size of the selected part",
                                        self.part_panel)
         layout.addWidget(self.part_exact)
         self.fillet_radius = QDoubleSpinBox()
@@ -244,6 +246,7 @@ class ToolRow(QWidget):
         layout.addWidget(self.fillet_radius)
         self.round_off = button("Round Off", "Give the selected corners this radius",
                                 window.drag_tools.round_off, checkable=False)
+        self._build_brush(window, layout, button)
         self.connect_segments = QSpinBox()
         self.connect_segments.setRange(1, 64)
         self.connect_segments.setPrefix("Segments ")
@@ -289,6 +292,48 @@ class ToolRow(QWidget):
         for box in (window.soft_enabled, window.angle_snap, window.percent_snap):
             box.toggled.connect(lambda _on: self.refresh())
         self.refresh()
+
+    def _build_brush(self, window, layout, button):
+        tool = window.drag_tools.painter
+        self.brushes = {mode: button(label, tip, lambda chosen=mode: tool.change(mode=chosen))
+                        for mode, (label, tip) in BRUSHES.items()}
+        self.brush_size, self.brush_strength = QDoubleSpinBox(), QSpinBox()
+        self.brush_size.setPrefix("Size ")
+        self.brush_size.setDecimals(3)
+        self.brush_size.setToolTip("How large the brush is. Ctrl + Shift + drag in a view changes it too")
+        self.brush_size.valueChanged.connect(
+            lambda value: self._loading or tool.change(radius=value * window._unit_to_meters(window.display_unit)))
+        self.brush_strength.setRange(1, 100)
+        self.brush_strength.setSingleStep(5)
+        self.brush_strength.setPrefix("Strength ")
+        self.brush_strength.setSuffix(" %")
+        self.brush_strength.setToolTip("How much one touch of the brush changes")
+        self.brush_strength.valueChanged.connect(lambda value: self._loading or tool.change(strength=value / 100.0))
+        for made in (self.brush_size, self.brush_strength):
+            made.setKeyboardTracking(False)
+            layout.addWidget(made)
+
+    def _refresh_brush(self, window):
+        """Paint has one button for whole models and points. At the other levels it is in the right-click menu."""
+        scene, tool = window.scene, window.drag_tools.painter
+        painting = window.drag_tools.tool == "paint"
+        model = window.drag_tools.deforms.model() if scene.selection_mode == "object" else None
+        self.pulls["paint"].setVisible(painting or window.drag_tools.tool is None and not window.shape_drawing.active and (
+            model is not None and model.spline is None or scene.selection_mode == "vertex" and window.drag_tools.fits("paint")))
+        for made in (*self.brushes.values(), self.brush_size, self.brush_strength):
+            made.setVisible(painting)
+        if not painting:
+            return
+        self._only((self.pulls["paint"], *self.brushes.values(), self.brush_size, self.brush_strength, self.soft, self.done))
+        for mode, made in self.brushes.items():
+            made.setChecked(tool.mode == mode)
+        factor, self._loading = window._unit_to_meters(window.display_unit), True
+        self.brush_size.setRange(0.001, 10_000.0 / factor)
+        self.brush_size.setSingleStep(max(0.001, round(0.1 * (tool.radius or 1.0) / factor, 3)))
+        self.brush_size.setSuffix(f" {window.display_unit}")
+        self.brush_size.setValue((tool.radius or 1.0) / factor)
+        self.brush_strength.setValue(round(tool.strength * 100))
+        self._loading = False
 
     def _build_array(self, window, layout, button):
         tool = window.drag_tools.array
@@ -599,8 +644,9 @@ class ToolRow(QWidget):
         lines, pen = window.line_tools, window.shape_drawing.pen
         drawing = window.shape_drawing.kind == "line"
         line, editing = lines.chosen(), lines.editing() is not None and not window.shape_drawing.active
-        self.undo_point.setVisible(drawing)
-        self.undo_point.setEnabled(bool(pen.points))
+        cutting = window.drag_tools.tool == "cut"
+        self.undo_point.setVisible(drawing or cutting)
+        self.undo_point.setEnabled(bool(pen.points) or cutting and window.drag_tools.cutter.first is not None)
         self.points.setVisible(line is not None and not window.shape_drawing.active)
         self.points.setChecked(editing)
         for made in (self.point_type, self.add_point, self.delete_point, self.line_menu):
@@ -684,6 +730,8 @@ class ToolRow(QWidget):
         if drawing or not whole:  # the buttons of this level need the room; Snap Settings has these two as well
             self.angle.setVisible(drawing)
             self.percent.setVisible(False)
+        if scene.selection_mode == "vertex":
+            self.smooth.setVisible(False)  # it works on polygons and edges
         polygons = scene.selection_mode == "face" and window.drag_tools.tool is None
         if not whole and not polygons:
             window._copy_next = False
@@ -711,10 +759,12 @@ class ToolRow(QWidget):
                              "Stop measuring. A right click in the view does the same." if window.measuring.on else
                              "Leave the pictures where they are and go on modeling" if window.picture_tools.on else
                              "Stop joining objects" if window.attach_tools.on else
+                             "Make this cut and stop the tool" if window.drag_tools.tool == "cut" else
                              "Stop this tool. A right click in the view does the same."
                              if window.drag_tools.tool or window.line_tools.clicking else
                              "Finish the line and stop drawing" if window.shape_drawing.kind == "line" else
                              "Stop drawing shapes. A right click in the view does the same.")
+        self._refresh_brush(window)
         self._refresh_measuring(window)
         self._refresh_pictures(window)
         for canvas in window._canvases.values():

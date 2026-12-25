@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, and Freeze and layers in 0.1.87. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, Freeze and layers in 0.1.87, and Cut and Paint in 0.1.88. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 534 |
-| 🟡 Partly | 114 |
+| Done | 544 |
+| 🟡 Partly | 113 |
 | 🟠 Wrong | 0 |
-| Missing | 758 |
+| Missing | 749 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -480,14 +480,14 @@ I've included foundational tools, professional modeling essentials, editing oper
 
 # 11. Cutting and Topology Tools 🔴
 
-- [ ] 🟡 Knife tool (partly: one polygon at a time, with typed positions)
-- [ ] Multi-cut tool
-- [ ] 🟡 Straight-line cut (partly: one polygon at a time)
-- [ ] Freeform cut
+- [x] Knife tool
+- [x] Multi-cut tool
+- [x] Straight-line cut
+- [ ] 🟡 Freeform cut (partly: by clicking points, not by drawing)
 - [ ] Angle-constrained cut
 - [ ] Cut through geometry
-- [ ] Visible-surface-only cut
-- [ ] Midpoint cut
+- [x] Visible-surface-only cut
+- [x] Midpoint cut
 - [x] Loop cut
 - [ ] Multiple loop cuts
 - [ ] Plane cut
@@ -1061,11 +1061,11 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [ ] Draw Sharp
 - [ ] Clay
 - [ ] Clay Strips
-- [ ] Inflate
-- [ ] Deflate
+- [x] Inflate
+- [x] Deflate
 - [ ] Grab
 - [ ] Move
-- [ ] Smooth
+- [x] Smooth
 - [ ] Flatten
 - [ ] Scrape
 - [ ] Fill
@@ -1082,8 +1082,8 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 
 ### Sculpt controls
 
-- [ ] Brush size
-- [ ] Brush strength
+- [x] Brush size
+- [x] Brush strength
 - [ ] Brush hardness
 - [ ] Brush falloff
 - [ ] Brush spacing
@@ -1781,7 +1781,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 15 | Dissolve without deleting surrounding faces | 🔴 | ❌ Missing |
 | 16 | Merge by distance | 🔴 | ✅ Done |
 | 17 | Target weld | 🔴 | ✅ Done |
-| 18 | Knife and multi-cut | 🔴 | 🟡 Partly: one polygon at a time |
+| 18 | Knife and multi-cut | 🔴 | ✅ Done: Cut |
 | 19 | Bisect and cap | 🟠 | ❌ Missing |
 | 20 | Separate by loose parts | 🔴 | ✅ Done |
 | 21 | Select linked geometry | 🔴 | ✅ Done |
