@@ -1,5 +1,14 @@
 # Test results
 
+## The UV Editor in the 3ds Max style (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,441 run, 1,441 passed, 0 failed, 0 skipped**. 17 tests are new, in `test_uv_edit.py`.
+- Tested in a hidden window: selecting points, edges, polygons and whole pieces; the frame and the other tools with the mouse; one undo step per change.
+- The window was checked by eye in off-screen pictures, wide and narrow, dark and light, and the Checker on a box.
+- A model with 16,000 polygons: 0.24 s to open its map.
+- Different from 3ds Max on purpose: a square of the Freeform frame resizes evenly, and stretches only while Ctrl is held; Freeform is the tool at the start.
+- Nothing here was tried in the running app or beside 3ds Max.
+
 ## The UV / Materials tab in the 3ds Max style (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,424 run, 1,424 passed, 0 failed, 0 skipped**. 21 tests are new, in `test_uvw_map.py`.

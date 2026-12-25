@@ -446,7 +446,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(len(sides) - 1, len(self._obj(item).mesh.seams))
         obj, _name, uvs = canvas._active_uv()
         self.assertEqual(4, len(canvas._borders(obj, uvs)))  # only the piece that is still loose, not cuts within one
-        canvas.set_tool("select")
+        canvas.set_tool("freeform")
         self.assertEqual([], self.errors)
 
     def test_reasons_are_told_and_cancel_changes_nothing(self):

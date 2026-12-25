@@ -74,6 +74,30 @@ def set_layout(scene, object_id: str, map_name: str, uv_faces) -> None:
     obj.mesh, obj.uvw_map = mesh, None
 
 
+def move_uvs(scene, object_id: str, map_name: str, corners, coordinates) -> int:
+    """Move some corners of a UV map, counted through all polygons. Returns how many."""
+    from .scene import SceneError, _vector
+    obj = _model(scene, object_id)
+    uvs = obj.mesh.uv_maps.get(map_name)
+    if uvs is None:
+        raise SceneError(f"Unknown UV map: {map_name}")
+    if not isinstance(corners, (list, tuple)) or not isinstance(coordinates, (list, tuple)) or len(corners) != len(coordinates):
+        raise SceneError("Every UV corner needs one new place")
+    total = sum(map(len, uvs))
+    if any(type(corner) is not int or not 0 <= corner < total for corner in corners) or len(set(corners)) != len(corners):
+        raise SceneError("Those UV corners are not part of this model")
+    flat = [spot for face in uvs for spot in face]
+    for corner, spot in zip(corners, coordinates):
+        flat[corner] = _vector(spot, 2, "UV coordinate")
+    made, at = [], 0
+    for face in uvs:
+        made.append(flat[at:at + len(face)])
+        at += len(face)
+    if corners:
+        set_layout(scene, object_id, map_name, made)
+    return len(corners)
+
+
 def stitch_edge(scene, object_id: str, map_name: str, edge) -> int:
     """Join two pieces of a UV map along an edge. Returns how many edges were joined."""
     from .scene import SceneError

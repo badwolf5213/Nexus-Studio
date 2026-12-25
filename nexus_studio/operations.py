@@ -1888,6 +1888,10 @@ class OperationEngine:
             name = uvw_map.apply(scene, args["object_id"], args["frame"])
             return (), {"object_id": args["object_id"], "map_name": name}
 
+        def move_uvs(scene: Scene, args: Mapping[str, Any]):
+            count = uv_layouts.move_uvs(scene, args["object_id"], args["map_name"], args["corners"], args["coordinates"])
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"], "moved_corners": count}
+
         def stitch_uv_edge(scene: Scene, args: Mapping[str, Any]):
             count = uv_layouts.stitch_edge(scene, args["object_id"], args["map_name"], args["edge"])
             return (), {"object_id": args["object_id"], "map_name": args["map_name"], "joined_edges": count}
@@ -2465,6 +2469,7 @@ class OperationEngine:
             ("set_uv_seams", {"object_id", "how"}, {"edges"}, set_uv_seams, ("object_id",)),
             ("set_uv_layout", {"object_id", "map_name", "uv_faces"}, set(), set_uv_layout, ("object_id",)),
             ("apply_uvw_map", {"object_id", "frame"}, set(), apply_uvw_map, ("object_id",)),
+            ("move_uvs", {"object_id", "map_name", "corners", "coordinates"}, set(), move_uvs, ("object_id",)),
             ("stitch_uv_edge", {"object_id", "map_name", "edge"}, set(), stitch_uv_edge, ("object_id",)),
             ("set_ao_map", {"object_id", "asset_id"}, set(), set_ao_map, ("object_id",)),
             ("set_upload_models", {"object_ids", "settings"}, set(), set_upload_models, ("object_ids",)),

@@ -29,7 +29,7 @@ QToolBar { spacing: 2px; padding: 2px 4px; }
 QToolBar QToolButton { padding: 3px; }
 QToolBar QComboBox { padding: 2px 4px; }
 QToolBar QToolButton:checked, ToolRow QToolButton:checked, QPushButton:checked { background: #176d67; border-color: #38c5b3; }
-ToolRow QToolButton:disabled { background: #15222b; color: #5b6f7a; border-color: #263b47; }
+ToolRow QToolButton:disabled, UvEditorPanel QPushButton:disabled { background: #15222b; color: #5b6f7a; border-color: #263b47; }
 QTabWidget::pane { border: 1px solid #263b47; }
 QTabBar::tab { background: #1a2832; color: #a9bdc8; padding: 7px 9px; border: 1px solid #263b47; }
 QTabBar::tab:selected { color: #f1fbfc; background: #20434a; border-bottom: 2px solid #35c3b0; }

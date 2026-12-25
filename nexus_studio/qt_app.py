@@ -96,7 +96,8 @@ from .soft_selection import (
     SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
 )
 from .view_rotation_controls import ViewRotationControls
-from .uv_editor_canvas import UVEditorCanvas
+from .uv_checker import CHECKER, CheckerView, checker_picture
+from .uv_editor_window import UvEditorPanel, help_for
 from .lod_tools import LodPanel, LodTools
 from .upload_models import companions, refusal as upload_refusal
 from . import uv_page
@@ -1398,6 +1399,7 @@ class NexusMainWindow(QMainWindow):
         self.part_tools = PartTools(self)
         self.uv_tools = UvTools(self)
         self.uvw_tools = UvwTools(self)
+        self.checker_view = CheckerView(self)
         self.lod_tools = LodTools(self)
         self.measuring = MeasureTool(self)
         self.picture_tools = PictureTools(self)
@@ -1832,7 +1834,13 @@ class NexusMainWindow(QMainWindow):
 
     def _drawn_scene(self):
         """The scene as the views show it, with stand-ins for models that are being previewed."""
-        return self.lod_tools.shown_scene(self.ready_made_weights.shown_scene(with_openings(self.scene)))
+        return self.checker_view.shown_scene(
+            self.lod_tools.shown_scene(self.ready_made_weights.shown_scene(with_openings(self.scene))))
+
+    @property
+    def _view_assets(self):
+        """The pictures of the project, and the checker of the UV Editor."""
+        return {**self._project_assets, CHECKER: checker_picture()} if self.checker_view.on else self._project_assets
 
     def _gpu_geometry_for(self, viewport: ViewportState):
         selection_signature = (
@@ -1855,7 +1863,7 @@ class NexusMainWindow(QMainWindow):
         key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature,
                weight_view, fit_view, self._weight_preview_generation,
                self._soft_selection_key(), self._edged_faces, self.gray_frozen,
-               self.drag_tools.tool == "paint", self.lod_tools.showing and self.lod_tools.level)
+               self.drag_tools.tool == "paint", self.lod_tools.showing and self.lod_tools.level, self.checker_view.on)
         geometry = self._gpu_geometry_cache.pop(key, None)
         if geometry is None:
             for old_key in tuple(self._gpu_geometry_cache):
@@ -1865,7 +1873,7 @@ class NexusMainWindow(QMainWindow):
             # Avoid walking every vertex/face/UV again on the interactive
             # render path, especially when several viewport styles are active.
             geometry = build_mesh_geometry(
-                self._drawn_scene(), viewport, validate_scene=False, assets=self._project_assets,
+                self._drawn_scene(), viewport, validate_scene=False, assets=self._view_assets,
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view, cache=self._mesh_display_cache,
                 soft_weights=soft_view, edged_faces=self._edged_faces, gray_frozen=self.gray_frozen,
@@ -3168,18 +3176,18 @@ class NexusMainWindow(QMainWindow):
     def _gpu_texture_for(self, asset_id: str):
         """Decode and upload an embedded diffuse image within the active GL context."""
         for stale_id in tuple(self._gpu_texture_cache):
-            if stale_id not in self._project_assets:
+            if stale_id not in self._view_assets:
                 self._gpu_texture_cache.pop(stale_id).destroy()
                 self._gpu_texture_cache_bytes -= self._gpu_texture_cache_sizes.pop(stale_id, 0)
         for stale_id in tuple(self._gpu_texture_errors):
-            if stale_id not in self._project_assets:
+            if stale_id not in self._view_assets:
                 self._gpu_texture_errors.pop(stale_id, None)
         cached = self._gpu_texture_cache.get(asset_id)
         if cached is not None:
             return cached, None
         if asset_id in self._gpu_texture_errors:
             return None, self._gpu_texture_errors[asset_id]
-        payload = self._project_assets.get(asset_id)
+        payload = self._view_assets.get(asset_id)
         if not isinstance(payload, bytes) or not payload:
             return None, "Diffuse texture is missing from the project asset store"
         if len(self._gpu_texture_cache) >= _MAX_GPU_TEXTURE_CACHE_IMAGES:
@@ -3212,18 +3220,18 @@ class NexusMainWindow(QMainWindow):
     def _cpu_texture_image(self, asset_id: str):
         """Return a bounded QImage for software fallback diffuse preview."""
         for stale_id in tuple(self._cpu_texture_cache):
-            if stale_id not in self._project_assets:
+            if stale_id not in self._view_assets:
                 self._cpu_texture_cache.pop(stale_id)
                 self._cpu_texture_cache_bytes -= self._cpu_texture_cache_sizes.pop(stale_id, 0)
         for stale_id in tuple(self._cpu_texture_errors):
-            if stale_id not in self._project_assets:
+            if stale_id not in self._view_assets:
                 self._cpu_texture_errors.pop(stale_id, None)
         image = self._cpu_texture_cache.get(asset_id)
         if image is not None:
             return image, None
         if asset_id in self._cpu_texture_errors:
             return None, self._cpu_texture_errors[asset_id]
-        payload = self._project_assets.get(asset_id)
+        payload = self._view_assets.get(asset_id)
         if not isinstance(payload, bytes) or not payload:
             error = "Diffuse image is missing from the project asset store"
         elif len(self._cpu_texture_cache) >= _MAX_GPU_TEXTURE_CACHE_IMAGES:
@@ -3394,85 +3402,11 @@ class NexusMainWindow(QMainWindow):
         return scroll
 
     def _build_uv_editor(self):
-        panel = QWidget()
-        layout = QVBoxLayout(panel)
-        toolbar = QHBoxLayout()
-        toolbar.addWidget(QLabel("UV gizmo"))
-        self.uv_tool_buttons = {}
-        self.uv_tool_group = QButtonGroup(panel)
-        self.uv_tool_group.setExclusive(True)
-        for label, mode, tip in (
-            ("Select", "select", "Select UV polygons in the editor; Shift-click adds or removes polygons."),
-            ("Move", "move", "Drag the selected UVs to reposition them."),
-            ("Rotate", "rotate", "Drag around the selection center to rotate selected UVs."),
-            ("Scale", "scale", "Drag inward or outward from the selection center to scale UVs."),
-            ("Stitch", "stitch", "Click an orange edge to join the two pieces that share it."),
-        ):
-            button = QPushButton(label)
-            button.setCheckable(True)
-            button.setToolTip(tip)
-            button.clicked.connect(lambda checked=False, selected=mode: self.set_uv_editor_tool(selected))
-            self.uv_tool_group.addButton(button)
-            self.uv_tool_buttons[mode] = button
-            toolbar.addWidget(button)
-        relax = QPushButton("Relax")
-        relax.setToolTip("Take the stretch out of the selected polygons, or of everything. Click again for more.")
-        relax.clicked.connect(lambda: self.uv_tools.relax())
-        toolbar.addWidget(relax)
-        self.uv_tool_buttons["select"].setChecked(True)
-        self.uv_transform_status = QLabel("Select UV polygons, then choose Move, Rotate, or Scale.")
-        self.uv_transform_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # gives way first
-        toolbar.addWidget(self.uv_transform_status, 1)
-        self.uv_select_all_button = QPushButton("Select All")
-        self.uv_select_all_button.clicked.connect(lambda: self.uv_canvas.select_all_uv_faces())
-        self.uv_clear_selection_button = QPushButton("Clear")
-        self.uv_clear_selection_button.clicked.connect(lambda: self.uv_canvas.clear_uv_selection())
-        toolbar.addWidget(self.uv_select_all_button)
-        toolbar.addWidget(self.uv_clear_selection_button)
-        layout.addLayout(toolbar)
-        controls = QHBoxLayout()
-        self.uv_padding = self._number(0.02, 0.0, 0.25)
-        self.uv_padding.setSingleStep(0.005)
-        self.uv_padding.setToolTip("Empty space reserved around each island and the 0–1 tile border.")
-        controls.addWidget(QLabel("Padding"))
-        controls.addWidget(self.uv_padding)
-        self.uv_allow_rotation = QCheckBox("Allow 90° rotation")
-        self.uv_allow_rotation.setChecked(True)
-        self.uv_allow_rotation.setToolTip("Rotate islands in quarter turns when that improves shelf placement.")
-        controls.addWidget(self.uv_allow_rotation)
-        self.uv_show_diffuse = QCheckBox("Map Image Preview")
-        self.uv_show_diffuse.setChecked(True)
-        self.uv_show_diffuse.setToolTip("Show the selected material map image behind the UV layout. This is a raw image inspection, not renderer shading.")
-        controls.addWidget(self.uv_show_diffuse)
-        self.uv_map_role = QComboBox()
-        for label, role in (("Diffuse", "diffuse"), ("Bump", "bump"), ("Normal", "normal"),
-                            ("Specular", "specular"), ("Alpha", "alpha")):
-            self.uv_map_role.addItem(label, role)
-        self.uv_map_role.addItem("AO Map", "ao")
-        self.uv_map_role.setToolTip("Select which assigned material image to inspect behind the UV layout.")
-        controls.addWidget(self.uv_map_role)
-        select_islands = QPushButton("Select UV Island(s)")
-        select_islands.setToolTip("Expand the selected mesh faces to complete UV-connected islands.")
-        select_islands.clicked.connect(self.select_uv_islands)
-        controls.addWidget(select_islands)
-        pack_islands = QPushButton("Pack Selected Islands")
-        pack_islands.setToolTip(
-            "Uniformly scale and shelf-pack islands seeded by selected mesh faces into the 0–1 tile. "
-            "Packing uses axis-aligned island bounds and optional quarter-turn rotation."
-        )
-        pack_islands.clicked.connect(self.pack_uv_islands)
-        controls.addWidget(pack_islands)
-        reset = QPushButton("Reset View")
-        reset.clicked.connect(lambda: self.uv_canvas.reset_view())
-        controls.addWidget(reset)
-        layout.addLayout(controls)
-        self.uv_canvas = UVEditorCanvas(self)
-        self.uv_show_diffuse.toggled.connect(self.set_uv_diffuse_preview)
-        self.uv_map_role.currentIndexChanged.connect(self._sync_uv_map_role)
-        layout.addWidget(self.uv_canvas, 1)
+        panel = UvEditorPanel(self)
         self.uv_dock = self._dock("UV Editor", panel, Qt.DockWidgetArea.BottomDockWidgetArea)
         self.uv_dock.setMinimumHeight(220)
         self.uv_dock.hide()
+        self.uv_dock.visibilityChanged.connect(lambda _visible: self._uv_editor_shown())
 
     @staticmethod
     def _page_layout(title: str):
@@ -9397,7 +9331,7 @@ class NexusMainWindow(QMainWindow):
                 or self._live_mesh_build_busy
                 or self.drag_tools.drag is not None or self.shape_sizer.drag is not None
                 or self.line_tools.drag is not None or self.picture_tools.drag is not None
-                or self.uvw_tools.drag is not None):  # only a preview so far
+                or self.uvw_tools.drag is not None or self.uv_canvas.drag is not None):  # only a preview so far
             return
         try:
             # Capture a detached owner-thread snapshot; archive compression, integrity
@@ -10478,6 +10412,7 @@ class NexusMainWindow(QMainWindow):
         for canvas in self._canvases.values():
             canvas.update()
         if hasattr(self, "uv_canvas"):
+            self.uv_canvas.panel.refresh()
             self.uv_canvas.update()
         self._suspend_refresh = False
         self.update_status()
@@ -10564,19 +10499,12 @@ class NexusMainWindow(QMainWindow):
         self.uv_canvas.set_tool(mode)
         if hasattr(self, "uv_tool_buttons") and mode in self.uv_tool_buttons:
             self.uv_tool_buttons[mode].setChecked(True)
-        help_text = {
-            "select": "Click UV polygons; Shift-click adds or removes. Drag a selected corner for precise edits.",
-            "move": "Drag selected UVs; the teal and vertical handles show the U and V axes.",
-            "rotate": "Drag around the UV selection center to rotate the selected UVs.",
-            "scale": "Drag toward or away from the UV selection center to scale uniformly.",
-            "stitch": "Click an orange edge to join the two pieces that share it.",
-        }
-        self.uv_transform_status.setText(help_text[mode])
+        self.uv_transform_status.setText(help_for(mode))
 
     def _refresh_diffuse_texture_status(self, *_args):
         # The AO map stays in sight until another kind of map is chosen here or there.
         if hasattr(self, "material_map_role") and hasattr(self, "uv_map_role") and (
-                _args or self.uv_map_role.currentData() != "ao"):
+                _args or self.uv_map_role.currentData() not in ("ao", "checker")):
             role = self.material_map_role.currentData()
             uv_index = self.uv_map_role.findData(role)
             if uv_index >= 0 and uv_index != self.uv_map_role.currentIndex():
@@ -10609,7 +10537,7 @@ class NexusMainWindow(QMainWindow):
             material_index = self.material_map_role.findData(role)
             if material_index >= 0 and material_index != self.material_map_role.currentIndex():
                 self.material_map_role.setCurrentIndex(material_index)
-        self.uv_canvas.update()
+        self._uv_editor_shown()
 
     def _refresh_selection_set_controls(self):
         if not hasattr(self, "selection_set_combo"):
@@ -11157,61 +11085,20 @@ class NexusMainWindow(QMainWindow):
 
     def set_uv_diffuse_preview(self, enabled: bool):
         self.uv_canvas.show_diffuse_texture = bool(enabled)
-        self.uv_canvas.update()
-
-    def select_uv_islands(self):
-        obj = self.active_object()
-        face_indices = sorted(self.uv_canvas.selected_uv_faces)
-        if not face_indices:
-            selection = self._selected_faces(require_disconnected=False)
-            if selection is None:
-                return
-            obj, face_indices = selection
-        if obj is None:
-            return
-        map_name = self.uv_map_select.currentData()
-        if map_name is None:
-            self.report_error("Create or select a UV map first.")
-            return
-        result = self._run("select_uv_islands", {
-            "object_id": obj.id, "map_name": map_name, "face_indices": face_indices,
-        })
-        if result is not None:
-            self.uv_canvas.selected_uv_faces = set(result.details["face_indices"])
-            self.uv_canvas.update()
-            self.statusBar().showMessage(
-                f"Selected {result.details['selected_faces']} faces across UV island(s)", 5000
-            )
-
-    def pack_uv_islands(self):
-        obj = self.active_object()
-        face_indices = sorted(self.uv_canvas.selected_uv_faces)
-        if not face_indices:
-            selection = self._selected_faces(require_disconnected=False)
-            if selection is None:
-                return
-            obj, face_indices = selection
-        if obj is None:
-            return
-        map_name = self.uv_map_select.currentData()
-        if map_name is None:
-            self.report_error("Create or select a UV map first.")
-            return
-        result = self._run("pack_uv_islands", {
-            "object_id": obj.id, "map_name": map_name, "face_indices": face_indices,
-            "padding": self.uv_padding.value(), "allow_rotation": self.uv_allow_rotation.isChecked(),
-        })
-        if result is not None:
-            self.statusBar().showMessage(
-                f"Packed {result.details['island_count']} UV islands "
-                f"({len(result.details['face_indices'])} faces, "
-                f"{result.details['rotated_islands']} rotated)", 5000
-            )
+        self._uv_editor_shown()
 
     def open_uv_editor(self):
         self.uv_dock.show()
         self.uv_dock.raise_()
+        self._uv_editor_shown()
+
+    def _uv_editor_shown(self):
+        if self.uv_dock.isHidden():
+            self.uv_canvas.cancel()
+        self.uv_canvas.panel.refresh()
         self.uv_canvas.update()
+        for canvas in self._canvases.values():  # the checker comes and goes with the window
+            canvas.update()
 
     def create_assign_material(self):
         obj = self.active_object()

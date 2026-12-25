@@ -27,6 +27,7 @@
 | `line_cuts.py` | Break and Trim for lines (2026-12-24) | Tested off-screen; not tried in the running app |
 | `uv_methods.py` | The methods of Auto Unwrap (2026-12-25). Polygons never overlap, unlike in 3ds Max | Tested off-screen; not tried in the running app |
 | `uv_pictures.py` | Put Picture on Selected Polygons (2026-12-25) | Tested off-screen; not tried in the running app |
+| `uv_edit.py`, `uv_editor_window.py`, `uv_editor_canvas.py`, `uv_checker.py` | The UV Editor in the style of Edit UVWs, and its Checker (2026-12-25) | Tested off-screen; not tried in the running app |
 | `uvw_map.py`, `uvw_tools.py`, `uv_page.py` | UVW Map with its frame, and the UV / Materials tab in four boxes (2026-12-25) | Tested off-screen; not tried in the running app |
 | `text_geometry.py`, `unify_normals` in `mesh_ops.py` | 3D Text with whole letter faces, Unify Normals, Convert to Editable Poly and Mesh for every model and for flat closed lines (2026-12-25) | Tested off-screen; not tried in the running app |
 | `line_shapes.py`, `line_corners.py` | Ellipse, Polygon, Star, Helix and Text lines, and Fillet for corners of a line (2026-12-24) | Tested off-screen; not tried in the running app |
@@ -47,7 +48,7 @@
 | `ready_made_weights.py`, `ready_made_weights_panel.py` | Ruth2 v4 and Roth2 v2 weights in the Avatar tab | Tested with synthetic garments |
 | `collada_export.py` | Now also exports garments weighted with Controlled Weight Transfer | Tested with synthetic garments |
 | `clothing_fit.py`, `clothing_fit_workers.py` | Fit previews with measurements, falloff and colors | Tested off-screen |
-| `weight_painting_workers.py`, `background_workers.py`, `panel_widgets.py`, `uv_editor_canvas.py` | Pieces moved out of `qt_app.py` | Tested off-screen |
+| `weight_painting_workers.py`, `background_workers.py`, `panel_widgets.py` | Pieces moved out of `qt_app.py` | Tested off-screen |
 
 None of these has been checked with real clothing, a Viewer upload or in-world.
 
@@ -67,7 +68,7 @@ Avatar Studio includes separate source/editable weight layers, five validated pa
 
 ## UV editor and material workflow - implemented in source (2026-12-17)
 
-The UV Editor supports direct UV-face picking, Shift add/remove, Select All/Clear, and Select/Move/Rotate/Scale tools with live drag preview and one-step undoable commits. Move supports free, U and V axes. Material selection now displays its diffuse swatch and includes Select Objects/Faces Using Material. The offscreen regression suite verifies these flows; visual desktop acceptance and packaged-runtime review remain pending.
+Replaced on 2026-12-25 by the window in `uv_editor_window.py`. Before that, the UV Editor supported direct UV-face picking, Shift add/remove, Select All/Clear, and Select/Move/Rotate/Scale tools with live drag preview and one-step undoable commits. Move supports free, U and V axes. Material selection now displays its diffuse swatch and includes Select Objects/Faces Using Material. The offscreen regression suite verifies these flows; visual desktop acceptance and packaged-runtime review remain pending.
 
 ## Current target evidence boundary (2026-12-20)
 

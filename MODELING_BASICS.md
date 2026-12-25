@@ -81,6 +81,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Unwrap methods: Front, Back and Sides, Walk to closest or farthest face, Box, Box No Top, halves, Diamond, Flatten
 - [x] Put Picture on Selected Polygons: several pictures on one object
 - [x] UVW Map: Planar, Box, Cylindrical, Spherical and Face, with a frame to drag, Fit, Center, Tile and Flip
+- [x] UV Editor like Edit UVWs: Freeform, Align, Straighten, Break, Weld, Pack, Rescale Elements and a Checker on the model
 - [x] AO Map: one click makes a picture of the soft shadows in corners and folds
 - [x] Reference pictures in the views, for cars and avatars: drag them into place, or click two spots and type the real distance
 - [x] LOD models, physics shapes and a land impact estimate: one click in the Utilities tab

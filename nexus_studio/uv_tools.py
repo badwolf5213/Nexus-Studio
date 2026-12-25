@@ -217,7 +217,7 @@ class UvTools(QObject):
             return
         canvas = self.window.uv_canvas
         canvas._sync_selection_context(obj, name)
-        chosen = sorted(canvas.selected_uv_faces) or None
+        chosen = sorted(canvas.selected_faces()) or None
         mesh, uvs, object_id = self._still(obj.mesh), obj.mesh.uv_maps[name], obj.id
 
         def done(made):
