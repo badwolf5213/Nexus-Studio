@@ -5197,7 +5197,11 @@ class Scene:
                               a[0] * b[1] - a[1] * b[0])
                 dominant = max(range(3), key=lambda coord: abs(normal[coord]))
                 axes = {0: (1, 2), 1: (0, 2), 2: (0, 1)}[dominant]
-                return [normalized(vertices[index], axes) for index in face]
+                made = [normalized(vertices[index], axes) for index in face]
+                # Seen from the outside, left runs to right on every side, so no picture is mirrored.
+                if (normal[dominant] > 0.0) == (dominant == 1):
+                    made = [(1.0 - u, v) for u, v in made]
+                return made
             center = tuple((minima[i] + maxima[i]) * 0.5 for i in range(3))
             radius = max((math.dist(vertices[index], center) for index in indices), default=0.0)
             if radius <= 1e-12:

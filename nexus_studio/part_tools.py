@@ -216,6 +216,7 @@ class PartTools:
             from .smoothing_tools import MODES
             for mode, label, tip in MODES:
                 add(label, lambda chosen=mode: window.smoothing_tools.apply(chosen), tip, some, smooth)
+            add("Put Picture…", window.put_picture, "Choose a picture file for the selected polygons")
             add("Flip", window.flip_selected_faces, "Turn the selected polygons inside out")
             add("Unify Normals", window.unify_normals, "Turn every polygon that faces the wrong way, in the whole object", True)
         menu.addSeparator()

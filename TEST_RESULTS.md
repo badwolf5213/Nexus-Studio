@@ -1,5 +1,12 @@
 # Test results
 
+## Pictures on selected polygons (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,403 run, 1,403 passed, 0 failed, 0 skipped**. 7 tests are new, in `test_uv_pictures.py`.
+- Put Picture: two pictures on one box in a hidden window, one undo step each; the same picture is stored once; a broken file changes nothing.
+- Fault: the Box projection mirrored pictures on the left, back and bottom. Now no side is mirrored. UV maps made before keep their old layout.
+- Nothing here was tried in the running app.
+
 ## Unwrap methods (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,396 run, 1,396 passed, 0 failed, 0 skipped**. 11 tests are new, in `test_uv_methods.py`.

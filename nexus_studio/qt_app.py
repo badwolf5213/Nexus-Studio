@@ -98,6 +98,8 @@ from .view_rotation_controls import ViewRotationControls
 from .uv_editor_canvas import UVEditorCanvas
 from .lod_tools import LodPanel, LodTools
 from .upload_models import companions, refusal as upload_refusal
+from .uv_layouts import MAP_NAME, refusal
+from .uv_pictures import MOST_MATERIALS, with_picture
 from .uv_tools import AoPanel, UnwrapPanel, UvTools
 from .user_data_migration import copy_missing_settings, copy_missing_user_files
 from .anim_export import AnimExportError, export_sl_anim
@@ -4476,6 +4478,12 @@ class NexusMainWindow(QMainWindow):
         material_layout.setContentsMargins(0, 0, 0, 0)
         self.material_name = QLineEdit("Material")
         self.material_name.setPlaceholderText("Material name")
+        self.put_picture_button = QPushButton("Put Picture on Selected Polygons…")
+        self.put_picture_button.setToolTip(
+            "Choose a picture file for the selected polygons. All of it shows on each side you selected.\n"
+            "Repeat with other polygons for more pictures on one object")
+        self.put_picture_button.clicked.connect(self.put_picture)
+        material_layout.addWidget(self.put_picture_button)
         material_layout.addWidget(QLabel("Material name"))
         material_layout.addWidget(self.material_name)
         material_layout.addWidget(QLabel("Select a material from the active project:"))
@@ -11527,6 +11535,109 @@ class NexusMainWindow(QMainWindow):
                 "diffuse_color": (color.redF(), color.greenF(), color.blueF(), color.alphaF()),
             })
 
+    @staticmethod
+    def _read_picture(filename) -> tuple[str, bytes, str]:
+        """(asset ID, bytes, media type) of a picture file, after checking it."""
+        path = Path(filename)
+        size = path.stat().st_size
+        if size < 1 or size > _MAX_DIFFUSE_TEXTURE_BYTES:
+            raise ValueError(f"Map image must be between 1 byte and {_MAX_DIFFUSE_TEXTURE_BYTES // (1024 * 1024)} MiB.")
+        with path.open("rb") as stream:
+            payload = stream.read(_MAX_DIFFUSE_TEXTURE_BYTES + 1)
+        if len(payload) != size or len(payload) > _MAX_DIFFUSE_TEXTURE_BYTES:
+            raise ValueError("Diffuse texture changed while it was being read or exceeded the import limit.")
+
+        image_format = None
+        if payload.startswith(b"\xff\x4f"):
+            image_format = "j2c"
+        elif payload[4:12] == b"jP  \r\n\x87\n":
+            image_format = "jp2"
+        if image_format is None:
+            buffer = QBuffer()
+            buffer.setData(QByteArray(payload))
+            if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
+                raise ValueError("Could not inspect the selected image file.")
+            reader = QImageReader(buffer)
+            reader.setDecideFormatFromContent(True)
+            if not reader.canRead():
+                detail = reader.errorString() or "unsupported or malformed image"
+                buffer.close()
+                raise ValueError(f"Could not read map image: {detail}")
+            dimensions = reader.size()
+            image_format = bytes(reader.format()).decode("ascii", errors="ignore").casefold()
+            buffer.close()
+            if not dimensions.isValid() or dimensions.width() < 1 or dimensions.height() < 1:
+                raise ValueError("Map image has invalid dimensions.")
+            if dimensions.width() * dimensions.height() > _MAX_DIFFUSE_TEXTURE_PIXELS:
+                raise ValueError("Map image exceeds the 67-megapixel upload safety limit.")
+        media_types = {
+            "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
+            "bmp": "image/bmp", "tga": "image/x-tga", "jp2": "image/jp2",
+            "j2k": "image/j2k", "j2c": "image/j2c", "jpeg2000": "image/jp2",
+        }
+        media_type = media_types.get(image_format)
+        if media_type is None:
+            media_type = mimetypes.guess_type(path.name)[0]
+        if media_type not in set(media_types.values()):
+            raise ValueError("Map images must be PNG, JPEG, BMP, TGA or JPEG 2000.")
+        return f"sha256:{hashlib.sha256(payload).hexdigest()}", payload, media_type
+
+    def put_picture(self):
+        """One click: a material with the picture, on the selected polygons, laid out so all of it shows."""
+        obj = self.active_object()
+        if obj is None:
+            self.report_error("Select an object first.")
+            return
+        wrong = refusal(obj)
+        if wrong:
+            self.report_error(f"{wrong}.")
+            return
+        if not self._ensure_editable():
+            return
+        chosen = list(self.scene.selected_face_indices)
+        if self.scene.selection_mode != "face" or self.scene.component_object_id != obj.id or not chosen:
+            self.selection_mode.setCurrentIndex(self.selection_mode.findData("face"))
+            self.statusBar().showMessage(
+                "Click the polygons for the picture. Hold Ctrl to add more. Then click Put Picture again.", 15000)
+            return
+        filename, _kind = QFileDialog.getOpenFileName(
+            self, "Choose a Picture", "", "Pictures (*.png *.jpg *.jpeg *.bmp *.tga *.jp2 *.j2k *.j2c)")
+        if not filename:
+            return
+        asset_id = None
+        try:
+            asset_id, payload, media_type = self._read_picture(filename)
+            requests = []
+            material_id = next((item.id for item in self.scene.materials.values()  # the same picture needs no second one
+                                if item.texture_maps == {"diffuse": asset_id}
+                                and item.diffuse_color == (1.0, 1.0, 1.0, 1.0)), None)
+            if material_id is None:
+                material_id = str(uuid.uuid4())
+                requests += [
+                    OperationRequest("create_material", {"name": Path(filename).stem[:480] or "Picture", "material_id": material_id,
+                                                         "diffuse_color": (1.0, 1.0, 1.0, 1.0)}),
+                    OperationRequest("set_material_map", {"material_id": material_id, "role": "diffuse", "asset_id": asset_id})]
+            requests += [
+                OperationRequest("assign_face_material", {"object_id": obj.id, "face_indices": chosen, "material_id": material_id}),
+                OperationRequest("set_uv_layout", {"object_id": obj.id, "map_name": obj.mesh.active_uv_map or MAP_NAME,
+                                                   "uv_faces": with_picture(obj.mesh, chosen)})]
+            self._store_asset(asset_id, payload, media_type)
+            self.engine.execute_batch(requests)
+        except (OSError, ValueError, KeyError, IndexError) as exc:
+            if asset_id is not None:
+                self._remove_unreferenced_asset(asset_id)
+            self.report_error(f"The picture could not be used: {exc}")
+            return
+        self.mark_dirty()
+        self.refresh_scene()
+        self.material_select.setCurrentIndex(self.material_select.findData(material_id))
+        obj = self.scene.objects[obj.id]
+        count = len({item or obj.material_id for item in obj.mesh.face_material_ids})
+        text = f"The picture is on {len(chosen):,} polygon{'' if len(chosen) == 1 else 's'}."
+        if count > MOST_MATERIALS:
+            text += f" This object now has {count} materials, and Second Life and OpenSim allow {MOST_MATERIALS}."
+        self.statusBar().showMessage(text, 10000)
+
     def load_material_map(self):
         if not self._ensure_editable():
             return
@@ -11544,57 +11655,9 @@ class NexusMainWindow(QMainWindow):
         )
         if not filename:
             return
-        path = Path(filename)
         try:
-            size = path.stat().st_size
-            if size < 1 or size > _MAX_DIFFUSE_TEXTURE_BYTES:
-                raise ValueError(f"Map image must be between 1 byte and {_MAX_DIFFUSE_TEXTURE_BYTES // (1024 * 1024)} MiB.")
-            with path.open("rb") as stream:
-                payload = stream.read(_MAX_DIFFUSE_TEXTURE_BYTES + 1)
-            if len(payload) != size or len(payload) > _MAX_DIFFUSE_TEXTURE_BYTES:
-                raise ValueError("Diffuse texture changed while it was being read or exceeded the import limit.")
-
-            image_format = None
-            if payload.startswith(b"\xff\x4f"):
-                image_format = "j2c"
-            elif payload[4:12] == b"jP  \r\n\x87\n":
-                image_format = "jp2"
-            if image_format is None:
-                buffer = QBuffer()
-                buffer.setData(QByteArray(payload))
-                if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
-                    raise ValueError("Could not inspect the selected image file.")
-                reader = QImageReader(buffer)
-                reader.setDecideFormatFromContent(True)
-                if not reader.canRead():
-                    detail = reader.errorString() or "unsupported or malformed image"
-                    buffer.close()
-                    raise ValueError(f"Could not read map image: {detail}")
-                dimensions = reader.size()
-                image_format = bytes(reader.format()).decode("ascii", errors="ignore").casefold()
-                buffer.close()
-                if not dimensions.isValid() or dimensions.width() < 1 or dimensions.height() < 1:
-                    raise ValueError("Map image has invalid dimensions.")
-                if dimensions.width() * dimensions.height() > _MAX_DIFFUSE_TEXTURE_PIXELS:
-                    raise ValueError("Map image exceeds the 67-megapixel upload safety limit.")
-            media_types = {
-                "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg",
-                "bmp": "image/bmp", "tga": "image/x-tga", "jp2": "image/jp2",
-                "j2k": "image/j2k", "j2c": "image/j2c", "jpeg2000": "image/jp2",
-            }
-            media_type = media_types.get(image_format)
-            if media_type is None:
-                media_type = mimetypes.guess_type(path.name)[0]
-            if media_type not in set(media_types.values()):
-                raise ValueError("Map images must be PNG, JPEG, BMP, TGA or JPEG 2000.")
-
-            asset_id = f"sha256:{hashlib.sha256(payload).hexdigest()}"
-            if asset_id not in self._project_assets:
-                current_bytes = sum(len(value) for value in self._project_assets.values())
-                if current_bytes + len(payload) > _MAX_EDITABLE_PROJECT_ASSET_BYTES:
-                    raise ValueError("Adding this texture would exceed the 512 MiB editable project asset limit.")
-            self._project_assets[asset_id] = payload
-            self._project_media_types[asset_id] = media_type
+            asset_id, payload, media_type = self._read_picture(filename)
+            self._store_asset(asset_id, payload, media_type)
             result = self._run("set_material_map", {
                 "material_id": material_id,
                 "role": role,
