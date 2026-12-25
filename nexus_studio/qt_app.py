@@ -74,6 +74,7 @@ from .measuring import TIP as MEASURE_TIP, MeasureTool
 from .picture_tools import TIP as PICTURES_TIP, PictureTools
 from .reference_pictures import bounds_of
 from .mirror_tools import SymmetryPanel
+from .edit_levels import stack as modifier_rows
 from .ffd import NAMES as CAGES
 from .ffd_tools import FfdPanel
 from .modifier_list import ModifierActions, ModifierList
@@ -1299,7 +1300,7 @@ class ViewportCanvas(QOpenGLWidget):
 
 _LINE_HAS_POINTS = "A line has points, but no edges or polygons. Choose Vertex, or click Edit Points."
 _MADE_FROM_LINE = ("This model is made from a line, so its polygons and edges are not editable yet. "
-                   "Right-click it and choose Convert to Editable Poly first.")
+                   "Right-click it and choose Add Edit Poly, or Convert to Editable Poly, first.")
 
 
 class NexusMainWindow(QMainWindow):
@@ -3646,8 +3647,9 @@ class NexusMainWindow(QMainWindow):
         if active is None or active.group:
             self.modifier_stack.show_object(None, [], None)
         else:
-            self.modifier_stack.show_object(active.id, active.modifiers, base_name(self.scene, active))
-        self.modifier_collapse.setEnabled(active is not None and bool(active.modifiers))
+            self.modifier_stack.show_object(active.id, modifier_rows(active), base_name(self.scene, active))
+            self.modifier_actions.show_level()
+        self.modifier_collapse.setEnabled(active is not None and bool(active.modifiers or active.below))
         self._load_modifier_controls()
 
     def _selected_modifier(self):
@@ -3662,10 +3664,12 @@ class NexusMainWindow(QMainWindow):
         if not hasattr(self, "modifier_stack"):
             return
         _obj, modifier = self._selected_modifier()
+        chosen = self.modifier_actions.chosen()
         enabled = modifier is not None
         self.modifier_enabled.setEnabled(enabled)
+        self.modifier_enabled.setEnabled(chosen is not None)
         blocker = QSignalBlocker(self.modifier_enabled)
-        self.modifier_enabled.setChecked(bool(modifier and modifier["enabled"]))
+        self.modifier_enabled.setChecked(bool(chosen and chosen["enabled"]))
         del blocker
         for widget, kind in (
             (self.modifier_axis, "mirror"), (self.modifier_mirror_merge, "mirror"),
@@ -3683,6 +3687,7 @@ class NexusMainWindow(QMainWindow):
         self.deform_panel.refresh()
         self.symmetry_panel.refresh()
         self.ffd_panel.refresh()
+        self.modifier_form.setRowVisible(self.edit_poly_note, chosen is not None and chosen["type"] == "edit_poly")
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
         self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "symmetry", "ffd", *DEFORMS))  # these work at once
@@ -3714,12 +3719,26 @@ class NexusMainWindow(QMainWindow):
             self.modifier_cap_start.setChecked(params["cap_start"])
             self.modifier_cap_end.setChecked(params["cap_end"])
 
+    def _modifier_clicked(self, *_args):
+        if self.drag_tools.drag is None and not self.modifier_actions.follow():
+            self._load_modifier_controls()
+
+    def _modifier_switched(self, on: bool):
+        chosen = self.modifier_actions.chosen()
+        if chosen is not None and chosen["type"] == "edit_poly":
+            self.modifier_actions.change(chosen["id"], enabled=on)
+        else:
+            self.apply_modifier_parameters()
+
     def add_modifier(self):
         obj = self.active_object()
         if obj is None:
             self.report_error("Select an object before adding a modifier.")
             return
         kind = self.modifier_type.currentData()
+        if kind == "edit_poly":
+            self.add_edit_poly(obj.id)
+            return
         factor = self._unit_to_meters(self.display_unit)
         if kind == "extrude":
             if surface_maker(obj, "extrude") is None:
@@ -3800,11 +3819,15 @@ class NexusMainWindow(QMainWindow):
         self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
 
     def remove_modifier(self):
-        obj, modifier = self._selected_modifier()
-        if obj is not None and modifier is not None:
-            modifiers = [dict(item, parameters=dict(item["parameters"]))
-                         for item in obj.modifiers if item["id"] != modifier["id"]]
-            self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
+        if self.modifier_actions.chosen() is not None:
+            self.modifier_actions.remove(self.modifier_stack.currentData())
+
+    def add_edit_poly(self, object_id: str):
+        """Edit points and polygons on top of the modifiers, which stay as they are."""
+        self._leave_view_tools()
+        if self._run("add_edit_poly", {"object_id": object_id}) is not None:
+            self.statusBar().showMessage("Now edit points, edges or polygons. Click another row in the Modifier Stack to "
+                                         "change what is below.", 12000)
 
     def _set_lathe(self, **values):
         obj = self.active_object()
@@ -3812,16 +3835,9 @@ class NexusMainWindow(QMainWindow):
             self._run("lathe_spline", {"object_id": obj.id, **values})
 
     def move_modifier(self, delta: int):
-        obj, modifier = self._selected_modifier()
-        if obj is None or modifier is None:
-            return
-        modifiers = [dict(item, parameters=dict(item["parameters"])) for item in obj.modifiers]
-        index = next(i for i, item in enumerate(modifiers) if item["id"] == modifier["id"])
-        target = index + delta
-        if not 0 <= target < len(modifiers):
-            return
-        modifiers[index], modifiers[target] = modifiers[target], modifiers[index]
-        self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
+        """One place up in the list, or down with -1."""
+        if self.modifier_actions.chosen() is not None:
+            self.modifier_actions.move(self.modifier_stack.currentData(), delta)
 
     def _modify_page(self):
         page, layout = self._page_layout("Selected Object")
@@ -3844,7 +3860,7 @@ class NexusMainWindow(QMainWindow):
         modifier_layout.addWidget(self.modifier_stack)
         add_row = QHBoxLayout()
         self.modifier_type = QComboBox()
-        for label, value in (("Mirror", "mirror"), ("Symmetry", "symmetry"), ("Bevel", "bevel"),
+        for label, value in (("Edit Poly", "edit_poly"), ("Mirror", "mirror"), ("Symmetry", "symmetry"), ("Bevel", "bevel"),
                              ("Shell", "shell"), ("Subdivision", "subdivision"),
                              *((label, kind) for kind, label in DEFORM_NAMES.items()), ("FFD (cage)", "ffd"),
                              ("Extrude (lines)", "extrude"),
@@ -3873,7 +3889,7 @@ class NexusMainWindow(QMainWindow):
         order_row.addWidget(self.modifier_collapse)
         self.modifier_enabled = QCheckBox("Enabled")
         self.modifier_enabled.setChecked(True)
-        self.modifier_enabled.toggled.connect(self.apply_modifier_parameters)
+        self.modifier_enabled.toggled.connect(self._modifier_switched)
         order_row.addWidget(self.modifier_enabled)
         modifier_layout.addLayout(order_row)
         self.modifier_axis = QComboBox()
@@ -3953,6 +3969,10 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.symmetry_panel)
         self.ffd_panel = FfdPanel(self)
         modifier_form.addRow(self.ffd_panel)
+        self.edit_poly_note = QLabel("Choose Vertex, Edge or Polygon and change the model with any tool. The modifiers below "
+                                     "stay, and your edits follow when you change them.")
+        self.edit_poly_note.setWordWrap(True)
+        modifier_form.addRow(self.edit_poly_note)
         self.modifier_form = modifier_form
         kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
                  ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), tuple(DEFORMS),
@@ -3963,7 +3983,7 @@ class NexusMainWindow(QMainWindow):
         apply_modifier.clicked.connect(self.apply_modifier_parameters)
         self.modifier_apply = apply_modifier
         modifier_layout.addWidget(apply_modifier)
-        self.modifier_stack.currentIndexChanged.connect(self._load_modifier_controls)
+        self.modifier_stack.currentIndexChanged.connect(self._modifier_clicked)
         layout.addWidget(CollapsibleSection("Modifier Stack", modifier_content, expanded=True))
         edit_level = QWidget()
         edit_level_layout = QVBoxLayout(edit_level)
@@ -10908,6 +10928,7 @@ class NexusMainWindow(QMainWindow):
             if "parts" in obj.spline:
                 menu.addAction("Separate Lines", lambda: self._run("separate_pieces", {"object_id": object_id}))
             if not is_flat(obj):
+                self._edit_poly_action(menu, object_id)
                 menu.addAction("Convert to Editable Poly", lambda: self._run(
                     "convert_to_editable_poly", {"object_id": object_id}))
                 self._deform_menu(menu, object_id)
@@ -10924,12 +10945,17 @@ class NexusMainWindow(QMainWindow):
         menu.addAction("Edit Polygons / Faces", lambda: self.set_component_edit_mode("face", object_id))
         menu.addAction("UV Mapping…", lambda: self._open_uv_editor_for_object(object_id))
         self._deform_menu(menu, object_id)
-        if obj.modifiers:
+        self._edit_poly_action(menu, object_id)
+        if obj.modifiers or obj.below:
             made = menu.addAction("Convert to Editable Poly", lambda: self._run(
                 "convert_to_editable_poly", {"object_id": object_id}))
             made.setToolTip("Make the result of all modifiers permanent, so every polygon can be edited")
         menu.addSeparator()
         return self._general_object_actions(menu, object_id)
+
+    def _edit_poly_action(self, menu: QMenu, object_id: str):
+        made = menu.addAction("Add Edit Poly", lambda: self.add_edit_poly(object_id))
+        made.setToolTip("Edit points and polygons without losing the size, line or modifiers the object is made from")
 
     def _deform_menu(self, menu: QMenu, object_id: str):
         """Bend, Twist, Taper and Stretch, with their handles."""

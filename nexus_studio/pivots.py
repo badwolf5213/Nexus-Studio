@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .edit_levels import shifted_below, stack
 from .line_models import only_extruded, shifted
 from .scene import Scene, SceneError, SceneObject
 from .shapes import fingerprint
@@ -46,7 +47,7 @@ def blocker(obj: SceneObject) -> str | None:
         return f"{obj.name} is attached to a skeleton, so its pivot has to stay where it is"
     if obj.cloth_settings is not None:
         return f"{obj.name} is cloth. Set the pivot before turning an object into cloth"
-    if any(modifier["type"] == "mirror" for modifier in obj.modifiers):
+    if any(modifier["type"] == "mirror" for modifier in stack(obj)):
         return (f"{obj.name} has a Mirror modifier, which mirrors around the pivot. "
                 "Remove the modifier, place the pivot, then add it again")
     return None
@@ -77,6 +78,8 @@ def _shift_mesh(scene: Scene, obj: SceneObject, shift) -> None:
     alive = scene.shape_settings(obj.id) is not None
     obj.mesh.vertices = list(map(tuple, world_points(shift, obj.mesh.vertices).tolist()))
     obj.modifiers = shifted(obj.modifiers, shift)
+    if obj.below is not None:
+        obj.below = shifted_below(obj.below, shift)
     if alive:
         obj.shape = {**obj.shape, "fingerprint": fingerprint(obj.mesh.vertices, obj.mesh.faces)}
     total = shift @ pivot_matrix(obj)

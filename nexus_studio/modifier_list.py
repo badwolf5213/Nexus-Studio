@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
-import copy
 import uuid
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem, QMenu
+
+from .edit_levels import level_id, stack, within_reach
 
 _ID = Qt.ItemDataRole.UserRole
 
@@ -139,32 +140,66 @@ class ModifierActions:
         self.list.customContextMenuRequested.connect(self._open_menu)
 
     def _run(self, change) -> bool:
-        """Change a copy of the modifiers and hand it over. A refused change is taken back in the list."""
+        """Change the rows, the oldest first. A refused change is taken back in the list."""
         obj = self.window.active_object()
-        modifiers = None if obj is None else change(copy.deepcopy(obj.modifiers))
-        if modifiers is None or self.window._run("set_object_modifiers", {
-                "object_id": obj.id, "modifiers": modifiers}) is None:
+        items = None if obj is None else change([{key: item[key] for key in ("id", "name", "enabled")} for item in stack(obj)])
+        if items is None or self.window._run("change_stack", {"object_id": obj.id, "items": items}) is None:
             self.window._refresh_modifier_controls(self.window.active_object())
             return False
         return True
 
     def change(self, modifier_id: str, **values) -> bool:
-        return self._run(lambda modifiers: [{**item, **values} if item["id"] == modifier_id else item
-                                            for item in modifiers])
+        return self._run(lambda items: [{**item, **values} if item["id"] == modifier_id else item for item in items])
 
     def rename(self, modifier_id: str, name: str) -> bool:
         return self.change(modifier_id, name=name.strip()[:128]) if name.strip() else self._run(lambda _all: None)
 
     def reorder(self, ids: list[str]) -> bool:
-        return self._run(lambda modifiers: sorted(modifiers, key=lambda item: ids.index(item["id"])))
+        return self._run(lambda items: sorted(items, key=lambda item: ids.index(item["id"])))
+
+    def remove(self, modifier_id: str) -> bool:
+        return self._run(lambda items: [item for item in items if item["id"] != modifier_id])
+
+    def move(self, modifier_id: str, delta: int) -> bool:
+        """One place up in the list, or down with -1."""
+        ids = [row[0] for row in self.list.shown]
+        index = self.list.findData(modifier_id)
+        if index < 0 or not 0 <= index + delta < len(ids):
+            return False
+        ids[index], ids[index + delta] = ids[index + delta], ids[index]
+        return self.reorder(ids)
 
     def duplicate(self, modifier_id: str) -> bool:
         """A copy right above the original."""
-        def change(modifiers):
-            index = next(i for i, item in enumerate(modifiers) if item["id"] == modifier_id)
-            modifiers.insert(index + 1, {**copy.deepcopy(modifiers[index]), "id": str(uuid.uuid4())})
-            return modifiers
+        def change(items):
+            index = self.list.findData(modifier_id)
+            items.insert(index + 1, {**items[index], "id": str(uuid.uuid4()), "copy_of": modifier_id})
+            return items
         return self._run(change)
+
+    def chosen(self) -> dict | None:
+        """The modifier of the highlighted row, wherever it is."""
+        obj, wanted = self.window.active_object(), self.list.currentData()
+        return None if obj is None or wanted is None else next(
+            (item for item in stack(obj) if item["id"] == wanted), None)
+
+    def follow(self) -> bool:
+        """Somebody clicked a row: open the level where that modifier can be changed. Returns whether it did."""
+        obj, wanted = self.window.active_object(), self.list.currentData()
+        if obj is None or self.list.currentItem() is None or within_reach(obj, wanted):
+            return False
+        if self.window._run("open_modifier", {"object_id": obj.id, "modifier_id": wanted}) is None:
+            self.show_level()
+            return False
+        return True
+
+    def show_level(self):
+        """Highlight the open Edit Poly, or the object itself, when the highlighted row is not within reach."""
+        obj = self.window.active_object()
+        if obj is not None and self.list.currentItem() is not None and not within_reach(obj, self.list.currentData()):
+            blocker = QSignalBlocker(self.list)
+            self.list.setCurrentIndex(self.list.findData(level_id(obj)))
+            del blocker
 
     def collapse(self, modifier_id: str | None = None) -> bool:
         obj = self.window.active_object()
@@ -183,19 +218,18 @@ class ModifierActions:
         """Collapse To is for the chosen modifier and everything below it."""
         menu.clear()
         menu.setToolTipsVisible(True)
-        obj, item = self.window._selected_modifier()
+        item = self.chosen()
         one = menu.addAction("Collapse To", lambda: self.collapse(self.list.currentData()))
         one.setToolTip("Make the chosen modifier and the ones below it permanent. The ones above it stay")
         one.setEnabled(item is not None)
         every = menu.addAction("Collapse All", lambda: self.collapse())
         every.setToolTip("Make all modifiers permanent. The object becomes an Editable Poly")
         obj = self.window.active_object()
-        every.setEnabled(obj is not None and bool(obj.modifiers))
+        every.setEnabled(obj is not None and bool(stack(obj)))
 
     def menu(self) -> QMenu:
         """For a right-click on the chosen row."""
-        menu, chosen = QMenu(self.list), self.list.currentData()
-        _obj, item = self.window._selected_modifier()
+        menu, chosen, item = QMenu(self.list), self.list.currentData(), self.chosen()
         if item is not None:
             menu.addAction("Rename", lambda: self.list.editItem(self.list.currentItem()))
             menu.addAction("Turn Off" if item["enabled"] else "Turn On",

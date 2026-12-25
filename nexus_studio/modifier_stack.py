@@ -5,31 +5,40 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from .edit_levels import _put, base_shape, flattened, level_id, opened, stack
 from .line_models import to_editable_poly
 from .scene import SceneError, validate_modifiers
 
 
 def base_name(scene, obj) -> str:
     """What the lowest row is called: what the object was made as."""
-    if scene.shape_settings(obj.id) is not None:
-        return obj.shape["kind"].replace("_", " ").title()
-    return "Line" if obj.spline is not None else "Editable Poly"
+    if obj.below is not None:
+        kind, line = base_shape(obj.below)
+    else:
+        kind = obj.shape["kind"] if scene.shape_settings(obj.id) is not None else None
+        line = obj.spline is not None
+    return kind.replace("_", " ").title() if kind else "Line" if line else "Editable Poly"
 
 
 def collapse(scene, object_id: str, modifier_id: str | None = None) -> int:
     """Make modifiers permanent, from the lowest up to this one, or all. Return how many."""
     obj = scene._object(object_id)
-    if not obj.modifiers:
+    ids = [item["id"] for item in stack(obj)]
+    if not ids:
         raise SceneError(f"{obj.name} has no modifiers to collapse")
-    index = len(obj.modifiers) - 1
-    if modifier_id is not None:
-        index = next((i for i, item in enumerate(obj.modifiers) if item["id"] == modifier_id), None)
-        if index is None:
-            raise SceneError("This modifier is not on the object any more")
-    later = obj.modifiers[index + 1:]
-    trial = replace(obj, modifiers=obj.modifiers[:index + 1])
-    to_editable_poly(scene, object_id, trial)
+    if modifier_id is not None and modifier_id not in ids:
+        raise SceneError("This modifier is not on the object any more")
+    count = len(ids) if modifier_id is None else ids.index(modifier_id) + 1
+    present, whole = level_id(obj), flattened(obj)
+    later = whole.modifiers[count:]
+    if not later:
+        to_editable_poly(scene, object_id)
+        return count
+    _put(scene, obj, whole)
+    to_editable_poly(scene, object_id, replace(obj, modifiers=obj.modifiers[:count]))
     validate_modifiers(later)
     obj.modifiers = later
     obj.shown_mesh()  # the ones that stay have to work on the result
-    return index + 1
+    if present in ids[count:]:
+        _put(scene, obj, opened(obj, present))
+    return count

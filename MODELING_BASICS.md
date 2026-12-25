@@ -65,7 +65,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Symmetry: edit one half of a model and the other half follows; drag a square to move the mirror
 - [x] Noise: random bumps for ground and rocks, with squares to drag for the strength and the width of the bumps
 - [x] FFD 2x2x2, 3x3x3 and 4x4x4: a cage around the model with control points to drag
-- [ ] Edit Poly
+- [x] Edit Poly: edit points and polygons on top of other modifiers; the edits follow when something below changes
 - [x] Tube, Pyramid, Prism, Wedge and Rounded Box primitives
 
 ## Stage 5: Finishing for virtual worlds

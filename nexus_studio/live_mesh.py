@@ -115,7 +115,8 @@ def capture_snapshot_source(scene: Scene) -> dict[str, Any]:
                 raise LiveMeshError(f"Selected object references a missing material: {obj.material_id}")
             scene.materials[obj.material_id].validate()
             material_ids.add(obj.material_id)
-        for face_material_id in obj.mesh.face_material_ids:
+        for face_material_id in {*obj.mesh.face_material_ids,
+                                 *(obj.shown_mesh().face_material_ids if obj.modifiers else ())}:
             if face_material_id:
                 if face_material_id not in scene.materials:
                     raise LiveMeshError(f"Selected object references a missing face material: {face_material_id}")

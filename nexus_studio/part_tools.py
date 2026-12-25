@@ -50,6 +50,7 @@ class PartTools:
         drag["component"] = matrix, points, np.array(indices, dtype=int), np.ones(len(indices))
         twin = copy.copy(obj)
         twin.id, twin.mesh, twin.modifiers = str(uuid.uuid4()), _part(obj.mesh, faces), []
+        twin.below = None
         drag["part_copy"] = twin, faces
         return True
 

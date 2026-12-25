@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
+from . import arrays, cuts, deforms, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -1088,6 +1088,16 @@ class OperationEngine:
         def collapse_modifiers(scene: Scene, args: Mapping[str, Any]):
             from .modifier_stack import collapse
             return (), {"object_id": args["object_id"], "collapsed": collapse(scene, **args)}
+
+        def add_edit_poly(scene: Scene, args: Mapping[str, Any]):
+            return (), {"object_id": args["object_id"], "modifier_id": edit_levels.add_edit_poly(scene, **args)}
+
+        def open_modifier(scene: Scene, args: Mapping[str, Any]):
+            return (), {"object_id": args["object_id"], "open": edit_levels.open_modifier(scene, **args)}
+
+        def change_stack(scene: Scene, args: Mapping[str, Any]):
+            edit_levels.change_stack(scene, args["object_id"], args["items"])
+            return (), {"object_id": args["object_id"]}
 
         def set_spline_steps(scene: Scene, args: Mapping[str, Any]):
             splines.set_steps(scene, args["object_id"], args["steps"])
@@ -2187,6 +2197,9 @@ class OperationEngine:
             ("array_objects", {"object_ids", "kind"},
              {"directions", *(name for values in arrays.DEFAULTS.values() for name in values)}, array_objects, ()),
             ("convert_to_editable_poly", {"object_id"}, set(), convert_to_editable_poly, ("object_id",)),
+            ("add_edit_poly", {"object_id"}, set(), add_edit_poly, ("object_id",)),
+            ("open_modifier", {"object_id"}, {"modifier_id"}, open_modifier, ("object_id",)),
+            ("change_stack", {"object_id", "items"}, set(), change_stack, ("object_id",)),
             ("collapse_modifiers", {"object_id"}, {"modifier_id"}, collapse_modifiers, ("object_id",)),
             ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
             ("set_smoothing", {"object_ids", "mode"}, {"angle", "face_indices"}, set_smoothing, ()),

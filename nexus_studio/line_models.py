@@ -703,7 +703,7 @@ def to_editable_poly(scene, object_id: str, trial=None) -> None:
                           or obj.collada_skin_controller is not None or obj.cloth_settings is not None):
         raise SceneError(f"{obj.name} is attached to a skeleton or is cloth, which its modifiers would break")
     obj.mesh = (trial or obj).shown_mesh()
-    obj.modifiers, obj.spline, obj.shape = [], None, None
+    obj.modifiers, obj.spline, obj.shape, obj.below = [], None, None, None
     if scene.component_object_id == object_id:
         scene.set_object_selection(list(scene.selected_object_ids), scene.active_object_id)
 
@@ -726,6 +726,9 @@ def shifted(modifiers, shift) -> list[dict]:
             item = {**item, "parameters": moved(item["parameters"], shift)}
         elif item["type"] in DEFORMS:
             item = {**item, "parameters": moved_deform(item["parameters"], shift)}
+        elif item["type"] == "edit_poly":
+            from .edit_levels import moved
+            item = {**item, "parameters": moved(item["parameters"], shift)}
         elif item["type"] == "ffd":
             item = {**item, "parameters": moved_ffd(item["parameters"], shift)}
         elif item["type"] == "symmetry":
@@ -743,4 +746,5 @@ def shifted(modifiers, shift) -> list[dict]:
 
 def only_extruded(obj) -> bool:
     """Whether every modifier can follow a pivot that loses an uneven scale."""
-    return all(item["type"] == "extrude" for item in obj.modifiers)
+    from .edit_levels import stack
+    return all(item["type"] in ("extrude", "edit_poly") for item in stack(obj))

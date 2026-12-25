@@ -238,7 +238,10 @@ class MeshDisplayCache:
         if (found is not None and found[2] == inputs
                 and _same_items(found[0], mesh.vertices) and _same_items(found[1], mesh.faces)):
             return found[3]
-        result = mesh.evaluated(obj.modifiers)
+        try:
+            result = mesh.evaluated(obj.modifiers)
+        except ValueError:  # only while dragging: finished edits were checked
+            return mesh
         if all(type(item) is tuple for item in chain(mesh.vertices, mesh.faces)):
             uv_maps = {name: [list(face) for face in faces] for name, faces in mesh.uv_maps.items()}
             self._evaluated[obj.id] = (

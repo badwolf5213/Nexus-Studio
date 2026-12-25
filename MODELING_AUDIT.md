@@ -1798,7 +1798,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 32 | Apply transformations | 🔴 | ❌ Missing |
 | 33 | Negative scale normal correction | 🔴 | ✅ Done |
 | 34 | Live mirror with center clipping | 🔴 | 🟡 Partly: a modifier that joins the middle, no clipping |
-| 35 | Non-destructive modifier stack | 🟠 | 🟡 Partly: a list to click through with collapse; no Edit Poly yet |
+| 35 | Non-destructive modifier stack | 🟠 | ✅ A list to click through with collapse, and Edit Poly on top of other modifiers |
 | 36 | Non-destructive Boolean operations | 🟠 | ❌ Missing |
 | 37 | Edge creasing | 🟠 | ❌ Missing |
 | 38 | Weighted normals | 🟠 | ❌ Missing |

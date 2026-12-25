@@ -1,5 +1,16 @@
 # Test results
 
+## Edit Poly (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,191 run, 1,191 passed, 0 failed, 0 skipped**. 18 tests are new, in `test_edit_levels.py`.
+- Edits follow when the size, line or modifiers below change: pulled out polygons keep their size, cuts stay on the surface, and edits turn along with the model. Two Edit Polys with a modifier between them.
+- Names, switches, copies, order, removing, collapse, undo, saving and opening, a moved and turned pivot, copies of objects, face materials, refused changes and damaged data.
+- Separate check with random modifiers and edits: 10,242 times another level was opened, and the finished model never changed.
+- A model with 9,600 polygons and 1,600 of them pulled out opens its lowest level in about 1 second and changes size in 0.3 seconds on this laptop.
+- Simulated clicks through the levels, the list buttons and the right-click menu. The panel was checked by eye in a hidden picture.
+
+Nobody has tried this in the running app yet.
+
 ## FFD (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,173 run, 1,173 passed, 0 failed, 0 skipped**. 12 tests are new, in `test_ffd.py`.

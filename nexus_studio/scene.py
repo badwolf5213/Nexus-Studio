@@ -23,6 +23,7 @@ from .rigging import (
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
 from .deforms import DEFAULTS as DEFORMS, deformed, settings_problem as deform_problem
+from .edit_levels import DEFAULTS as EDITS, applied, below_problem, misfit as edit_misfit, settings_problem as edit_problem
 from .ffd import DEFAULTS as FFD, formed, settings_problem as ffd_problem
 from .line_models import DEFAULTS as LINE_MODIFIERS, shape_problem
 from .symmetry import DEFAULTS as SYMMETRY, settings_problem as symmetry_problem, symmetrical
@@ -143,6 +144,8 @@ class MeshData:
                     result.subdivide_catmull_clark()
             elif kind in DEFORMS:
                 result.vertices = deformed(result.vertices, kind, params)
+            elif kind == "edit_poly":
+                result = applied(result, params)
             elif kind == "ffd":
                 result.vertices = formed(result.vertices, params)
             elif kind == "symmetry":
@@ -1730,6 +1733,7 @@ _MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
     **DEFORMS,
     **SYMMETRY,
     **FFD,
+    **EDITS,
 }
 
 
@@ -1780,6 +1784,10 @@ def validate_modifiers(modifiers: Any) -> None:
             wrong = deform_problem(kind, parameters)
             if wrong:
                 raise SceneError(wrong)
+        elif kind in EDITS:
+            wrong = edit_problem(parameters)
+            if wrong:
+                raise SceneError(wrong)
         elif kind in FFD:
             wrong = ffd_problem(parameters)
             if wrong:
@@ -1816,6 +1824,7 @@ class SceneObject:
     spline: dict[str, Any] | None = None  # point types, closed and steps of a line, see splines.py
     frozen: bool = False  # in sight, but not to be selected or changed, see layers.py
     layer: str | None = None  # ``None`` is the Main layer
+    below: str | None = None  # what is under an open Edit Poly, see edit_levels.py
 
     def shown_mesh(self) -> MeshData:
         """The surface to draw, pick and export: the mesh after its modifiers."""
@@ -1909,7 +1918,12 @@ class SceneObject:
         validate_modifiers(self.modifiers)
         if self.modifiers:
             from .line_models import problem as misfit
-            wrong = misfit(self)
+            wrong = misfit(self) or (edit_misfit(self) if self.spline is None else None)
+            if wrong:
+                raise SceneError(wrong)
+        if self.below is not None:
+            wrong = ("An open Edit Poly cannot be a line or a group" if self.spline is not None or self.group is not None
+                     else below_problem(self))
             if wrong:
                 raise SceneError(wrong)
         if self.cloth_settings is not None:
@@ -1960,6 +1974,7 @@ class SceneObject:
             **({"pivot": [list(row) for row in self.pivot]} if self.pivot is not None else {}),
             **({"frozen": True} if self.frozen else {}),
             **({"layer": self.layer} if self.layer is not None else {}),
+            **({"below": self.below} if self.below is not None else {}),
         }
 
     @classmethod
@@ -1992,6 +2007,7 @@ class SceneObject:
             spline=copy.deepcopy(data.get("spline")),
             frozen=data.get("frozen", False),
             layer=data.get("layer"),
+            below=data.get("below"),
         )
         obj.validate()
         return obj
