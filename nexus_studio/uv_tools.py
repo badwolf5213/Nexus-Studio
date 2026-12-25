@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from .ao_bake import SIZES, bake
 from .operations import OperationRequest
 from .uv_layouts import MAP_NAME, refusal
+from .uv_methods import METHODS, lay_out
 from .uv_unwrap import Cancelled, real_seams, relax, unwrap
 from .viewport_render import _camera, object_world_matrix, screen_matrix
 
@@ -87,6 +88,7 @@ class UvTools(QObject):
         super().__init__(window)
         self.window = window
         self.angle, self.size, self.reach, self.show_seams = 60.0, 1024, 20.0, True
+        self.method = "auto"
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         self._worker = self._dialog = self._done = self._state = None
@@ -178,7 +180,7 @@ class UvTools(QObject):
             self.window.report_error("This model has no seams yet. Click Pick Edges, select the edges where it may be "
                                      "cut open, and click Mark Seam. Or use Auto Unwrap.")
             return
-        mesh, angle, object_id = self._still(obj.mesh), self.angle, obj.id
+        mesh, angle, object_id, method = self._still(obj.mesh), self.angle, obj.id, self.method
         name = obj.mesh.active_uv_map or MAP_NAME
 
         def done(result):
@@ -188,15 +190,22 @@ class UvTools(QObject):
             self.window.open_uv_editor()
             count = facts["pieces"]
             text = f"Laid flat in {count:,} piece{'' if count == 1 else 's'}."
+            if automatic:
+                label = next(label for name, label, _tip in METHODS if name == facts["method"])
+                text = f"{label}: {text[0].lower()}{text[1:]}"
             if facts["folded"]:
                 some = "One piece is" if facts["folded"] == 1 else f"{facts['folded']:,} pieces are"
-                text += f" {some} badly stretched: mark more seams there, and unwrap again."
+                text += f" {some} badly stretched: {'try another method' if automatic else 'mark more seams there, and unwrap again'}."
             elif facts["added"] and not automatic:
                 text += " Nexus added cuts where a piece could not lie flat."
             self.window.statusBar().showMessage(text, 15000)
 
-        self._start("Unwrap", lambda progress, cancelled: unwrap(
-            mesh, seams, automatic=automatic, angle=angle, progress=progress, cancelled=cancelled), done)
+        def task(progress, cancelled):
+            if automatic:
+                return lay_out(mesh, method, seams, angle=angle, progress=progress, cancelled=cancelled)
+            return unwrap(mesh, seams, automatic=False, angle=angle, progress=progress, cancelled=cancelled)
+
+        self._start("Unwrap", task, done)
 
     def relax(self):
         obj = self._model()
@@ -346,8 +355,8 @@ class UvTools(QObject):
         def task(progress, cancelled):
             made, mesh, use, begin = None, shown, name, 0.0
             if use is None:
-                made, _facts = unwrap(still, seams, automatic=True, angle=angle, cancelled=cancelled,
-                                      progress=lambda share, text: progress(0.25 * share, text))
+                made, _facts = lay_out(still, "auto", seams, angle=angle, cancelled=cancelled,
+                                       progress=lambda share, text: progress(0.25 * share, text))
                 use, begin = MAP_NAME, 0.25
                 mesh = replace(source, mesh=replace(still, uv_maps={use: made}, active_uv_map=use)).shown_mesh()
             result = bake(mesh, mesh.uv_maps[use], matrix, size=size, reach=reach, cancelled=cancelled,
@@ -505,7 +514,15 @@ class UnwrapPanel(QWidget):
         tools.unwrap_panel = self
         layout = _column(self)
         grid = QGridLayout()
-        self.auto = _button("Auto Unwrap", "Lay the whole model out flat in one click. Nexus chooses where to cut", tools.auto_unwrap)
+        self.auto = _button("Auto Unwrap", "Lay the whole model out flat in one click, in the way chosen at Method", tools.auto_unwrap)
+        self.method = QComboBox()
+        for name, label, tip in METHODS:
+            self.method.addItem(label, name)
+            self.method.setItemData(self.method.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
+        self.method.setCurrentIndex(self.method.findData(tools.method))
+        self.method.currentIndexChanged.connect(self._method_chosen)
+        self.about = QLabel()
+        self.about.setWordWrap(True)
         self.angle = QDoubleSpinBox()
         self.angle.setRange(10.0, 85.0)
         self.angle.setDecimals(0)
@@ -513,12 +530,16 @@ class UnwrapPanel(QWidget):
         self.angle.setValue(tools.angle)
         self.angle.setToolTip("Polygons that turn away more than this start a new piece.\nHigher: fewer, larger pieces. Lower: less stretch")
         self.angle.valueChanged.connect(lambda value: setattr(tools, "angle", value))
-        grid.addWidget(self.auto, 0, 0, 1, 2)
-        grid.addWidget(QLabel("Face angle"), 1, 0)
-        grid.addWidget(self.angle, 1, 1)
+        grid.addWidget(QLabel("Method"), 0, 0)
+        grid.addWidget(self.method, 0, 1)
+        grid.addWidget(self.about, 1, 0, 1, 2)
+        self.angle_label = QLabel("Face angle")
+        grid.addWidget(self.angle_label, 2, 0)
+        grid.addWidget(self.angle, 2, 1)
+        grid.addWidget(self.auto, 3, 0, 1, 2)
         self.note = QLabel()
         self.note.setWordWrap(True)
-        grid.addWidget(self.note, 2, 0, 1, 2)
+        grid.addWidget(self.note, 4, 0, 1, 2)
         self.pick = _button("Pick Edges", "Switch to edges, to click where the model may be cut open", tools.pick_edges)
         self.loop = _button("Loop", "Select the edges that follow the selected one, end to end",
                             lambda: tools.window.poly_tools.select("loop"))
@@ -533,12 +554,19 @@ class UnwrapPanel(QWidget):
                              "Works on the polygons selected in the UV Editor, or on everything", tools.relax)
         self.stitch = _button("Stitch", "Join two pieces: click an orange edge in the UV Editor", tools.stitch)
         for index, made in enumerate((self.pick, self.loop, self.mark, self.unmark, self.clear, self.shown)):
-            grid.addWidget(made, 3 + index // 2, index % 2)
-        grid.addWidget(self.cut, 6, 0, 1, 2)
-        grid.addWidget(self.relax, 7, 0)
-        grid.addWidget(self.stitch, 7, 1)
+            grid.addWidget(made, 5 + index // 2, index % 2)
+        grid.addWidget(self.cut, 8, 0, 1, 2)
+        grid.addWidget(self.relax, 9, 0)
+        grid.addWidget(self.stitch, 9, 1)
         layout.addLayout(grid)
+        self._method_chosen()
         self.refresh()
+
+    def _method_chosen(self, _index=0):
+        self.tools.method = self.method.currentData()
+        self.about.setText(METHODS[self.method.currentIndex()][2] + ".")
+        for made in (self.angle_label, self.angle):  # the other methods do not use it
+            made.setVisible(self.tools.method in ("auto", "flatten"))
 
     def refresh(self):
         window = self.tools.window

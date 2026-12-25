@@ -1,5 +1,13 @@
 # Test results
 
+## Unwrap methods (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,396 run, 1,396 passed, 0 failed, 0 skipped**. 11 tests are new, in `test_uv_methods.py`.
+- Nikki's own text ("Nexus Studio", 810 polygons): 154 pieces before, 21 now. No overlap. It uses 9% of the square instead of 38%, because the whole word stays on one line, so the letters are about half as sharp at the same picture size.
+- A ball with 16,000 polygons: Flatten 3 s, Diamond 2 s, the others 10 to 13 s.
+- What 3ds Max does with the top and bottom in Box No Top was not found. Nexus lays them out small.
+- Nothing here was tried in the running app or beside 3ds Max.
+
 ## Text can be edited (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,385 run, 1,385 passed, 0 failed, 0 skipped**. 11 tests are new, in `test_text_editing.py`.
