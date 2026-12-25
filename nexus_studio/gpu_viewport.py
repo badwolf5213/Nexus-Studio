@@ -19,13 +19,14 @@ from typing import Mapping
 
 import numpy as np
 
+from .layers import frozen_object_ids
 from .line_models import is_flat
 from .rigging import weight_color
 from .scene import Scene, Vec3
 from .smoothing import corner_normals
 from .symmetry import other_half
 from .viewport_render import (
-    ViewportRenderError, _face_normal, _world_matrices, hidden_object_ids, mesh_edge_array, turned_inside_out,
+    FROZEN_COLOR, ViewportRenderError, _face_normal, _world_matrices, hidden_object_ids, mesh_edge_array, turned_inside_out,
 )
 from .viewport import ViewportState
 
@@ -358,6 +359,7 @@ def build_mesh_geometry(
     cache: MeshDisplayCache | None = None,
     soft_weights: tuple[str, np.ndarray, np.ndarray] | None = None,
     edged_faces: bool = False,
+    gray_frozen: bool = True,
 ) -> GpuMeshGeometry:
     """Prepare world-space geometry streams independently from viewport grids.
 
@@ -380,6 +382,7 @@ def build_mesh_geometry(
     points = np.zeros((0, 7), dtype=np.float32)
     matrices = _world_matrices(scene)
     hidden = hidden_object_ids(scene)
+    frozen = frozen_object_ids(scene) if gray_frozen else set()
     selected_ids = set(scene.selected_object_ids)
     if scene.active_object_id:
         selected_ids.add(scene.active_object_id)
@@ -406,7 +409,7 @@ def build_mesh_geometry(
         if viewport.shading != "wireframe" and mesh.faces:
             _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
                          weight_visualization, weight_values, fit_visualization,
-                         triangles, textured, cache)
+                         triangles, textured, cache, obj.id in frozen)
         if viewport.shading == "wireframe" or selected or edged_faces:
             stream = selected_edges if selected else regular_edges
             stream.append(world[topology.edges].reshape(-1, 3).astype(np.float32))
@@ -417,7 +420,7 @@ def build_mesh_geometry(
             topology = cache.topology(other.id, other.mesh.faces, False)
             if viewport.shading != "wireframe":
                 _add_surface(scene, viewport, other, other.mesh, topology, beside, assets, selection,
-                             None, None, None, triangles, textured, cache)
+                             None, None, None, triangles, textured, cache, obj.id in frozen)
             regular_edges.append(beside[topology.edges].reshape(-1, 3).astype(np.float32))
         if scene.selection_mode == "vertex" and scene.component_object_id == obj.id and not from_line:
             points = np.empty((len(world), 7), dtype=np.float32)
@@ -447,7 +450,7 @@ def build_mesh_geometry(
 
 
 def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
-                 weight_visualization, weight_values, fit_visualization, triangles, textured, cache):
+                 weight_visualization, weight_values, fit_visualization, triangles, textured, cache, gray=False):
     """Append one object's colored and textured triangles to the drawing streams."""
     face_count = len(mesh.faces)
     flipped = turned_inside_out(_world_matrices(scene)[obj.id.partition(":")[0]])
@@ -472,6 +475,8 @@ def _add_surface(scene, viewport, obj, mesh, topology, world, assets, selection,
     own = scene.materials.get(obj.material_id) if obj.material_id else None
     base = own.diffuse_color if own else (0.58, 0.64, 0.72, 1.0)
     materials = [scene.materials.get(item) if item else None for item in slots]
+    if gray:
+        base, materials, assets = FROZEN_COLOR, [None] * len(materials), None
     colors = np.array([item.diffuse_color if item else base for item in materials], dtype=np.float64)
     face_colors = colors[slot_of_face]
 

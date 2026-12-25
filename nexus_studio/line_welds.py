@@ -128,10 +128,11 @@ def weld(scene, object_id: str, point: int, other_id: str, other_point: int, kee
 
 def places(scene, others: bool = True, object_id: str | None = None) -> list[tuple[str, int, np.ndarray]]:
     """(object, point, place in the world) of every open end in sight. A model shows the line of ``object_id`` only."""
+    from .layers import frozen_object_ids
     from .line_models import is_flat
     from .soft_selection import world_points
     from .viewport_render import _world_matrices, hidden_object_ids
-    hidden, matrices, found = hidden_object_ids(scene), _world_matrices(scene), []
+    hidden, matrices, found = hidden_object_ids(scene) | frozen_object_ids(scene), _world_matrices(scene), []
     for obj in scene.objects.values():
         if obj.spline is None or obj.id != object_id and (not others or obj.id in hidden or not is_flat(obj)):
             continue

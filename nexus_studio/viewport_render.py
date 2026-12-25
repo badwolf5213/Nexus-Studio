@@ -11,6 +11,7 @@ from dataclasses import dataclass
 import math
 from typing import Iterable
 
+from .layers import frozen_object_ids, layers_with
 from .rigging import weight_color
 from .scene import Scene, SceneObject, Vec3
 from .line_models import is_flat
@@ -179,9 +180,13 @@ def _world_matrices(scene: Scene):
     return matrices
 
 
+FROZEN_COLOR = (0.34, 0.36, 0.39, 1.0)
+
+
 def hidden_object_ids(scene: Scene) -> set[str]:
-    """Return objects hidden directly or through a hidden parent branch."""
-    hidden = set()
+    """Return objects hidden directly, through a hidden parent branch or with their layer."""
+    layers = layers_with(scene, "hidden")
+    hidden = {obj.id for obj in scene.objects.values() if obj.layer in layers} if layers else set()
     for object_id in scene.objects:
         current = object_id
         visited = set()
@@ -784,7 +789,8 @@ def _grid(camera: _Camera, viewport: ViewportState, width: int, height: int):
 def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int, *,
                   weight_visualization: tuple[str, str] | None = None,
                   weight_values: dict[int, float] | None = None,
-                  fit_visualization: tuple[str, dict[int, str]] | None = None) -> ViewportFrame:
+                  fit_visualization: tuple[str, dict[int, str]] | None = None,
+                  gray_frozen: bool = True) -> ViewportFrame:
     """Project a validated scene into painter-friendly faces and grid lines."""
     if type(width) is not int or type(height) is not int or width < 1 or height < 1:
         raise ViewportRenderError("Viewport dimensions must be positive integers")
@@ -793,6 +799,7 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
     camera = _camera(viewport, width, height)
     matrices = _world_matrices(scene)
     hidden = hidden_object_ids(scene)
+    frozen = frozen_object_ids(scene) if gray_frozen else set()
     faces = []
     edges = []
     vertices = []
@@ -835,7 +842,8 @@ def project_scene(scene: Scene, viewport: ViewportState, width: int, height: int
                 if mesh.face_material_ids else None
             ) or obj.material_id
             face_material = scene.materials.get(face_material_id) if face_material_id else None
-            face_color = face_material.diffuse_color if face_material else base_color
+            face_color = (FROZEN_COLOR if obj.id in frozen else
+                          face_material.diffuse_color if face_material else base_color)
             binding = obj.skin_binding
             if fit_visualization is not None and fit_visualization[0] == obj.id:
                 states = fit_visualization[1]
@@ -1245,7 +1253,7 @@ def pick_scene(
     viewport.validate()
     camera = _camera(viewport, width, height)
     matrices = _world_matrices(scene)
-    hidden = hidden_object_ids(scene)
+    hidden = hidden_object_ids(scene) | frozen_object_ids(scene)  # a click goes through frozen objects
 
     if mode == "vertex":
         import numpy as np

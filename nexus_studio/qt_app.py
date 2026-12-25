@@ -76,6 +76,8 @@ from .reference_pictures import bounds_of
 from .mirror_tools import SymmetryPanel
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
+from .layer_tools import LayerPanel
+from .layers import frozen_object_ids, how_to_unfreeze, layer_of
 from .line_tools import LinePanel, LineTools, line_weights
 from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box, font_box
 from .soft_selection import (
@@ -666,7 +668,7 @@ class ViewportCanvas(QOpenGLWidget):
                 self.window.ready_made_weights.shown_scene(self.window.scene), self.state,
                 max(1, self.width()), max(1, self.height()),
                 weight_visualization=weight_view, weight_values=weight_values,
-                fit_visualization=fit_view,
+                fit_visualization=fit_view, gray_frozen=self.window.gray_frozen,
             )
             self._frame = frame
             painter.fillRect(self.rect(), self._view_color(*frame.background))
@@ -1340,6 +1342,7 @@ class NexusMainWindow(QMainWindow):
         self._scene_generation = 0
         self._component_weight_cache = (None, None)
         self._edged_faces = False
+        self.gray_frozen = True  # Display > Show Frozen in Gray
         self._whole_part = None  # "border" or "element" when a click takes all of it
         self._move_drag = None
         self.line_tools = LineTools(self)
@@ -1803,7 +1806,7 @@ class NexusMainWindow(QMainWindow):
                           and self._weight_stroke["object_id"] == weight_view[0] else None))
         key = (self._scene_generation, geometry_style, viewport.overlays_visible, selection_signature,
                weight_view, fit_view, self._weight_preview_generation,
-               self._soft_selection_key(), self._edged_faces)
+               self._soft_selection_key(), self._edged_faces, self.gray_frozen)
         geometry = self._gpu_geometry_cache.pop(key, None)
         if geometry is None:
             for old_key in tuple(self._gpu_geometry_cache):
@@ -1816,7 +1819,7 @@ class NexusMainWindow(QMainWindow):
                 self.ready_made_weights.shown_scene(self.scene), viewport, validate_scene=False, assets=self._project_assets,
                 weight_visualization=weight_view, weight_values=weight_values,
                 fit_visualization=fit_view, cache=self._mesh_display_cache,
-                soft_weights=soft_view, edged_faces=self._edged_faces,
+                soft_weights=soft_view, edged_faces=self._edged_faces, gray_frozen=self.gray_frozen,
             )
         self._gpu_geometry_cache[key] = geometry
         while len(self._gpu_geometry_cache) > 4:
@@ -3273,7 +3276,15 @@ class NexusMainWindow(QMainWindow):
         self.explorer.itemChanged.connect(self._scene_explorer_item_changed)
         self.explorer.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.explorer.customContextMenuRequested.connect(self._scene_explorer_context_menu)
-        self.explorer_dock = self._dock("Scene Explorer", self.explorer, Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.layer_panel = LayerPanel(self)
+        self.layer_section = CollapsibleSection("Layers", self.layer_panel, expanded=True)
+        holder = QWidget()
+        column = QVBoxLayout(holder)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(self.explorer, 3)
+        column.addWidget(self.layer_section, 2)
+        self.layer_section.toggle.toggled.connect(lambda opened: column.setStretch(1, 2 if opened else 0))
+        self.explorer_dock = self._dock("Scene Explorer", holder, Qt.DockWidgetArea.LeftDockWidgetArea)
         self.explorer_dock.setMinimumWidth(165)
 
     def _build_command_panel(self):
@@ -9078,6 +9089,13 @@ class NexusMainWindow(QMainWindow):
         self.display_menu.addAction("Hide Selected Objects", lambda: self.set_selected_hidden(True))
         self.display_menu.addAction("Isolate Selected Objects", self.isolate_selected_objects)
         self.display_menu.addAction("Unhide All Objects", lambda: self._run("unhide_all", {}))
+        self.display_menu.addSeparator()
+        self.display_menu.addAction("Freeze Selected Objects", self.layer_panel.freeze_selected)
+        self.display_menu.addAction("Unfreeze All Objects", self.layer_panel.unfreeze_all)
+        self.gray_frozen_action = self.display_menu.addAction("Show Frozen in Gray")
+        self.gray_frozen_action.setCheckable(True)
+        self.gray_frozen_action.setChecked(True)
+        self.gray_frozen_action.toggled.connect(self._set_gray_frozen)
         self.display_menu_button.setMenu(self.display_menu)
         toolbar.addWidget(self.display_menu_button)
         self._toolbar_icons.append((self.display_menu_button, "display"))
@@ -10236,7 +10254,8 @@ class NexusMainWindow(QMainWindow):
         except (ValueError, KeyError) as exc:
             self.report_error(str(exc))
             return
-        hits = selection_targets(self.scene, hits)
+        frozen = frozen_object_ids(self.scene)
+        hits = selection_targets(self.scene, [item for item in hits if item not in frozen])
         selected = list(self.scene.selected_object_ids) if additive else []
         if additive == "remove":
             selected = [object_id for object_id in selected if object_id not in hits]
@@ -10327,7 +10346,7 @@ class NexusMainWindow(QMainWindow):
         that click, and deleting the entry at that moment crashes the program.
         """
         role = Qt.ItemDataRole.UserRole
-        hidden = hidden_object_ids(self.scene)
+        hidden, frozen = hidden_object_ids(self.scene), frozen_object_ids(self.scene)
         structure = [(obj.id, obj.parent_id) for obj in self.scene.objects.values()]
         blocker = QSignalBlocker(self.explorer)
         if structure != self._explorer_structure:
@@ -10349,12 +10368,16 @@ class NexusMainWindow(QMainWindow):
             label = obj.name if not obj.group else f"[{obj.name}]" + (" (open)" if obj.group == "open" else "")
             if obj.id in self.scene.protected_components:
                 label += "  [Protected]"
+            if obj.id in frozen:
+                label += "  [Frozen]"
             if item.text(0) != label:
                 item.setText(0, label)
             state = Qt.CheckState.Unchecked if obj.id in hidden else Qt.CheckState.Checked
             if item.data(0, Qt.ItemDataRole.CheckStateRole) is None or item.checkState(0) != state:
                 item.setCheckState(0, state)
-            tip = "Hidden because an ancestor object is hidden" if obj.id in hidden and not obj.hidden else ""
+            tip = ("" if obj.id not in hidden or obj.hidden else
+                   f"Hidden with the layer {layer_of(self.scene, obj.id).name}" if layer_of(self.scene, obj.id).hidden
+                   else "Hidden because an ancestor object is hidden")
             if item.toolTip(0) != tip:
                 item.setToolTip(0, tip)
             if item.isSelected() != (obj.id in selected):
@@ -10392,6 +10415,7 @@ class NexusMainWindow(QMainWindow):
         self.drag_tools.refresh()
         self.measuring.refresh()
         self.picture_tools.refresh()
+        self.layer_panel.refresh()
         self.poly_panel.refresh()
         self.line_tools.refresh()
         self.line_panel.refresh()
@@ -10592,10 +10616,14 @@ class NexusMainWindow(QMainWindow):
         current = self.explorer.currentItem()
         current_id = current.data(0, Qt.ItemDataRole.UserRole) if current is not None else None
         active = current_id if current_id in ids else (ids[-1] if ids else None)
+        frozen = [item for item in ids if item in frozen_object_ids(self.scene)]
         # Anything in a closed group stands for the whole group.
         self.scene.set_object_selection(selection_targets(self.scene, ids), selection_target(self.scene, active))
         self.mark_dirty()
         self.refresh_scene()
+        if frozen:  # after the refresh, which writes its own line there
+            self.statusBar().showMessage(f"{self.scene.objects[frozen[0]].name} is frozen and cannot be selected. "
+                                         f"{how_to_unfreeze(self.scene, frozen[0]).removesuffix(' first')}.", 8000)
 
     def _scene_explorer_item_changed(self, item, _column: int):
         object_id = item.data(0, Qt.ItemDataRole.UserRole)
@@ -10612,6 +10640,10 @@ class NexusMainWindow(QMainWindow):
                 parent_id = self.scene.objects[parent_id].parent_id
         if any(self.scene.objects[target].hidden != hidden for target in targets):
             self._run("set_objects_hidden", {"object_ids": targets, "hidden": hidden})
+        own = layer_of(self.scene, object_id)
+        if not hidden and own.hidden:
+            self.statusBar().showMessage(f"It is in the layer {own.name}, which is hidden. "
+                                         "Tick Show for that layer in the Layers list.", 8000)
         # Show the real state again when the change was refused or a parent keeps it hidden.
         self._sync_scene_explorer()
 
@@ -10773,6 +10805,11 @@ class NexusMainWindow(QMainWindow):
         else:
             self.frame_all()
 
+    def _set_gray_frozen(self, on: bool):
+        self.gray_frozen = on
+        for canvas in self._canvases.values():
+            canvas.update()
+
     def _toggle_edged_faces(self, shown: bool):
         self._edged_faces = shown
         for canvas in self._canvases.values():
@@ -10830,6 +10867,8 @@ class NexusMainWindow(QMainWindow):
         obj = self.scene.objects.get(object_id)
         if obj is None:
             return menu
+        if self.layer_panel.is_frozen(object_id):
+            return self.layer_panel.frozen_menu(menu, object_id)
         if obj.group or len(self.scene.selected_object_ids) > 1 or self.group_tools.usable() - {"group"}:
             self.group_tools.fill_menu(menu, only_usable=True)
             if len(self.scene.selected_object_ids) > 1 and not obj.group:
@@ -10906,6 +10945,7 @@ class NexusMainWindow(QMainWindow):
             "object_ids": [object_id],
         }))
         menu.addAction("Unhide All Objects", lambda: self._run("unhide_all", {}))
+        self.layer_panel.fill_menu(menu)
         menu.addSeparator()
         menu.addAction("Rename…", lambda: self._rename_object_by_id(object_id))
         menu.addAction("Duplicate", lambda: self._duplicate_object_by_id(object_id))
@@ -10939,8 +10979,9 @@ class NexusMainWindow(QMainWindow):
         object_id = item.data(0, Qt.ItemDataRole.UserRole)
         if object_id not in self.scene.objects:
             return
-        object_id = selection_target(self.scene, object_id)
-        if object_id not in self.scene.selected_object_ids:
+        if not self.layer_panel.is_frozen(object_id):
+            object_id = selection_target(self.scene, object_id)
+        if object_id not in self.scene.selected_object_ids and not self.layer_panel.is_frozen(object_id):
             self.scene.set_active(object_id)
             self.mark_dirty()
             self.refresh_scene()
@@ -10964,6 +11005,9 @@ class NexusMainWindow(QMainWindow):
         if object_id is None:
             active_id = self.scene.active_object_id
             if active_id not in self.scene.selected_object_ids:
+                menu = self.layer_panel.bring_back_menu(QMenu(self))
+                if menu.actions():  # frozen objects cannot be clicked, so this is their way back
+                    menu.exec(canvas.mapToGlobal(position))
                 return
             object_id = active_id
         object_id = selection_target(self.scene, object_id)

@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, deforms, groups, joining, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
+from . import arrays, deforms, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -342,6 +342,8 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     target.selection_sets = source.selection_sets
     target.units = source.units
     target.reference_pictures = source.reference_pictures
+    target.layers = source.layers
+    target.active_layer_id = source.active_layer_id
 
 
 def _history_guard_state(state: Mapping[str, Any]) -> dict[str, Any]:
@@ -354,6 +356,7 @@ def _history_guard_state(state: Mapping[str, Any]) -> dict[str, Any]:
     state = dict(state)
     state.pop("selection", None)
     state.pop("active_object_id", None)
+    state.pop("active_layer_id", None)
     return state
 
 
@@ -396,6 +399,12 @@ def _preserve_compatible_selection(target: Scene, current: Scene) -> None:
     if target.selection_mode == "object":  # a group that is back is selected as a whole
         target.selected_object_ids = groups.selection_targets(target, target.selected_object_ids)
         target.active_object_id = groups.selection_target(target, target.active_object_id)
+
+
+def _keep_present_view(target: Scene, current: Scene) -> None:
+    """What undo leaves alone: the layer for new objects. Frozen objects still cannot be selected."""
+    target.active_layer_id = current.active_layer_id if current.active_layer_id in target.layers else None
+    layers.drop_frozen_selection(target)
 
 
 def _protected_fingerprint(scene: Scene) -> dict[str, tuple[str, bytes]]:
@@ -568,6 +577,7 @@ class OperationEngine:
             self.scene.objects.update(imported_scene.objects)
             self.scene.skeletons.update(imported_scene.skeletons)
             self.scene.animation_clips.update(imported_scene.animation_clips)
+            layers.receive(self.scene, ids, always=True)
             self.scene.selected_object_ids = list(ids)
             self.scene.active_object_id = ids[0]
             self.scene.selection_mode = "object"
@@ -575,6 +585,7 @@ class OperationEngine:
             self.scene.selected_vertex_indices = []
             self.scene.selected_edges = []
             self.scene.selected_face_indices = []
+            layers.drop_frozen_selection(self.scene)
             self.scene.validate()
             if _protected_fingerprint(self.scene) != protected_before:
                 raise OperationError("Import rejected because it changed a protected project component")
@@ -679,6 +690,10 @@ class OperationEngine:
                 self._check_protection(operation_id, parameters)
                 protected_before = _protected_fingerprint(self.scene)
                 created, details = self._specs[operation_id].handler(self.scene, parameters)
+                made = [item for item in created if item in self.scene.objects]
+                if made and operation_id.startswith("create_"):
+                    layers.receive(self.scene, made)
+                layers.drop_frozen_selection(self.scene)
                 self.scene.validate()
                 if _protected_fingerprint(self.scene) != protected_before:
                     raise OperationError("Operation rejected because it changed a protected component")
@@ -756,6 +771,7 @@ class OperationEngine:
             raise OperationError("Scene changed outside the operation engine; refusing unsafe undo")
         if selection_changed_after_operation:
             _preserve_compatible_selection(restored, self.scene)
+        _keep_present_view(restored, self.scene)
         _replace_scene(self.scene, restored)
         self._redo.append((label, before, after))
         self.generation += 1
@@ -784,6 +800,7 @@ class OperationEngine:
             raise OperationError("Scene changed outside the operation engine; refusing unsafe redo")
         if selection_changed_after_undo:
             _preserve_compatible_selection(restored, self.scene)
+        _keep_present_view(restored, self.scene)
         _replace_scene(self.scene, restored)
         self._undo.append((label, before, after))
         self.generation += 1
@@ -852,6 +869,12 @@ class OperationEngine:
         if blocked:
             label = self.protected_components[blocked[0]]
             raise OperationError(f"Operation rejected: protected component {label!r} cannot be modified")
+        if operation_id == "delete_object":  # a group goes together with everything in it
+            targets.update(groups.with_members(self.scene, targets))
+        try:
+            layers.refuse_frozen(self.scene, sorted(targets))
+        except layers.LayerError as exc:
+            raise OperationError(str(exc)) from exc
 
     def register_operation(
         self,
@@ -1978,7 +2001,36 @@ class OperationEngine:
                 if obj.hidden:
                     changed += 1
                     obj.hidden = False
+            layers.show_all(scene)
             return (), {"revealed_count": changed}
+
+        def object_list(args: Mapping[str, Any]) -> list[str]:
+            object_ids = args.get("object_ids", [])
+            if (not isinstance(object_ids, (list, tuple)) or any(not isinstance(item, str) for item in object_ids)
+                    or len(set(object_ids)) != len(object_ids)):
+                raise OperationError("Objects must be a list of different object IDs")
+            return list(object_ids)
+
+        def set_objects_frozen(scene: Scene, args: Mapping[str, Any]):
+            layers.set_frozen(scene, object_list(args), args["frozen"])
+            return (), {"object_ids": object_list(args), "frozen": args["frozen"]}
+
+        def unfreeze_all(scene: Scene, _args: Mapping[str, Any]):
+            return (), {"unfrozen_count": layers.unfreeze_all(scene)}
+
+        def add_layer(scene: Scene, args: Mapping[str, Any]):
+            made = layers.make(scene, args.get("name"), object_list(args), args.get("layer_id"))
+            return (), {"layer_id": made.id, "name": made.name}
+
+        def change_layer(scene: Scene, args: Mapping[str, Any]):
+            return (), {"layer_id": layers.change(scene, args["layer_id"], args["settings"]).id}
+
+        def delete_layer(scene: Scene, args: Mapping[str, Any]):
+            return (), {"layer_id": args["layer_id"], "moved_count": layers.delete(scene, args["layer_id"])}
+
+        def move_to_layer(scene: Scene, args: Mapping[str, Any]):
+            return (), {"layer_id": args["layer_id"],
+                        "moved_count": layers.move(scene, object_list(args), args["layer_id"])}
 
         def align_objects(scene: Scene, args: Mapping[str, Any]):
             from .viewport_render import object_bounds, translate_object_world
@@ -2305,6 +2357,12 @@ class OperationEngine:
             ("delete_object", {"object_id"}, set(), delete_object, ("object_id",)),
             ("set_objects_hidden", {"object_ids", "hidden"}, set(), set_objects_hidden, ()),
             ("isolate_objects", {"object_ids"}, set(), isolate_objects, ()),
+            ("set_objects_frozen", {"object_ids", "frozen"}, set(), set_objects_frozen, ()),
+            ("unfreeze_all", set(), set(), unfreeze_all, ()),
+            ("add_layer", set(), {"name", "object_ids", "layer_id"}, add_layer, ()),
+            ("change_layer", {"layer_id", "settings"}, set(), change_layer, ()),
+            ("delete_layer", {"layer_id"}, set(), delete_layer, ()),
+            ("move_to_layer", {"object_ids", "layer_id"}, set(), move_to_layer, ()),
             ("unhide_all", set(), set(), unhide_all, ()),
             ("align_objects", {"object_ids", "reference_id", "axes", "anchor"}, set(), align_objects, ("object_ids",)),
             ("distribute_objects", {"object_ids", "axis", "anchor"}, set(), distribute_objects, ("object_ids",)),

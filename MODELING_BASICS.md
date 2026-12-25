@@ -35,7 +35,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Mirror as a tool: the Mirror button above the views flips objects or makes a flipped copy, with a square to drag for the distance
 - [x] Array: the Array button above the views makes a row, grid or circle of copies, or copies along a line you drew, with squares to drag
 - [x] Align and distribute whole objects
-- [ ] Freeze, and layers
+- [x] Freeze, and layers: Freeze in the Display menu and right-click menu; the Layers list under the Scene Explorer shows, hides and freezes whole layers
 - [x] Measure Distance: the ruler icon in the top row; click two spots, drag the ends
 
 ## Stage 3: Polygon tools

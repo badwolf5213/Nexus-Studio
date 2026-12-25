@@ -3548,7 +3548,8 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIs(window.display_menu_button.parent(), window.quick_access_toolbar)
             self.assertEqual(
                 ["Show Grid", "Edged Faces (F4)", "Show Selection Overlays", "Show Reference Pictures", "", "Hide Selected Objects",
-                 "Isolate Selected Objects", "Unhide All Objects"],
+                 "Isolate Selected Objects", "Unhide All Objects", "", "Freeze Selected Objects",
+                 "Unfreeze All Objects", "Show Frozen in Gray"],
                 [action.text() for action in window.display_menu.actions()],
             )
             self.assertTrue(window.grid_display_action.isCheckable())

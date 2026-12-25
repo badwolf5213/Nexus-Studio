@@ -1,5 +1,17 @@
 # Test results
 
+## Freeze and layers (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,121 run, 1,121 passed, 0 failed, 0 skipped**. 16 tests are new, in `test_layers.py`.
+- Freezing alone, through a layer, a parent and a group; refused changes; selecting, picking and dragging a box past frozen objects.
+- New objects, copies, detached parts, groups and imports in the right layer; renaming, moving, deleting, undo, saving and opening, and damaged data.
+- Simulated clicks on the Layers list, its buttons and check boxes, the Scene Explorer and the right-click menus.
+- Gray drawing in the software view and in the data prepared for the graphics card. No real graphics card was used.
+- Found and fixed: the message that explains why a frozen object cannot be selected was replaced at once by the normal status line.
+- The Layers list was checked by eye in a hidden picture, at two widths.
+
+Nobody has tried this in the running app yet.
+
 ## Reference pictures (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,105 run, 1,105 passed, 0 failed, 0 skipped**. 24 tests are new, in `test_reference_pictures.py`.

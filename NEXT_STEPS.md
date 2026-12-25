@@ -47,6 +47,14 @@ Finished line models are remembered up to a total number of polygons (`_Remember
 
 Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab settings in `loft_tools.py`, and the handles are the "loft" tool in `drag_tools.py`. The line is the path, and `shapes` holds copies of the picked lines, each with a place in percent, a size and an angle, always in the order of the path. Shapes with equally many hard corners are matched corner to corner; others by the way around, turned so they twist least. The polygons along the path come from `_skin` in `sweeps.py`, which Sweep uses too. Levels near a tight corner are left out, so the model does not fold there. Differences from 3ds Max: the path is always selected first (no Get Path), new shapes find their own place (start, end, then the largest gap), shapes line up by themselves, and the Scale, Twist, Teeter, Bevel and Fit curves, Contour off, and shapes moved off the path are missing.
 
+## Freeze and layers (2026-12-24)
+
+`layers.py` holds the rules, `layer_tools.py` the Layers list under the Scene Explorer. A frozen object stays in sight, drawn gray unless Show Frozen in Gray is off, and clicks go through it. It cannot be selected, and `_check_protection` in `operations.py` refuses changes to it. An object is also frozen by its layer and by a frozen parent or group. `Scene.set_object_selection` leaves frozen objects out, so no tool needs its own check.
+
+The highlighted layer gets new objects and imports. A new object is refused when that layer is hidden or frozen, because it would vanish at once; an import goes to Main instead. A copy stays in the layer of its original. The layer Main always exists and cannot be renamed or deleted; it is only written to the project when it is hidden or frozen, so projects without layers are saved as before. Deleting a layer moves its objects to Main.
+
+Differences from 3ds Max: the Layers list is part of the Scene Explorer window, and Unhide All also shows hidden layers. Missing: layers inside layers, layer colors, dragging objects onto a layer, and exporting one layer. Whether the Layers section is open is not remembered between sessions.
+
 ## Reference pictures (2026-12-24)
 
 `reference_pictures.py` holds the record and the math, `picture_tools.py` the tool. Pictures live in `Scene.reference_pictures`, not among the objects, so they are saved and undone but never selected with a model or exported. The image itself is a project asset, made smaller when a side is over 2,048 pixels and turned upright.

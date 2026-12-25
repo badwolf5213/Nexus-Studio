@@ -144,7 +144,7 @@ def _part(mesh: MeshData, indices) -> MeshData:
 def _new_object(scene: Scene, source: SceneObject, mesh: MeshData, name: str) -> SceneObject:
     obj = SceneObject(str(uuid.uuid4()), name, mesh, source.position, source.rotation_degrees, source.scale,
                       source.material_id, source.parent_id, modifiers=copy.deepcopy(source.modifiers),
-                      pivot=copy.deepcopy(source.pivot))
+                      pivot=copy.deepcopy(source.pivot), layer=source.layer)
     scene.objects[obj.id] = obj
     return obj
 

@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `poly_tools.py`, `poly_tool_panels.py` | Grow, Shrink, Loop, Ring, Connect, Target Weld, Collapse, Make Planar and Relax (2026-12-24) | Tested off-screen; not tried in the running app |
 | `shapes.py` | Starter shapes; new are Tube, Pyramid, Prism, Wedge and Rounded Box (2026-12-24) | Tested off-screen; the new ones were not tried in the running app |
+| `layers.py`, `layer_tools.py` | Freeze, and the Layers list (2026-12-24) | Tested off-screen; not tried in the running app |
 | `reference_pictures.py`, `picture_tools.py` | Photos and drawings behind the model (2026-12-24) | Tested off-screen; the graphics-card drawing only with a stand-in; not tried in the running app |
 | `line_welds.py` | Weld for the ends of lines (2026-12-24) | Tested off-screen; not tried in the running app |
 | `line_cuts.py` | Break and Trim for lines (2026-12-24) | Tested off-screen; not tried in the running app |

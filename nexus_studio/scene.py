@@ -25,6 +25,7 @@ from .avatar_rig import create_classic_skeleton
 from .deforms import DEFAULTS as DEFORMS, deformed, settings_problem as deform_problem
 from .line_models import DEFAULTS as LINE_MODIFIERS, shape_problem
 from .symmetry import DEFAULTS as SYMMETRY, settings_problem as symmetry_problem, symmetrical
+from .layers import MAIN, MOST as MOST_LAYERS, Layer, LayerError, frozen_object_ids
 from .reference_pictures import MOST as MOST_PICTURES, PictureError, ReferencePicture
 from .shapes import (
     LINE_SHAPES,
@@ -1805,6 +1806,8 @@ class SceneObject:
     pivot: list[tuple[float, float, float, float]] | None = None
     group: str | None = None  # "closed" or "open" for the head of a group, see groups.py
     spline: dict[str, Any] | None = None  # point types, closed and steps of a line, see splines.py
+    frozen: bool = False  # in sight, but not to be selected or changed, see layers.py
+    layer: str | None = None  # ``None`` is the Main layer
 
     def shown_mesh(self) -> MeshData:
         """The surface to draw, pick and export: the mesh after its modifiers."""
@@ -1856,6 +1859,8 @@ class SceneObject:
             raise SceneError("Parent ID must be a string or null")
         if type(self.hidden) is not bool:
             raise SceneError("Object visibility state must be boolean")
+        if type(self.frozen) is not bool or self.layer is not None and not isinstance(self.layer, str):
+            raise SceneError("Object freeze state or layer is invalid")
         if self.material_id is not None and not isinstance(self.material_id, str):
             raise SceneError("Material ID must be a string or null")
         if self.source_metadata is not None:
@@ -1945,6 +1950,8 @@ class SceneObject:
             **({"group": self.group} if self.group is not None else {}),
             **({"spline": copy.deepcopy(self.spline)} if self.spline is not None else {}),
             **({"pivot": [list(row) for row in self.pivot]} if self.pivot is not None else {}),
+            **({"frozen": True} if self.frozen else {}),
+            **({"layer": self.layer} if self.layer is not None else {}),
         }
 
     @classmethod
@@ -1975,6 +1982,8 @@ class SceneObject:
                    if isinstance(data.get("pivot"), (list, tuple)) else None),
             group=data.get("group"),
             spline=copy.deepcopy(data.get("spline")),
+            frozen=data.get("frozen", False),
+            layer=data.get("layer"),
         )
         obj.validate()
         return obj
@@ -2008,6 +2017,8 @@ class Scene:
     selection_sets: dict[str, dict[str, Any]] = field(default_factory=dict)
     units: str = "meters"
     reference_pictures: dict[str, ReferencePicture] = field(default_factory=dict)  # in the order they were added
+    layers: dict[str, Layer] = field(default_factory=dict)
+    active_layer_id: str | None = None  # where new objects go; ``None`` is the Main layer
 
     def asset_ids(self) -> set[str]:
         """Every embedded image this scene needs."""
@@ -4577,6 +4588,7 @@ class Scene:
         duplicate = SceneObject.from_dict(source.to_dict())
         duplicate.id = str(uuid.uuid4())
         duplicate.name = name.strip()
+        duplicate.frozen = False
         duplicate.position = _vector(
             tuple(source.position[axis] + delta[axis] for axis in range(3)),
             3,
@@ -5228,6 +5240,11 @@ class Scene:
             self._object(object_id)
         if active_object_id is not None and active_object_id not in object_ids:
             raise SceneError("Active object must be included in the selection")
+        frozen = frozen_object_ids(self)
+        if frozen:  # they stay out of every selection
+            object_ids = [item for item in object_ids if item not in frozen]
+            if active_object_id in frozen:
+                active_object_id = object_ids[-1] if object_ids else None
         self.selected_object_ids = list(object_ids)
         self.active_object_id = active_object_id
         self.selection_mode = "object"
@@ -5242,6 +5259,8 @@ class Scene:
         obj = self._object(object_id)
         if not isinstance(mode, str) or mode not in {"vertex", "edge", "face"}:
             raise SceneError("Component selection mode must be vertex, edge, or face")
+        if object_id in frozen_object_ids(self):
+            raise SceneError(f"{obj.name} is frozen and cannot be edited")
         if obj.group:
             raise SceneError("A group has no points of its own. Open the group and select an object in it")
         if obj.spline is not None and mode != "vertex":
@@ -5458,6 +5477,18 @@ class Scene:
             self.protected_components, self.selection_sets
         )):
             raise SceneError("Scene objects, materials, protection, and selection sets must be maps")
+        if not isinstance(self.layers, dict) or len(self.layers) > MOST_LAYERS:
+            raise SceneError("Scene layers are invalid or too many")
+        for layer_id, layer in self.layers.items():
+            if not isinstance(layer, Layer) or layer.id != layer_id:
+                raise SceneError("Layer map key does not match its stable ID")
+            try:
+                layer.checked()
+            except LayerError as exc:
+                raise SceneError(str(exc)) from exc
+        if any(layer is not None and (layer == MAIN or layer not in self.layers)
+               for layer in (self.active_layer_id, *(obj.layer for obj in self.objects.values()))):
+            raise SceneError("An object or the scene refers to a layer that does not exist")
         if not isinstance(self.reference_pictures, dict) or len(self.reference_pictures) > MOST_PICTURES:
             raise SceneError("Scene reference pictures are invalid or too many")
         for picture_id, picture in self.reference_pictures.items():
@@ -5658,6 +5689,8 @@ class Scene:
             "animation_clips": [self.animation_clips[key].to_dict() for key in sorted(self.animation_clips)],
             "active_animation_clip_id": self.active_animation_clip_id,
             "animation_frame": self.animation_frame,
+            **({"layers": [item.to_dict() for item in self.layers.values()]} if self.layers else {}),
+            **({"active_layer_id": self.active_layer_id} if self.active_layer_id is not None else {}),
             # Only when there are any, so other projects are saved exactly as before.
             **({"reference_pictures": [item.to_dict() for item in self.reference_pictures.values()]}
                if self.reference_pictures else {}),
@@ -5723,6 +5756,18 @@ class Scene:
             if clip.id in scene.animation_clips:
                 raise SceneError(f"Duplicate animation clip ID: {clip.id}")
             scene.animation_clips[clip.id] = clip
+        layers = data.get("layers", [])
+        if not isinstance(layers, list):
+            raise SceneError("Scene layers must be a list")
+        for item in layers:
+            try:
+                layer = Layer.from_dict(item)
+            except LayerError as exc:
+                raise SceneError(str(exc)) from exc
+            if layer.id in scene.layers:
+                raise SceneError(f"Duplicate layer ID: {layer.id}")
+            scene.layers[layer.id] = layer
+        scene.active_layer_id = data.get("active_layer_id")
         pictures = data.get("reference_pictures", [])
         if not isinstance(pictures, list):
             raise SceneError("Scene reference pictures must be a list")

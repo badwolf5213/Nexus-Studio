@@ -109,6 +109,8 @@ def group_objects(scene: Scene, object_ids, name: str | None = None) -> str:
     parents = {scene.objects[item].parent_id for item in roots}
     head = SceneObject(str(uuid.uuid4()), name.strip(), MeshData([], []), group="closed")
     head.parent_id = parents.pop() if len(parents) == 1 else None
+    layers = {scene.objects[item].layer for item in roots}
+    head.layer = layers.pop() if len(layers) == 1 else None
     head.position = middle
     if head.parent_id:
         from .viewport_render import _world_matrices

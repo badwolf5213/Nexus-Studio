@@ -13,6 +13,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget
 
+from .layers import frozen_object_ids
 from .line_cuts import can_break, crossings, piece_line, trimmed_range
 from .line_models import crosses_axis, ends_stay_open, is_flat
 from .shape_drawing import _START, _size
@@ -33,7 +34,7 @@ POINT_TYPES = (("corner", "Corner", "Sharp: the line goes straight to and from t
                ("bezier_corner", "Bezier Corner", "Two handles that bend on their own"))
 _GRAB = 9.0
 _ADD_REACH = 10.0
-_COLOR, _CHOSEN = (238, 214, 120), (36, 209, 194)
+_COLOR, _CHOSEN, _FROZEN = (238, 214, 120), (36, 209, 194), (112, 120, 130)
 _LIT, _GRIP, _DARK = QColor("#ffe14d"), QColor("#62d178"), QColor("#101820")
 _GONE = QColor("#ff5a4f")  # what a click on it removes
 TRIM_TIP = "Click a piece that sticks out past another line. It is cut off where the lines cross"
@@ -259,7 +260,7 @@ class LineTools:
         x, y = point.x(), point.y()
         if self.trimming:
             scene = self.window.scene
-            hidden, found = hidden_object_ids(scene), []
+            hidden, found = hidden_object_ids(scene) | frozen_object_ids(scene), []
             for line in scene.objects.values():  # any line in sight, not only the one being edited
                 if line.spline is not None and line.id not in hidden and (line is obj or is_flat(line)):
                     spot = near_line(scene, line.id, canvas.state, *_size(canvas), x, y)
@@ -493,6 +494,7 @@ class LineTools:
         if not lines:
             return
         hidden, matrices = hidden_object_ids(scene), _world_matrices(scene)
+        frozen = frozen_object_ids(scene) if self.window.gray_frozen else set()
         width, height = _size(canvas)
         camera = _camera(canvas.state, width, height)
         for obj in lines:
@@ -500,7 +502,7 @@ class LineTools:
                 continue
             chosen = obj.id in scene.selected_object_ids and canvas.state.overlays_visible
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(canvas._view_color(*(_CHOSEN if chosen else _COLOR)), 2.2 if chosen else 1.6))
+            painter.setPen(QPen(canvas._view_color(*(_CHOSEN if chosen else _FROZEN if obj.id in frozen else _COLOR)), 2.2 if chosen else 1.6))
             for line in curves(obj.mesh.vertices, obj.spline):
                 spots, _depths, usable = _project_vertices(line.points, matrices[obj.id], camera, width, height)
                 if usable.all():
