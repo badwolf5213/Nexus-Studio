@@ -9,6 +9,8 @@
 | `modifier_list.py`, `modifier_stack.py` | The Modifier Stack as a list, with collapse (2026-12-24) | Tested off-screen; not tried in the running app |
 | `noise.py` | The Noise modifier (2026-12-24) | Tested off-screen; not tried in the running app |
 | `ffd.py`, `ffd_tools.py` | FFD: a cage of control points around a model (2026-12-24) | Tested off-screen; not tried in the running app |
+| `uv_unwrap.py`, `uv_layouts.py`, `uv_tools.py` | Auto Unwrap, seams, Unwrap with Seams, Relax and Stitch (2026-12-24) | Tested off-screen; not tried in the running app |
+| `ao_bake.py` | AO Map: a picture of the soft shadows, made with one click (2026-12-24) | Tested off-screen; not tried in the running app |
 | `edit_levels.py` | Edit Poly: editing on top of other modifiers (2026-12-24) | Tested off-screen; not tried in the running app |
 | `cuts.py`, `cut_tools.py` | Cut across many polygons (2026-12-24) | Tested off-screen; not tried in the running app |
 | `sculpt.py`, `paint_tools.py` | Paint: a brush that pulls, pushes and smooths (2026-12-24) | Tested off-screen; not tried in the running app |

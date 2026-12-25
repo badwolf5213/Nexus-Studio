@@ -17,6 +17,7 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
 
 from .appearance import view_color
 from .background_workers import _MAX_UV_PREVIEW_IMAGE_PIXELS
+from .uv_unwrap import edge_uses, pieces_of, split_edges, touching
 
 
 class UVEditorCanvas(QWidget):
@@ -41,6 +42,8 @@ class UVEditorCanvas(QWidget):
         self.selected_uv_faces: set[int] = set()
         self._selection_context = None
         self._transform_drag = None
+        self._borders_known = None
+        self._stitch_over = None  # the edge under the mouse, for the Stitch tool
 
     def _active_uv(self):
         obj = self.window.scene.objects.get(self.window.scene.active_object_id)
@@ -63,9 +66,10 @@ class UVEditorCanvas(QWidget):
         self.update()
 
     def set_tool(self, tool: str):
-        if tool not in {"select", "move", "rotate", "scale"}:
+        if tool not in {"select", "move", "rotate", "scale", "stitch"}:
             raise ValueError(f"Unknown UV editor tool: {tool}")
         self.tool = tool
+        self._stitch_over = None
         self.update()
 
     def select_all_uv_faces(self):
@@ -156,17 +160,59 @@ class UVEditorCanvas(QWidget):
         }
         return True
 
+    def _borders(self, obj, uv_faces):
+        """Edges where two pieces of the UV map can be joined: [(edge, its two places in the map)]."""
+        known = self._borders_known
+        if known is None or known[0] is not uv_faces or known[1] is not obj.mesh.faces:
+            faces = touching(obj.mesh)[0]
+            uses, found = edge_uses(faces), []
+            cuts = split_edges(faces, uv_faces, uses)
+            piece = {index: number for number, group in enumerate(pieces_of(faces, cuts, uses)) for index in group}
+            for edge in cuts:
+                places = uses[edge]
+                if len(places) == 2 and piece[places[0][0]] != piece[places[1][0]]:
+                    # The points of the model itself, which can be others than the ones that touch.
+                    index, corner = places[0]
+                    own = obj.mesh.faces[index]
+                    found.append(((own[corner], own[(corner + 1) % len(own)]), [
+                        (uv_faces[face][at], uv_faces[face][(at + 1) % len(uv_faces[face])]) for face, at in places]))
+            known = self._borders_known = uv_faces, obj.mesh.faces, found
+        return known[2]
+
+    def _border_at(self, obj, uv_faces, point):
+        """The joinable edge nearest to the mouse, or ``None``."""
+        best, nearest = None, 10.0
+        x, y = point.x(), point.y()
+        for border in self._borders(obj, uv_faces):
+            for side in border[1]:
+                one, two = map(self._screen_point, side)
+                across, down = two.x() - one.x(), two.y() - one.y()
+                long = across * across + down * down
+                along = 0.0 if long < 1e-12 else min(1.0, max(0.0, ((x - one.x()) * across + (y - one.y()) * down) / long))
+                away = math.hypot(x - one.x() - along * across, y - one.y() - along * down)
+                if away < nearest:
+                    best, nearest = border, away
+        return best
+
+    def _map_role(self) -> str:
+        chosen = self.window.uv_map_role.currentData() if hasattr(self.window, "uv_map_role") else None
+        if chosen == "ao":  # belongs to the object, not to its material
+            return chosen
+        return (self.window.material_map_role.currentData() if hasattr(self.window, "material_map_role") else None) or "diffuse"
+
     def _material_map_preview(self, obj):
         if not self.show_diffuse_texture:
             return None, None
-        role = self.window.material_map_role.currentData() if hasattr(self.window, "material_map_role") else "diffuse"
-        role = role or "diffuse"
-        selected_material = self.window.material_select.currentData() if hasattr(self.window, "material_select") else None
-        material_id = selected_material or obj.material_id
-        if not material_id:
-            return None, None
-        material = self.window.scene.materials.get(material_id)
-        asset_id = material.texture_maps.get(role) if material else None
+        role = self._map_role()
+        if role == "ao":
+            asset_id = obj.ao_map
+        else:
+            selected_material = self.window.material_select.currentData() if hasattr(self.window, "material_select") else None
+            material_id = selected_material or obj.material_id
+            if not material_id:
+                return None, None
+            material = self.window.scene.materials.get(material_id)
+            asset_id = material.texture_maps.get(role) if material else None
         if not asset_id:
             return None, None
         payload = self.window._project_assets.get(asset_id)
@@ -230,8 +276,8 @@ class UVEditorCanvas(QWidget):
                 painter.setOpacity(0.88)
                 painter.drawImage(QRectF(x0, y0, x1 - x0, y1 - y0), image)
                 painter.restore()
-                role = self.window.material_map_role.currentData() if hasattr(self.window, "material_map_role") else "diffuse"
-                if role and role != "diffuse":
+                role = self._map_role()
+                if role not in ("diffuse", "ao"):
                     painter.setPen(self._color(220, 231, 235))
                     painter.drawText(12, 22, f"Raw {role} map image (inspection only; not material shading)")
         painter.setPen(QPen(self._color(46, 64, 73), 1))
@@ -283,7 +329,22 @@ class UVEditorCanvas(QWidget):
                 painter.setPen(QPen(self._color(14, 21, 28), 1))
                 radius = 4.5 if chosen else 3.0
                 painter.drawEllipse(point, radius, radius)
-        if selected:
+        if self.tool == "stitch":
+            painter.setPen(QPen(QColor("#ffb347"), 2))
+            borders = self._borders(obj, uv_faces)
+            for _edge, sides in borders:
+                for side in sides:
+                    painter.drawLine(*map(self._screen_point, side))
+            over = self._stitch_over
+            if over is not None and any(over is border for border in borders):
+                painter.setPen(QPen(QColor("#ffe14d"), 5))
+                for side in over[1]:
+                    painter.drawLine(*map(self._screen_point, side))
+            painter.setPen(self._color(188, 198, 205))
+            painter.drawText(12, 42 if texture_error else 22,
+                             "Click an orange edge to join the two pieces that share it" if borders
+                             else "Nothing to join: everything is one piece")
+        elif selected:
             center = self._uv_selection_center(uv_faces, selected)
             if center is not None:
                 origin = self._screen_point(center)
@@ -324,6 +385,15 @@ class UVEditorCanvas(QWidget):
             self.window.statusBar().showMessage("Select a mesh with a UV map first", 4000)
             return
         cursor = event.position()
+        if self.tool == "stitch":
+            border = self._border_at(obj, uv_faces, cursor)
+            self._stitch_over = None
+            if border is not None and self.window._run("stitch_uv_edge", {
+                    "object_id": obj.id, "map_name": map_name, "edge": list(border[0])}) is not None:
+                self.window.statusBar().showMessage(
+                    "Joined. If pieces overlap now, click Select All and then Pack Selected Islands.", 8000)
+            self.update()
+            return
         if self.tool != "select":
             hit = self._face_at(uv_faces, cursor)
             if not self.selected_uv_faces or (hit is not None and hit not in self.selected_uv_faces):
@@ -398,6 +468,12 @@ class UVEditorCanvas(QWidget):
         elif self._drag is not None:
             self._preview_uv = self._uv_point(event.position())
             self.update()
+        elif self.tool == "stitch":
+            obj, _map_name, uv_faces = self._active_uv()
+            over = self._border_at(obj, uv_faces, event.position()) if obj is not None and uv_faces is not None else None
+            if over is not self._stitch_over:
+                self._stitch_over = over
+                self.update()
 
     def mouseReleaseEvent(self, event):  # noqa: N802
         if event.button() == Qt.MouseButton.MiddleButton:

@@ -71,7 +71,8 @@ A checked box means the tool exists in the code and has automatic tests. It does
 ## Stage 5: Finishing for virtual worlds
 
 - [x] UV projections, UV editor, island packing, material per face
-- [ ] Unwrap with seams, Relax, Stitch
+- [x] Unwrap with seams, Relax, Stitch
+- [x] AO Map: one click makes a picture of the soft shadows in corners and folds
 - [x] Reference pictures in the views, for cars and avatars: drag them into place, or click two spots and type the real distance
 - [ ] LOD models, physics shapes and a land impact estimate
 - [ ] Walls, doors, windows, stairs, roofs and railings

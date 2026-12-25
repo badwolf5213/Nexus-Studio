@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry
+from . import arrays, cuts, deforms, edit_levels, ffd, groups, joining, layers, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, reference_pictures, splines, sweeps, symmetry, uv_layouts
 from .viewport_render import rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -689,7 +689,10 @@ class OperationEngine:
                     raise OperationError("Operation batch cancelled; scene restored to its prior state")
                 self._check_protection(operation_id, parameters)
                 protected_before = _protected_fingerprint(self.scene)
+                laid_out = uv_layouts.before_edit(self.scene)
                 created, details = self._specs[operation_id].handler(self.scene, parameters)
+                if laid_out:
+                    uv_layouts.after_edit(self.scene, operation_id, laid_out)
                 made = [item for item in created if item in self.scene.objects]
                 if made and operation_id.startswith("create_"):
                     layers.receive(self.scene, made)
@@ -1826,6 +1829,22 @@ class OperationEngine:
             )
             return (), {"object_id": args["object_id"], "map_name": args["map_name"], **result}
 
+        def set_uv_seams(scene: Scene, args: Mapping[str, Any]):
+            count = uv_layouts.set_seams(scene, args["object_id"], args["how"], args.get("edges", ()))
+            return (), {"object_id": args["object_id"], "seams": count}
+
+        def set_uv_layout(scene: Scene, args: Mapping[str, Any]):
+            uv_layouts.set_layout(scene, args["object_id"], args["map_name"], args["uv_faces"])
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"]}
+
+        def stitch_uv_edge(scene: Scene, args: Mapping[str, Any]):
+            count = uv_layouts.stitch_edge(scene, args["object_id"], args["map_name"], args["edge"])
+            return (), {"object_id": args["object_id"], "map_name": args["map_name"], "joined_edges": count}
+
+        def set_ao_map(scene: Scene, args: Mapping[str, Any]):
+            uv_layouts.set_ao_map(scene, args["object_id"], args["asset_id"])
+            return (), {"object_id": args["object_id"]}
+
         def set_active_object(scene: Scene, args: Mapping[str, Any]):
             scene.set_active(args["object_id"])
             return (), {"active_object_id": args["object_id"]}
@@ -2359,6 +2378,10 @@ class OperationEngine:
             ("select_uv_islands", {"object_id", "map_name", "face_indices"}, set(), select_uv_islands, ("object_id",)),
             ("pack_uv_islands", {"object_id", "map_name", "face_indices"},
              {"padding", "allow_rotation"}, pack_uv_islands, ("object_id",)),
+            ("set_uv_seams", {"object_id", "how"}, {"edges"}, set_uv_seams, ("object_id",)),
+            ("set_uv_layout", {"object_id", "map_name", "uv_faces"}, set(), set_uv_layout, ("object_id",)),
+            ("stitch_uv_edge", {"object_id", "map_name", "edge"}, set(), stitch_uv_edge, ("object_id",)),
+            ("set_ao_map", {"object_id", "asset_id"}, set(), set_ao_map, ("object_id",)),
             ("set_active_object", {"object_id"}, set(), set_active_object, ()),
             ("select_objects", {"object_ids", "active_object_id"}, set(), select_objects, ()),
             ("select_components", {"object_id", "mode", "indices"}, set(), select_components, ()),

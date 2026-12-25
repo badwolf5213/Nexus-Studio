@@ -3991,7 +3991,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             canvas.mouseReleaseEvent(MouseEvent(Qt.MouseButton.LeftButton, center))
             self.assertEqual({0}, canvas.selected_uv_faces)
             self.assertEqual([0], window.scene.selected_face_indices)
-            self.assertEqual({"select", "move", "rotate", "scale"}, set(window.uv_tool_buttons))
+            self.assertEqual({"select", "move", "rotate", "scale", "stitch"}, set(window.uv_tool_buttons))
 
             before = [list(face) for face in window.scene.objects[obj.id].mesh.uv_maps["UVMap"]]
             window.set_uv_editor_tool("move")

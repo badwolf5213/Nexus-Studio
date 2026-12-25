@@ -189,6 +189,8 @@ class PartTools:
             add("Chamfer", lambda: pull("chamfer"), "Cut off or round the selected edges")
             add("Connect", tools.connect, "Put new edges between the selected ones")
             add("Bridge", window.bridge_selected_boundaries, "Join two open borders with new polygons")
+            add("Mark Seam", lambda: window.uv_tools.mark("add"), "Cut the model open here when it is unwrapped")
+            add("Clear Seam", lambda: window.uv_tools.mark("remove"), "No longer cut the model here")
             add("Cap Hole", window.fill_selected_boundary, "Close the selected open border with one polygon")
         else:
             add("Connect", tools.connect, "Put an edge between two selected points of the same polygon")

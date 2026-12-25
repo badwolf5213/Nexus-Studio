@@ -83,6 +83,9 @@ class MeshData:
     # Smoothing groups of each polygon (32 bits, see smoothing.py). Empty means nobody chose
     # any smoothing yet: the mesh shows flat and exporters leave the shading to the other program.
     face_smoothing: list[int] = field(default_factory=list)
+    # Edges where Unwrap cuts the model open, as pairs of vertices. An edit can leave some behind that
+    # are no longer an edge, so readers go through uv_unwrap.real_seams.
+    seams: list[tuple[int, int]] = field(default_factory=list)
 
     def mirrored(self, axis: str = "X", merge_distance: float = 0.0001) -> MeshData:
         """Return a mirrored mesh while preserving per-corner UVs and face materials."""
@@ -393,6 +396,10 @@ class MeshData:
             if (set(map(type, self.face_smoothing)) != {int} or min(self.face_smoothing) < 0
                     or max(self.face_smoothing) > 0xFFFFFFFF):
                 raise SceneError("Smoothing groups must be whole numbers from 0 to 4294967295")
+        if self.seams and (not isinstance(self.seams, list) or any(
+                type(edge) is not tuple or len(edge) != 2 or type(edge[0]) is not int or type(edge[1]) is not int
+                or min(edge) < 0 or edge[0] == edge[1] for edge in self.seams)):
+            raise SceneError("Seams must be pairs of vertices")
         self.__dict__["_checked"] = (
             [vertex if type(vertex) is tuple else _UNCHECKED for vertex in self.vertices],
             [face if type(face) is tuple else _UNCHECKED for face in self.faces], count, checked_uvs)
@@ -1639,6 +1646,8 @@ class MeshData:
             result["face_material_ids"] = list(self.face_material_ids)
         if self.face_smoothing:
             result["face_smoothing"] = list(self.face_smoothing)
+        if self.seams:
+            result["seams"] = [list(edge) for edge in self.seams]
         return result
 
     @classmethod
@@ -1674,7 +1683,11 @@ class MeshData:
         face_smoothing = data.get("face_smoothing", [])
         if not isinstance(face_smoothing, list):
             raise SceneError("Smoothing groups must be a list")
-        mesh = cls(vertices, faces, uv_maps, data.get("active_uv_map"), face_material_ids, list(face_smoothing))
+        seams = data.get("seams", [])
+        if not isinstance(seams, list) or any(not isinstance(edge, (list, tuple)) for edge in seams):
+            raise SceneError("Seams must be a list")
+        mesh = cls(vertices, faces, uv_maps, data.get("active_uv_map"), face_material_ids, list(face_smoothing),
+                   [tuple(edge) for edge in seams])
         mesh.validate()
         return mesh
 
@@ -1825,6 +1838,7 @@ class SceneObject:
     frozen: bool = False  # in sight, but not to be selected or changed, see layers.py
     layer: str | None = None  # ``None`` is the Main layer
     below: str | None = None  # what is under an open Edit Poly, see edit_levels.py
+    ao_map: str | None = None  # the picture made by AO Map, see ao_bake.py
 
     def shown_mesh(self) -> MeshData:
         """The surface to draw, pick and export: the mesh after its modifiers."""
@@ -1880,6 +1894,8 @@ class SceneObject:
             raise SceneError("Object freeze state or layer is invalid")
         if self.material_id is not None and not isinstance(self.material_id, str):
             raise SceneError("Material ID must be a string or null")
+        if self.ao_map is not None and (not isinstance(self.ao_map, str) or not self.ao_map):
+            raise SceneError("The AO map must be the ID of a picture")
         if self.source_metadata is not None:
             if not isinstance(self.source_metadata, dict):
                 raise SceneError("Object source metadata must be an object")
@@ -1975,6 +1991,7 @@ class SceneObject:
             **({"frozen": True} if self.frozen else {}),
             **({"layer": self.layer} if self.layer is not None else {}),
             **({"below": self.below} if self.below is not None else {}),
+            **({"ao_map": self.ao_map} if self.ao_map is not None else {}),
         }
 
     @classmethod
@@ -2008,6 +2025,7 @@ class SceneObject:
             frozen=data.get("frozen", False),
             layer=data.get("layer"),
             below=data.get("below"),
+            ao_map=data.get("ao_map"),
         )
         obj.validate()
         return obj
@@ -2047,7 +2065,8 @@ class Scene:
     def asset_ids(self) -> set[str]:
         """Every embedded image this scene needs."""
         return ({asset_id for material in self.materials.values() for asset_id in material.texture_maps.values()}
-                | {picture.asset_id for picture in self.reference_pictures.values()})
+                | {picture.asset_id for picture in self.reference_pictures.values()}
+                | {obj.ao_map for obj in self.objects.values() if obj.ao_map})
 
     def create_skeleton(self, name: str, skeleton_id: str | None = None) -> Skeleton:
         if not isinstance(name, str) or not name.strip() or len(name) > 256:
@@ -3991,61 +4010,18 @@ class Scene:
         if not bounds:
             raise SceneError("No UV islands were found for the selected polygons")
 
-        inner_size = 1.0 - 2.0 * padding
-        max_scale = min(inner_size / max(item[3] for item in bounds),
-                        inner_size / max(item[4] for item in bounds))
-        ordered = sorted(bounds, key=lambda item: (-item[4], -item[3], item[0][0]))
-
-        def place(scale):
-            x, y, row_height = padding, padding, 0.0
-            positions = {}
-            for group, min_u, min_v, width, height in ordered:
-                orientations = [(width, height, False)]
-                if allow_rotation and abs(width - height) > 1e-12:
-                    orientations.append((height, width, True))
-                fitting = [option for option in orientations
-                           if x + option[0] * scale <= 1.0 - padding + 1e-12
-                           and y + max(row_height, option[1] * scale) <= 1.0 - padding + 1e-12]
-                if fitting:
-                    oriented_width, oriented_height, rotated = min(
-                        fitting,
-                        key=lambda option: (max(row_height, option[1] * scale),
-                                            x + option[0] * scale, option[2]),
-                    )
-                else:
-                    x, y = padding, y + row_height + padding
-                    row_height = 0.0
-                    fitting = [option for option in orientations
-                               if x + option[0] * scale <= 1.0 - padding + 1e-12
-                               and y + option[1] * scale <= 1.0 - padding + 1e-12]
-                    if not fitting:
-                        return None
-                    oriented_width, oriented_height, rotated = min(
-                        fitting, key=lambda option: (option[1], option[0], option[2])
-                    )
-                positions[group] = (x, y, rotated)
-                x += oriented_width * scale + padding
-                row_height = max(row_height, oriented_height * scale)
-            return positions
-
-        low, high = 0.0, max_scale
-        best = None
-        for _ in range(48):
-            middle = (low + high) * 0.5
-            positions = place(middle)
-            if positions is None:
-                high = middle
-            else:
-                low, best = middle, positions
-        if best is None or low <= 1e-12:
+        from .uv_unwrap import pack_boxes
+        found = pack_boxes([(width, height) for *_rest, width, height in bounds], padding, allow_rotation)
+        if found is None:
             raise SceneError("Selected UV islands do not fit inside the tile with that padding")
+        low, places = found
 
         transformed_faces = sorted({face for group in islands for face in group})
         candidate_maps = {name: [list(coords) for coords in faces]
                           for name, faces in obj.mesh.uv_maps.items()}
         rotated_count = 0
-        for group, island_min_u, island_min_v, island_width, island_height in bounds:
-            offset_u, offset_v, rotated = best[group]
+        for (group, island_min_u, island_min_v, _width, island_height), place in zip(bounds, places):
+            offset_u, offset_v, rotated = place
             if rotated:
                 rotated_count += 1
             for face_index in group:

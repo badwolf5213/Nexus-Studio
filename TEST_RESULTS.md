@@ -1,5 +1,16 @@
 # Test results
 
+## Unwrap, seams and AO map (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,214 run, 1,214 passed, 0 failed, 0 skipped**. 23 tests are new, in `test_uv_unwrap.py`.
+- Unwrap: box, ball, cylinder, ring, odd and damaged models, an imported chair with 9,416 polygons, and the Ruth2 body with 21,306 polygons (3.3 seconds, no folded polygons).
+- Seams through edits, undo, saving and Edit Poly levels. Relax and Stitch. Refused and canceled work changes nothing.
+- AO map: open shapes stay white, corners get dark, and place, size and mirroring do not matter. Ruth2 took about 8 seconds at 1024 and 25 seconds at 2048. Pictures were checked by eye.
+- One click on a ring without a UV map made the UV map and the AO map in about 10 seconds in a hidden window. The two boxes, the UV Editor and the pink seam lines were checked by eye in hidden pictures.
+- Found and fixed: the math library could crash the program when two parts of Nexus did heavy math at the same time.
+
+Nobody has tried this in the running app yet, on a graphics card, in a Viewer or in-world.
+
 ## Edit Poly (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,191 run, 1,191 passed, 0 failed, 0 skipped**. 18 tests are new, in `test_edit_levels.py`.

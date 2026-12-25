@@ -90,6 +90,7 @@ from .soft_selection import (
 )
 from .view_rotation_controls import ViewRotationControls
 from .uv_editor_canvas import UVEditorCanvas
+from .uv_tools import AoPanel, UnwrapPanel, UvTools
 from .user_data_migration import copy_missing_settings, copy_missing_user_files
 from .anim_export import AnimExportError, export_sl_anim
 from .bvh_export import BvhExportError, export_bvh
@@ -589,6 +590,7 @@ class ViewportCanvas(QOpenGLWidget):
             painter.setPen(QPen(self._view_color(67, 210, 194), 1, Qt.PenStyle.DashLine))
             painter.setBrush(QColor(54, 191, 178, 42))
             painter.drawRect(rectangle)
+        self.window.uv_tools.draw(painter, self)
         self._edit_gizmos.draw(painter)
 
     def _paint_viewer_reference_preview(self):
@@ -1370,6 +1372,7 @@ class NexusMainWindow(QMainWindow):
         self.drag_tools = DragTools(self)
         self.poly_tools = PolyTools(self)
         self.part_tools = PartTools(self)
+        self.uv_tools = UvTools(self)
         self.measuring = MeasureTool(self)
         self.picture_tools = PictureTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
@@ -3326,6 +3329,7 @@ class NexusMainWindow(QMainWindow):
         self._report_start("Building the Avatar tab", 0.18)
         tabs.addTab(self._command_scroll(self._avatar_page()), "Avatar")
         self.command_tabs = tabs
+        tabs.currentChanged.connect(lambda _index: self.uv_tools.update_views())
         self.command_dock = self._dock("Command Panel", tabs, Qt.DockWidgetArea.RightDockWidgetArea)
         # Keep the command panel useful without letting its pages force the
         # dock to the widest child control's size hint.
@@ -3368,6 +3372,7 @@ class NexusMainWindow(QMainWindow):
             ("Move", "move", "Drag the selected UVs to reposition them."),
             ("Rotate", "rotate", "Drag around the selection center to rotate selected UVs."),
             ("Scale", "scale", "Drag inward or outward from the selection center to scale UVs."),
+            ("Stitch", "stitch", "Click an orange edge to join the two pieces that share it."),
         ):
             button = QPushButton(label)
             button.setCheckable(True)
@@ -3376,8 +3381,13 @@ class NexusMainWindow(QMainWindow):
             self.uv_tool_group.addButton(button)
             self.uv_tool_buttons[mode] = button
             toolbar.addWidget(button)
+        relax = QPushButton("Relax")
+        relax.setToolTip("Take the stretch out of the selected polygons, or of everything. Click again for more.")
+        relax.clicked.connect(lambda: self.uv_tools.relax())
+        toolbar.addWidget(relax)
         self.uv_tool_buttons["select"].setChecked(True)
         self.uv_transform_status = QLabel("Select UV polygons, then choose Move, Rotate, or Scale.")
+        self.uv_transform_status.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)  # gives way first
         toolbar.addWidget(self.uv_transform_status, 1)
         self.uv_select_all_button = QPushButton("Select All")
         self.uv_select_all_button.clicked.connect(lambda: self.uv_canvas.select_all_uv_faces())
@@ -3387,7 +3397,6 @@ class NexusMainWindow(QMainWindow):
         toolbar.addWidget(self.uv_clear_selection_button)
         layout.addLayout(toolbar)
         controls = QHBoxLayout()
-        controls.addWidget(QLabel("Select islands in this editor; Shift-click adds more."))
         self.uv_padding = self._number(0.02, 0.0, 0.25)
         self.uv_padding.setSingleStep(0.005)
         self.uv_padding.setToolTip("Empty space reserved around each island and the 0–1 tile border.")
@@ -3405,6 +3414,7 @@ class NexusMainWindow(QMainWindow):
         for label, role in (("Diffuse", "diffuse"), ("Bump", "bump"), ("Normal", "normal"),
                             ("Specular", "specular"), ("Alpha", "alpha")):
             self.uv_map_role.addItem(label, role)
+        self.uv_map_role.addItem("AO Map", "ao")
         self.uv_map_role.setToolTip("Select which assigned material image to inspect behind the UV layout.")
         controls.addWidget(self.uv_map_role)
         select_islands = QPushButton("Select UV Island(s)")
@@ -4320,6 +4330,8 @@ class NexusMainWindow(QMainWindow):
     def _uv_material_page(self):
         """Dedicated UV and traditional material workspace."""
         page, layout = self._page_layout("UV Mapping and Materials")
+        layout.addWidget(CollapsibleSection("Unwrap", UnwrapPanel(self.uv_tools), expanded=True))
+        layout.addWidget(CollapsibleSection("AO Map", AoPanel(self.uv_tools), expanded=True))
 
         uv_group = QWidget()
         uv_layout = QVBoxLayout(uv_group)
@@ -10480,6 +10492,7 @@ class NexusMainWindow(QMainWindow):
     def _refresh_uv_controls(self, active):
         if not hasattr(self, "uv_map_select"):
             return
+        self.uv_tools.refresh()
         blocker = QSignalBlocker(self.uv_map_select)
         self.uv_map_select.clear()
         if active is not None:
@@ -10555,11 +10568,14 @@ class NexusMainWindow(QMainWindow):
             "move": "Drag selected UVs; the teal and vertical handles show the U and V axes.",
             "rotate": "Drag around the UV selection center to rotate the selected UVs.",
             "scale": "Drag toward or away from the UV selection center to scale uniformly.",
+            "stitch": "Click an orange edge to join the two pieces that share it.",
         }
         self.uv_transform_status.setText(help_text[mode])
 
     def _refresh_diffuse_texture_status(self, *_args):
-        if hasattr(self, "material_map_role") and hasattr(self, "uv_map_role"):
+        # The AO map stays in sight until another kind of map is chosen here or there.
+        if hasattr(self, "material_map_role") and hasattr(self, "uv_map_role") and (
+                _args or self.uv_map_role.currentData() != "ao"):
             role = self.material_map_role.currentData()
             uv_index = self.uv_map_role.findData(role)
             if uv_index >= 0 and uv_index != self.uv_map_role.currentIndex():
@@ -10597,6 +10613,7 @@ class NexusMainWindow(QMainWindow):
             material_index = self.material_map_role.findData(role)
             if material_index >= 0 and material_index != self.material_map_role.currentIndex():
                 self.material_map_role.setCurrentIndex(material_index)
+        self.uv_canvas.update()
 
     def _refresh_selection_set_controls(self):
         if not hasattr(self, "selection_set_combo"):
@@ -13009,6 +13026,7 @@ class NexusMainWindow(QMainWindow):
             self.close_viewer_morph_reference_preview()
             self.ready_made_weights.clear()
             self.garment_cloth.stop()
+            self.uv_tools.stop()
             self._cancel_weight_occlusion_preparation("scene changed")
             self.stop_animation_playback()
             timer = getattr(self, "_session_save_timer", None)

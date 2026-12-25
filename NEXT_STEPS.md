@@ -57,6 +57,18 @@ FFD is a modifier type of its own: `ffd.py` has the math and `ffd_tools.py` the 
 
 Edit Poly is in `edit_levels.py`. The tools always change `SceneObject.mesh`, so an object is opened at one level: the open Edit Poly lives in the usual fields, and what is under it is packed as text in `SceneObject.below`. Every other Edit Poly is a modifier in `modifiers`. Use `edit_levels.stack(obj)` for all modifiers of an object; `obj.modifiers` only has the ones above the open level. `shown_mesh()` is the finished model at every level. Clicking a row opens its level through the `open_modifier` operation, which is an undo step. Each edited point is tied to the nearest spot on the model below, turns with it and keeps its distance. Differences from 3ds Max: a change below that leaves another number of points is refused instead of spoiling the edits, and there is no Show End Result switch.
 
+## Unwrap, seams and AO maps (2026-12-24)
+
+`uv_unwrap.py` has the math (no Qt), `uv_layouts.py` the operations, and `uv_tools.py` the Unwrap and AO Map boxes in the UV / Materials tab, the background work and the pink seam lines. Seams are edges in `MeshData.seams`. After every operation `after_edit` finds them again by place, so an edit that moves and renumbers points at once can lose some, and a beveled edge loses its seam. Auto Unwrap cuts where polygons turn more than Face Angle; Unwrap with Seams cuts only along seams. A piece that cannot lie flat gets extra cuts by itself. All pieces keep one scale. The limit is 100,000 polygons.
+
+Stitch is a tool in the UV Editor: a click on an orange edge moves the smaller piece against the larger one. Relax uses the selected polygons, or the whole model.
+
+`ao_bake.py` works on the processor, never on the graphics card. It looks from 256 directions, and Shadow Reach says how far away a surface may be and still give shadow, in percent of the size of the model. Only the model itself gives shadow: no floor and no other objects. The picture is stored through `SceneObject.ao_map` and dropped when the active UV map changes. **It is not dropped when only the form changes**: click AO Map again after that. UV pieces on top of each other share their shadows. AO is a classic picture here, multiplied into the color; it is not a PBR map, and the Viewer has no separate place for it.
+
+NumPy's math library (OpenBLAS 0.3.31) can crash the whole program when two threads multiply large matrices at the same time. `nexus_studio/__init__.py` therefore limits it to one thread, before NumPy loads. Keep that line first.
+
+Differences from 3ds Max: there is no Unwrap UVW modifier, pinning, Break, Weld or Straighten yet, and Stitch has no bias setting.
+
 ## Cut and Paint (2026-12-24)
 
 `cuts.py` follows a straight line on the screen from polygon to polygon (`Surface.follow`) and then divides the polygons without needing the view (`cut`); `cut_tools.py` has the clicks. A line may be continued after the view is turned, so it can run around a model. Differences from 3ds Max: the whole line is cut at once, as one undo step, when it is finished; a loose end inside a polygon is left out instead of being joined to a corner; and a closed line inside one polygon gets two extra edges, because a polygon cannot have a hole. A line that crosses itself inside one polygon is refused. Missing: QuickSlice, Slice Plane, and cutting through to the back.

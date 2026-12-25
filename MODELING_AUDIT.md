@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, Freeze and layers in 0.1.87, and Cut and Paint in 0.1.88. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, Freeze and layers in 0.1.87, Cut and Paint in 0.1.88, the modifier list and Noise in 0.1.89, FFD in 0.1.90, Edit Poly in 0.1.91, and unwrapping with seams and AO maps in 0.1.92. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,14 +10,14 @@
 
 | Result | Items |
 |---|---:|
-| Done | 553 |
-| 🟡 Partly | 113 |
+| Done | 566 |
+| 🟡 Partly | 114 |
 | 🟠 Wrong | 0 |
-| Missing | 740 |
-| ⚪ Not needed | 7 |
+| Missing | 727 |
+| ⚪ Not needed | 6 |
 | Total | 1413 |
 
-**The most important question in this list, the mesh itself:** Nexus edits real polygons with any number of corners, not drawing triangles. That base is sound. What it lacks is a place to store settings on an edge, which creases, sharp edges and UV seams will need.
+**The most important question in this list, the mesh itself:** Nexus edits real polygons with any number of corners, not drawing triangles. That base is sound. UV seams are now stored on edges; creases and sharp edges are not there yet.
 
 
 This is the baseline I would use to audit Nexus Studio against established modeling applications such as Blender, Maya, 3ds Max, Cinema 4D, and SketchUp.
@@ -422,8 +422,8 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Bevel weight
 - [ ] 🟡 Mark sharp (partly: by polygon, not by edge)
 - [ ] 🟡 Clear sharp (partly: by polygon, not by edge)
-- [ ] Mark UV seam
-- [ ] Clear UV seam
+- [x] Mark UV seam
+- [x] Clear UV seam
 - [ ] Display edge length
 - [ ] Display edge angles
 
@@ -568,7 +568,7 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] Outer miter controls
 - [ ] Harden normals
 - [x] Material assignment
-- [ ] 🟡 Preserve UV seams (partly: UVs are kept; Nexus has no seams yet)
+- [ ] 🟡 Preserve UV seams (partly: they stay, except on an edge that is beveled itself)
 - [x] Live bevel preview
 - [x] Non-destructive bevel modifier
 - [ ] 🟡 Editable bevel after creation (partly: only when added as a modifier)
@@ -1109,10 +1109,10 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 
 ### UV generation
 
-- [ ] Automatic unwrap
+- [x] Automatic unwrap
 - [ ] Angle-based unwrap
-- [ ] Conformal unwrap
-- [ ] Smart UV projection
+- [x] Conformal unwrap
+- [x] Smart UV projection
 - [x] Planar projection
 - [x] Box projection
 - [x] Cylindrical projection
@@ -1120,8 +1120,8 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [ ] Project from view
 - [ ] Follow active quads
 - [ ] Lightmap UV generation
-- [ ] Mark seams
-- [ ] Clear seams
+- [x] Mark seams
+- [x] Clear seams
 - [ ] Generate seams from islands
 - [x] Multiple UV channels
 - [ ] Rename UV channels
@@ -1140,17 +1140,17 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [x] Scale UVs
 - [ ] Mirror UVs
 - [ ] Flip UVs
-- [ ] Stitch UVs
+- [x] Stitch UVs
 - [ ] Split UVs
 - [ ] Weld UVs
 - [ ] Pin and unpin UVs
-- [ ] Relax UVs
-- [ ] Minimize stretch
+- [x] Relax UVs
+- [x] Minimize stretch
 - [ ] Straighten UVs
 - [ ] Align UVs
 - [ ] Snap UVs
 - [x] Pack UV islands
-- [ ] Average island scale
+- [ ] 🟡 Average island scale (partly: Unwrap gives every piece its true size, but there is no button for pieces you scaled yourself)
 - [x] Adjustable packing margins
 - [ ] Texel density controls
 - [ ] Overlapping UV detection
@@ -1319,7 +1319,7 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [ ] Face normals
 - [ ] Face orientation colors
 - [ ] Sharp edge colors
-- [ ] UV seam colors
+- [x] UV seam colors
 - [ ] Crease colors
 - [ ] Bevel weight colors
 - [ ] Non-manifold highlighting
@@ -1433,7 +1433,7 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [ ] 🟡 Normal maps (partly: the picture is stored, not shown on the model)
 - [ ] 🟡 Bump maps (partly: the picture is stored, not shown on the model)
 - [ ] Displacement maps
-- [ ] ⚪ Ambient occlusion maps (not needed: PBR)
+- [x] Ambient occlusion maps
 - [x] Texture import
 - [x] Texture scaling
 - [x] Texture rotation
@@ -1467,7 +1467,7 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [ ] Edge crease values
 - [ ] Bevel weights
 - [ ] Sharp edge flags
-- [ ] Seam flags
+- [x] Seam flags
 - [ ] 🟡 Transfer mesh attributes (partly: bone weights only)
 - [ ] 🟡 Preserve attributes during editing (partly: Boolean works smoothing groups out again instead of keeping them)
 - [ ] Shape keys / Morph targets 🟡
