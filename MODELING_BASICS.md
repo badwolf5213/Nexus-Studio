@@ -59,11 +59,12 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Lathe a spline: button above the views, with squares to drag for the axis and the degrees
 - [x] Sweep: run a ready-made shape or your own drawn shape along a spline, with squares to drag for the size and angle
 - [x] Loft along a path: a surface through several drawn shapes, with squares to drag for the place, size and angle of each
-- [ ] Modifier list to click through, with collapse
+- [x] Modifier list to click through: check boxes, dragging into another order, renaming, copying, and Collapse To or Collapse All
 - [x] Mirror, Bevel, Shell and Subdivision modifiers
 - [x] Bend, Twist, Taper and Stretch: the Deform button above the views, with squares to drag for every main setting
 - [x] Symmetry: edit one half of a model and the other half follows; drag a square to move the mirror
-- [ ] Noise, FFD boxes, Edit Poly
+- [x] Noise: random bumps for ground and rocks, with squares to drag for the strength and the width of the bumps
+- [ ] FFD boxes, Edit Poly
 - [x] Tube, Pyramid, Prism, Wedge and Rounded Box primitives
 
 ## Stage 5: Finishing for virtual worlds

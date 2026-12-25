@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Bend, Twist, Taper and Stretch: the forms they make, and their handles and settings in the window."""
+"""Bend, Twist, Taper, Stretch and what they share with Noise: the forms they make, and their handles and settings in the window."""
 
 import json
 import math
@@ -49,7 +49,7 @@ class DeformTests(unittest.TestCase):
             mesh = self._deform(item, kind)
             self.assertEqual(before, mesh.vertices)
             low, _high = self._low_high(mesh)
-            np.testing.assert_allclose((0.0, 0.0, low[2]), self._settings(item)["center"], atol=1e-9)
+            np.testing.assert_allclose((0.0, 0.0, low[2] + (2.0 if kind == "noise" else 0.0)), self._settings(item)["center"], atol=1e-9)
             self.assertEqual("Z", self._settings(item)["axis"])
             self.assertEqual(NAMES[kind], self.scene.objects[item].modifiers[0]["name"])
 
@@ -446,7 +446,7 @@ class DeformWindowTests(unittest.TestCase):
             self.assertTrue(window.modifier_apply.isHidden())
             self.assertTrue(panel.handles.isChecked())
             for name, field in panel.fields.items():
-                shown = name in DEFAULTS[kind] and name not in ("upper", "lower")
+                shown = name in DEFAULTS[kind] and name not in ("upper", "lower", "roughness", "iterations")
                 self.assertEqual(shown, panel.form.isRowVisible(field), (kind, name))
             panel.fields[MAIN[kind]].setValue(0.5)
             self.assertEqual(0.5, self._values(item)[MAIN[kind]])

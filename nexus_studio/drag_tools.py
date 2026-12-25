@@ -70,6 +70,8 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
     "taper": ("Taper", "object", DEFORM_TIPS["taper"],
               "Drag the Amount square in or out. Drag the Curve square to round the sides."),
     "stretch": ("Stretch", "object", DEFORM_TIPS["stretch"], "Drag the Stretch square away from the model or toward it."),
+    "noise": ("Noise", "object", DEFORM_TIPS["noise"],
+              "Drag a Strength square away from the model. Drag the Scale square for wider or smaller bumps."),
     "mirror": ("Mirror", "object", MIRROR_TIP,
                "Drag the Offset square to move the result. Done keeps it, Cancel takes it back."),
     "symmetry": ("Symmetry", "object", SYMMETRY_TIP,

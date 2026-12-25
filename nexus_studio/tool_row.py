@@ -154,7 +154,7 @@ class ToolRow(QWidget):
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
                       for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS and tool not in MIRRORS and tool != "array"}
         self.deform = QToolButton()
-        self.deform.setToolTip("Bend, Twist, Taper or Stretch the whole model. You can change or remove it later")
+        self.deform.setToolTip("Bend, Twist, Taper, Stretch or roughen the whole model. You can change or remove it later")
         self.deform.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.deform)
         menu.setToolTipsVisible(True)
@@ -578,7 +578,7 @@ class ToolRow(QWidget):
         for made, tool in zip(self.deform.menu().actions(), DEFORMS):
             made.setChecked(tools.tool == tool)
         for made in (self.deform_axis, self.deform_limit):
-            made.setVisible(item is not None)
+            made.setVisible(item is not None and item["type"] != "noise")
         if item is not None:
             self.deform_axis.setText(f"Axis: {item['parameters']['axis']}")
             self.deform_limit.setChecked(item["parameters"]["limit"])

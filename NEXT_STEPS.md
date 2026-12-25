@@ -47,6 +47,12 @@ Finished line models are remembered up to a total number of polygons (`_Remember
 
 Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab settings in `loft_tools.py`, and the handles are the "loft" tool in `drag_tools.py`. The line is the path, and `shapes` holds copies of the picked lines, each with a place in percent, a size and an angle, always in the order of the path. Shapes with equally many hard corners are matched corner to corner; others by the way around, turned so they twist least. The polygons along the path come from `_skin` in `sweeps.py`, which Sweep uses too. Levels near a tight corner are left out, so the model does not fold there. Differences from 3ds Max: the path is always selected first (no Get Path), new shapes find their own place (start, end, then the largest gap), shapes line up by themselves, and the Scale, Twist, Teeter, Bevel and Fit curves, Contour off, and shapes moved off the path are missing.
 
+## The modifier list and Noise (2026-12-24)
+
+`modifier_list.py` is the Modifier Stack: the newest modifier on top, the object itself in the lowest row. Its index still counts from the oldest modifier, as in `SceneObject.modifiers`; its row counts from the top. `modifier_stack.collapse` makes modifiers permanent up to one of them, or all.
+
+Noise is a fifth kind in `deforms.py`, so it shares the panel, handles and pivot rules of Bend; `axis` and the limits are there but not used. The math is in `noise.py`. Differences from 3ds Max: no animation, and Strength is the most a point can move.
+
 ## Cut and Paint (2026-12-24)
 
 `cuts.py` follows a straight line on the screen from polygon to polygon (`Surface.follow`) and then divides the polygons without needing the view (`cut`); `cut_tools.py` has the clicks. A line may be continued after the view is turned, so it can run around a model. Differences from 3ds Max: the whole line is cut at once, as one undo step, when it is finished; a loose end inside a polygon is left out instead of being joined to a corner; and a closed line inside one polygon gets two extra edges, because a polygon cannot have a hole. A line that crosses itself inside one polygon is refused. Missing: QuickSlice, Slice Plane, and cutting through to the back.

@@ -74,6 +74,8 @@ from .measuring import TIP as MEASURE_TIP, MeasureTool
 from .picture_tools import TIP as PICTURES_TIP, PictureTools
 from .reference_pictures import bounds_of
 from .mirror_tools import SymmetryPanel
+from .modifier_list import ModifierActions, ModifierList
+from .modifier_stack import base_name
 from .edit_gizmos import CENTER, EditGizmos, RING, SIZE, handle_at
 from .smoothing_tools import SmoothingPanel, SmoothingTools
 from .layer_tools import LayerPanel
@@ -3639,18 +3641,11 @@ class NexusMainWindow(QMainWindow):
     def _refresh_modifier_controls(self, active):
         if not hasattr(self, "modifier_stack"):
             return
-        selected_id = self.modifier_stack.currentData()
-        blocker = QSignalBlocker(self.modifier_stack)
-        self.modifier_stack.clear()
-        if active is not None:
-            for modifier in active.modifiers:
-                label = modifier["name"] + (" (disabled)" if not modifier["enabled"] else "")
-                self.modifier_stack.addItem(label, modifier["id"])
-            restored_index = self.modifier_stack.findData(selected_id)
-            if restored_index >= 0:
-                self.modifier_stack.setCurrentIndex(restored_index)
-        self.modifier_stack.setEnabled(active is not None and self.modifier_stack.count() > 0)
-        del blocker
+        if active is None or active.group:
+            self.modifier_stack.show_object(None, [], None)
+        else:
+            self.modifier_stack.show_object(active.id, active.modifiers, base_name(self.scene, active))
+        self.modifier_collapse.setEnabled(active is not None and bool(active.modifiers))
         self._load_modifier_controls()
 
     def _selected_modifier(self):
@@ -3838,8 +3833,8 @@ class NexusMainWindow(QMainWindow):
         modifier_content = QWidget()
         modifier_layout = QVBoxLayout(modifier_content)
         modifier_layout.setContentsMargins(0, 0, 0, 0)
-        self.modifier_stack = QComboBox()
-        self.modifier_stack.setToolTip("Non-destructive modifiers on the selected object")
+        self.modifier_stack = ModifierList()
+        self.modifier_actions = ModifierActions(self)
         modifier_layout.addWidget(self.modifier_stack)
         add_row = QHBoxLayout()
         self.modifier_type = QComboBox()
@@ -3858,10 +3853,17 @@ class NexusMainWindow(QMainWindow):
         add_row.addWidget(remove_modifier)
         modifier_layout.addLayout(add_row)
         order_row = QHBoxLayout()
-        for label, delta in (("Move Up", -1), ("Move Down", 1)):
+        for label, delta in (("Up", 1), ("Down", -1)):  # the newest modifier is on top
             button = QPushButton(label)
+            button.setToolTip(f"Move the chosen modifier {label.lower()} in the list")
             button.clicked.connect(lambda checked=False, amount=delta: self.move_modifier(amount))
             order_row.addWidget(button)
+        self.modifier_collapse = QPushButton("Collapse")
+        self.modifier_collapse.setToolTip("Make modifiers permanent, so what they made can be edited")
+        collapse_menu = QMenu(self.modifier_collapse)
+        collapse_menu.aboutToShow.connect(lambda: self.modifier_actions.fill_collapse_menu(collapse_menu))
+        self.modifier_collapse.setMenu(collapse_menu)
+        order_row.addWidget(self.modifier_collapse)
         self.modifier_enabled = QCheckBox("Enabled")
         self.modifier_enabled.setChecked(True)
         self.modifier_enabled.toggled.connect(self.apply_modifier_parameters)

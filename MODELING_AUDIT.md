@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 544 |
+| Done | 551 |
 | 🟡 Partly | 113 |
 | 🟠 Wrong | 0 |
-| Missing | 749 |
+| Missing | 742 |
 | ⚪ Not needed | 7 |
 | Total | 1413 |
 
@@ -655,7 +655,7 @@ A functioning extrusion system needs more than a single Extrude button.
 - [ ] 🟡 Smooth (partly: only in the clothing fit tools)
 - [x] Relax
 - [ ] Randomize
-- [ ] Noise displacement
+- [x] Noise displacement
 - [ ] Texture displacement
 - [ ] Lattice deformation
 - [ ] Curve deformation
@@ -762,18 +762,18 @@ This should be a core architectural feature of Nexus Studio if professional mode
 - [x] Add modifier
 - [x] Remove modifier
 - [x] Reorder modifiers
-- [ ] Duplicate modifier
-- [ ] Rename modifier
+- [x] Duplicate modifier
+- [x] Rename modifier
 - [x] Enable / Disable modifier
 - [ ] 🟡 Toggle viewport visibility (partly: same switch as on/off)
 - [ ] Toggle render visibility
 - [ ] Display modifier in edit mode
 - [ ] Edit cage display
-- [ ] Apply modifier
-- [ ] Apply all modifiers
+- [x] Apply modifier
+- [x] Apply all modifiers
 - [ ] Copy modifiers between objects
 - [ ] Link modifier settings
-- [ ] Collapse modifier stack
+- [x] Collapse modifier stack
 - [ ] Save modifier presets
 - [ ] 🟡 Live parameter updates (partly: after pressing Apply Modifier Settings)
 - [x] Undo modifier changes
@@ -797,7 +797,7 @@ This should be a core architectural feature of Nexus Studio if professional mode
 - [ ] Corrective Smooth
 - [ ] Laplacian Smooth
 - [ ] Shrinkwrap
-- [ ] Simple Deform
+- [x] Simple Deform
 - [ ] Displace
 - [ ] Curve
 - [ ] Lattice
@@ -1798,7 +1798,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 32 | Apply transformations | 🔴 | ❌ Missing |
 | 33 | Negative scale normal correction | 🔴 | ✅ Done |
 | 34 | Live mirror with center clipping | 🔴 | 🟡 Partly: a modifier that joins the middle, no clipping |
-| 35 | Non-destructive modifier stack | 🟠 | 🟡 Partly: 4 modifiers, no collapse |
+| 35 | Non-destructive modifier stack | 🟠 | 🟡 Partly: a list to click through with collapse; no Edit Poly or FFD yet |
 | 36 | Non-destructive Boolean operations | 🟠 | ❌ Missing |
 | 37 | Edge creasing | 🟠 | ❌ Missing |
 | 38 | Weighted normals | 🟠 | ❌ Missing |

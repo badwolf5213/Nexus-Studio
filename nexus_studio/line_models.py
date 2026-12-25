@@ -687,18 +687,21 @@ def _aligned(obj, direction, align) -> list[float]:
     return (middle + across * (place - middle @ across)).tolist()
 
 
-def to_editable_poly(scene, object_id: str) -> None:
-    """Keep the surface an object shows and drop the line and modifiers it came from."""
+def to_editable_poly(scene, object_id: str, trial=None) -> None:
+    """Keep the surface an object shows and drop the line and modifiers it came from.
+
+    ``trial`` is the same object with only some of its modifiers, when the others are to stay.
+    """
     from .scene import SceneError
     obj = scene._object(object_id)
     if obj.group:
         raise SceneError("Open the group and select an object in it first")
-    if is_flat(obj):
+    if is_flat(trial or obj):
         raise SceneError(f"{obj.name} is a line and has no surface. Use Extrude on it first")
     if obj.modifiers and (obj.skin_binding is not None or obj.unresolved_skin is not None
                           or obj.collada_skin_controller is not None or obj.cloth_settings is not None):
         raise SceneError(f"{obj.name} is attached to a skeleton or is cloth, which its modifiers would break")
-    obj.mesh = obj.shown_mesh()
+    obj.mesh = (trial or obj).shown_mesh()
     obj.modifiers, obj.spline, obj.shape = [], None, None
     if scene.component_object_id == object_id:
         scene.set_object_selection(list(scene.selected_object_ids), scene.active_object_id)

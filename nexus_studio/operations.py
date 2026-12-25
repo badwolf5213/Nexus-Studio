@@ -1082,6 +1082,10 @@ class OperationEngine:
             line_models.to_editable_poly(scene, args["object_id"])
             return (), {"object_id": args["object_id"], "polygons": len(scene.objects[args["object_id"]].mesh.faces)}
 
+        def collapse_modifiers(scene: Scene, args: Mapping[str, Any]):
+            from .modifier_stack import collapse
+            return (), {"object_id": args["object_id"], "collapsed": collapse(scene, **args)}
+
         def set_spline_steps(scene: Scene, args: Mapping[str, Any]):
             splines.set_steps(scene, args["object_id"], args["steps"])
             return (), {"object_id": args["object_id"], "steps": args["steps"]}
@@ -2178,6 +2182,7 @@ class OperationEngine:
             ("array_objects", {"object_ids", "kind"},
              {"directions", *(name for values in arrays.DEFAULTS.values() for name in values)}, array_objects, ()),
             ("convert_to_editable_poly", {"object_id"}, set(), convert_to_editable_poly, ("object_id",)),
+            ("collapse_modifiers", {"object_id"}, {"modifier_id"}, collapse_modifiers, ("object_id",)),
             ("set_shape", {"object_id", "settings"}, set(), set_shape, ("object_id",)),
             ("set_smoothing", {"object_ids", "mode"}, {"angle", "face_indices"}, set_smoothing, ()),
             ("toggle_smoothing_group", {"object_id", "face_indices", "group", "on"}, set(),

@@ -1,5 +1,15 @@
 # Test results
 
+## Modifier list and Noise (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,161 run, 1,161 passed, 0 failed, 0 skipped**. 14 tests are new, in `test_modifier_list.py` and `test_noise.py`.
+- Collapse To and Collapse All on models and lines, undo, and refused changes. The model keeps exactly the same points.
+- Simulated clicking through the list, check boxes, renaming, dragging, the right-click menu and the Up and Down buttons.
+- Noise: smooth, repeatable, within its strength, closed models stay closed, and it follows a pivot that moves, turns or changes size. Simulated drags of its squares and its settings in the Modify tab.
+- The list was checked by eye in a hidden picture.
+
+Nobody has tried these in the running app yet.
+
 ## Cut and Paint (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,147 run, 1,147 passed, 0 failed, 0 skipped**. 26 tests are new, in `test_cuts.py` and `test_painting.py`.

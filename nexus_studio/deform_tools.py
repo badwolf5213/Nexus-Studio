@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Bend, Twist, Taper and Stretch in the window: their handles in the views and settings in the Modify tab."""
+"""Bend, Twist, Taper, Stretch and Noise in the window: their handles in the views and settings in the Modify tab."""
 
 from __future__ import annotations
 
@@ -8,22 +8,24 @@ import math
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox, QWidget,
 )
 
-from .deforms import DEFAULTS, EFFECTS, Gizmo, MAIN, NAMES, RANGES, across_names, find, points_before, rows
+from .deforms import COUNTS, DEFAULTS, EFFECTS, Gizmo, MAIN, NAMES, RANGES, STRENGTHS, across_names, find, points_before, rows
 from .line_models import is_flat
 from .loft_tools import nearest_place
 from .shape_drawing import _size
 from .viewport_render import _transform_point, object_world_matrix, project_world_point
 
 WORDS = {"angle": "Angle", "direction": "Direction", "bias": "Bias", "amount": "Amount", "curve": "Curve",
-         "stretch": "Stretch", "amplify": "Amplify", "center": "Center", "upper": "Upper Limit", "lower": "Lower Limit"}
+         "stretch": "Stretch", "amplify": "Amplify", "center": "Center", "upper": "Upper Limit", "lower": "Lower Limit",
+         "strength_x": "Strength X", "strength_y": "Strength Y", "strength_z": "Strength Z", "scale": "Scale"}
 TIPS = {"bend": "Curve the model, for arches, pipes and curved walls",
         "twist": "Turn one end against the other, for columns, ropes and drills",
         "taper": "Make one end narrower or wider, for table legs, lampshades and spikes",
-        "stretch": "Pull the model longer while its middle gets thinner, or squash it"}
-_LENGTHS = ("center", "upper", "lower")
+        "stretch": "Pull the model longer while its middle gets thinner, or squash it",
+        "noise": "Make a smooth surface uneven, for ground, rocks, water and old wood"}
+_LENGTHS = ("center", "upper", "lower", "scale", *STRENGTHS)
 _DEGREES = ("angle", "direction")
 # How far the mouse can take a value, and how much of that is looked at around the present one
 _DRAGS = {"angle": (-720.0, 720.0, 90.0), "direction": (-360.0, 360.0, 90.0),
@@ -69,12 +71,22 @@ class DeformHandles:
             return False
         item = find(self.window.scene.objects[obj.id], kind)
         self.choose(item["id"])
-        if kind in ("bend", "twist") and rows(self.window.scene.objects[obj.id], item) < 4:
+        if self.few(self.window.scene.objects[obj.id], item):
             self.window.statusBar().showMessage(self.few_rows(kind), 12000)
         return True
 
     @staticmethod
+    def few(obj, item) -> bool:
+        """Whether the model has too few points to show what this one does."""
+        if item["type"] == "noise":
+            return len(points_before(obj, item["id"])) < 60
+        return item["type"] in ("bend", "twist") and rows(obj, item) < 4
+
+    @staticmethod
     def few_rows(kind: str) -> str:
+        if kind == "noise":
+            return ("This model has few points, so Noise only moves its corners. Raise its Segments in the Modify tab, or "
+                    "add Subdivision below Noise.")
         return (f"This model has few rows of points along the axis, so {NAMES[kind]} looks angular. Raise its Segments in "
                 "the Modify tab, or add rows with Connect.")
 
@@ -123,7 +135,10 @@ class DeformHandles:
 
     def _range(self, drag) -> tuple[float, float, float]:
         name, gizmo = drag["name"], drag["gizmo"]
-        if name in _LENGTHS:
+        if gizmo.kind == "noise":
+            size = max(1e-3, float((gizmo.high - gizmo.low).max()))
+            low, high, window = (0.005 * size, 4.0 * size, size) if name == "scale" else (-2.0 * size, 2.0 * size, size)
+        elif name in _LENGTHS:
             low, high = gizmo._box(gizmo.settings)
             low, high = min(0.0, float(low[2])), max(0.0, float(high[2]))
             window = high - low
@@ -185,6 +200,8 @@ class DeformHandles:
         if name in _DEGREES:
             step = window.angle_step.value() if window.angle_snap.isChecked() else 1.0
             return round(found / step) * step
+        if drag["gizmo"].kind == "noise":  # the grid is much too coarse for bumps
+            return min(high, max(low, round(found, 4)))
         if name in _LENGTHS:
             return min(high, max(low, window.snapping.step(found) if window.snap_toggle.isChecked() else found))
         return round(found, 2)
@@ -237,6 +254,14 @@ _FIELDS = (
     ("curve", "Curve", "Above zero makes the sides bulge out, below zero pulls them in"),
     ("stretch", "Stretch", "How much longer the model gets. 1 is twice as long; below zero squashes it"),
     ("amplify", "Amplify", "How much the middle gets thinner or thicker while you stretch"),
+    ("strength_x", "Strength X", "How far points move sideways, to both sides"),
+    ("strength_y", "Strength Y", "How far points move forward and back"),
+    ("strength_z", "Strength Z", "How far points move up and down. Use only this one for ground and water"),
+    ("scale", "Scale", "How wide the bumps are. Smaller makes more of them"),
+    ("seed", "Seed", "Another number gives other bumps of the same kind"),
+    ("fractal", "Fractal", "Add smaller bumps on top of the large ones, for rocks and mountains"),
+    ("roughness", "Roughness", "How strong the small bumps are. 0 is smooth and 1 is rough"),
+    ("iterations", "Iterations", "How many sizes of bumps lie on top of each other"),
 )
 _ENDS = (("min", "Min", "Put the center at the low end of the axis"),
          ("center", "Center", "Put the center in the middle of the model"),
@@ -256,8 +281,26 @@ class DeformPanel(QWidget):
         self.handles.setToolTip("Show orange squares in the views, to drag instead of typing")
         self.handles.clicked.connect(lambda _checked=False: self._toggle())
         form.addRow(self.handles)
-        self.fields = {}
+        self.fields, self.labels = {}, {}
         for name, label, tip in _FIELDS:
+            if name == "fractal":
+                self.fractal = QCheckBox(label)
+                self.fractal.setToolTip(tip)
+                self.fractal.toggled.connect(lambda on: self._change(fractal=on))
+                form.addRow(self.fractal)
+                continue
+            if name in COUNTS:
+                field = QSpinBox()
+                field.setRange(*RANGES[name])
+                field.setToolTip(tip)
+                self._add(name, label, field)
+                continue
+            if name in _LENGTHS:
+                field = window._number(0.0, -100_000_000.0 if name in STRENGTHS else 0.0, 100_000_000.0)
+                field.setToolTip(tip)
+                self.labels[name] = QLabel()
+                self._add(name, self.labels[name], field)
+                continue
             field = QDoubleSpinBox()
             field.setRange(*RANGES[name])
             field.setDecimals(1 if name in (*_DEGREES, "bias") else 2)
@@ -277,7 +320,7 @@ class DeformPanel(QWidget):
         self.symmetry.setToolTip("Do the same on both sides of the center")
         self.symmetry.toggled.connect(lambda on: self._change(symmetry=on))
         form.addRow(self.symmetry)
-        ends = QHBoxLayout()
+        ends = self.ends = QHBoxLayout()
         for name, label, tip in _ENDS:
             made = QPushButton(label)
             made.setToolTip(f"{tip}. The center is the part that stays where it is")
@@ -288,7 +331,6 @@ class DeformPanel(QWidget):
         self.limit.setToolTip("Change only the part between two limits. The rest follows without changing its form")
         self.limit.toggled.connect(lambda on: self._change(limit=on))
         form.addRow(self.limit)
-        self.labels = {}
         for name, tip in (("upper", "Where the change stops above the center"),
                           ("lower", "Where the change stops below the center. This is zero or less")):
             field = window._number(0.0, -100_000_000.0 if name == "lower" else 0.0, 0.0 if name == "lower" else 100_000_000.0)
@@ -301,7 +343,8 @@ class DeformPanel(QWidget):
 
     def _add(self, name: str, label, field):
         field.setKeyboardTracking(False)
-        field.valueChanged.connect(lambda value, setting=name: self._change(**{setting: value * self._factor(setting)}))
+        field.valueChanged.connect(lambda value, setting=name: self._change(
+            **{setting: value if setting in COUNTS else value * self._factor(setting)}))
         self.fields[name] = field
         self.form.addRow(label, field)
 
@@ -329,12 +372,18 @@ class DeformPanel(QWidget):
         try:
             self.handles.setChecked(self.window.drag_tools.tool == kind)
             for name, field in self.fields.items():
-                shown = name in settings and (name not in ("upper", "lower") or settings["limit"])
+                shown = (name in settings and (name not in ("upper", "lower") or settings["limit"])
+                         and (name not in ("roughness", "iterations") or settings["fractal"]))
                 self.form.setRowVisible(field, shown)
                 if shown:
-                    field.setValue(settings[name] / self._factor(name))
+                    field.setValue(settings[name] if name in COUNTS else settings[name] / self._factor(name))
             for name, label in self.labels.items():
                 label.setText(f"{WORDS[name]} ({self.window.display_unit})")
+            noisy = kind == "noise"
+            for row in (self.axis, self.ends, self.limit):
+                self.form.setRowVisible(row, not noisy)
+            self.form.setRowVisible(self.fractal, noisy)
+            self.fractal.setChecked(bool(settings.get("fractal")))
             self.axis.setCurrentText(settings["axis"])
             self.form.setRowVisible(self.effect, kind == "taper")
             self.form.setRowVisible(self.symmetry, kind == "taper")
@@ -347,7 +396,7 @@ class DeformPanel(QWidget):
             self.limit.setChecked(settings["limit"])
             gizmo = self.window.drag_tools.deforms.gizmo(obj, item)
             flat = not gizmo.names()
-            few = kind in ("bend", "twist") and settings[MAIN[kind]] and rows(obj, item) < 4
+            few = any(settings[name] for name in (STRENGTHS if noisy else (MAIN[kind],))) and DeformHandles.few(obj, item)
             self.note.setText("The model is flat along this axis, so nothing changes. Choose another Axis." if flat else
                               DeformHandles.few_rows(kind) if few else "")
             self.form.setRowVisible(self.note, bool(flat or few))

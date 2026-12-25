@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The Bend, Twist, Taper and Stretch modifiers of 3ds Max: their math, settings and handle places.
+"""The Bend, Twist, Taper, Stretch and Noise modifiers of 3ds Max: their math, settings and handle places.
 
 Each works in a frame of its own: ``center`` is a spot in the object's space, ``axis`` says which of
 the frame's directions the modifier runs along, and ``turn`` holds these directions as rows. ``turn``
@@ -15,11 +15,13 @@ import uuid
 
 import numpy as np
 
+from .noise import bumps, start_scale
+
 MOST = 100_000.0
 MAX_ANGLE = 3600.0
 LEAST = 1e-6  # a model shorter than this along the axis cannot be changed, in meters
 THIN = 0.001  # Taper stops here, because polygons squeezed into one point have no direction
-NAMES = {"bend": "Bend", "twist": "Twist", "taper": "Taper", "stretch": "Stretch"}
+NAMES = {"bend": "Bend", "twist": "Twist", "taper": "Taper", "stretch": "Stretch", "noise": "Noise"}
 _FRAME = {"axis": "Z", "center": [0.0, 0.0, 0.0], "turn": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
           "limit": False, "upper": 0.0, "lower": 0.0}
 DEFAULTS = {
@@ -27,11 +29,18 @@ DEFAULTS = {
     "twist": {"angle": 0.0, "bias": 0.0, **_FRAME},
     "taper": {"amount": 0.0, "curve": 0.0, "effect": "both", "symmetry": False, **_FRAME},
     "stretch": {"stretch": 0.0, "amplify": 0.0, **_FRAME},
+    # always along X, Y and Z, so it has no use for axis and limits
+    "noise": {"strength_x": 0.0, "strength_y": 0.0, "strength_z": 0.0, "scale": 1.0, "seed": 0, "fractal": False,
+              "roughness": 0.0, "iterations": 6, **_FRAME},
 }
 RANGES = {"angle": (-MAX_ANGLE, MAX_ANGLE), "direction": (-MAX_ANGLE, MAX_ANGLE), "bias": (-100.0, 100.0),
           "amount": (-10.0, 10.0), "curve": (-10.0, 10.0), "stretch": (-10.0, 10.0), "amplify": (-10.0, 10.0),
-          "upper": (0.0, MOST), "lower": (-MOST, 0.0)}
-MAIN = {"bend": "angle", "twist": "angle", "taper": "amount", "stretch": "stretch"}
+          "upper": (0.0, MOST), "lower": (-MOST, 0.0),
+          "strength_x": (-MOST, MOST), "strength_y": (-MOST, MOST), "strength_z": (-MOST, MOST), "scale": (LEAST, MOST),
+          "seed": (0, 999_999), "roughness": (0.0, 1.0), "iterations": (1, 10)}
+MAIN = {"bend": "angle", "twist": "angle", "taper": "amount", "stretch": "stretch", "noise": "strength_z"}
+STRENGTHS = ("strength_x", "strength_y", "strength_z")
+COUNTS = ("seed", "iterations")
 EFFECTS = ("both", "first", "second")
 _ORDER = {"X": (1, 2, 0), "Y": (2, 0, 1), "Z": (0, 1, 2)}  # which directions are u, v and w
 
@@ -51,8 +60,10 @@ def settings_problem(kind: str, values) -> str | None:
 
     for name, (low, high) in RANGES.items():
         if name in values and not (number(values[name]) and low <= values[name] <= high):
-            label = {"upper": "Upper Limit", "lower": "Lower Limit"}.get(name, name.capitalize())
+            label = {"upper": "Upper Limit", "lower": "Lower Limit"}.get(name, name.replace("_", " ").title())
             return f"{NAMES[kind]}: {label} must be from {low:,.0f} to {high:,.0f}"
+    if any(name in values and type(values[name]) is not int for name in COUNTS):
+        return "Noise: Seed and Iterations must be whole numbers"
     if values["axis"] not in _ORDER:
         return f"The {NAMES[kind]} axis must be X, Y or Z"
     if not spot(values["center"]) or max(map(abs, values["center"])) > MOST * 100.0:
@@ -61,8 +72,8 @@ def settings_problem(kind: str, values) -> str | None:
     if (not isinstance(turn, (list, tuple)) or len(turn) != 3 or not all(map(spot, turn))
             or np.abs(np.array(turn) @ np.array(turn).T - np.eye(3)).max() > 1e-6):
         return f"The {NAMES[kind]} directions must stand square to each other"
-    if any(type(values[name]) is not bool for name in ("limit", "symmetry") if name in values):
-        return "Limit Effect and Symmetry must be on or off"
+    if any(type(values[name]) is not bool for name in ("limit", "symmetry", "fractal") if name in values):
+        return "Limit Effect, Symmetry and Fractal must be on or off"
     if values.get("effect", "both") not in EFFECTS:
         return "The Taper effect must be both, first or second"
     return None
@@ -97,6 +108,8 @@ def _reach(settings, low: float, high: float) -> tuple[float, float]:
 
 def _changed(kind: str, settings, spots, low: float, high: float) -> np.ndarray:
     """Move (u, v, w) spots of a model that runs from ``low`` to ``high`` along the axis."""
+    if kind == "noise":
+        return bumps(spots, settings)
     start, end = _reach(settings, low, high)
     size = end - start
     if size < LEAST or not len(spots):
@@ -150,8 +163,9 @@ def deformed(vertices, kind: str, settings) -> list[tuple[float, float, float]]:
     spots = _inside(vertices, settings)
     low, high = float(spots[:, 2].min()), float(spots[:, 2].max())
     start, end = _reach(settings, low, high)
-    still = {"bend": ("angle",), "twist": ("angle",), "taper": ("amount", "curve"), "stretch": ("stretch",)}[kind]
-    if end - start < LEAST or not any(settings[name] for name in still):
+    still = {"bend": ("angle",), "twist": ("angle",), "taper": ("amount", "curve"), "stretch": ("stretch",),
+             "noise": STRENGTHS}[kind]
+    if kind != "noise" and end - start < LEAST or not any(settings[name] for name in still):
         return list(vertices)  # exactly as it was
     return list(map(tuple, _outside(_changed(kind, settings, spots, low, high), settings).tolist()))
 
@@ -165,7 +179,7 @@ def moved(settings, shift) -> dict:
     result = {**settings, "turn": turn.tolist(),
               "center": (matrix[:3, :3] @ np.array(settings["center"], dtype=float) + matrix[:3, 3]).tolist()}
     if abs(size - 1.0) > 1e-12:
-        result.update(upper=settings["upper"] * size, lower=settings["lower"] * size)
+        result.update({name: settings[name] * size for name in ("upper", "lower", "scale", *STRENGTHS) if name in settings})
     return result
 
 
@@ -208,7 +222,7 @@ def deform_object(scene, object_id: str, kind: str, modifier_id: str | None = No
     from .scene import SceneError
     obj = scene._object(object_id)
     if kind not in DEFAULTS:
-        raise SceneError("Choose bend, twist, taper or stretch")
+        raise SceneError("Choose bend, twist, taper, stretch or noise")
     name = NAMES[kind]
     if obj.group:
         raise SceneError(f"Open the group and select an object in it first. {name} works on one object")
@@ -235,6 +249,9 @@ def deform_object(scene, object_id: str, kind: str, modifier_id: str | None = No
         if values["axis"] not in _ORDER:
             raise SceneError(f"The {name} axis must be X, Y or Z")
         values["turn"] = [list(row) for row in _FRAME["turn"]]  # what the user means is the object's own direction
+    elif old is None and kind == "noise":
+        if "scale" not in settings:
+            values["scale"] = start_scale(float(np.ptp(points, axis=0).max()))
     elif old is None:  # upright, or along the longest side of something flat
         spread = np.ptp(points, axis=0)
         if spread[2] < LEAST:
@@ -242,7 +259,7 @@ def deform_object(scene, object_id: str, kind: str, modifier_id: str | None = No
             if values["axis"] == "X" and "direction" in values and "direction" not in settings:
                 values["direction"] = 90.0  # out of the sheet instead of along it
     if "center" not in settings and (old is None or align or "axis" in settings):
-        values["center"] = _placed(points, values, align or "min")
+        values["center"] = _placed(points, values, align or ("center" if kind == "noise" else "min"))
     wrong = settings_problem(kind, values)
     if wrong:
         raise SceneError(wrong)
@@ -279,6 +296,8 @@ class Gizmo:
 
     def names(self) -> list[str]:
         """The settings that have a handle now."""
+        if self.kind == "noise":
+            return [*STRENGTHS, "scale"]
         if self.high[2] - self.low[2] < LEAST:
             return []
         found = {"bend": ["angle", "direction"], "twist": ["angle"], "taper": ["amount", "curve"],
@@ -293,6 +312,14 @@ class Gizmo:
         if value is not None:
             settings[name] = value
         low, high = self._box(settings)
+        if self.kind == "noise":  # an arrow's length out of each side, and Scale along a slanted line from the middle
+            out = (low + high) / 2.0
+            if name == "scale":
+                out += settings["scale"] * np.array([math.sqrt(0.5), -math.sqrt(0.5), 0.0])
+            else:
+                index = STRENGTHS.index(name)
+                out[index] = high[index] + settings[name]
+            return tuple(_outside([out.tolist()], settings)[0].tolist())
         start, end = _reach(settings, float(low[2]), float(high[2]))
         far = end if abs(end) >= abs(start) - 1e-9 else start  # the end that moves most
         middle = (low + high) / 2.0
@@ -317,7 +344,7 @@ class Gizmo:
         """Lines that show the box around the model the way the modifier bends it, like the gizmo of 3ds Max."""
         low, high = self._box(self.settings)
         ends = float(low[2]), float(high[2])
-        if ends[1] - ends[0] < LEAST:
+        if ends[1] - ends[0] < LEAST or self.kind == "noise":
             return []
         corners = [(low[0], low[1]), (high[0], low[1]), (high[0], high[1]), (low[0], high[1])]
         lines = [[(u, v, w) for w in np.linspace(*ends, 25)] for u, v in corners]
