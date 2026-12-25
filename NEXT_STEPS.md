@@ -69,6 +69,18 @@ Openings are rectangles. Walls are upright and equally high everywhere. Two wall
 
 Not there yet: round-topped openings, and joining separate walls.
 
+## FBX (2026-12-25)
+
+`fbx_file.py` reads and writes the file itself (binary and text to read, binary FBX 2014 to write). `fbx_import.py` and `fbx_export.py` give it meaning, and `fbx_options.py` is the FBX Export window. Autodesk's own library is not used, because its license does not fit the GPL. Files older than version 7.0 are refused with a hint to the free Autodesk converter.
+
+On import, an empty helper that holds two or more models becomes a closed group; other helpers vanish and their models keep their place. Sizes of 100 or 0.01 that only come from other units are built into the points. Avatar skeletons that say centimeters but were made in meters are recognized by the distance from pelvis to head and corrected, with a notice. Pictures are taken from the file or from its folder, never from elsewhere on the computer.
+
+On export, moving bones get a key on every frame, because programs disagree about how to turn a bone between two keys. Models on a skeleton are written at rest.
+
+`tests/standalone/references/fbx` holds two small files made with Blender and where Blender had every point.
+
+Not there yet: cameras, lights, morph targets, vertex colors, lines, picture tiling, and the animation of objects and of bone sizes.
+
 ## Roofs (2026-12-25)
 
 Roof is the seventh first modifier of a line, for closed lines. `roof_lines.py` finds the ridges, hips and valleys for any outline (the straight skeleton), `roofs.py` makes the closed pieces and links a roof to its wall, and `roof_tools.py` has the box in the Create tab, the squares and the Roof settings. No Qt in the first two.
@@ -285,7 +297,7 @@ The latest source increment adds profile-aware Classic/Bento/Fitted/OpenSim DAE 
 3. **Complete external rigged-mesh acceptance when authorized.** Independent `pycollada` parsing now covers the real Nexus_Rig_03 `Ruth2v4Body` Fitted DAE and preserves its weighted collision-volume palette; profile preflight reports shape-effect coverage and the unsupported surface-morph boundary. The remaining evidence gap is actual playback/deformation in Second Life/OpenSim (and grid-specific OpenSim behavior), which cannot be inferred from structural parsing. Viewer/grid checks still require authorization.
 4. **Real acceptance.** Run desktop Avatar UI review and an authorized target viewer/grid DAE deformation check. Offscreen tests do not establish visual or in-world behavior.
 
-Continue afterward with FBX, MAX, Maya Binary, STEP and USD backends, plus the known Blender feature-fidelity gaps. Keep original source attachments as recovery only, not as functional support claims.
+Continue afterward with MAX, Maya Binary, STEP and USD backends, plus the known Blender feature-fidelity gaps. Keep original source attachments as recovery only, not as functional support claims.
 
 ## COLLADA bind override next step
 

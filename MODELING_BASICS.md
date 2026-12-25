@@ -78,4 +78,4 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Walls, doors and windows: draw a room, then click doors and windows onto it. The wall opens by itself
 - [x] Stairs and railings: straight, L-shaped, U-shaped and spiral stairs, and railings along a line or a staircase
 - [x] Roofs: gable, hip, shed and flat. Click a room and the roof fits it and follows it
-- [ ] FBX import and export
+- [x] FBX import and export, for 3ds Max, Maya, Blender and Unity: models, groups, pictures, skeletons, weights and bone animation

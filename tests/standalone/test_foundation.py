@@ -5448,7 +5448,7 @@ class UniversalStandaloneImportTests(unittest.TestCase):
         scene = Scene()
         before = set(scene.objects)
         with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "model.fbx"
+            path = Path(directory) / "model.max"
             with self.assertRaisesRegex(UniversalImportError, "not implemented"):
                 import_asset(path, scene)
         self.assertEqual(before, set(scene.objects))

@@ -14,8 +14,8 @@ This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The f
 | Projects and recovery | `.nexus` files, undo and redo, automatic recovery, protected parts | Version timeline, named snapshots, comparisons |
 | Modeling | Primitives, lines and curves, mesh editing, smoothing groups, booleans, bevel and other modifiers, 3D text, cloth drape, garment cloth fitting | More modifiers and spline tools; see `MODELING_BASICS.md` |
 | UVs and materials | UV editor, projections, unwrap with seams, relax, stitch, island packing, AO maps, five classic map types | Baked highlights |
-| Import | BLEND, DAE, glTF/GLB, OBJ, STL, 3DS, Maya ASCII, each with limits | FBX, MAX, Maya binary, STEP, USD |
-| Export | DAE (static and rigged), OBJ, STL, BVH, `.anim` | FBX; `.anim` has not been tried in a viewer |
+| Import | FBX, BLEND, DAE, glTF/GLB, OBJ, STL, 3DS, Maya ASCII, each with limits | MAX, Maya binary, STEP, USD |
+| Export | FBX, DAE (static and rigged), OBJ, STL, BVH, `.anim` | `.anim` has not been tried in a viewer |
 | Rigging and animation | Weight painting and transfer, ready-made Ruth2 v4 and Roth2 v2 weights by garment, rig profiles, keyframes | Avastar bind pose and joint offsets |
 | Avatar and clothing | Shape sliders, reference avatar preview, fit diagnostics and previews with measurements | Trying it on real garments, morphs on your own meshes, posed-pose fitting |
 | Live Mesh | Static meshes with diffuse textures to Aurora Viewer | Rigged meshes, other map types, broader Viewer testing |
@@ -95,7 +95,8 @@ The tools a 3ds Max user expects, in five stages. The full checklist is in `MODE
 - [ ] Performance Analyzer: triangles, textures, LOD, physics
 - [ ] OAR and IAR import and export
 - [ ] Live Mesh for rigged meshes and more map types
-- [ ] FBX first, then MAX, for 3ds Max migration
+- [x] FBX, for 3ds Max migration
+- [ ] MAX files
 - [ ] Maya binary, STEP and USD later
 
 **Done when:** one of your existing builds moves from 3ds Max through Nexus into your grid and looks right.

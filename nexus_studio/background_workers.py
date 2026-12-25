@@ -21,6 +21,7 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
 from .alice_service import AliceService, ChatGPTWorkspaceProvider, redact_error
 from .auto_recovery import AutoRecoveryStore
 from .collada_export import export_collada
+from .fbx_export import export_fbx
 from .live_mesh import LiveMeshError, build_snapshot
 from .obj_io import export_obj
 from .operations import OperationEngine
@@ -210,6 +211,7 @@ class _ExportWorker(QRunnable):
         self.media_types = media_types
         self.target_profile = target_profile
         self.with_versions = False  # also write the LOD and physics files
+        self.fbx_options = {}  # embed, animation, triangulate and up_axis, see fbx_options.py
         self.cancel_event = threading.Event()
         self.signals = _ExportSignals()
         self.signals.completed.connect(receiver)
@@ -283,6 +285,13 @@ class _ExportWorker(QRunnable):
                             cancel_event=self.cancel_event,
                             progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
                         )
+                elif self.extension == "fbx":
+                    export_fbx(
+                        staged_target, self.scene, self.object_ids, assets=self.assets,
+                        media_types=self.media_types, cancel_event=self.cancel_event,
+                        progress=lambda done, total, phase: self.signals.progress.emit(self, done, total, phase),
+                        **self.fbx_options,
+                    )
                 else:
                     exporter = {"obj": export_obj, "stl": export_stl}[self.extension]
                     exporter(

@@ -1,5 +1,17 @@
 # Test results
 
+## FBX (2026-12-25)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,325 run, 1,325 passed, 0 failed, 0 skipped**. 25 tests are new, in `test_fbx.py`.
+- Models, places, groups, links, smoothing groups, materials, pictures, weights and bone animation come back the same after export and import, with either up axis.
+- Blender 4.2 and the Autodesk FBX Converter 2013.3 both read files made by Nexus: shapes, materials, pictures and an animated Ruth2 body within 0.000001 m. These checks ran outside the suite.
+- Files made by Blender, and the same files saved again by the Autodesk converter as binary and as text, were read by Nexus within 0.0000014 m, animation included. Exception: with Blender's experimental "Apply Transform" option one skewed model lands elsewhere; Blender reads that file the same way.
+- Three real avatar files were read: Ruth_Bones.fbx (17 models, 128 bones) and two Second Life skeletons that were stored in the wrong units. The Ruth2 body matches its DAE version within 0.000005 m.
+- Damaged, cut-off and too old files are refused, cancelling leaves nothing behind, and pictures outside the folder of the file are not opened.
+- In a hidden window: the menu entry, the button, the FBX Export window, export, import and undo.
+
+Nobody has tried this in the running app, in 3ds Max, Maya or Unity, in a Viewer or in-world.
+
 ## Roofs (2026-12-25)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,300 run, 1,300 passed, 0 failed, 0 skipped**. 17 tests are new, in `test_roofs.py`.

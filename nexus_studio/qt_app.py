@@ -134,6 +134,7 @@ from .viewer_morphs import (
 from .viewer_skinning import SKINNED_REFERENCE_PREVIEW_MESHES
 from .scene_project import load_scene_project, save_scene_project
 from .source_documents import SourceDocument
+from .fbx_options import FbxOptions
 from .skeleton_import import SkeletonImportError, import_skeleton_file
 from .live_mesh import LiveMeshClient, LiveMeshError, capture_snapshot_source
 from .text_geometry import create_text_mesh
@@ -5117,8 +5118,8 @@ class NexusMainWindow(QMainWindow):
         create_form.addRow(avatar_button)
         import_skeleton_button = QPushButton("Import Skeleton…")
         import_skeleton_button.setToolTip(
-            "Import a joint hierarchy from Blender (.blend), Maya ASCII (.ma), or COLLADA (.dae). "
-            "This imports bone rest data, not mesh weights or animation. OBJ has no skeleton; .max and .fbx are not yet supported."
+            "Import a joint hierarchy from FBX (.fbx), Blender (.blend), Maya ASCII (.ma), or COLLADA (.dae). "
+            "This imports bone rest data, not mesh weights or animation. OBJ has no skeleton; .max files are not supported; export them from 3ds Max as FBX."
         )
         import_skeleton_button.clicked.connect(self.import_avatar_skeleton)
         create_form.addRow(import_skeleton_button)
@@ -7944,7 +7945,7 @@ class NexusMainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(
             self, "Import Skeleton",
             str(self.settings.value("standalone/last_project_directory", str(Path.home())) or Path.home()),
-            "Skeleton files (*.blend *.dae *.ma);;Blender armature (*.blend);;COLLADA skeleton (*.dae);;Maya ASCII skeleton (*.ma)",
+            "Skeleton files (*.fbx *.blend *.dae *.ma);;FBX skeleton (*.fbx);;Blender armature (*.blend);;COLLADA skeleton (*.dae);;Maya ASCII skeleton (*.ma)",
         )
         if not path:
             return None
@@ -8555,6 +8556,7 @@ class NexusMainWindow(QMainWindow):
         interchange_layout = QVBoxLayout(interchange_group)
         for label, callback in (("Import Model…", self.import_model),
                                 ("Export OpenSim COLLADA (.dae)…", lambda: self.export_model("dae")),
+                                ("Export Selected FBX…", lambda: self.export_model("fbx")),
                                 ("Export Selected OBJ…", lambda: self.export_model("obj")),
                                 ("Export Selected STL…", lambda: self.export_model("stl")),
                                 ("Create Recovery Checkpoint…", self.write_checkpoint)):
@@ -8610,8 +8612,8 @@ class NexusMainWindow(QMainWindow):
         live_mesh_layout.addLayout(live_mesh_buttons)
         layout.addWidget(CollapsibleSection.from_group(live_mesh_group))
         layout.addWidget(self._notice_label(
-            "Available standalone formats: BLEND mesh subset, DAE, glTF/GLB, MA mesh subset, OBJ, STL and 3DS. "
-            "MAX, FBX and STEP are not yet available in this shell."
+            "Available standalone formats: FBX, BLEND mesh subset, DAE, glTF/GLB, MA mesh subset, OBJ, STL and 3DS. "
+            "MAX and STEP files cannot be opened. Export them as FBX in the program they come from."
         ))
         layout.addStretch(1)
         return page
@@ -9322,6 +9324,7 @@ class NexusMainWindow(QMainWindow):
         file_menu.addSeparator()
         for label, callback in (("Import Model…", self.import_model),
                                 ("Export OpenSim COLLADA (.dae)…", lambda: self.export_model("dae")),
+                                ("Export FBX (.fbx)…", lambda: self.export_model("fbx")),
                                 ("Export OBJ…", lambda: self.export_model("obj")),
                                 ("Export STL…", lambda: self.export_model("stl"))):
             action = QAction(label, self)
@@ -12348,7 +12351,7 @@ class NexusMainWindow(QMainWindow):
             self.statusBar().showMessage("An import is already in progress.", 4000)
             return
         path, _ = QFileDialog.getOpenFileName(self, "Import Model", "",
-            "Supported Models (*.blend *.dae *.gltf *.glb *.ma *.obj *.stl *.3ds)")
+            "Supported Models (*.fbx *.blend *.dae *.gltf *.glb *.ma *.obj *.stl *.3ds)")
         if not path:
             return
         try:
@@ -12364,7 +12367,7 @@ class NexusMainWindow(QMainWindow):
         worker.checkpoint_name = checkpoint.name
         worker.scene_token = self.scene
         worker.engine_token = self.engine
-        worker.supports_cooperative_cancel = Path(path).suffix.casefold() in {".dae", ".obj", ".stl"}
+        worker.supports_cooperative_cancel = Path(path).suffix.casefold() in {".dae", ".fbx", ".obj", ".stl"}
         self._import_worker = worker
         cancel_note = "" if worker.supports_cooperative_cancel else " (this format cannot stop mid-parse yet)"
         progress = QProgressDialog(f"Reading {Path(path).name}{cancel_note}…", "Cancel Import", 0, 0, self)
@@ -12504,7 +12507,7 @@ class NexusMainWindow(QMainWindow):
 
     def export_model(self, extension: str, versions: bool | None = None):
         """``versions`` adds the LOD and physics files; ``None`` does so for objects that have those settings."""
-        if extension not in {"dae", "obj", "stl"}:
+        if extension not in {"dae", "fbx", "obj", "stl"}:
             self.report_error(f"Export for .{extension} is not available.")
             return
         if (getattr(self, "_export_worker", None) is not None
@@ -12535,6 +12538,20 @@ class NexusMainWindow(QMainWindow):
                     QMessageBox.StandardButton.Yes) != QMessageBox.StandardButton.Yes:
                 return
         self._export_versions = versions
+        self._fbx_choices = {}
+        if extension == "fbx":
+            materials = {item for object_id in selected for item in (
+                self.scene.objects[object_id].material_id, *self.scene.objects[object_id].mesh.face_material_ids)}
+            rigs = {self.scene.objects[item].skin_binding.skeleton_id for item in selected
+                    if self.scene.objects[item].skin_binding is not None}
+            options = FbxOptions(
+                self, self.settings,
+                pictures=any(self.scene.materials[item].texture_maps for item in materials if item in self.scene.materials),
+                animation=any(curve.skeleton_id in rigs for clip in self.scene.animation_clips.values()
+                              for curve in clip.curves))
+            if options.exec() != QDialog.DialogCode.Accepted:
+                return
+            self._fbx_choices = options.choices()
         target_profile = "sl_classic"
         if extension == "dae" and any(self.scene.objects[item].skin_binding is not None for item in selected):
             labels = [
@@ -12712,6 +12729,7 @@ class NexusMainWindow(QMainWindow):
                 self._export_model_completed, target_profile,
             )
             worker.with_versions = getattr(self, "_export_versions", False) and extension == "dae"
+            worker.fbx_options = dict(getattr(self, "_fbx_choices", {}))
             worker.used_weight_reduction = weight_report is not None
             if weight_report is not None:
                 worker.weight_reduction_summary = {
@@ -12841,6 +12859,10 @@ class NexusMainWindow(QMainWindow):
                 message += " with diffuse texture sidecar files"
             if worker.extra_maps:
                 message += "; bump, normal, specular and alpha maps are not carried by the viewer upload workflow"
+        elif worker is not None and worker.extension == "fbx":
+            if worker.obj_has_textures:
+                message += (" with the pictures inside" if worker.fbx_options.get("embed", True)
+                            else " with its pictures next to it")
         elif worker is not None and worker.extension == "obj" and worker.obj_has_materials:
             message += " with a Wavefront material library"
             if worker.obj_has_textures:

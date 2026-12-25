@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from .collada_io import import_collada
+from .fbx_import import import_fbx
 from .gltf_io import import_gltf
 from .maya_ascii_io import import_maya_ascii
 from .obj_io import import_obj
@@ -145,7 +146,7 @@ def import_asset(
     extension = source.suffix.casefold()
     try:
         check_cancelled(cancel_event)
-        if extension in {".blend", ".dae", ".gltf", ".glb", ".ma", ".obj", ".stl", ".3ds"}:
+        if extension in {".blend", ".dae", ".fbx", ".gltf", ".glb", ".ma", ".obj", ".stl", ".3ds"}:
             if type(max_asset_bytes) is not int or max_asset_bytes < 0:
                 raise UniversalImportError("The project has no valid remaining embedded-data budget")
             source_size = source.stat().st_size
@@ -186,6 +187,13 @@ def import_asset(
                         metadata["source_controller_fingerprint"] = controller_data_fingerprint(controller)
                         metadata["source_document_object_count"] = len(result.object_ids)
             return _commit_import(scene, staged, result)
+        if extension == ".fbx":
+            result = import_fbx(source, staged, max_asset_bytes=max_asset_bytes,
+                                cancel_event=cancel_event, progress=progress)
+            result = _preserve_source(UniversalImportResult("fbx", result.object_ids, result.warnings,
+                                         result.assets, result.media_types), source,
+                                    max_asset_bytes=max_asset_bytes, cancel_event=cancel_event)
+            return _commit_import(scene, staged, result)
         if extension == ".ma":
             result = import_maya_ascii(source, staged)
             result = _preserve_source(UniversalImportResult("ma", result.object_ids, result.warnings,
@@ -222,5 +230,5 @@ def import_asset(
         raise UniversalImportError(f"Could not import {source.name}: {exc}") from exc
     raise UniversalImportError(
         f"Standalone import for {extension or 'extensionless files'} is not implemented yet. "
-        "Available Blender-free importers: .blend, .dae, .gltf, .glb, .ma, .obj, .stl and .3ds."
+        "Available Blender-free importers: .blend, .dae, .fbx, .gltf, .glb, .ma, .obj, .stl and .3ds."
     )

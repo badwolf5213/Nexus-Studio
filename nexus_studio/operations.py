@@ -578,8 +578,9 @@ class OperationEngine:
             self.scene.skeletons.update(imported_scene.skeletons)
             self.scene.animation_clips.update(imported_scene.animation_clips)
             layers.receive(self.scene, ids, always=True)
-            self.scene.selected_object_ids = list(ids)
-            self.scene.active_object_id = ids[0]
+            chosen = groups.selection_targets(self.scene, ids)  # a closed group is selected as one thing
+            self.scene.selected_object_ids = chosen
+            self.scene.active_object_id = chosen[0]
             self.scene.selection_mode = "object"
             self.scene.component_object_id = None
             self.scene.selected_vertex_indices = []

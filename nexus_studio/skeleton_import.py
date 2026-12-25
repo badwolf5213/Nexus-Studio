@@ -1145,9 +1145,12 @@ def import_skeleton_file(path: str | os.PathLike[str]) -> SkeletonImportResult:
         return _import_blend(source)
     if extension == ".obj":
         raise SkeletonImportError("OBJ contains static mesh geometry only; import it as a mesh, then bind it to a skeleton.")
-    if extension in {".max", ".fbx"}:
+    if extension == ".fbx":
+        from .fbx_import import import_fbx_skeleton
+        return import_fbx_skeleton(source)
+    if extension == ".max":
         raise SkeletonImportError(
             f"{extension} skeleton import is not implemented in the standalone reader. "
-            "Use a rigged COLLADA .dae export or Maya ASCII .ma skeleton file; no Blender, Maya, or 3ds Max application is launched."
+            "Export it from 3ds Max as FBX, or use a rigged COLLADA .dae export or Maya ASCII .ma skeleton file; no Blender, Maya, or 3ds Max application is launched."
         )
-    raise SkeletonImportError("Skeleton import currently supports COLLADA .dae and Maya ASCII .ma hierarchies.")
+    raise SkeletonImportError("Skeleton import currently supports FBX, COLLADA .dae and Maya ASCII .ma hierarchies.")
