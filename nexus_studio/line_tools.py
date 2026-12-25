@@ -18,10 +18,12 @@ from .line_models import crosses_axis, ends_stay_open, is_flat
 from .shape_drawing import _START, _size
 from .soft_selection import local_points, selection_weights, transformed_points, world_points
 from .splines import MAX_STEPS, controls, curves, in_line, part_with, parts_of, place_on
+from .line_welds import TOUCHING, places
 from .lofts import too_wide as loft_too_wide
 from .sweeps import too_wide
 from .viewport_render import (
     _camera, _project_vertices, _world_matrices, drawing_point, hidden_object_ids, near_line, object_world_matrix,
+    project_world_point,
     view_axes, viewport_drag_delta,
 )
 
@@ -35,6 +37,8 @@ _COLOR, _CHOSEN = (238, 214, 120), (36, 209, 194)
 _LIT, _GRIP, _DARK = QColor("#ffe14d"), QColor("#62d178"), QColor("#101820")
 _GONE = QColor("#ff5a4f")  # what a click on it removes
 TRIM_TIP = "Click a piece that sticks out past another line. It is cut off where the lines cross"
+WELD_TIP = "Join the ends of two lines: drag one end onto the other. The two ends of one line close it"
+TOUCHING_TIP = "Join every end of this line that already lies on the end of another line, as after Trim"
 BREAK_TIP = "Cut the line at the selected points, so you can pull the ends apart"
 
 
@@ -49,7 +53,8 @@ class LineTools:
 
     def __init__(self, window):
         self.window = window
-        self.clicking = None  # "add" or "trim" while clicks on a line do that
+        self.clicking = None  # "add", "trim" or "weld" while clicks on a line do that
+        self.welding = {"first": None, "over": None, "at": None}  # ends as (object, point), and the mouse
         self.drag = None
         self._crossings = (None, {})  # what they were found for, and the places by line
 
@@ -96,6 +101,7 @@ class LineTools:
         if what == self.clicking:
             return
         self.clicking = what
+        self._forget_weld()
         for canvas in self.window._canvases.values():
             canvas._edit_gizmos.hover = None
             canvas._edit_gizmos._plain_cursor()
@@ -103,13 +109,39 @@ class LineTools:
         self.window._refresh_tool_row()
         self.window.statusBar().showMessage(
             {"add": "Click on the line where you want a new point",
-             "trim": "Click the piece to cut off. It turns red first. Right-click to stop"}.get(what, ""), 8000)
+             "trim": "Click the piece to cut off. It turns red first. Right-click to stop",
+             "weld": "Drag an orange end onto another one, or click Weld Touching. Right-click to stop"}.get(what, ""), 8000)
 
     def toggle_adding(self):
         self._toggle_clicking("add")
 
     def toggle_trimming(self):
         self._toggle_clicking("trim")
+
+    def toggle_welding(self):
+        self._toggle_clicking("weld")
+
+    def weld_touching(self):
+        obj = self.editing()
+        if obj is not None:
+            self._tell_weld(self.window._run("weld_touching_ends", {"object_id": obj.id}))
+
+    def _tell_weld(self, result):
+        self._forget_weld()
+        if result is not None:
+            self.window.statusBar().showMessage(
+                "Joined. The line is closed now, so Extrude can make it solid." if result.details["closed"] else
+                "Joined into one line. It still has open ends.", 8000)
+
+    def _forget_weld(self):
+        self.welding = {"first": None, "over": None, "at": None}
+
+    def _weld(self, moving, target):
+        obj = self.editing()
+        keep = obj.id if obj is not None and obj.id in (moving[0], target[0]) else target[0]
+        self._tell_weld(self.window._run("weld_spline_ends", {
+            "object_id": moving[0], "point": moving[1], "other_id": target[0], "other_point": target[1],
+            "keep_id": keep}))
 
     def _toggle_clicking(self, what: str):
         wanted = self.clicking != what
@@ -184,6 +216,7 @@ class LineTools:
         menu.addAction("Fillet", self.toggle_fillet).setEnabled(bool(numbers))
         menu.addAction("Break", self.break_points).setEnabled(self.can_break())
         menu.addAction("Trim", self.toggle_trimming)
+        menu.addAction("Weld", self.toggle_welding)
         menu.addAction("Open Line" if self.is_closed() else "Close Line", self.toggle_closed)
         menu.addSeparator()
         menu.addAction("Stop Editing Points", self.toggle_points)
@@ -193,6 +226,8 @@ class LineTools:
         """The scene or the selection changed."""
         if self.clicking and self.editing() is None:
             self.set_clicking(None)
+        if self.drag is None:  # the points may have other numbers now
+            self._forget_weld()
 
     # -- places on screen ----------------------------------------------------
 
@@ -216,7 +251,8 @@ class LineTools:
         return found
 
     def handle_at(self, canvas, point: QPointF):
-        """Return ("add", segment, amount), ("trim", object, segment, amount), ("handle", point, side), ("point", point) or ``None``."""
+        """Return ("add", segment, amount), ("trim", object, segment, amount),
+        ("end", object, point), ("handle", point, side), ("point", point) or ``None``."""
         obj = self.editing()
         if obj is None or obj.id in hidden_object_ids(self.window.scene):
             return None
@@ -230,6 +266,9 @@ class LineTools:
                     if spot is not None and spot.distance <= _ADD_REACH:
                         found.append((spot.distance, line.id, spot.segment, spot.amount))
             return ("trim", *min(found)[1:]) if found else None
+        if self.clicking == "weld":
+            found = self._end_at(canvas, point)
+            return None if found is None else ("end", *found)
         if self.adding:
             spot = near_line(self.window.scene, obj.id, canvas.state, *_size(canvas), x, y)
             if spot is None or spot.distance > _ADD_REACH or not 0.0 < spot.amount < 1.0:
@@ -252,6 +291,46 @@ class LineTools:
                 for number, spot in enumerate(self._screen(canvas, obj, obj.mesh.vertices[::3])) if spot]
         return min(near)[2] if near and min(near)[0] <= _GRAB else None
 
+    def _ends(self, canvas):
+        """[((object, point), spot on the screen, place in the world)] of all ends that Weld can use."""
+        obj, size = self.editing(), _size(canvas)
+        found = []
+        for object_id, number, place in places(self.window.scene, object_id=obj.id if obj else None):
+            seen = project_world_point(canvas.state, *size, tuple(place.tolist()))
+            if seen is not None:
+                found.append(((object_id, number), seen[0], place))
+        return found
+
+    def _end_at(self, canvas, point: QPointF, but=None):
+        near = [(math.hypot(spot[0] - point.x(), spot[1] - point.y()), end) for end, spot, _place in self._ends(canvas)
+                if end != but]
+        return min(near)[1] if near and min(near)[0] <= _ADD_REACH else None
+
+    def _press_end(self, canvas, end, point: QPointF):
+        first = self.welding["first"]
+        if first is not None and first != end:  # the second of two clicks
+            self._weld(first, end)
+            return
+        self.welding = {"first": end, "over": None, "at": None}
+        self.drag = {"what": ("end", *end), "canvas": canvas, "press": point, "moved": False}
+
+    def _finish_end(self, drag):
+        end, over = self.welding["first"], self.welding["over"]
+        self.welding.update(over=None, at=None)
+        if drag["moved"]:
+            self._forget_weld()
+            if over is not None:
+                self._weld(end, over)
+        else:
+            ends = {item: place for item, _spot, place in self._ends(drag["canvas"])}
+            here = [item for item in ends if item != end and np.linalg.norm(ends[item] - ends[end]) <= TOUCHING]
+            if here:  # a click where two ends touch
+                self._weld(end, here[0])
+            else:
+                self.window.statusBar().showMessage("Now drag it onto another end, or click the other end.", 8000)
+        for canvas in self.window._canvases.values():
+            canvas.update()
+
     def _trimmed(self, object_id: str, segment: int, amount: float):
         """(line, from, to) of the piece a click would remove. Raises ``ValueError`` when there is none."""
         window = self.window
@@ -269,13 +348,16 @@ class LineTools:
 
     def press(self, canvas, what, point: QPointF, *, free: bool = False) -> bool:
         window, scene, obj = self.window, self.window.scene, self.editing()
-        if what[0] == "trim":
+        if what[0] in ("trim", "end"):
             obj = scene.objects[what[1]]
         if obj.id in scene.protected_components:
             window.statusBar().showMessage("This object is protected.", 3500)
             return False
         if what[0] == "add":
             window._run("insert_spline_point", {"object_id": obj.id, "segment": what[1], "amount": what[2]})
+            return True
+        if what[0] == "end":
+            self._press_end(canvas, what[1:], point)
             return True
         if what[0] == "trim":
             try:
@@ -339,6 +421,11 @@ class LineTools:
         if not drag["moved"] and math.hypot(travel.x(), travel.y()) < _START:
             return
         drag["moved"] = True
+        if drag["what"][0] == "end":
+            self.welding.update(at=point, over=self._end_at(drag["canvas"], point, self.welding["first"]))
+            for canvas in self.window._canvases.values():
+                canvas.update()
+            return
         try:
             delta = self._travel(point)
             if delta is None:
@@ -366,6 +453,10 @@ class LineTools:
 
     def finish(self):
         drag, window = self.drag, self.window
+        if drag is not None and drag["what"][0] == "end":
+            self.drag = None
+            self._finish_end(drag)
+            return
         self.cancel()
         if drag is None:
             return
@@ -383,6 +474,9 @@ class LineTools:
                 "outgoing": drag["result"][1], "free": drag["free"]})
 
     def cancel(self):
+        if self.drag is not None and self.drag["what"][0] == "end":
+            self.drag = None
+            self._forget_weld()
         if self.drag is not None:
             self.drag["object"].mesh.vertices = self.drag["vertices"]
             self.drag = None
@@ -440,6 +534,8 @@ class LineTools:
                 painter.setPen(QPen(QColor("#ffb347"), 1.6))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRect(QRectF(spot[0] - size - 3, spot[1] - size - 3, 2 * size + 6, 2 * size + 6))
+        if self.clicking == "weld":
+            self._draw_weld(painter, canvas, lit)
         if lit and lit[0] == "trim" and lit[1] in self.window.scene.objects:
             self._draw_trim(painter, canvas, lit)
         if lit and lit[0] == "add":
@@ -449,6 +545,19 @@ class LineTools:
                 painter.setPen(QPen(_DARK, 1.4))
                 painter.setBrush(_LIT)
                 painter.drawEllipse(QPointF(*spot), 6, 6)
+
+    def _draw_weld(self, painter, canvas, lit):
+        """A ring around every end that can be joined, and the way to the other end while dragging."""
+        first, over, at = (self.welding[key] for key in ("first", "over", "at"))
+        ends = {end: QPointF(*spot) for end, spot, _place in self._ends(canvas)}
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if first in ends and (over in ends or at is not None and self.drag and self.drag["canvas"] is canvas):
+            painter.setPen(QPen(_LIT, 2.0, Qt.PenStyle.DashLine))
+            painter.drawLine(ends[first], ends[over] if over in ends else at)
+        for end, spot in ends.items():
+            bright = end in (first, over) or lit is not None and lit[0] == "end" and end == lit[1:]
+            painter.setPen(QPen(_LIT if bright else QColor("#ffb347"), 3.0 if bright else 2.0))
+            painter.drawEllipse(spot, 9, 9) if bright else painter.drawEllipse(spot, 7, 7)
 
     def _draw_trim(self, painter, canvas, lit):
         """The piece that a click removes, in red."""
@@ -463,7 +572,7 @@ class LineTools:
                 painter.drawLine(QPointF(*first), QPointF(*second))
 
     def tip(self, what) -> str:
-        return {"trim": TRIM_TIP,
+        return {"trim": TRIM_TIP, "end": "Drag this end onto another one to join them",
                 "add": "Click to add a point here",
                 "point": "Drag to move this point. The arrows move it in one direction",
                 "handle": "Drag to bend the line. Hold Shift to bend one side only"}[what[0]]
@@ -509,7 +618,11 @@ class LinePanel(QWidget):
         self.break_line = button("Break", BREAK_TIP, tools.break_points)
         self.trim = button("Trim", TRIM_TIP, tools.toggle_trimming)
         self.trim.setCheckable(True)
-        for index, made in enumerate((self.fillet, self.close_line, self.break_line, self.trim)):
+        self.weld = button("Weld", WELD_TIP, tools.toggle_welding)
+        self.weld.setCheckable(True)
+        self.weld_touching = button("Weld Touching", TOUCHING_TIP, tools.weld_touching)
+        for index, made in enumerate((self.fillet, self.close_line, self.break_line, self.trim, self.weld,
+                                      self.weld_touching)):
             grid.addWidget(made, 3 + index // 2, index % 2)
         layout.addLayout(grid)
         row = QHBoxLayout()
@@ -581,6 +694,9 @@ class LinePanel(QWidget):
         self.break_line.setEnabled(tools.can_break())
         self.trim.setEnabled(obj is not None)
         self.trim.setChecked(tools.trimming)
+        self.weld.setEnabled(obj is not None)
+        self.weld.setChecked(tools.clicking == "weld")
+        self.weld_touching.setEnabled(editing is not None)
         self.fillet.setEnabled(obj is not None)
         self.fillet.setChecked(self.window.drag_tools.tool == "fillet")
         self.close_line.setEnabled(obj is not None)

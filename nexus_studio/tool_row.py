@@ -14,7 +14,7 @@ from .arrays import KINDS as ARRAYS, MAX_COPIES
 from .deforms import NAMES as DEFORMS
 from .drag_tools import MIRRORS, TOOLS
 from .line_models import surface_maker
-from .line_tools import BREAK_TIP, POINT_TYPES, TRIM_TIP
+from .line_tools import BREAK_TIP, POINT_TYPES, TOUCHING_TIP, TRIM_TIP, WELD_TIP
 from .mirrors import AXES
 from .part_tools import PartPanel
 from .poly_tool_panels import SelectPanel, TidyPanel
@@ -123,7 +123,7 @@ class ToolRow(QWidget):
         self.close_line = button("Close Line", "Join the last point to the first", self._close_line, checkable=False)
         self.line_menu = QToolButton()
         self.line_menu.setText("Line Tools")
-        self.line_menu.setToolTip("Fillet, Break, Trim, and open or close the line")
+        self.line_menu.setToolTip("Fillet, Break, Trim, Weld, and open or close the line")
         self.line_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.line_menu)
         menu.setToolTipsVisible(True)
@@ -132,12 +132,15 @@ class ToolRow(QWidget):
                 ("fillet", "Fillet", TOOLS["fillet"][2], lines.toggle_fillet),
                 ("break", "Break", BREAK_TIP, lines.break_points),
                 ("trim", "Trim", TRIM_TIP, lines.toggle_trimming),
+                ("weld", "Weld", WELD_TIP, lines.toggle_welding),
                 ("close", "Close Line", "Join the last point to the first, or open the line there", self._close_line)):
             self.line_actions[name] = menu.addAction(label, lambda chosen=action: (chosen(), self.refresh()))
             self.line_actions[name].setToolTip(tip)
         self.line_menu.setMenu(menu)
         layout.addWidget(self.line_menu)
         self.trim = button("Trim", TRIM_TIP, lines.toggle_trimming)
+        self.weld = button("Weld", WELD_TIP, lines.toggle_welding)
+        self.weld_touching = button("Weld Touching", TOUCHING_TIP, lines.weld_touching, checkable=False)
         self.attach = button("Attach", "Click other lines to make them part of this one. "
                              "A closed line inside another one becomes a hole",
                              lambda: window.attach_tools.set_on(not window.attach_tools.on))
@@ -514,7 +517,10 @@ class ToolRow(QWidget):
         self.points.setVisible(line is not None and not window.shape_drawing.active)
         self.points.setChecked(editing)
         for made in (self.point_type, self.add_point, self.delete_point, self.line_menu):
-            made.setVisible(editing and not lines.trimming)
+            made.setVisible(editing and lines.clicking in (None, "add"))
+        for made in (self.weld, self.weld_touching):
+            made.setVisible(editing and lines.clicking == "weld")
+        self.weld.setChecked(lines.clicking == "weld")
         self.trim.setVisible(editing and lines.trimming)
         self.trim.setChecked(lines.trimming)
         self.line_actions["break"].setEnabled(lines.can_break())
@@ -573,7 +579,8 @@ class ToolRow(QWidget):
         if whole:
             self.soft.setVisible(False)  # works on points, edges and polygons
         if line_chosen:
-            self.soft.setVisible(editing and not drawing and window.drag_tools.tool is None and not window.line_tools.trimming)  # works on points
+            self.soft.setVisible(editing and not drawing and window.drag_tools.tool is None
+                                 and window.line_tools.clicking in (None, "add"))  # works on points
             self.percent.setVisible(False)
             self.angle.setVisible(False)  # also in Snap Settings; the line tools need the room
         for made in (window.snap_toggle, window.snap_spacing):

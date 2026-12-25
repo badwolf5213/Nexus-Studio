@@ -1,5 +1,15 @@
 # Test results
 
+## Weld for lines (2026-12-24)
+
+- Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,081 run, 1,081 passed, 0 failed, 0 skipped**. 12 tests are new, in `test_line_welds.py`.
+- Every pair of ends, lines in one and in several objects, chains of lines, curves that keep their form after Break and Weld, and undo.
+- A star and a circle were trimmed, welded into one outline and extruded into a closed solid.
+- Simulated dragging, two clicks, a click where ends touch, the Weld Touching button after Trim, Escape and right-click.
+- The rings, a drag, the row and the panel were checked by eye in hidden pictures.
+
+Nobody has tried this in the running app yet.
+
 ## Break, Trim and clearer check boxes (2026-12-24)
 
 - Full `tests/standalone` suite on Windows 11, Python 3.11.9, no visible window: **1,069 run, 1,069 passed, 0 failed, 0 skipped**. 21 tests are new, in `test_line_cuts.py`.

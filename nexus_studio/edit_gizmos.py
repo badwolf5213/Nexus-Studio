@@ -393,7 +393,7 @@ class EditGizmos:
             self.canvas.window.measuring.draw(painter, self.canvas, self._pill)
             painter.restore()
             return
-        if not self._editing():
+        if not self._editing() or self.canvas.window.line_tools.clicking:  # clicks do something else then
             return
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)

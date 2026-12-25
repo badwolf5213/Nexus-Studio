@@ -47,13 +47,19 @@ Finished line models are remembered up to a total number of polygons (`_Remember
 
 Loft is the fourth first modifier. The math is in `lofts.py`, the Modify tab settings in `loft_tools.py`, and the handles are the "loft" tool in `drag_tools.py`. The line is the path, and `shapes` holds copies of the picked lines, each with a place in percent, a size and an angle, always in the order of the path. Shapes with equally many hard corners are matched corner to corner; others by the way around, turned so they twist least. The polygons along the path come from `_skin` in `sweeps.py`, which Sweep uses too. Levels near a tight corner are left out, so the model does not fold there. Differences from 3ds Max: the path is always selected first (no Get Path), new shapes find their own place (start, end, then the largest gap), shapes line up by themselves, and the Scale, Twist, Teeter, Bevel and Fit curves, Contour off, and shapes moved off the path are missing.
 
+## Weld for lines (2026-12-24)
+
+The math is in `line_welds.py`; the handles are the "weld" click mode of `LineTools`. While Weld is on, every open end in sight has an orange ring. Drag one onto another, click one and then the other, or click where two ends touch. Weld Touching joins every end of the line, and of the lines it reaches that way, that lies within 1 mm of another end.
+
+Differences from 3ds Max: lines in other objects are attached by themselves, and the line being edited keeps its name, place and modifiers. The dragged end goes to the other one; 3ds Max meets in the middle. Points in the middle of a line cannot be welded. A model made from a line shows no line, so only the edited one can take part.
+
 ## Break and Trim for lines (2026-12-24)
 
 The math is in `line_cuts.py`. While points are being edited, Fillet, Break, Trim and Close Line are in the Line Tools menu above the views, because the row had no room for more buttons. Trim is a click mode of `LineTools`, like Add Point. The piece under the mouse is drawn red before the click.
 
 Differences from 3ds Max: after Break only one of the two ends is selected, so dragging it opens the gap. Trim works on every line in sight, not only on lines in the same object. Crossings are looked for straight along the direction the clicked line is flat in, so the lines may lie at different heights. A closed line needs two crossings. Models made from a line do not cut others.
 
-Missing: joining the ends of two lines into one line (Weld). Attach puts them in one object but leaves the ends apart, so an outline trimmed together from several lines cannot be filled yet.
+Trim leaves separate lines whose ends touch. Weld Touching makes one outline of them.
 
 ## Ellipse, Polygon, Star, Helix and Text lines, and Fillet (2026-12-24)
 

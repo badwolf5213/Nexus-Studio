@@ -53,6 +53,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Draw splines in the views: Line (straight and curved), Rectangle, Circle, Arc; edit their points and curve handles by dragging
 - [x] Ellipse, Polygon, Star, Helix and Text splines; Fillet rounds off selected corners with a square to drag
 - [x] Break and Trim for splines: cut a line at its points, or click a piece that sticks out past another line
+- [x] Weld for splines: drag one end onto another, or join all ends that touch
 - [x] Extrude a spline: button above the views and an arrow to drag; the line stays editable, and Convert to Editable Poly makes it an ordinary model
 - [x] Attach splines to each other; a closed outline inside another one makes a hole
 - [x] Lathe a spline: button above the views, with squares to drag for the axis and the degrees

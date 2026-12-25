@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | `poly_tools.py`, `poly_tool_panels.py` | Grow, Shrink, Loop, Ring, Connect, Target Weld, Collapse, Make Planar and Relax (2026-12-24) | Tested off-screen; not tried in the running app |
 | `shapes.py` | Starter shapes; new are Tube, Pyramid, Prism, Wedge and Rounded Box (2026-12-24) | Tested off-screen; the new ones were not tried in the running app |
+| `line_welds.py` | Weld for the ends of lines (2026-12-24) | Tested off-screen; not tried in the running app |
 | `line_cuts.py` | Break and Trim for lines (2026-12-24) | Tested off-screen; not tried in the running app |
 | `line_shapes.py`, `line_corners.py` | Ellipse, Polygon, Star, Helix and Text lines, and Fillet for corners of a line (2026-12-24) | Tested off-screen; not tried in the running app |
 | `part_tools.py` | Copying polygons, Exact Values and the right-click menu for selected points, edges and polygons (2026-12-24) | Tested off-screen; not tried in the running app |

@@ -20,7 +20,7 @@ import zlib
 
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, deforms, groups, joining, line_corners, line_cuts, line_models, lofts, mirrors, poly_tools, splines, sweeps, symmetry
+from . import arrays, deforms, groups, joining, line_corners, line_cuts, line_models, line_welds, lofts, mirrors, poly_tools, splines, sweeps, symmetry
 from .viewport_render import rotate_object_world, translate_object_world
 
 
@@ -994,6 +994,13 @@ class OperationEngine:
         def trim_spline(scene: Scene, args: Mapping[str, Any]):
             line_cuts.trim(scene, args["object_id"], args["segment"], args["amount"])
             return (), {"object_id": args["object_id"]}
+
+        def weld_spline_ends(scene: Scene, args: Mapping[str, Any]):
+            return (), line_welds.weld(scene, args["object_id"], args["point"], args["other_id"], args["other_point"],
+                                       args.get("keep_id"))
+
+        def weld_touching_ends(scene: Scene, args: Mapping[str, Any]):
+            return (), line_welds.weld_touching(scene, args["object_id"], args.get("distance", line_welds.TOUCHING))
 
         def set_spline_closed(scene: Scene, args: Mapping[str, Any]):
             splines.set_closed(scene, args["object_id"], bool(args["closed"]), args.get("points"))
@@ -2074,6 +2081,9 @@ class OperationEngine:
             ("fillet_spline_points", {"object_id", "points", "radius"}, set(), fillet_spline_points, ("object_id",)),
             ("break_spline", {"object_id", "points"}, set(), break_spline, ("object_id",)),
             ("trim_spline", {"object_id", "segment", "amount"}, set(), trim_spline, ("object_id",)),
+            ("weld_spline_ends", {"object_id", "point", "other_id", "other_point"}, {"keep_id"}, weld_spline_ends,
+             ("object_id", "other_id")),
+            ("weld_touching_ends", {"object_id"}, {"distance"}, weld_touching_ends, ("object_id",)),
             ("set_spline_closed", {"object_id", "closed"}, {"points"}, set_spline_closed, ("object_id",)),
             ("set_spline_steps", {"object_id", "steps"}, set(), set_spline_steps, ("object_id",)),
             ("extrude_spline", {"object_id", "amount"}, {"segments", "cap_start", "cap_end"},
