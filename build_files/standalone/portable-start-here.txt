@@ -1,7 +1,9 @@
 Nexus Studio - portable test build
 
-1. Keep everything in this folder together.
-2. Double-click NexusStudio.exe to open Nexus.
+1. Extract the whole zip to a normal folder first ("Extract All" or
+   "Extract To"). Nexus cannot run from inside the zip window.
+2. Keep everything in that folder together.
+3. Double-click NexusStudio.exe to open Nexus.
 
 Nothing gets installed. To remove this build, delete this folder.
 

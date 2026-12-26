@@ -38,8 +38,14 @@ def background(logo: QPixmap, version: str) -> QPixmap:
 
 class StartupSplash(QSplashScreen):
     def __init__(self, logo: QPixmap, version: str):
-        super().__init__(background(logo, version), Qt.WindowType.WindowStaysOnTopHint)
+        super().__init__(background(logo, version))  # not always on top, or it would hide warnings
         self.headline, self.activity, self.done = "Starting Nexus Studio", "Getting ready", 0.0
+
+    def stay_over(self, window: QWidget):
+        """Stay in front of the main window for the last seconds, but not in front of its messages."""
+        if self.windowHandle() is not None and window.windowHandle() is not None:
+            self.windowHandle().setTransientParent(window.windowHandle())
+        self.raise_()
 
     def step(self, activity: str, done: float, headline: str | None = None):
         """Show what is being loaded, and how much is finished from 0 to 1. The bar never goes back."""

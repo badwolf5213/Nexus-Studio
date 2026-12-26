@@ -13,6 +13,7 @@ import copy
 import mimetypes
 import os
 import platform
+import subprocess
 import sys
 import tempfile
 import threading
@@ -114,7 +115,8 @@ from .anim_export import AnimExportError, export_sl_anim
 from .bvh_export import BvhExportError, export_bvh
 from .alice_service import AliceError, AliceProposal, AliceService, ChatGPTWorkspaceProvider, redact_error
 from .diagnostics import configure_diagnostics, install_exception_logging
-from .graphics_mode import software_graphics_requested
+from .graphics_mode import SOFTWARE_GRAPHICS_VARIABLE, software_graphics_requested
+from .start_check import StartCheck, load_software_opengl
 from .collada_export import (
     EXPORT_PROFILES, rigged_collada_preflight,
     _collada_controller_review_approved,
@@ -185,6 +187,7 @@ from .gpu_viewport import (
 
 # How long the splash screen stays up once the main window is open.
 _SPLASH_DELAY_MS = 3000
+_START_CHECK_MS = 2000
 
 
 # Embedded project media is kept in memory so a scene edit can be saved without
@@ -9331,8 +9334,22 @@ class NexusMainWindow(QMainWindow):
         reset_workspace.setToolTip("Restore the default panel arrangement and a usable window size")
         reset_workspace.triggered.connect(self.reset_workspace)
         help_menu = self.menuBar().addMenu("Help")
+        self.help_menu = help_menu
         about_action = help_menu.addAction("About Nexus Studio…")
         about_action.triggered.connect(self.show_about_dialog)
+
+    def offer_graphics_card(self, start_check):
+        """Nexus repaired its start by leaving the graphics card alone. Help has the way back."""
+        def again():
+            start_check.try_card_again()
+            action.setEnabled(False)
+            self.statusBar().showMessage("Nexus will use the graphics card the next time you open it.", 10000)
+
+        action = self.help_menu.addAction("Try the Graphics Card Again")
+        action.setToolTip("The next start uses the graphics card. If that fails again, Nexus repairs itself again")
+        action.triggered.connect(lambda _checked=False: again())
+        self.statusBar().showMessage(
+            "Nexus could not use the graphics card, so it draws without it. Everything works, only slower.", 20000)
 
     def _recent_project_paths(self) -> list[str]:
         raw = self.settings.value("standalone/recent_projects", [])
@@ -13238,7 +13255,7 @@ class NexusMainWindow(QMainWindow):
 
 
 def _close_splash_for_questions(splash: QSplashScreen) -> QTimer:
-    """Never let the always-on-top splash hide a message that waits for an answer."""
+    """A message that waits for an answer comes to the front, and the splash goes away."""
     watcher = QTimer(splash)
     watcher.setInterval(100)
 
@@ -13248,10 +13265,32 @@ def _close_splash_for_questions(splash: QSplashScreen) -> QTimer:
         elif QApplication.activeModalWidget() is not None:
             watcher.stop()
             splash.close()
+            QApplication.activeModalWidget().raise_()
+            QApplication.activeModalWidget().activateWindow()
 
     watcher.timeout.connect(check)
     watcher.start()
     return watcher
+
+
+def _views_work(window) -> bool:
+    shown = [canvas for canvas in window._canvases.values() if canvas.isVisible()]
+    return not shown or window.isMinimized() or any(canvas.isValid() and canvas._gpu_ready for canvas in shown)
+
+
+def _finish_start(application, window, start_check: StartCheck, logger):
+    """The window has been open for a moment: are the views drawn? If not, start again without the graphics card."""
+    if start_check.repaired:
+        start_check.finish()
+        window.offer_graphics_card(start_check)
+    elif _views_work(window):
+        start_check.finish()
+    else:
+        start_check.failed()
+        logger.error("The graphics card cannot draw the views; Nexus starts again without it")
+        if getattr(sys, "frozen", False):
+            subprocess.Popen([sys.executable, *sys.argv[1:]], env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+            application.exit(0)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -13264,10 +13303,24 @@ def main(argv: list[str] | None = None) -> int:
     QSurfaceFormat.setDefaultFormat(surface_format)
     build_info_directory = Path(__file__).resolve().parents[1]
     version = full_version(build_info_directory)
+    # The names come first, because the folder for user files depends on them.
+    QApplication.setApplicationName("Nexus Studio")
+    QApplication.setOrganizationName("Aurora Systems")
+    app_data = Path(QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.AppDataLocation
+    ))
+    copy_missing_user_files(app_data.parent / "Aurora Nexus", app_data)
+    hidden = os.environ.get("QT_QPA_PLATFORM") == "offscreen"  # tests draw nothing
     software_graphics = software_graphics_requested(build_info_directory, os.environ)
+    start_check = None
+    if not (software_graphics or hidden or os.environ.get(SOFTWARE_GRAPHICS_VARIABLE, "").strip() == "0"):
+        start_check = StartCheck(app_data, version)
+        software_graphics = start_check.begin()
+    own_library = software_graphics and not hidden and load_software_opengl(build_info_directory, app_data)
     if software_graphics:
-        # Must be set before QApplication exists. Used by diagnostic builds only.
-        QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseSoftwareOpenGL)
+        # Must be set before QApplication exists.
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseDesktopOpenGL if own_library
+                                  else Qt.ApplicationAttribute.AA_UseSoftwareOpenGL)
     # Windows otherwise groups a Python-launched build under a generic host
     # process in the taskbar. Give Nexus its own stable shell identity.
     if sys.platform == "win32":
@@ -13279,12 +13332,6 @@ def main(argv: list[str] | None = None) -> int:
         except (AttributeError, OSError):
             pass
     application = QApplication(argv if argv is not None else sys.argv)
-    application.setApplicationName("Nexus Studio")
-    application.setOrganizationName("Aurora Systems")
-    app_data = Path(QStandardPaths.writableLocation(
-        QStandardPaths.StandardLocation.AppDataLocation
-    ))
-    copy_missing_user_files(app_data.parent / "Aurora Nexus", app_data)
     log_directory = app_data / "logs"
     logger, _ = configure_diagnostics(log_directory)
     install_exception_logging(logger)
@@ -13292,6 +13339,10 @@ def main(argv: list[str] | None = None) -> int:
                 version, sys.platform, platform.python_version(), qVersion())
     logger.info("Viewport graphics mode: %s",
                 "software OpenGL (graphics driver bypassed)" if software_graphics else "graphics driver")
+    if software_graphics and not hidden and not own_library:
+        logger.warning("The drawing library of Nexus did not load by itself; Windows may still load the graphics driver")
+    if start_check is not None and start_check.repaired:
+        logger.warning("An earlier start failed with the graphics card, so Nexus draws without it")
     application.aboutToQuit.connect(lambda: logger.info("Nexus Studio standalone session ended"))
     branding_candidates = tuple(filter(None, (
         Path(getattr(sys, "_MEIPASS")) / "nexus-art"
@@ -13320,7 +13371,10 @@ def main(argv: list[str] | None = None) -> int:
     if splash is not None:
         splash.step("Opening the window", 0.97)
     window.show()
+    if start_check is not None:
+        QTimer.singleShot(_START_CHECK_MS, window, lambda: _finish_start(application, window, start_check, logger))
     if splash is not None:
+        splash.stay_over(window)
         # Draw the main window first, so the full delay follows a finished start.
         # Clicking the splash still closes it early.
         application.processEvents()

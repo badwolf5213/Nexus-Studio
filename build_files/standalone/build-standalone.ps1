@@ -95,6 +95,11 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed with exit code $LASTEXITCODE" }
 
     $app = Join-Path $stage "NexusStudio"
+    # Under this name and in its own folder, Nexus can load it instead of the graphics driver (start_check.py).
+    $softwareFolder = Join-Path $app "_internal\software-graphics"
+    New-Item -ItemType Directory -Path $softwareFolder -Force | Out-Null
+    Move-Item -LiteralPath (Join-Path $app "_internal\PySide6\opengl32sw.dll") -Destination (Join-Path $softwareFolder "opengl32.dll")
+
     $licenseDestination = Join-Path $app "licenses"
     & $pythonPath (Join-Path $PSScriptRoot "copy_runtime_licenses.py") $repo $licenseDestination
     if ($LASTEXITCODE -ne 0) { throw "Could not stage all required license notices." }
