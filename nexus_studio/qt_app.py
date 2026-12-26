@@ -71,6 +71,9 @@ from .snap_tools import SnapTools
 from .tool_row import ToolRow
 from .splash import StartupSplash
 from .toolbar_icons import toolbar_icon
+from .focus_tools import (
+    ISOLATE_TIP, FocusButton, everything_bounds, focus_view, in_sight, middle, selection_bounds, selection_size,
+)
 from .view_menu import ViewsButton
 from .deform_tools import DeformPanel
 from .deforms import DEFAULTS as DEFORMS, NAMES as DEFORM_NAMES
@@ -79,7 +82,6 @@ from .array_tools import TIPS as ARRAY_TIPS
 from .arrays import KINDS as ARRAYS
 from .measuring import TIP as MEASURE_TIP, MeasureTool
 from .picture_tools import TIP as PICTURES_TIP, PictureTools
-from .reference_pictures import bounds_of
 from .mirror_tools import SymmetryPanel
 from .edit_levels import stack as modifier_rows
 from .ffd import NAMES as CAGES
@@ -155,7 +157,7 @@ from .text_geometry import create_text_mesh
 from .build_version import full_version
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
-    ViewportRenderError, _transform_point, _world_matrices, object_bounds, object_world_matrix,
+    ViewportRenderError, _transform_point, _world_matrices, object_world_matrix,
     object_world_origin,
     pick_scene, project_reference_surface, project_reference_surfaces, project_scene, project_world_point,
     hidden_object_ids, orbit_viewport, projected_components_in_rect, projected_object_rects, project_mesh_preview_edges,
@@ -1631,6 +1633,7 @@ class NexusMainWindow(QMainWindow):
                 name = "dark" if self.light_mode else "light"
             target.setIcon(toolbar_icon(name, self.light_mode))
         self.views_button.draw_icons()
+        self.focus_button.draw_icons()
         self.command_tabs.show_icons(lambda name: toolbar_icon(name, self.light_mode))
         self._refresh_material_swatch()
         for canvas in (*self._canvases.values(), self.uv_canvas):
@@ -9120,14 +9123,13 @@ class NexusMainWindow(QMainWindow):
         toolbar.addWidget(self.axis_tools.build())
         toolbar.addSeparator()
         self._toolbar_action(toolbar, "rotate_view", self.rotate_view_action)
-        frame_selected = QAction("Frame Selected", self)
-        frame_selected.setToolTip("Center and zoom the active view around selected objects")
-        frame_selected.triggered.connect(self.frame_selected)
-        self._toolbar_action(toolbar, "frame_selected", frame_selected)
-        frame_all = QAction("Frame All", self)
-        frame_all.setToolTip("Center and zoom the active view around all scene objects")
-        frame_all.triggered.connect(self.frame_all)
-        self._toolbar_action(toolbar, "frame_all", frame_all)
+        self.focus_button = FocusButton(self)
+        toolbar.addWidget(self.focus_button)
+        self.isolate_action = QAction("Isolate", self)
+        self.isolate_action.setCheckable(True)
+        self.isolate_action.setToolTip(ISOLATE_TIP)
+        self.isolate_action.triggered.connect(lambda _checked=False: self.toggle_isolate())
+        self._toolbar_action(toolbar, "isolate", self.isolate_action)
         toolbar.addSeparator()
         knife = QAction("Knife Cut", self)
         knife.setToolTip("Cut the selected polygon across two opposite perimeter edges")
@@ -9182,7 +9184,7 @@ class NexusMainWindow(QMainWindow):
         self.scene_lights_action.toggled.connect(self.light_tools.set_shown)
         self.display_menu.addSeparator()
         self.display_menu.addAction("Hide Selected Objects", lambda: self.set_selected_hidden(True))
-        self.display_menu.addAction("Isolate Selected Objects", self.isolate_selected_objects)
+        self.display_menu.addAction(self.isolate_action)
         self.display_menu.addAction("Unhide All Objects", lambda: self._run("unhide_all", {}))
         self.display_menu.addSeparator()
         self.display_menu.addAction("Freeze Selected Objects", self.layer_panel.freeze_selected)
@@ -9217,28 +9219,26 @@ class NexusMainWindow(QMainWindow):
                 "Rotate View is on: drag a ring in the Perspective view, or drag anywhere to look around. The view cube always works.", 6000)
 
     def orbit_pivot(self, canvas: ViewportCanvas):
-        """Center of the selection, or of everything, when it is in sight; otherwise ``None``."""
-        hidden = hidden_object_ids(self.scene)
-        ids = [item for item in self.scene.selected_object_ids
-               if item in self.scene.objects and item not in hidden]
+        """The middle of the selection, wherever it is. With nothing selected the middle of everything, when in sight."""
         width, height = max(1, canvas.width()), max(1, canvas.height())
         try:
-            for bounds in ([object_bounds(self.scene, item) for item in ids], None):
-                if bounds is None:
-                    everything = scene_bounds(self.scene)
-                    bounds = [everything] if everything is not None else []
-                if not bounds:
-                    continue
-                center = tuple((min(box[0][axis] for box in bounds)
-                                + max(box[1][axis] for box in bounds)) * 0.5 for axis in range(3))
-                projected = project_world_point(canvas.state, width, height, center)
-                if projected is not None:
-                    (x, y), _depth = projected
-                    if 0.0 <= x <= width and 0.0 <= y <= height:
-                        return center
+            bounds = selection_bounds(self.scene)
+            if bounds is not None:
+                if not in_sight(canvas.state, width, height, bounds):
+                    self.statusBar().showMessage(
+                        "The view turns around the selection, which is out of sight. Click Focus to see it", 6000)
+                return middle(bounds)
+            bounds = scene_bounds(self.scene)
+            if bounds is None:
+                return None
+            center = middle(bounds)
+            projected = project_world_point(canvas.state, width, height, center)
         except (ValueError, KeyError):
             return None
-        return None
+        if projected is None:
+            return None
+        (x, y), _depth = projected
+        return center if 0.0 <= x <= width and 0.0 <= y <= height else None
 
     def _focus_transform_control(self, key: str):
         self.show_command_tab()
@@ -10423,31 +10423,29 @@ class NexusMainWindow(QMainWindow):
         self.mark_dirty()
         self.refresh_scene()
 
-    def frame_selected(self):
-        hidden = hidden_object_ids(self.scene)
-        ids = [item for item in self.scene.selected_object_ids
-               if item in self.scene.objects and item not in hidden]
-        if not ids:
-            return
+    def frame_selected(self, every_view: bool = False, object_ids=None):
+        """Fill the active view, or every view, with the selected parts or objects."""
         try:
-            bounds = [object_bounds(self.scene, item) for item in ids]
+            bounds = selection_bounds(self.scene, object_ids)
+            if bounds is None:
+                self.statusBar().showMessage(
+                    "What you selected is hidden or empty" if self.scene.selected_object_ids
+                    else "Select something to focus on first, or choose Whole Scene", 6000)
+                return
+            size = selection_size(self.scene, bounds, object_ids)
         except (ValueError, KeyError) as exc:
             self.report_error(str(exc))
             return
-        minima = tuple(min(box[0][axis] for box in bounds) for axis in range(3))
-        maxima = tuple(max(box[1][axis] for box in bounds) for axis in range(3))
-        active_view = next((view for view in self.layout.viewports
-                            if view.viewport_id == self.layout.active_viewport_id), None)
-        if active_view is None:
-            return
-        active_view.target = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
-        largest_dimension = max(maxima[axis] - minima[axis] for axis in range(3))
-        if largest_dimension <= 0.0:  # only a light: show what is around it
-            largest_dimension = max((self.scene.objects[item].light["reach"] for item in ids if self.scene.objects[item].light), default=0.0)
-        active_view.distance = max(0.05, largest_dimension * 2.4)
+        self._focus_views(bounds, size * 2.4, every_view)
+
+    def _focus_views(self, bounds, distance: float, every_view: bool):
+        for state in self.layout.viewports:
+            if every_view or state.viewport_id == self.layout.active_viewport_id:
+                canvas = self._canvases.get(state.viewport_id)
+                width, height = (canvas.width(), canvas.height()) if canvas is not None else (0, 0)
+                focus_view(state, width, height, bounds, distance)
         self.mark_dirty()
-        canvas = self._canvases.get(active_view.viewport_id)
-        if canvas is not None:
+        for canvas in self._canvases.values():
             canvas.update()
 
     def set_view_count(self, count: int):
@@ -10536,6 +10534,7 @@ class NexusMainWindow(QMainWindow):
             self.face_index.setRange(0, max(0, len(active.mesh.faces) - 1))
             if self.scene.selection_mode == "face" and self.scene.selected_face_indices:
                 self.face_index.setValue(self.scene.selected_face_indices[0])
+        self.isolate_action.setChecked(self.scene.isolated is not None)
         self.shape_panel.refresh()
         self.light_tools.refresh()
         self.smoothing_panel.refresh()
@@ -10792,6 +10791,26 @@ class NexusMainWindow(QMainWindow):
             return
         self._run("isolate_objects", {"object_ids": object_ids})
 
+    def toggle_isolate(self):
+        """Show only the selection, or bring back what was in sight before."""
+        if self.scene.isolated is not None:
+            self._run("end_isolate", {})
+        elif self.scene.selected_object_ids:
+            self.isolate_selected_objects()
+            if self.scene.isolated is not None:
+                self.frame_selected()
+                self.statusBar().showMessage("Only the selection is in sight. Click Isolate again to bring the rest back", 8000)
+        else:
+            self.statusBar().showMessage("Select what you want to keep in sight, then click Isolate", 6000)
+        self.isolate_action.setChecked(self.scene.isolated is not None)
+
+    def focus_on_object(self, object_id: str):
+        """Fill the active view with one object; it gets selected, so the view also turns around it."""
+        if object_id not in self.scene.selected_object_ids:
+            self.scene.set_object_selection([object_id], object_id)
+            self.refresh_scene()
+        self.frame_selected(object_ids=[object_id])
+
     def _set_selection_mode(self, index: int):
         self._whole_part = None
         mode = self.selection_mode.itemData(index)
@@ -10920,7 +10939,7 @@ class NexusMainWindow(QMainWindow):
             "Q": lambda: self._set_transform_tool("select"), "W": lambda: self._set_transform_tool("move"),
             "E": lambda: self._set_transform_tool("rotate"), "R": lambda: self._set_transform_tool("scale"),
             "T": view("top"), "B": view("bottom"), "F": view("front"), "L": view("left"), "P": view("perspective"),
-            "Z": self.frame_selected_or_all, "Alt+W": self.maximize_active, "F3": shade,
+            "Z": self.frame_selected_or_all, "Alt+Q": self.toggle_isolate, "Alt+W": self.maximize_active, "F3": shade,
             "F4": lambda: self.edged_faces_action.toggle(), "G": lambda: self.grid_display_action.toggle(),
             "S": lambda: self.snap_toggle.toggle(), "A": lambda: self.angle_snap.toggle(),
             "Ctrl+Shift+P": lambda: self.percent_snap.toggle(), "Ctrl+Y": self._redo_action().trigger,
@@ -10935,10 +10954,10 @@ class NexusMainWindow(QMainWindow):
             self._view_keys[key] = shortcut
 
     def frame_selected_or_all(self):
-        if self.scene.selected_object_ids:
+        if selection_bounds(self.scene) is not None:
             self.frame_selected()
         else:
-            self.frame_all()
+            self.frame_all(every_view=False)
 
     def _set_gray_frozen(self, on: bool):
         self.gray_frozen = on
@@ -11155,6 +11174,7 @@ class NexusMainWindow(QMainWindow):
 
     def _general_object_actions(self, menu: QMenu, object_id: str) -> QMenu:
         """What every object offers, a group included."""
+        menu.addAction("Focus on This Object", lambda: self.focus_on_object(object_id))
         menu.addAction("Mirror", lambda: self._line_tool(object_id, "mirror"))
         array = menu.addMenu("Array")
         array.setToolTipsVisible(True)
@@ -11167,6 +11187,8 @@ class NexusMainWindow(QMainWindow):
         menu.addAction("Isolate This Object", lambda: self._run("isolate_objects", {
             "object_ids": [object_id],
         }))
+        if self.scene.isolated is not None:
+            menu.addAction("End Isolate", self.toggle_isolate)
         menu.addAction("Unhide All Objects", lambda: self._run("unhide_all", {}))
         self.layer_panel.fill_menu(menu)
         menu.addSeparator()
@@ -12476,21 +12498,13 @@ class NexusMainWindow(QMainWindow):
         self.mark_dirty()
         self.refresh_viewports()
 
-    def frame_all(self):
-        bounds = scene_bounds(self.scene) or bounds_of(self.scene.reference_pictures.values())
+    def frame_all(self, every_view: bool = True):
+        """Fill every view, or only the active one, with the whole scene."""
+        bounds = everything_bounds(self.scene)
         if bounds is None:
             return
-        minima, maxima = bounds
-        center = tuple((minima[axis] + maxima[axis]) * 0.5 for axis in range(3))
-        extent = max(maxima[axis] - minima[axis] for axis in range(3))
-        # Fit every saved view, not just the active editor, so Quad View gives
-        # immediate feedback after the first object is created or imported.
-        distance = max(0.02, extent * 2.8) if extent > 0.0 else 6.0
-        for viewport in self.layout.viewports:
-            viewport.target = center
-            viewport.distance = distance
-        self.mark_dirty()
-        self.refresh_viewports()
+        extent = max(bounds[1][axis] - bounds[0][axis] for axis in range(3))
+        self._focus_views(bounds, extent * 2.8 if extent > 0.0 else 6.0, every_view)
 
     def import_model(self):
         if getattr(self, "_read_only_assets", False):

@@ -3409,7 +3409,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIn("subdivision", [window.modifier_type.itemData(index)
                                             for index in range(window.modifier_type.count())])
             quick_access = {action.text() for action in window.quick_access_toolbar.actions()}
-            self.assertTrue({"Undo", "Redo", "Rotate", "Scale", "Frame Selected", "Frame All",
+            self.assertTrue({"Undo", "Redo", "Rotate", "Scale", "Isolate",
                              "Knife Cut", "Loop Cut"}
                             <= quick_access)
             toolbars = window.findChildren(self.toolbar_class)
@@ -3551,7 +3551,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertIs(window.display_menu_button.parent(), window.quick_access_toolbar)
             self.assertEqual(
                 ["Show Grid", "Edged Faces (F4)", "Show Selection Overlays", "Show Reference Pictures", "Use Scene Lights", "",
-                 "Hide Selected Objects", "Isolate Selected Objects", "Unhide All Objects", "", "Freeze Selected Objects",
+                 "Hide Selected Objects", "Isolate", "Unhide All Objects", "", "Freeze Selected Objects",
                  "Unfreeze All Objects", "Show Frozen in Gray"],
                 [action.text() for action in window.display_menu.actions()],
             )

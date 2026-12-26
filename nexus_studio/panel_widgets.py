@@ -29,6 +29,8 @@ QToolButton:hover, QPushButton:hover { background: #29444e; border-color: #38b9a
 QPushButton:pressed { background: #176d67; }
 QToolBar { spacing: 2px; padding: 2px 4px; }
 QToolBar QToolButton { padding: 3px; }
+QToolBar FocusButton { padding-right: 18px; }
+QToolBar FocusButton::menu-button { width: 14px; border: 0; }
 QToolBar QComboBox { padding: 2px 4px; }
 QToolBar QToolButton:checked, ToolRow QToolButton:checked, QPushButton:checked { background: #176d67; border-color: #38c5b3; }
 ToolRow QToolButton:disabled, QPushButton:disabled { background: #15222b; color: #5b6f7a; border-color: #263b47; }

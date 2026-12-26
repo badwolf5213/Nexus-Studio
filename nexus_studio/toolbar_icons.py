@@ -108,6 +108,12 @@ def _frame_all(p):
     p.path((12, 13.2), (8.4, 18), (15.6, 18), accent=True, filled=True)
 
 
+def _isolate(p):
+    p.box(7.5, 7.5, 9, 9, accent=True, filled=True)
+    for x, y in ((3.5, 3.5), (20.5, 3.5), (3.5, 20.5), (20.5, 20.5)):
+        p.oval(x, y, 0.7, 0.7)
+
+
 def _knife(p):
     p.path((20.5, 3), (8, 12.2), (11.8, 16), closed=True)
     p.path((8.4, 14.4), (4.5, 18.3), (6, 19.8), (9.9, 15.9), filled=True)
@@ -261,7 +267,7 @@ _DRAWINGS = {
     "page_create": _page_create, "page_modify": _page_modify, "page_uv": _page_uv, "page_hierarchy": _page_hierarchy,
     "page_motion": _page_motion, "page_display": _page_display, "page_utilities": _page_utilities, "page_avatar": _page_avatar,
     "undo": _undo, "redo": _redo, "select": _select, "move": _move, "rotate": _rotate, "scale": _scale,
-    "rotate_view": _rotate_view, "frame_selected": _frame_selected, "frame_all": _frame_all,
+    "rotate_view": _rotate_view, "frame_selected": _frame_selected, "frame_all": _frame_all, "isolate": _isolate,
     "knife": _knife, "loop": _loop, "measure": _measure, "pictures": _pictures, "display": _display, "light": _light, "dark": _dark,
     "views_1": _views(1), "views_2": _views(2), "views_3": _views(3), "views_4": _views(4),
     "maximize": _maximize, "side_perspective": _side_perspective,

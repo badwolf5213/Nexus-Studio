@@ -2109,6 +2109,7 @@ class Scene:
     reference_pictures: dict[str, ReferencePicture] = field(default_factory=dict)  # in the order they were added
     layers: dict[str, Layer] = field(default_factory=dict)
     active_layer_id: str | None = None  # where new objects go; ``None`` is the Main layer
+    isolated: list[str] | None = None  # while only some objects are shown: the ones that were hidden before
     background_light: float = 0.3  # how bright it is where no light reaches, see lights.py
 
     def asset_ids(self) -> set[str]:
@@ -5592,6 +5593,9 @@ class Scene:
             raise SceneError("Scene objects, materials, protection, and selection sets must be maps")
         if not isinstance(self.layers, dict) or len(self.layers) > MOST_LAYERS:
             raise SceneError("Scene layers are invalid or too many")
+        if self.isolated is not None and (not isinstance(self.isolated, list)
+                                          or any(not isinstance(item, str) for item in self.isolated)):
+            raise SceneError("Isolated objects must be a list of object IDs")
         if not 0.0 <= _number(self.background_light, "Background light") <= 1.0:
             raise SceneError("Background light must be from 0 to 1")
         for layer_id, layer in self.layers.items():
@@ -5809,6 +5813,7 @@ class Scene:
             # Only when there are any, so other projects are saved exactly as before.
             **({"reference_pictures": [item.to_dict() for item in self.reference_pictures.values()]}
                if self.reference_pictures else {}),
+            **({"isolated": list(self.isolated)} if self.isolated is not None else {}),
             **({"background_light": self.background_light} if self.background_light != 0.3 else {}),
         }
 
@@ -5884,6 +5889,7 @@ class Scene:
                 raise SceneError(f"Duplicate layer ID: {layer.id}")
             scene.layers[layer.id] = layer
         scene.active_layer_id = data.get("active_layer_id")
+        scene.isolated = data.get("isolated")
         scene.background_light = data.get("background_light", 0.3)
         pictures = data.get("reference_pictures", [])
         if not isinstance(pictures, list):

@@ -346,6 +346,7 @@ def _replace_scene(target: Scene, source: Scene) -> None:
     target.layers = source.layers
     target.active_layer_id = source.active_layer_id
     target.background_light = source.background_light
+    target.isolated = source.isolated
 
 
 def _history_guard_state(state: Mapping[str, Any]) -> dict[str, Any]:
@@ -2175,12 +2176,23 @@ class OperationEngine:
                 while parent_id is not None:
                     selected.add(parent_id)
                     parent_id = scene.objects[parent_id].parent_id
+            if scene.isolated is None:  # isolating within an isolated selection still leads back to the start
+                scene.isolated = sorted(obj.id for obj in scene.objects.values() if obj.hidden)
             for obj in scene.objects.values():
                 obj.hidden = obj.id not in selected
             return (), {"visible_object_ids": sorted(selected), "hidden_count": len(scene.objects) - len(selected)}
 
+        def end_isolate(scene: Scene, _args: Mapping[str, Any]):
+            if scene.isolated is None:
+                raise OperationError("Nothing is isolated")
+            for obj in scene.objects.values():
+                obj.hidden = obj.id in scene.isolated
+            scene.isolated = None
+            return (), {"hidden_count": sum(obj.hidden for obj in scene.objects.values())}
+
         def unhide_all(scene: Scene, _args: Mapping[str, Any]):
             changed = 0
+            scene.isolated = None
             for obj in scene.objects.values():
                 if obj.hidden:
                     changed += 1
@@ -2580,6 +2592,7 @@ class OperationEngine:
             ("delete_objects", {"object_ids"}, set(), delete_objects, ("object_ids",)),
             ("set_objects_hidden", {"object_ids", "hidden"}, set(), set_objects_hidden, ()),
             ("isolate_objects", {"object_ids"}, set(), isolate_objects, ()),
+            ("end_isolate", set(), set(), end_isolate, ()),
             ("set_objects_frozen", {"object_ids", "frozen"}, set(), set_objects_frozen, ()),
             ("unfreeze_all", set(), set(), unfreeze_all, ()),
             ("add_layer", set(), {"name", "object_ids", "layer_id"}, add_layer, ()),
