@@ -1,0 +1,60 @@
+# Finding Your Way Around
+
+## The parts of the window
+
+| Where | What it is for |
+|---|---|
+| Top row | Undo, Move, Rotate, Scale, Focus, and how the views look |
+| Row above the views | Tools for what you are working on. They change with your selection |
+| The views | Your scene, from up to four sides |
+| **Scene Explorer** | A list of every object. Click a name to select it |
+| Column on the right | Tabs for making and changing things |
+
+Rest the mouse on any button to see its name and what it does.
+
+## The column on the right
+
+At its bottom you choose between **Command**, **Nexus** and **Nyx**. Command has these tabs:
+
+| Tab | Use it to |
+|---|---|
+| **Create** | Make shapes, lines, walls, roofs, stairs and lights |
+| **Modify** | Change what is selected |
+| **UV / Materials** | Add colors and pictures |
+| **Hierarchy** | Work with pivots, groups and linked objects |
+| **Motion** | Animate |
+| **Display** | Hide or freeze objects |
+| **Utilities** | Import, export and save selections |
+| **Avatar** | Work with skeletons, weights and clothing |
+
+**Nexus** has Live Mesh, LOD and Physics, and Cloth. **Nyx** is the assistant.
+
+## Move around in the views
+
+| To do this | Do this |
+|---|---|
+| Turn the view | Drag with the right mouse button in the Perspective view, or drag the view cube in the corner |
+| Slide the view | Drag with the middle mouse button |
+| Zoom | Turn the mouse wheel |
+| See a flat side | Click a side of the view cube |
+
+**The view turns around what you selected.** With nothing selected, it turns around the scene.
+
+To choose how many views you see, and which side each one shows, click **Views** in the top row.
+
+## Focus and Isolate
+
+- **Focus** fills the view with what you selected, or with the whole scene when nothing is selected. The small arrow beside it has more choices.
+- **Isolate** hides everything except what you selected. Click it again to bring the rest back.
+
+## Select things
+
+| To do this | Do this |
+|---|---|
+| Select one object | Click it |
+| Select several | Drag a box around them |
+| Add to the selection | Hold Ctrl and click |
+| Take away from the selection | Hold Alt and click |
+| Delete everything selected | Press Delete, or choose **Edit > Delete Selection** |
+
+Right-click an object for the tools that fit it.
