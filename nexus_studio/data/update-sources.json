@@ -2,5 +2,7 @@
   "catalogs": [
     "https://github.com/badwolf5213/Nexus-Studio/releases/download/updates/catalog.json"
   ],
-  "public_keys": []
+  "public_keys": [
+    "4a600c1fef6e28c10d7eab1980f3a24d69c6cdefbc64abcb4273bf3fb63be9a9"
+  ]
 }
