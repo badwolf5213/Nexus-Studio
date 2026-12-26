@@ -1,0 +1,27 @@
+name: "Documentation Issue"
+description: "Report unclear, missing or incorrect documentation."
+labels: ["type/documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, credentials, tokens, private keys, Live Mesh keys, personal data, and private links. Check screenshots and logs before attaching them. Report vulnerabilities privately to the maintainers."
+  - type: input
+    id: page
+    attributes:
+      label: "Documentation page, file or URL"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: "What is missing, unclear or incorrect?"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed correction or clarification"
+  - type: input
+    id: version
+    attributes:
+      label: "Relevant Nexus Studio version, if applicable"

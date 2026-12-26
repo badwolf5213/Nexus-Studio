@@ -1,0 +1,73 @@
+name: "Modeling, Import or Export Issue"
+description: "Report problems with modeling tools, UVs, materials, rigging, or files going in and out of Nexus."
+labels: ["type/bug","area/modeling"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, credentials, tokens, private keys, Live Mesh keys, personal data, and private links. Check screenshots and logs before attaching them. Report vulnerabilities privately to the maintainers."
+  - type: input
+    id: version
+    attributes:
+      label: "Nexus Studio version"
+      description: "Copy the exact version from Help > About Nexus Studio. If Nexus does not start, use the number in the name of the zip or folder."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: "Operating system and architecture"
+      description: "For example Windows 11, 64-bit."
+    validations:
+      required: true
+  - type: dropdown
+    id: operation
+    attributes:
+      label: "Affected operation"
+      options:
+        - "Creating or drawing objects"
+        - "Editing points, edges or polygons"
+        - "Modifiers"
+        - "UV mapping"
+        - "Materials or textures"
+        - "Rigging, weights or clothing fit"
+        - "Animation"
+        - "Importing a file"
+        - "Exporting a file"
+        - "Saving or opening a project"
+        - "Other modeling operation"
+    validations:
+      required: true
+  - type: input
+    id: file_type
+    attributes:
+      label: "File type (if a file is involved)"
+      description: "For example FBX, DAE, OBJ or a Nexus project."
+  - type: textarea
+    id: description
+    attributes:
+      label: "Describe the object, file or tool involved without sharing confidential content"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Screenshots and sanitized diagnostic logs"
+      description: "Attach screenshots or sanitized files using the issue editor; do not attach private information."

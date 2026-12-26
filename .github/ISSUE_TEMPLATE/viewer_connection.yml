@@ -1,0 +1,77 @@
+name: "Viewer Connection or Live Mesh Issue"
+description: "Report problems sending work from Nexus to a Viewer."
+labels: ["type/bug","area/live-mesh"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, credentials, tokens, private keys, Live Mesh keys, personal data, and private links. Check screenshots and logs before attaching them. Report vulnerabilities privately to the maintainers."
+  - type: input
+    id: version
+    attributes:
+      label: "Nexus Studio version"
+      description: "Copy the exact version from Help > About Nexus Studio. If Nexus does not start, use the number in the name of the zip or folder."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: "Operating system and architecture"
+      description: "For example Windows 11, 64-bit."
+    validations:
+      required: true
+  - type: input
+    id: viewer
+    attributes:
+      label: "Viewer name and version"
+      description: "For NLG Viewer, copy the version from Help > About NLG Viewer."
+    validations:
+      required: true
+  - type: input
+    id: grid
+    attributes:
+      label: "Grid and affected region (if applicable)"
+      description: "Do not include private coordinates, account details, or private links."
+  - type: dropdown
+    id: operation
+    attributes:
+      label: "Affected operation"
+      options:
+        - "Connecting to the Viewer"
+        - "Sending an object"
+        - "Updating an object already sent"
+        - "Other Viewer connection"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Describe the connection issue"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual behavior"
+    validations:
+      required: true
+  - type: input
+    id: frequency
+    attributes:
+      label: "Frequency of occurrence"
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Screenshots and sanitized diagnostic logs"
+      description: "Attach screenshots or sanitized files using the issue editor; do not attach private information."

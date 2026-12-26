@@ -1,0 +1,69 @@
+name: "Bug Report"
+description: "Report a reproducible problem in Nexus Studio."
+labels: ["type/bug"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, credentials, tokens, private keys, Live Mesh keys, personal data, and private links. Check screenshots and logs before attaching them. Report vulnerabilities privately to the maintainers."
+  - type: input
+    id: version
+    attributes:
+      label: "Nexus Studio version"
+      description: "Copy the exact version from Help > About Nexus Studio. If Nexus does not start, use the number in the name of the zip or folder."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: "Operating system and architecture"
+      description: "For example Windows 11, 64-bit."
+    validations:
+      required: true
+  - type: input
+    id: viewer
+    attributes:
+      label: "Viewer and grid (if applicable)"
+      description: "For example NLG Viewer and its version, and the name of the grid. Do not include account details or private links."
+  - type: textarea
+    id: configuration
+    attributes:
+      label: "Relevant Nexus settings or system information"
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Issue description"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual behavior"
+    validations:
+      required: true
+  - type: input
+    id: frequency
+    attributes:
+      label: "Frequency of occurrence"
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Screenshots and sanitized diagnostic logs"
+      description: "Attach screenshots or sanitized files using the issue editor; do not attach private information."
+  - type: textarea
+    id: workaround
+    attributes:
+      label: "Workaround"

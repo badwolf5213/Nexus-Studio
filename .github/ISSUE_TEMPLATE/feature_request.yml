@@ -1,0 +1,28 @@
+name: "Feature Request"
+description: "Describe the problem and the proposed improvement."
+labels: ["type/feature"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, credentials, tokens, private keys, Live Mesh keys, personal data, and private links. Check screenshots and logs before attaching them. Report vulnerabilities privately to the maintainers."
+  - type: textarea
+    id: goal
+    attributes:
+      label: "Problem or goal"
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Proposed behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: "Alternatives considered"
+      description: "If another program does this well, name it and say how it works there."
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: "How to tell it is working"

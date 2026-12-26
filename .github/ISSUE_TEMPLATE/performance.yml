@@ -1,0 +1,63 @@
+name: "Performance Issue"
+description: "Report slow views, high memory use or a program that stops responding."
+labels: ["type/bug","area/performance"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, credentials, tokens, private keys, Live Mesh keys, personal data, and private links. Check screenshots and logs before attaching them. Report vulnerabilities privately to the maintainers."
+  - type: input
+    id: version
+    attributes:
+      label: "Nexus Studio version"
+      description: "Copy the exact version from Help > About Nexus Studio. If Nexus does not start, use the number in the name of the zip or folder."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: "Operating system and architecture"
+      description: "For example Windows 11, 64-bit."
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: "System information (CPU, GPU, graphics driver, and RAM)"
+    validations:
+      required: true
+  - type: textarea
+    id: configuration
+    attributes:
+      label: "Screen resolution, number of views and shading in use"
+    validations:
+      required: true
+  - type: textarea
+    id: measurements
+    attributes:
+      label: "How slow it is, memory use or other measurements"
+    validations:
+      required: true
+  - type: textarea
+    id: conditions
+    attributes:
+      label: "Scene and conditions where the issue occurs"
+      description: "For example how many objects and polygons are in the scene."
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "Steps to reproduce"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Screenshots and sanitized diagnostic logs"
+      description: "Attach screenshots or sanitized files using the issue editor; do not attach private information."

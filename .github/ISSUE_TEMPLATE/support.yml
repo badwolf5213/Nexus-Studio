@@ -1,0 +1,41 @@
+name: "General Support"
+description: "Ask for help using Nexus Studio."
+labels: ["type/support"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, credentials, tokens, private keys, Live Mesh keys, personal data, and private links. Check screenshots and logs before attaching them. Report vulnerabilities privately to the maintainers."
+  - type: input
+    id: version
+    attributes:
+      label: "Nexus Studio version"
+      description: "Copy the exact version from Help > About Nexus Studio. If Nexus does not start, use the number in the name of the zip or folder."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: "Operating system and architecture"
+      description: "For example Windows 11, 64-bit."
+    validations:
+      required: true
+  - type: input
+    id: viewer
+    attributes:
+      label: "Viewer and grid (if applicable)"
+      description: "For example NLG Viewer and its version, and the name of the grid. Do not include account details or private links."
+  - type: textarea
+    id: question
+    attributes:
+      label: "What do you need help with?"
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: "What have you already tried?"
+  - type: textarea
+    id: evidence
+    attributes:
+      label: "Screenshots and sanitized diagnostic logs"
+      description: "Attach screenshots or sanitized files using the issue editor; do not attach private information."

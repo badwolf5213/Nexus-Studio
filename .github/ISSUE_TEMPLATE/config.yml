@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Reporting Instructions
+    url: https://www.designcreations.us/contact/index.php
+    about: Privately contact the maintainers about vulnerabilities or exposed secrets; do not submit sensitive details through the issue tracker.

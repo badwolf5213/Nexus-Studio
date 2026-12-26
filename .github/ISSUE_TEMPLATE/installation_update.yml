@@ -1,0 +1,68 @@
+name: "Download, Startup or Update Issue"
+description: "Report problems getting Nexus Studio to run or updating it."
+labels: ["type/bug","area/startup"]
+body:
+  - type: markdown
+    attributes:
+      value: "Remove passwords, credentials, tokens, private keys, Live Mesh keys, personal data, and private links. Check screenshots and logs before attaching them. Report vulnerabilities privately to the maintainers."
+  - type: input
+    id: version
+    attributes:
+      label: "Nexus Studio version"
+      description: "Copy the exact version from Help > About Nexus Studio. If Nexus does not start, use the number in the name of the zip or folder."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: "Operating system and architecture"
+      description: "For example Windows 11, 64-bit."
+    validations:
+      required: true
+  - type: dropdown
+    id: distribution
+    attributes:
+      label: "Distribution"
+      options:
+        - "Portable zip (Windows)"
+        - "Source build"
+        - "Other"
+    validations:
+      required: true
+  - type: dropdown
+    id: extracted
+    attributes:
+      label: "Did you extract the whole zip to a normal folder first?"
+      description: "Nexus cannot run from inside the zip window."
+      options:
+        - "Yes"
+        - "No"
+        - "Not using the zip"
+    validations:
+      required: true
+  - type: textarea
+    id: operation
+    attributes:
+      label: "Download, startup or update step"
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: "Expected behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: "Actual behavior"
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: "Error message or sanitized log"
+  - type: textarea
+    id: workaround
+    attributes:
+      label: "Workaround"
