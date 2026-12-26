@@ -53,6 +53,13 @@ Made a mistake? Click **Undo** in the top row.
 
 ## Save your work
 
-Choose **File > Save Project**. Your project is one `.nexus` file with its pictures inside.
+- **File > Save Project** saves your project as one `.nexus` file with its pictures inside. You can choose any folder, also one on another drive or another computer in your network.
+- **File > Save Next Number** makes a new file and keeps the old one: House01, House02, House03.
+- **File > Autosave and Saving…** has the choices:
+  - **Autosave:** off, or every 5, 10 or 30 minutes. It keeps separate copies and never changes your project file.
+  - **Also copy autosaves to:** a second place, such as a folder on another computer.
+  - **Increment on Save:** every Save makes the next number by itself.
+
+If somebody else changed the same project since you opened it, Nexus asks before it replaces their file.
 
 Next: [Finding Your Way Around](Finding-Your-Way-Around.md)

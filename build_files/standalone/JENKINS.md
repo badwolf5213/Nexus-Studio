@@ -7,7 +7,7 @@ zip and its SHA-256 checksum with the build. It publishes a release only when as
 
 1. Create a folder named `Nexus-Studio`.
 2. Make a new SSH key pair for this job only. Keep the private half in a credential in that folder. Send
-   the public half to the owner of the private GitHub repository `badwolf5213/Nexus-Studio`, who adds it
+   the public half to the owner of the GitHub repository `badwolf5213/Nexus-Studio`, who adds it
    under **Settings > Deploy keys** with write access left off. Jenkins must also trust GitHub's SSH host key.
 3. Create a Pipeline job named `Build-Portable`:
    - Definition: **Pipeline script from SCM**, Git
@@ -61,7 +61,7 @@ Jenkins first checks the key and the version, then builds and starts the app onc
 draft, and the release appears only after GitHub confirms their checksums. If publishing fails, the zip
 stays in Jenkins and nothing is visible on GitHub. Versions before 1.0.0 are marked **Pre-release**.
 
-While the repository is private, only its collaborators can see and download releases.
+The repository is public, so everybody can see and download releases.
 
 ## Updates inside Nexus
 
@@ -69,7 +69,7 @@ Nexus reads a signed list of versions, `catalog.json`, and downloads the zip nam
 updater of the NLG Viewer. It is **off** until both parts of `nexus_studio/data/update-sources.json` are filled in:
 
 - `catalogs`: the web addresses of `catalog.json`, in the order to try. Nexus sends no key or name, so everybody
-  must be able to open them. Releases in a private repository do not work for this.
+  must be able to open them.
 - `public_keys`: the public half of the signing key.
 
 `release_catalog.py --new-key FILE` makes the key once and prints the public half. The private half belongs in a

@@ -30,11 +30,15 @@ Choose **View > Reset Workspace**.
 
 ## I lost work
 
-Choose **File > Restore Automatic Recovery…** and see whether a copy was kept.
+Choose **File > Restore Autosave…** and pick a copy. To change how often Nexus makes one, choose **File > Autosave and Saving…**.
+
+## Nexus cannot save to another computer or drive
+
+Check that it is switched on, and open the folder once in Windows, which may ask for a password. Then click **Try Again**, or **Save Somewhere Else**. Nexus keeps a copy on this computer in the meantime.
 
 ## Report a problem
 
-Open **Issues** on the Nexus Studio GitHub page, click **New issue** and choose the form that fits. You need access to the repository. Include:
+Open **Issues** on the Nexus Studio GitHub page, click **New issue** and choose the form that fits. You need a free GitHub account. Include:
 
 - your Nexus version, from **Help > About Nexus Studio…**
 - what you did, step by step

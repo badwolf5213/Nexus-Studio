@@ -825,7 +825,7 @@ class PreferencesServiceTests(unittest.TestCase):
         preferences = Preferences(backend)
         self.assertEqual("m", preferences.value("standalone/default_display_unit"))
         self.assertFalse(preferences.value("standalone/auto_recovery_enabled"))
-        self.assertEqual(60, preferences.value("standalone/auto_recovery_interval_minutes"))
+        self.assertEqual(30, preferences.value("standalone/auto_recovery_interval_minutes"))
         self.assertEqual(5, preferences.value("standalone/auto_recovery_retention"))
         self.assertEqual(3, preferences.value("standalone/recent_project_limit"))
         self.assertTrue(preferences.value("standalone/alice_allow_separate_api_billing"))
@@ -4100,7 +4100,8 @@ class DesktopShellWiringTests(unittest.TestCase):
         window.report_error = errors.append
         try:
             self.assertEqual(
-                {"new": "Ctrl+N", "open": "Ctrl+O", "save": "Ctrl+S", "save_as": "Ctrl+Shift+S"},
+                {"new": "Ctrl+N", "open": "Ctrl+O", "save": "Ctrl+S", "save_as": "Ctrl+Shift+S",
+                 "save_next": "Ctrl+Alt+S"},
                 {key: action.shortcut().toString() for key, action in window.file_actions.items()},
             )
             menu_titles = [action.text() for action in window.menuBar().actions()]
@@ -4185,14 +4186,15 @@ class DesktopShellWiringTests(unittest.TestCase):
                 units.setCurrentIndex(units.findData("cm"))
                 spins = dialog.findChildren(self.spin_class)
                 recent = next(widget for widget in spins if widget.suffix() == " projects")
-                interval = next(widget for widget in spins if widget.suffix() == " minutes")
-                retention = next(widget for widget in spins if widget.suffix() == " snapshots")
+                interval = next(box for box in dialog.findChildren(self.combo_class) if box.findText("Off") >= 0)
+                self.assertEqual([0, 5, 10, 30], [interval.itemData(row) for row in range(interval.count())])
+                retention = next(widget for widget in spins if widget.suffix() == " copies")
                 recent.setValue(4)
-                interval.setValue(9)
+                interval.setCurrentIndex(interval.findData(0))
                 retention.setValue(3)
-                recovery = next(widget for widget in dialog.findChildren(self.checkbox_class)
-                                if "recovery" in widget.text().casefold())
-                recovery.setChecked(False)
+                numbers = next(widget for widget in dialog.findChildren(self.checkbox_class)
+                               if widget.text() == "Increment on Save")
+                numbers.setChecked(True)
                 api_billing = next(widget for widget in dialog.findChildren(self.checkbox_class)
                                    if "manually selected API" in widget.text())
                 api_billing.setChecked(True)
@@ -4208,7 +4210,7 @@ class DesktopShellWiringTests(unittest.TestCase):
             self.assertEqual("manual", window.settings.value("standalone/update_mode"))
             self.assertIn("Check for Updates…", [action.text() for action in window.help_menu.actions()])
             self.assertEqual(4, window.settings.value("standalone/recent_project_limit"))
-            self.assertEqual(9, window.settings.value("standalone/auto_recovery_interval_minutes"))
+            self.assertTrue(window.settings.value("standalone/increment_on_save", False, type=bool))
             self.assertEqual(3, window.settings.value("standalone/auto_recovery_retention"))
             self.assertFalse(window.settings.value("standalone/auto_recovery_enabled"))
             self.assertTrue(window.settings.value("standalone/alice_allow_separate_api_billing"))

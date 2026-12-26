@@ -10,11 +10,11 @@ It is a program of its own and does not need Blender or any other 3D program. Au
 
 ## Where it stands
 
-**Version 0.1.115, December 26, 2026. Nexus Studio is still being made.**
+**Version 0.1.116, December 26, 2026. Nexus Studio is still being made.**
 
 - There are Windows test builds, but no finished release yet.
 - The 3D modeling tools come first. Version 1.0.0 follows when all of them are done.
-- The automatic tests pass (1,562 on December 26, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
+- The automatic tests pass (1,575 on December 26, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
 - Uploading to a Viewer and wearing or using the results in-world have not been confirmed.
 
 Keep copies of work you care about.
@@ -32,6 +32,7 @@ Keep copies of work you care about.
 | **Colors and pictures** | Diffuse, bump, normal, specular and alpha maps, UV mapping and unwrapping, AO maps, and Paint Light to keep the glow of lights on a model |
 | **Clothing and avatars** | Skeletons, weight painting, ready-made weights and garment fitting for Ruth2 v4 and Roth2 v2, tested with simple garments only |
 | **Animation** | Bone keyframes, BVH export, and `.anim` import and export |
+| **Saving** | Autosave every 5, 10 or 30 minutes, numbered saves (House01, House02), and saving to other drives and computers on your network |
 | **Get ready for upload** | LOD models, physics shapes and a land impact estimate |
 
 The views can show one to four sides of your scene. **Focus** fills a view with what you selected, **Isolate** hides the rest, and the view turns around your selection.

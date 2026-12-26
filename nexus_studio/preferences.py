@@ -8,6 +8,7 @@ from typing import Any
 
 
 PREFERENCES_SCHEMA = 4
+AUTOSAVE_MINUTES = (5, 10, 30)
 
 DEFAULTS: dict[str, Any] = {
     "standalone/default_display_unit": "m",
@@ -16,6 +17,8 @@ DEFAULTS: dict[str, Any] = {
     "standalone/auto_recovery_interval_minutes": 5,
     "standalone/auto_recovery_retention": 5,
     "standalone/recent_project_limit": 10,
+    "standalone/autosave_folder": "",
+    "standalone/increment_on_save": False,
     "standalone/update_mode": "ask",
     "standalone/alice_allow_separate_api_billing": False,
     "standalone/live_mesh_viewer_port": 17655,
@@ -76,7 +79,7 @@ class Preferences:
         if self.backend.value("standalone/update_mode", "ask") not in {"ask", "auto", "manual"}:
             self.backend.setValue("standalone/update_mode", "ask")
         for key, default, lower, upper in (
-            ("standalone/auto_recovery_interval_minutes", 5, 1, 60),
+            ("standalone/auto_recovery_interval_minutes", 5, 5, 30),
             ("standalone/auto_recovery_retention", 5, 1, 20),
             ("standalone/recent_project_limit", 10, 1, 20),
         ):
@@ -85,6 +88,9 @@ class Preferences:
             except (TypeError, ValueError):
                 value = default
             self.backend.setValue(key, min(upper, max(lower, value)))
+        minutes = self.backend.value("standalone/auto_recovery_interval_minutes", 5)  # older versions allowed any number
+        self.backend.setValue("standalone/auto_recovery_interval_minutes",
+                              min(AUTOSAVE_MINUTES, key=lambda choice: abs(choice - int(minutes))))
         enabled = self.backend.value("standalone/auto_recovery_enabled", True)
         if isinstance(enabled, str):
             enabled = enabled.strip().casefold() not in {"false", "0", "no", "off", ""}

@@ -148,14 +148,15 @@ from .viewer_morphs import (
     pinned_viewer_driver_source_options, resolve_viewer_driver_morph_targets,
 )
 from .viewer_skinning import SKINNED_REFERENCE_PREVIEW_MESHES
-from .scene_project import load_scene_project, save_scene_project
+from .scene_project import load_scene_project
 from .source_documents import SourceDocument
 from .fbx_options import FbxOptions
 from .skeleton_import import SkeletonImportError, import_skeleton_file
 from .live_mesh import LiveMeshClient, LiveMeshError, capture_snapshot_source
 from .text_geometry import create_text_mesh
 from .build_version import full_version
-from . import update_install
+from . import saving, update_install
+from .saving_tools import Saving, SavingPage
 from .update_window import (
     MODE as UPDATE_MODE, MODES as UPDATE_MODES, InstallWindow, Updates, run_helper, run_install, run_uninstall,
 )
@@ -1581,6 +1582,7 @@ class NexusMainWindow(QMainWindow):
         self._export_pool.setMaxThreadCount(1)
         self._export_worker = None
         self._export_progress = None
+        self.saving = Saving(self)
         self._auto_recovery_worker = None
         self._auto_recovery_busy = False
         self._auto_recovery_timer = QTimer(self)
@@ -9294,6 +9296,7 @@ class NexusMainWindow(QMainWindow):
             ("open", "Open Project…", "Ctrl+O", self.open_project),
             ("save", "Save Project", "Ctrl+S", self.save_project),
             ("save_as", "Save Project As…", "Ctrl+Shift+S", self.save_project_as),
+            ("save_next", "Save Next Number", "Ctrl+Alt+S", self.save_next_number),
         ):
             action = QAction(label, self)
             action.setShortcut(shortcut)
@@ -9303,7 +9306,11 @@ class NexusMainWindow(QMainWindow):
             file_menu.addAction(action)
         self.recent_projects_menu = file_menu.addMenu("Open Recent")
         self._refresh_recent_projects_menu()
-        recovery_action = file_menu.addAction("Restore Automatic Recovery…")
+        self.file_actions["save_next"].setToolTip("Save a new file: House01, House02. The older ones stay")
+        saving_action = file_menu.addAction("Autosave and Saving…")
+        saving_action.setToolTip("Choose how often Nexus saves a copy by itself, where, and whether saves get numbers")
+        saving_action.triggered.connect(lambda _checked=False: self.show_preferences("Saving"))
+        recovery_action = file_menu.addAction("Restore Autosave…")
         recovery_action.triggered.connect(self.recover_automatic_snapshot)
         export_source_action = file_menu.addAction("Export Preserved Original Source…")
         export_source_action.setToolTip("Write an imported original file retained in this .nexus project")
@@ -9329,7 +9336,7 @@ class NexusMainWindow(QMainWindow):
         edit_menu.addAction("Delete All Objects…", self.delete_all_objects)
         edit_menu.addSeparator()
         preferences_action = edit_menu.addAction("Preferences…")
-        preferences_action.triggered.connect(self.show_preferences)
+        preferences_action.triggered.connect(lambda _checked=False: self.show_preferences())
         group_menu = self.menuBar().addMenu("Group")
         group_menu.setToolTipsVisible(True)
         self.group_tools.menu_actions = self.group_tools.fill_menu(group_menu)
@@ -9396,7 +9403,7 @@ class NexusMainWindow(QMainWindow):
         for item in raw:
             if not isinstance(item, str) or not item.strip():
                 continue
-            path = str(Path(item).expanduser().resolve(strict=False))
+            path = str(saving.full_path(item))
             key = os.path.normcase(path)
             if key not in seen:
                 result.append(path)
@@ -9407,7 +9414,7 @@ class NexusMainWindow(QMainWindow):
         return result
 
     def _remember_recent_project(self, path: str | Path):
-        resolved = str(Path(path).expanduser().resolve(strict=False))
+        resolved = str(saving.full_path(path))
         key = os.path.normcase(resolved)
         recent = [item for item in self._recent_project_paths()
                   if os.path.normcase(item) != key]
@@ -9429,7 +9436,8 @@ class NexusMainWindow(QMainWindow):
         else:
             for path in paths:
                 project = Path(path)
-                missing = not project.is_file()
+                # Asking a computer that is switched off would stop Nexus for many seconds.
+                missing = not saving.on_network(project) and not project.is_file()
                 suffix = "  (Missing; select to remove)" if missing else ""
                 action = menu.addAction(f"{project.name}  |  {project.parent}{suffix}")
                 action.setToolTip(path)
@@ -9447,16 +9455,20 @@ class NexusMainWindow(QMainWindow):
         self._refresh_recent_projects_menu()
 
     def _dialog_start_path(self, default_name: str = "") -> str:
-        if self.project_path is not None and self.project_path.parent.is_dir():
+        if self.project_path is not None and saving.folder_is_there(self.project_path.parent):
             return str(self.project_path.parent / default_name) if default_name else str(self.project_path.parent)
         saved = str(self.settings.value("standalone/last_project_directory", "") or "")
         directory = Path(saved).expanduser() if saved else Path.home()
-        if not directory.is_dir():
+        if not saving.folder_is_there(directory):
             directory = Path.home()
         return str(directory / default_name) if default_name else str(directory)
 
     def _open_recent_project(self, path: str):
         project = Path(path)
+        if saving.on_network(project) and not saving.folder_is_there(project.parent):
+            self.report_error(f"This place cannot be reached right now:\n{project.parent}\n\n"
+                              "The project stays in the list. Try again when the other computer or drive is on.")
+            return False
         if not project.is_file():
             self._clear_missing_recent_project(path)
             self.report_error(f"Recent project could not be found and was removed from the list:\n{path}")
@@ -9464,7 +9476,7 @@ class NexusMainWindow(QMainWindow):
         return self._open_project_path(project)
 
     def _clear_missing_recent_project(self, path: str):
-        key = os.path.normcase(str(Path(path).resolve(strict=False)))
+        key = os.path.normcase(str(saving.full_path(path)))
         recent = [item for item in self._recent_project_paths()
                   if os.path.normcase(item) != key]
         self.settings.setValue("standalone/recent_projects", recent)
@@ -9479,10 +9491,24 @@ class NexusMainWindow(QMainWindow):
         if not enabled:
             timer.stop()
             return
-        interval = int(self.settings.value("standalone/auto_recovery_interval_minutes", 5))
-        timer.setInterval(min(60, max(1, interval)) * 60 * 1000)
-        if not timer.isActive():
+        interval = int(self.settings.value("standalone/auto_recovery_interval_minutes", 5)) * 60 * 1000
+        if timer.interval() != interval or not timer.isActive():
+            timer.setInterval(interval)
             timer.start()
+
+    def _snapshot_payload(self) -> dict:
+        return {
+            "scene_data": self.scene.to_dict(),
+            "viewport_data": self.layout.to_dict(),
+            "display_unit": self.display_unit,
+            "assets": dict(self._project_assets),
+            "media_types": dict(self._project_media_types),
+            "source_documents": tuple(self._source_documents),
+            "project_name": self.project_path.stem if self.project_path else "Untitled",
+            "project_id": self.project_id,
+            "created_at": self.created_at,
+            "source_project_path": str(self.project_path) if self.project_path else None,
+        }
 
     def _create_auto_recovery_snapshot(self):
         if (not self.dirty or self._auto_recovery_busy or self._read_only_assets
@@ -9494,50 +9520,42 @@ class NexusMainWindow(QMainWindow):
         try:
             # Capture a detached owner-thread snapshot; archive compression, integrity
             # work, and disk writes are performed by the recovery worker.
-            payload = {
-                "scene_data": self.scene.to_dict(),
-                "viewport_data": self.layout.to_dict(),
-                "display_unit": self.display_unit,
-                "assets": dict(self._project_assets),
-                "media_types": dict(self._project_media_types),
-                "source_documents": tuple(self._source_documents),
-                "project_name": self.project_path.stem if self.project_path else "Untitled",
-                "project_id": self.project_id,
-                "created_at": self.created_at,
-                "source_project_path": str(self.project_path) if self.project_path else None,
-            }
+            payload = self._snapshot_payload()
             self.auto_recovery_store.retention = int(
                 self.settings.value("standalone/auto_recovery_retention", 5)
             )
             worker = _AutoRecoveryWorker(
-                self.auto_recovery_store, payload, self._auto_recovery_completed
+                self.saving.autosaves(), payload, self._auto_recovery_completed
             )
             self._auto_recovery_worker = worker
             self._auto_recovery_busy = True
             self._auto_recovery_pool.start(worker)
-            self.statusBar().showMessage("Capturing an automatic recovery snapshot…")
+            self.statusBar().showMessage("Autosaving…")
         except (ValueError, TypeError, OSError) as exc:
-            self.statusBar().showMessage(f"Automatic recovery could not capture this scene: {exc}", 10000)
+            self.statusBar().showMessage(f"Autosave did not work: {exc}", 10000)
 
     @Slot(object, object)
     def _auto_recovery_completed(self, entry, error):
+        problem = getattr(getattr(self._auto_recovery_worker, "store", None), "problem", "")
         self._auto_recovery_busy = False
         self._auto_recovery_worker = None
         if error:
-            self.statusBar().showMessage(f"Automatic recovery snapshot failed: {error}", 12000)
+            self.statusBar().showMessage(f"Autosave did not work: {error}", 12000)
+        elif problem:
+            self.statusBar().showMessage(f"Autosaved on this computer only. {problem}", 12000)
         else:
             self.statusBar().showMessage(
-                f"Automatic recovery snapshot saved: {entry.display_name}", 6000
+                f"Autosaved: {entry.display_name}", 6000
             )
 
     def recover_automatic_snapshot(self):
-        entries = self.auto_recovery_store.entries()
+        entries = self.saving.autosaves().entries()
         if not entries:
-            QMessageBox.information(self, "Automatic Recovery", "No automatic recovery snapshots are available.")
+            QMessageBox.information(self, "Restore Autosave", "There are no autosaves yet.")
             return
         labels = [f"{entry.display_name}  [{index + 1}]" for index, entry in enumerate(entries)]
         selected, accepted = QInputDialog.getItem(
-            self, "Restore Automatic Recovery", "Choose a verified recovery snapshot:", labels, 0, False
+            self, "Restore Autosave", "Choose a copy:", labels, 0, False
         )
         if not accepted:
             return
@@ -9546,7 +9564,8 @@ class NexusMainWindow(QMainWindow):
         except ValueError:
             return
         source = Path(entry.source_project_path) if entry.source_project_path else None
-        restore_path = source if source is not None and source.is_file() else None
+        there = source is not None and saving.folder_is_there(source.parent) and source.is_file()
+        restore_path = source if there else None
         self._open_project_path(
             entry.snapshot_path,
             resulting_path=restore_path,
@@ -9560,7 +9579,7 @@ class NexusMainWindow(QMainWindow):
         self._ensure_window_visible()
         self._schedule_session_save()
 
-    def show_preferences(self):
+    def show_preferences(self, page: str = ""):
         dialog = QDialog(self)
         dialog.setWindowTitle("Nexus Studio Preferences")
         dialog.resize(500, 360)
@@ -9584,22 +9603,8 @@ class NexusMainWindow(QMainWindow):
         general_form.addRow(self._notice_label("Nexus Midnight remains the application theme."))
         pages.addTab(general, "General")
 
-        recovery = QWidget(dialog)
-        recovery_form = QFormLayout(recovery)
-        recovery_enabled = QCheckBox("Create automatic recovery snapshots", recovery)
-        recovery_enabled.setChecked(self.settings.value("standalone/auto_recovery_enabled", True, type=bool))
-        recovery_interval = QSpinBox(recovery)
-        recovery_interval.setRange(1, 60)
-        recovery_interval.setSuffix(" minutes")
-        recovery_interval.setValue(int(self.settings.value("standalone/auto_recovery_interval_minutes", 5)))
-        recovery_retention = QSpinBox(recovery)
-        recovery_retention.setRange(1, 20)
-        recovery_retention.setSuffix(" snapshots")
-        recovery_retention.setValue(int(self.settings.value("standalone/auto_recovery_retention", 5)))
-        recovery_form.addRow(recovery_enabled)
-        recovery_form.addRow("Snapshot interval", recovery_interval)
-        recovery_form.addRow("Maximum retained snapshots", recovery_retention)
-        pages.addTab(recovery, "Projects & Recovery")
+        saving_page = SavingPage(dialog, self.settings, self._notice_label)
+        pages.addTab(saving_page, "Saving")
 
         alice = QWidget(dialog)
         alice_form = QFormLayout(alice)
@@ -9626,6 +9631,9 @@ class NexusMainWindow(QMainWindow):
         update_form.addRow(self._notice_label(
             "Nexus looks for a new version when it opens. It never installs one without asking you."))
         pages.addTab(update_page, "Updates")
+        for index in range(pages.count()):
+            if pages.tabText(index) == page:
+                pages.setCurrentIndex(index)
         outer.addWidget(pages, 1)
 
         buttons = QDialogButtonBox(
@@ -9638,9 +9646,7 @@ class NexusMainWindow(QMainWindow):
         def apply_changes():
             self.settings.setValue("standalone/default_display_unit", default_units.currentData())
             self.settings.setValue("standalone/recent_project_limit", recent_limit.value())
-            self.settings.setValue("standalone/auto_recovery_enabled", recovery_enabled.isChecked())
-            self.settings.setValue("standalone/auto_recovery_interval_minutes", recovery_interval.value())
-            self.settings.setValue("standalone/auto_recovery_retention", recovery_retention.value())
+            saving_page.store()
             self.settings.setValue("standalone/alice_allow_separate_api_billing", alice_api_billing.isChecked())
             self.settings.setValue(UPDATE_MODE, update_mode.currentData())
             self.settings.sync()
@@ -9653,9 +9659,7 @@ class NexusMainWindow(QMainWindow):
         def restore_defaults():
             default_units.setCurrentIndex(default_units.findData(PREFERENCE_DEFAULTS["standalone/default_display_unit"]))
             recent_limit.setValue(PREFERENCE_DEFAULTS["standalone/recent_project_limit"])
-            recovery_enabled.setChecked(PREFERENCE_DEFAULTS["standalone/auto_recovery_enabled"])
-            recovery_interval.setValue(PREFERENCE_DEFAULTS["standalone/auto_recovery_interval_minutes"])
-            recovery_retention.setValue(PREFERENCE_DEFAULTS["standalone/auto_recovery_retention"])
+            saving_page.show_values(PREFERENCE_DEFAULTS.get)
             alice_api_billing.setChecked(PREFERENCE_DEFAULTS["standalone/alice_allow_separate_api_billing"])
             update_mode.setCurrentIndex(update_mode.findData(PREFERENCE_DEFAULTS[UPDATE_MODE]))
 
@@ -13224,6 +13228,8 @@ class NexusMainWindow(QMainWindow):
                 if self.display_unit != opened.display_unit:
                     self.change_display_unit(unit_index)
             self.project_path = resulting_path if dirty_after_load else Path(path)
+            if self.project_path is not None:
+                self.saving.remember(self.project_path)
             self.project_id = opened.metadata.project_id
             self.created_at = opened.metadata.created_at
             self._reset_canvases()
@@ -13252,7 +13258,12 @@ class NexusMainWindow(QMainWindow):
         self._cancel_unresolved_skin_preview()
         if self.project_path is None:
             return self.save_project_as()
-        return self._save_to(self.project_path)
+        return not self._saving_disabled() and self.saving.save_again()
+
+    def save_next_number(self):
+        self._cancel_unresolved_skin_preview()
+        self.stop_animation_playback()
+        return not self._saving_disabled() and self.saving.save_next_number()
 
     def save_project_as(self):
         self._cancel_unresolved_skin_preview()
@@ -13264,34 +13275,19 @@ class NexusMainWindow(QMainWindow):
             return False
         return self._save_to(Path(path))
 
-    def _save_to(self, path: Path):
-        self.stop_animation_playback()
+    def _saving_disabled(self) -> bool:
         if self._read_only_assets:
             self.report_error(
                 "Saving is disabled for this large-asset project to protect its embedded media. "
                 "Streaming asset preservation is not yet implemented."
             )
+        return self._read_only_assets
+
+    def _save_to(self, path: Path):
+        self.stop_animation_playback()
+        if self._saving_disabled():
             return False
-        try:
-            if path.suffix.casefold() != ".nexus":
-                path = path.with_suffix(".nexus")
-            project = save_scene_project(path, name=path.stem, scene=self.scene, project_id=self.project_id,
-                                         created_at=self.created_at, viewport_layout=self.layout,
-                                         display_unit=self.display_unit,
-                                         assets=self._project_assets,
-                                         media_types=self._project_media_types,
-                                         source_documents=tuple(self._source_documents))
-            self.project_path = path
-            self.project_id = project.project_id
-            self.created_at = project.created_at
-            self.dirty = False
-            self._remember_recent_project(path)
-            self._update_window_title()
-            self.statusBar().showMessage(f"Saved {path.name}", 4000)
-            return True
-        except (ValueError, OSError) as exc:
-            self.report_error(f"Could not save project: {exc}")
-            return False
+        return self.saving.save(Path(path))
 
     def _confirm_discard(self):
         if not self.dirty:
