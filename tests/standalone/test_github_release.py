@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Publishing a build, against a small stand-in for GitHub on this computer."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("github_release", ROOT / "build_files/standalone/github_release.py")
+github_release = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(github_release)
+COMMIT = "ab" * 20
+
+
+class _FakeGitHub(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _answer(self, code, value=None):
+        body = b"" if value is None else json.dumps(value).encode()
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _handle(self):
+        store = self.server.releases
+        data = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        address = urlsplit(self.path)
+        route = address.path.removeprefix("/repos/badwolf5213/Nexus-Studio")
+        self.server.calls.append((self.command, route))
+        if self.headers["Authorization"] != "Bearer good":
+            return self._answer(401, {})
+        if route == "":
+            return self._answer(200, {})
+        if route.startswith(("/releases/tags/", "/git/ref/tags/")):
+            tag = route.rsplit("/", 1)[1]
+            found = [r for r in store.values() if r["tag_name"] == tag and not r["draft"]]
+            return self._answer(200, found[0]) if found else self._answer(404, {})
+        if route == "/releases" and self.command == "GET":
+            return self._answer(200, list(store.values()))
+        if route == "/releases":
+            number = max(store, default=0) + 1
+            store[number] = {**json.loads(data), "id": number, "assets": [], "html_url": f"https://example/{number}"}
+            return self._answer(201, store[number])
+        number = int(route.split("/")[2])
+        if route.endswith("/assets"):
+            if self.server.damage:
+                data = data[:-1] + b"?"
+            store[number]["assets"].append({
+                "name": parse_qs(address.query)["name"][0], "size": len(data), "state": "uploaded",
+                "digest": "sha256:" + hashlib.sha256(data).hexdigest()})
+            return self._answer(201, {})
+        if self.command == "DELETE":
+            del store[number]
+            return self._answer(204)
+        if self.command == "PATCH":
+            store[number].update(json.loads(data))
+        return self._answer(200, store[number])
+
+    do_GET = do_POST = do_PATCH = do_DELETE = _handle
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.version = github_release.source_version(ROOT)
+        self.server = HTTPServer(("127.0.0.1", 0), _FakeGitHub)
+        self.server.releases, self.server.calls, self.server.damage = {}, [], False
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self._build()
+
+    def _build(self, **info):
+        for old in self.folder.iterdir():
+            old.unlink()
+        self.zip = self.folder / f"Nexus-Studio-{self.version}.{COMMIT[:8]}-Windows.zip"
+        with zipfile.ZipFile(self.zip, "w") as archive:
+            archive.writestr("Nexus/nexus-build-info.json",
+                             json.dumps({"source_revision": COMMIT, "source_modified": False, **info}))
+        (self.folder / "SHA256SUMS.txt").write_text(f"{github_release.digest(self.zip)}  {self.zip.name}\n")
+
+    def _run(self, *arguments, token="good", new=""):
+        address = f"http://127.0.0.1:{self.server.server_port}"
+        real = github_release.GitHub
+        said = io.StringIO()
+        with patch.object(github_release, "GitHub", lambda key: real(key, address, address)), \
+                patch.dict(os.environ, {"NEXUS_RELEASE_TOKEN": token, "WHATS_NEW": new}), \
+                contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            code = github_release.main(list(arguments) or ["--folder", str(self.folder)])
+        self.assertNotIn("good", said.getvalue())
+        return code, said.getvalue()
+
+    def test_a_release_has_the_files_the_commit_and_the_notes(self):
+        self.assertEqual(0, self._run("--check")[0])
+        self.assertEqual({}, self.server.releases)
+        code, said = self._run(new="Focus & \"Isolate\"")
+        self.assertEqual(0, code, said)
+        release, = self.server.releases.values()
+        self.assertEqual((f"v{self.version}", COMMIT, False), (release["tag_name"], release["target_commitish"], release["draft"]))
+        self.assertEqual(self.version.startswith("0."), release["prerelease"])
+        self.assertEqual({self.zip.name, "SHA256SUMS.txt"}, {item["name"] for item in release["assets"]})
+        self.assertIn("Focus & \"Isolate\"", release["body"])
+
+    def test_a_published_version_is_never_touched(self):
+        self._run()
+        before = json.dumps(self.server.releases)
+        for arguments in ((), ("--check",)):
+            code, said = self._run(*arguments)
+            self.assertEqual(1, code)
+            self.assertIn("already published", said)
+        self.assertEqual(before, json.dumps(self.server.releases))
+
+    def test_a_damaged_upload_stays_a_draft_and_the_next_try_replaces_it(self):
+        other = {"id": 1, "tag_name": f"v{self.version}", "draft": True, "body": "Made by a person", "assets": []}
+        self.server.releases[1] = dict(other)
+        self.server.damage = True
+        code, said = self._run()
+        self.assertEqual(1, code)
+        self.assertIn("incorrectly", said)
+        self.assertTrue(all(item["draft"] for item in self.server.releases.values()))
+        self.server.damage = False
+        self.assertEqual(0, self._run()[0])
+        self.assertEqual(other, self.server.releases[1])
+        self.assertEqual(1, sum(not item["draft"] for item in self.server.releases.values()))
+        self.assertEqual(2, len(self.server.releases))
+
+    def test_a_missing_or_wrong_key_stops_before_the_build(self):
+        for token, words in (("", "key is missing"), ("old", "expired")):
+            code, said = self._run("--check", token=token)
+            self.assertEqual(1, code)
+            self.assertIn(words, said)
+
+    def test_a_build_that_does_not_fit_its_commit_or_checksum_is_refused(self):
+        for change, words in ({"source_modified": True}, "differ"), ({"source_revision": None}, "which commit"), \
+                ({"source_revision": "cd" * 20}, "zip name"):
+            self._build(**change)
+            self.assertIn(words, self._run()[1])
+        self._build()
+        with self.zip.open("ab") as stream:
+            stream.write(b"x")
+        self.assertIn("checksum", self._run()[1])
+        self.assertEqual({}, self.server.releases)
+
+
+if __name__ == "__main__":
+    unittest.main()

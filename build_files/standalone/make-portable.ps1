@@ -9,7 +9,9 @@ param(
     # Leave empty to make a clean environment with Python 3.11, or 3.12 when 3.11 is missing.
     [string]$Python = "",
     # Diagnostic builds only: draw the 3D views without the graphics driver.
-    [switch]$SoftwareGraphics
+    [switch]$SoftwareGraphics,
+    # Names the zip as a release instead of a test build.
+    [switch]$Release
 )
 
 $ErrorActionPreference = "Stop"
@@ -50,6 +52,7 @@ try {
     $version = & $Python -c "import sys; sys.path.insert(0, sys.argv[1]); from nexus_studio.build_version import full_version; print(full_version(sys.argv[2]))" $repo $info.DirectoryName
     if ($LASTEXITCODE -ne 0 -or -not $version) { throw "The Nexus version number was not found." }
     $name = "Nexus-Studio-$version-Test-Build-$BuildNumber"
+    if ($Release) { $name = "Nexus-Studio-$version-Windows" }
     if ($SoftwareGraphics) { $name += "-Safe-Graphics" }
     $package = Join-Path $work $name
     Move-Item -LiteralPath (Join-Path $built "NexusStudio") -Destination $package

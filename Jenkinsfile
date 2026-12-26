@@ -1,4 +1,5 @@
-// Portable Windows test build of Nexus Studio. Not an installer or a signed release.
+// Portable Windows build of Nexus Studio, without an installer or a signature.
+// It goes to GitHub as a release only when PUBLISH_RELEASE is ticked.
 // There is no trigger on purpose: a build starts only when someone presses Build.
 // Setup notes: build_files/standalone/JENKINS.md
 
@@ -44,6 +45,19 @@ exit /b 0
     return worked
 }
 
+// The key is a "Secret text" credential in the Nexus-Studio folder. Jenkins hides it in the log.
+def release(String options) {
+    withCredentials([string(credentialsId: 'nexus-studio-github-release', variable: 'NEXUS_RELEASE_TOKEN')]) {
+        withEnv(["RELEASE_OPTIONS=${options}"]) {
+            bat(label: 'GitHub release', script: '''@echo off
+set "NEXUS_PY=-3.11"
+py -3.11 -c "" >nul 2>&1 || set "NEXUS_PY=-3.12"
+py %NEXUS_PY% build_files\\standalone\\github_release.py %RELEASE_OPTIONS%
+''')
+        }
+    }
+}
+
 pipeline {
     agent { label 'rain-windows' }
     options {
@@ -55,6 +69,10 @@ pipeline {
     parameters {
         booleanParam(name: 'SOFTWARE_GRAPHICS', defaultValue: true,
             description: 'Safe graphics: the 3D views skip the graphics card.')
+        booleanParam(name: 'PUBLISH_RELEASE', defaultValue: false,
+            description: 'Also put this version on GitHub as a release. Each version can be published once.')
+        text(name: 'WHATS_NEW', defaultValue: '',
+            description: 'Only for a release: what is new in this version. May be left empty.')
     }
     environment {
         // The standalone app needs no Git LFS files.
@@ -79,20 +97,28 @@ pipeline {
                 }
             }
         }
+        stage('Check release') {
+            when { expression { params.PUBLISH_RELEASE == true } }
+            steps { script { release('--check') } }
+        }
         stage('Build portable') {
             steps {
                 dir('portable-output') { deleteDir() }
                 script {
                     def safe = params.SOFTWARE_GRAPHICS ? '-SoftwareGraphics' : ''
+                    if (params.PUBLISH_RELEASE == true) { safe += ' -Release' }
                     bat "powershell -NoProfile -ExecutionPolicy Bypass -File build_files\\standalone\\make-portable.ps1 -OutputRoot portable-output -BuildNumber %BUILD_NUMBER% ${safe}"
                 }
+                // Kept in Jenkins even when publishing does not work.
+                archiveArtifacts artifacts: 'portable-output/*', fingerprint: true
             }
+        }
+        stage('Publish release') {
+            when { expression { params.PUBLISH_RELEASE == true } }
+            steps { script { release('--folder portable-output') } }
         }
     }
     post {
-        success {
-            archiveArtifacts artifacts: 'portable-output/*', fingerprint: true
-        }
         cleanup {
             deleteDir()
         }

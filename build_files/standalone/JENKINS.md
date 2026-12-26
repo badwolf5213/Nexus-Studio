@@ -1,7 +1,7 @@
 # Building Nexus Studio on Jenkins
 
 The `Jenkinsfile` at the top of the repository makes the portable Windows test build. Jenkins keeps the
-zip and its SHA-256 checksum with the build. It does not publish a release or make an installer.
+zip and its SHA-256 checksum with the build. It publishes a release only when asked to, and never makes an installer.
 
 ## One-time setup by a Jenkins administrator
 
@@ -37,6 +37,31 @@ does not work, the log says `The small download did not work` and the build uses
 
 The build starts the finished app once with no visible window and checks its log. Nobody sees the app in
 that check, so it says nothing about how the app looks.
+
+## Publishing a release
+
+### One-time setup
+
+1. The owner of the repository makes a key on GitHub: **Settings > Developer settings > Personal access tokens >
+   Fine-grained tokens > Generate new token**.
+   - Repository access: **Only select repositories**, then `Nexus-Studio`
+   - Permissions: **Contents**, **Read and write**. Nothing else.
+   - Choose an expiry date and note it. After that date a new key is needed.
+2. The Jenkins administrator saves it in the `Nexus-Studio` folder as a credential of the kind **Secret text**,
+   with the ID `nexus-studio-github-release`. Send the key privately, never by issue, commit or chat log.
+3. Run one normal build. Jenkins shows the new boxes from the second build on.
+
+### Each release
+
+1. Raise the version number and push. A version can be published once.
+2. Press **Build with Parameters** and tick `PUBLISH_RELEASE`. Write what is new in `WHATS_NEW` if you like.
+3. `SOFTWARE_GRAPHICS` decides, as always, whether the 3D views skip the graphics card. Such a zip ends in `-Safe-Graphics`.
+
+Jenkins first checks the key and the version, then builds and starts the app once. The files go to a hidden
+draft, and the release appears only after GitHub confirms their checksums. If publishing fails, the zip
+stays in Jenkins and nothing is visible on GitHub. Versions before 1.0.0 are marked **Pre-release**.
+
+While the repository is private, only its collaborators can see and download releases.
 
 ## Building on a Windows PC instead
 
