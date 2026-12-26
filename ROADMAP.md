@@ -135,3 +135,28 @@ These do not hold up the phases above. Each can start once the evidence arrives.
 - Whether the older Blender-based features should be ported closely or redesigned
 - Which leftover Blender source folders and test builds can be removed from the repository
 - Which AI model will replace ChatGPT (the assistant is called Nyx)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+TODO
+
+set up an issues on github (follow NLG viewer as template)
+
+enable and set up a wiki
+
+publish releases from Jenkins
+
+create update system. update on load. update, close, restart
+
