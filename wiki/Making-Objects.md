@@ -47,4 +47,4 @@ Both objects must be closed, without holes in their surface.
 
 In the **Create** tab, click **Lights**, then place an **Omni** (a bulb), a **Spot** (a flashlight) or a **Direct** light (sunlight).
 
-Lights stay in Nexus. To keep their glow on a model in-world, use **Paint Light**: see [Materials and UVs](Materials-and-UVs).
+Lights stay in Nexus. To keep their glow on a model in-world, use **Paint Light**: see [Materials and UVs](Materials-and-UVs.md).

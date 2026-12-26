@@ -36,4 +36,4 @@ Made a mistake? Click **Undo** in the top row.
 
 Choose **File > Save Project**. Your project is one `.nexus` file with its pictures inside.
 
-Next: [Finding Your Way Around](Finding-Your-Way-Around)
+Next: [Finding Your Way Around](Finding-Your-Way-Around.md)
