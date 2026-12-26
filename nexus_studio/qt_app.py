@@ -1097,6 +1097,12 @@ class ViewportCanvas(QOpenGLWidget):
                     show_context_menu = False
                     if not self.window.drag_tools.line.finish():  # the first right click ends the cut, as in 3ds Max
                         self.window.drag_tools.set_tool(None)
+                elif show_context_menu and self.window.attach_tools.on:
+                    show_context_menu = False
+                    self.window.attach_tools.set_on(False)
+                elif show_context_menu and self.window.rotate_view_action.isChecked():
+                    show_context_menu = False
+                    self.window.rotate_view_action.setChecked(False)
         finally:
             self._press_point = None
             self._selection_rect = None
@@ -1588,8 +1594,7 @@ class NexusMainWindow(QMainWindow):
         # As in 3ds Max, leaving the Hierarchy tab makes the handles move objects again.
         self.command_tabs.currentChanged.connect(
             lambda index: self.command_tabs.tabText(index) == "Hierarchy" or self.pivot_tools.set_on(False))
-        self.command_tabs.currentChanged.connect(  # leaving the Create tab ends drawing
-            lambda index: self.command_tabs.tabText(index) == "Create" or self.shape_drawing.stop())
+        self.command_tabs.currentChanged.connect(self._page_changed)
         self.command_tabs.currentChanged.connect(  # and the frame of UVW Map stays with its tab
             lambda index: self.command_tabs.widget(index) is self.uv_material_scroll or self.uvw_tools.set_on(False))
         for section in self._command_sections().values():
@@ -3447,9 +3452,22 @@ class NexusMainWindow(QMainWindow):
         self.nexus_in_front = False
         self.nexus_dock.visibilityChanged.connect(self._nexus_shown)
 
+    def _page_changed(self, index: int):
+        """As in 3ds Max, leaving Create ends drawing, and leaving Modify ends the tools for parts."""
+        name = self.command_tabs.tabText(index)
+        if name != "Create":
+            self.shape_drawing.stop()
+        if name != "Modify":
+            self.attach_tools.set_on(False)
+            if self.drag_tools.tool and self.scene.selection_mode != "object":
+                self.drag_tools.line.finish()  # keeps a cut that was begun
+                self.drag_tools.set_tool(None)
+
     def _nexus_shown(self, shown: bool):
         """The Nexus tab came to the front, or another one did."""
         self.nexus_in_front = bool(shown)
+        if shown:
+            self.shape_drawing.stop()
         if self.lod_tools.level != "high":  # its simpler models are only drawn while its box is there
             self.lod_tools.update_views()
 
@@ -10811,7 +10829,7 @@ class NexusMainWindow(QMainWindow):
     def set_edit_level(self, level: str):
         """Object, or one of 3ds Max's five parts of a mesh."""
         if level == "object":
-            self._free_clicks()
+            self._leave_view_tools()  # a click selects again
             self._whole_part = None
             self.selection_mode.setCurrentIndex(0)
             return
@@ -10905,7 +10923,7 @@ class NexusMainWindow(QMainWindow):
             canvas.update()
 
     def set_component_edit_mode(self, mode: str, object_id: str | None = None):
-        self._free_clicks()
+        self._leave_view_tools()  # a click selects again
         self._whole_part = None
         if mode not in {"vertex", "edge", "face"}:
             self.report_error("Choose vertex, edge, or polygon editing mode.")
@@ -11680,14 +11698,6 @@ class NexusMainWindow(QMainWindow):
         self.snapping.clear()
         self._stop_rotate_view()
         self._refresh_tool_row()
-
-    def _free_clicks(self):
-        """End what takes every click in the views, so that a click selects again."""
-        self.shape_drawing.stop()
-        self.attach_tools.set_on(False)
-        self.measuring.set_on(False)
-        self.picture_tools.set_on(False)
-        self._stop_rotate_view()
 
     def _refresh_tool_row(self):
         self.axis_tools.refresh()

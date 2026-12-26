@@ -198,6 +198,48 @@ class ShapeDrawingTests(unittest.TestCase):
                         self._click_a_corner()
         self.assertEqual([], self.errors)
 
+    def test_the_nexus_tab_ends_drawing(self):
+        self.window.shape_drawing.start("box")
+        self.window.show_nexus_tab()
+        self.assertFalse(self.window.shape_drawing.active)
+
+    def test_tools_for_parts_end_with_another_level_or_page(self):
+        self._view("perspective")
+        window = self.window
+        window.shape_drawing.start("box")
+        self._draw((-1, -1, 0), (1, 0.5, 0), (0, -60))
+        for tool in ("cut", "swift", "create", "paint"):
+            for name, leave in (("level", lambda: window.level_buttons["vertex"].click()),
+                                ("same level", lambda: window.level_buttons["face"].click()),
+                                ("page", lambda: self._tab("UV / Materials"))):
+                with self.subTest(tool=tool, leave=name):
+                    window.set_edit_level("face")
+                    window.drag_tools.toggle(tool)
+                    self.assertEqual(tool, window.drag_tools.tool)
+                    leave()
+                    self.assertIsNone(window.drag_tools.tool)
+        self.assertEqual([], self.errors)
+
+    def test_a_right_click_ends_attach_and_rotate_view(self):
+        from PySide6.QtCore import Qt
+        self._view("perspective")
+        window = self.window
+        window.shape_drawing.start("box")
+        self._draw((-1, -1, 0), (1, 0.5, 0), (0, -60))
+        window.shape_drawing.stop()
+        with patch.object(window, "show_viewport_context_menu") as menu:
+            window.attach_tools.set_on(True)
+            self._drag((250, 200), (0, 0), button=Qt.MouseButton.RightButton)
+            self.assertFalse(window.attach_tools.on)
+            window.rotate_view_action.setChecked(True)
+            self._drag((250, 200), (40, 0), button=Qt.MouseButton.RightButton)  # turning the view is no click
+            self.assertTrue(window.rotate_view_action.isChecked())
+            self._drag((250, 200), (0, 0), button=Qt.MouseButton.RightButton)
+            self.assertFalse(window.rotate_view_action.isChecked())
+            menu.assert_not_called()
+            self._drag((250, 200), (0, 0), button=Qt.MouseButton.RightButton)
+            menu.assert_called_once()
+
     def test_a_made_up_name_from_an_earlier_session_is_not_reused(self):
         self.window.draw_in_view.setChecked(False)
         for left_over, expected in (("Sphere_002", "Plane"), ("My floor", "My floor")):
