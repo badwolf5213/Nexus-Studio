@@ -62,7 +62,7 @@ from .axis_tools import AxisTools
 from .constraints import Constraint
 from .preserve_uvs import KeptUvs, MOVES as PRESERVING
 from .group_tools import GroupTools
-from .groups import contents_of, selection_target, selection_targets, surfaces_of
+from .groups import selection_target, selection_targets, surfaces_of
 from .light_tools import LightBox, LightPanel, LightTools
 from .lights import FRAGMENT as LIGHT_FRAGMENT, MOST as MOST_LIGHTS, VERTEX as LIGHT_VERTEX, uniforms as light_uniforms
 from .line_models import is_flat, surface_maker
@@ -94,7 +94,7 @@ from .line_tools import LinePanel, LineTools, line_weights
 from .roof_tools import RoofBox, RoofPanel
 from .stair_tools import RailingPanel, StairBox
 from .wall_tools import WallBox, WallPanel
-from .walls import fittings_in, openings_in, shown_scene as with_openings, together
+from .walls import shown_scene as with_openings, together
 from .shape_drawing import ShapeDrawing, ShapeSettingsPanel, ShapeSizer, draw_in_view_box, font_box
 from .soft_selection import (
     SoftSelection, farthest_distance, component_vertices, local_points, selection_weights, transformed_points, world_points,
@@ -1167,6 +1167,13 @@ class ViewportCanvas(QOpenGLWidget):
             self.window.line_tools.delete_points()
             event.accept()
             return
+        if event.key() == Qt.Key.Key_Delete:
+            if (self.window._move_drag is None and self.window.drag_tools.drag is None and self._drag_button == Qt.MouseButton.NoButton
+                    and self.window._weight_stroke is None and self.window.shape_drawing.canvas is None
+                    and not self.window.shape_drawing.pen.points):
+                self.window.delete_selection()
+            event.accept()
+            return
         if (event.key() == Qt.Key.Key_Backspace and not self.window.shape_drawing.active
                 and self.window._move_drag is None and self.window.drag_tools.drag is None
                 and self.window.scene.selection_mode in ("vertex", "edge") and self.window.poly_tools.selection()):
@@ -1820,6 +1827,7 @@ class NexusMainWindow(QMainWindow):
         controls = {
             "create/name": self.create_name,
             "create/draw_in_view": self.draw_in_view,
+            "create/draw_several": self.draw_several,
             "line/click_type": self.line_click_type,
             "line/text": self.line_text,
             "line/radius": self.line_radius,
@@ -3404,6 +3412,9 @@ class NexusMainWindow(QMainWindow):
         self.explorer.itemChanged.connect(self._scene_explorer_item_changed)
         self.explorer.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.explorer.customContextMenuRequested.connect(self._scene_explorer_context_menu)
+        delete_key = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.explorer)
+        delete_key.setContext(Qt.ShortcutContext.WidgetShortcut)
+        delete_key.activated.connect(self.delete_selected_objects)
         self.layer_panel = LayerPanel(self)
         self.layer_section = CollapsibleSection("Layers", self.layer_panel, expanded=True)
         holder = QWidget()
@@ -3559,6 +3570,9 @@ class NexusMainWindow(QMainWindow):
             grid = grids[op in extended]
             grid.addWidget(button, grid.count() // 2, grid.count() % 2)
         self.draw_in_view = draw_in_view_box()
+        self.draw_several = QCheckBox("Draw several in a row")
+        self.draw_several.setToolTip("Off: after one shape the mouse selects again.\n"
+                                     "On: go on drawing the same kind until you right-click or choose another tool")
         splines = QGroupBox()
         spline_grid = QGridLayout(splines)
         for index, (label, kind, tip) in enumerate((
@@ -3651,7 +3665,7 @@ class NexusMainWindow(QMainWindow):
         boxes.append(CollapsibleSection("Name", command_column.plain(self.create_name), expanded=True))
         self.draw_in_view.setToolTip("On: click a shape, then drag it in a view. "
                                      "Off: a click makes it at once, at the size in Keyboard Entry")
-        boxes.append(CollapsibleSection("Creation Method", command_column.plain(self.draw_in_view), expanded=True))
+        boxes.append(CollapsibleSection("Creation Method", command_column.plain(self.draw_in_view, self.draw_several), expanded=True))
         self.create_by_size = command_column.button(
             "Create Box", "Make the shape you clicked last, exactly this size", lambda: self.create_primitive(self._last_primitive))
         boxes.append(CollapsibleSection("Keyboard Entry", command_column.plain(form, self.create_by_size), expanded=True))
@@ -4453,7 +4467,8 @@ class NexusMainWindow(QMainWindow):
         duplicate = QPushButton("Duplicate")
         duplicate.clicked.connect(self.duplicate_active)
         delete = QPushButton("Delete")
-        delete.clicked.connect(self.delete_active)
+        delete.setToolTip("Delete everything that is selected (Delete key). Undo brings it back")
+        delete.clicked.connect(self.delete_selected_objects)
         object_buttons.addWidget(duplicate)
         object_buttons.addWidget(delete)
         object_actions = QWidget()
@@ -9306,6 +9321,9 @@ class NexusMainWindow(QMainWindow):
         edit_menu.addAction(self._undo_action())
         edit_menu.addAction(self._redo_action())
         edit_menu.addSeparator()
+        edit_menu.addAction("Delete Selection\tDel", self.delete_selection)
+        edit_menu.addAction("Delete All Objects…", self.delete_all_objects)
+        edit_menu.addSeparator()
         preferences_action = edit_menu.addAction("Preferences…")
         preferences_action.triggered.connect(self.show_preferences)
         group_menu = self.menuBar().addMenu("Group")
@@ -10976,16 +10994,58 @@ class NexusMainWindow(QMainWindow):
         obj = self.scene.objects.get(object_id)
         if obj is None:
             return
-        question = f"Delete {obj.name!r}?"
-        if obj.group:
-            count = len(contents_of(self.scene, [object_id]))
-            question = f"Delete the group {obj.name!r} and the {count} object{'' if count == 1 else 's'} in it?"
-        elif surface_maker(obj, "wall") is not None and len(together(self.scene, [object_id])) > 1:
-            roofed = [item for item in fittings_in(self.scene, object_id) if self.scene.objects[item].opening is None]
-            parts = [*(["its doors and windows"] if openings_in(self.scene, object_id) else []), *(["its roof"] if roofed else [])]
-            question = f"Delete {obj.name!r} with {' and '.join(parts)}?"
-        if QMessageBox.question(self, "Delete Object", question) == QMessageBox.StandardButton.Yes:
-            self._run("delete_object", {"object_id": object_id})
+        self._delete_objects([object_id])
+
+    def _delete_objects(self, object_ids: list[str]):
+        """Without a question, as in 3ds Max: one Undo brings everything back."""
+        name = self.scene.objects[object_ids[0]].name
+        self._leave_view_tools()
+        result = self._run("delete_objects", {"object_ids": object_ids})
+        if result is not None:
+            count = result.details["deleted_count"]
+            self.statusBar().showMessage(
+                f"Deleted {name if count == 1 else f'{count} objects'}. Undo (Ctrl+Z) brings {'it' if count == 1 else 'them'} back.",
+                8000)
+
+    def delete_selection(self):
+        """The Delete key: the selected objects, or the selected points or polygons."""
+        if self.scene.selection_mode in ("vertex", "face"):
+            chosen = self.scene.selected_vertex_indices if self.scene.selection_mode == "vertex" else self.scene.selected_face_indices
+            if self.line_tools.editing():
+                self.line_tools.delete_points()
+            elif chosen:
+                self.poly_panel._delete()
+            else:
+                self.statusBar().showMessage("Select what to delete first.", 5000)
+        elif self.scene.selection_mode == "edge":  # as in 3ds Max, the polygons at these edges go
+            obj, edges = self.active_object(), {tuple(sorted(edge)) for edge in self.scene.selected_edges}
+            faces = [index for index, face in enumerate(obj.mesh.faces)
+                     if any(tuple(sorted(pair)) in edges for pair in zip(face, (*face[1:], face[0])))] if obj else []
+            if faces and self._run("delete_mesh_faces", {"object_id": obj.id, "face_indices": faces}) is not None:
+                self.statusBar().showMessage(
+                    f"Deleted {len(faces)} polygon{'s' if len(faces) != 1 else ''}. Remove takes edges away without a hole.", 8000)
+            elif not faces:
+                self.statusBar().showMessage("Select what to delete first.", 5000)
+        else:
+            ids = [item for item in self.scene.selected_object_ids if item in self.scene.objects]
+            if ids:
+                self._delete_objects(ids)
+            else:
+                self.statusBar().showMessage("Select the objects to delete first.", 5000)
+
+    def delete_all_objects(self):
+        """Everything except what is frozen or protected. This asks once, because it also takes hidden objects."""
+        kept = frozen_object_ids(self.scene) | set(self.scene.protected_components)
+        ids = [item for item in self.scene.objects if not kept & set(together(self.scene, [item]))]
+        if not ids:
+            self.statusBar().showMessage("There is nothing to delete.", 5000)
+            return
+        hidden = len(set(ids) & hidden_object_ids(self.scene))
+        extra = f" {hidden} of them {'is' if hidden == 1 else 'are'} hidden." if hidden else ""
+        extra += " Frozen and protected objects stay." if len(ids) < len(self.scene.objects) else ""
+        if QMessageBox.question(self, "Delete All", f"Delete all {len(ids)} objects?{extra} Undo brings them back.") == (
+                QMessageBox.StandardButton.Yes):
+            self._delete_objects(ids)
 
     def object_context_menu(self, object_id: str) -> QMenu:
         """Create bounded native edit actions for one scene object."""
@@ -11114,9 +11174,10 @@ class NexusMainWindow(QMainWindow):
         menu.addAction("Duplicate", lambda: self._duplicate_object_by_id(object_id))
         delete = menu.addAction("Delete Object", lambda: self.delete_object_by_id(object_id))
         delete.setEnabled(object_id not in self.scene.protected_components)
-        if (not self.scene.objects[object_id].group
-                and any(item.parent_id == object_id for item in self.scene.objects.values())):
-            delete.setToolTip("Unparent or delete child objects before deleting this parent.")
+        count = len(self.scene.selected_object_ids)
+        if count > 1:
+            menu.addAction(f"Delete Selection ({count} objects)", self.delete_selected_objects)
+        menu.addAction("Delete All Objects…", self.delete_all_objects)
         return menu
 
     def _duplicate_object_by_id(self, object_id: str):
@@ -11866,10 +11927,12 @@ class NexusMainWindow(QMainWindow):
             self._run("duplicate_object", {"object_id": obj.id, "name": obj.name + " Copy",
                                             "offset": (1.0, 0.0, 0.0)})
 
-    def delete_active(self):
+    def delete_selected_objects(self):
+        """The Delete button below Object Actions: whole objects, also while their parts are edited."""
+        ids = [item for item in self.scene.selected_object_ids if item in self.scene.objects]
         obj = self.active_object()
-        if obj:
-            self.delete_object_by_id(obj.id)
+        if ids or obj:
+            self._delete_objects(ids or [obj.id])
 
     def _selected_faces(self, *, require_disconnected: bool = True):
         obj = self.active_object()

@@ -87,6 +87,7 @@ class LinePen:
             self.window._advance_shape_name(kind)
         self.reset()
         self._tell()
+        self.drawing.placed()
         return True
 
     def _made(self) -> dict:

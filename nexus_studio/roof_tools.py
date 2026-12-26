@@ -86,11 +86,13 @@ class RoofPen:
             return False
         window = self.window
         name, generated = window._new_shape_name("roof")
-        if window._run("create_roof", {"wall_id": self.wall, "name": name,
-                                       "settings": window.roof_box.settings()}) is not None and generated:
+        made = window._run("create_roof", {"wall_id": self.wall, "name": name, "settings": window.roof_box.settings()}) is not None
+        if made and generated:
             window._advance_shape_name("roof")
         self.reset()
         self.drawing._show()
+        if made:
+            self.drawing.placed()
         return True
 
     def draw(self, painter, canvas):

@@ -414,6 +414,13 @@ class ShapeDrawing:
         if result and generated:
             self.window._advance_shape_name(kind)
         self._show()
+        if result:
+            self.placed()
+
+    def placed(self):
+        """One is finished. Unless several are wanted, the mouse selects again, so a drag draws a selection box."""
+        if not self.window.draw_several.isChecked():
+            self.stop()
 
     def _show(self):
         for canvas in self.window._canvases.values():

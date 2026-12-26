@@ -362,7 +362,7 @@ class WindowTests(unittest.TestCase):
     def test_draw_a_room_and_place_a_door_and_a_window(self):
         wall = self._room()
         self.assertEqual("Wall", self.scene.objects[wall].name)
-        self.assertTrue(self.window.shape_drawing.active)  # ready for the next wall
+        self.assertFalse(self.window.shape_drawing.active)  # the mouse selects again
         self._button("Door")
         self._click((-1.0, -2.1, 1.0))
         door = self.scene.active_object_id
@@ -492,10 +492,10 @@ class WindowTests(unittest.TestCase):
         wall = self._room()
         self._button("Door")
         self._click((-1.0, -2.1, 1.0))
-        from PySide6.QtWidgets import QMessageBox
-        with patch("nexus_studio.qt_app.QMessageBox.question", return_value=QMessageBox.StandardButton.Yes) as asked:
+        with patch("nexus_studio.qt_app.QMessageBox.question") as asked:
             self.window.delete_object_by_id(wall)
-        self.assertIn("doors and windows", asked.call_args.args[2])
+        asked.assert_not_called()
+        self.assertRegex(self.window.statusBar().currentMessage(), r"Deleted \d+ objects\. Undo")
         self.assertFalse(self.scene.objects)
 
 

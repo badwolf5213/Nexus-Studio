@@ -4720,6 +4720,36 @@ class Scene:
         drop_empty(self)
         self._select_after_delete()
 
+    def delete_objects(self, object_ids) -> int:
+        """Delete several objects at once and leave nothing selected. Returns how many are gone, with all that belongs
+        to them. As in 3ds Max, an object linked to a deleted one is unlinked and stays where it is."""
+        from .walls import together
+        chosen = list(dict.fromkeys(object_ids))
+        if not chosen:
+            raise SceneError("Select the objects to delete first")
+        for item in chosen:
+            self._object(item)
+        whole, before = set(together(self, chosen)), len(self.objects)
+        if any(item in self.protected_components for item in whole):
+            raise SceneError("Protected objects cannot be deleted")
+        for item, obj in self.objects.items():
+            if obj.parent_id in whole and item not in whole:
+                if item in self.protected_components:
+                    raise SceneError(f"{obj.name} is protected and linked to an object you want to delete")
+                self.set_parent(item, None, keep_world=True)
+
+        def depth(item):
+            level, parent = 0, self.objects[item].parent_id
+            while parent is not None:
+                level, parent = level + 1, self.objects[parent].parent_id
+            return level
+
+        for item in sorted(whole, key=depth, reverse=True):  # what is linked goes before what it is linked to
+            if item in self.objects:
+                self.delete_object(item)
+        self.set_object_selection([], None)
+        return before - len(self.objects)
+
     def _select_after_delete(self) -> None:
         """Never leave a part of a closed group selected on its own."""
         from .groups import selection_target, selection_targets

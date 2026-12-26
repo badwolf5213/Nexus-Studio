@@ -246,9 +246,8 @@ class WindowTests(unittest.TestCase):
         self._drag(self._handle("overhang"), (-12, 8))
         self.assertNotAlmostEqual(0.4, self._settings(roof)["overhang"])
         self.assertEqual([], self.errors)
-        with patch("nexus_studio.qt_app.QMessageBox.question") as asked:
-            self.window.delete_object_by_id(wall)
-        self.assertIn("with its roof?", asked.call_args.args[2])
+        self.window.delete_object_by_id(wall)
+        self.assertNotIn(roof, self.scene.objects)
 
     def test_draw_a_roof_beside_the_room(self):
         self.window._run("delete_object", {"object_id": self.box.id})

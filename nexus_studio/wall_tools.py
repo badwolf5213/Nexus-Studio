@@ -115,9 +115,12 @@ class OpeningPen:
             return
         kind = self.drawing.kind
         name, generated = window._new_shape_name(kind)
-        if window._run("create_opening", {**self.spot, "name": name}) is not None and generated:
+        made = window._run("create_opening", {**self.spot, "name": name}) is not None
+        if made and generated:
             window._advance_shape_name(kind)
         self.drawing._show()
+        if made:
+            self.drawing.placed()
 
     def hint(self) -> str:
         name = shape_name(self.drawing.kind)

@@ -241,6 +241,7 @@ class SplineWindowTests(unittest.TestCase):
         painter.end()
 
     def test_clicks_and_drags_make_an_open_line_in_every_view(self):
+        self.window.draw_several.setChecked(True)
         spots = {"perspective": ((-1, -1, 0), (1, -1, 0), (1, 1, 0)), "top": ((-1, -1, 0), (1, -1, 0), (1, 1, 0)),
                  "bottom": ((-1, -1, 0), (1, -1, 0), (1, 1, 0)), "front": ((-1, 0, -1), (1, 0, -1), (1, 0, 1)),
                  "back": ((-1, 0, -1), (1, 0, -1), (1, 0, 1)), "left": ((0, -1, -1), (0, 1, -1), (0, 1, 1)),
@@ -272,6 +273,7 @@ class SplineWindowTests(unittest.TestCase):
         self.assertEqual([], self.errors)
 
     def test_first_point_closes_and_other_ways_to_finish(self):
+        self.window.draw_several.setChecked(True)
         self._view("top")
         row, drawing = self.window.tool_row, self.window.shape_drawing
         count = len(self.scene.objects)
@@ -311,6 +313,7 @@ class SplineWindowTests(unittest.TestCase):
         self.assertEqual([], self.errors)
 
     def test_grid_right_angles_and_escape(self):
+        self.window.draw_several.setChecked(True)
         from PySide6.QtCore import QEvent, Qt
         from PySide6.QtGui import QKeyEvent
         self._view("top")

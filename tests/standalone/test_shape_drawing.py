@@ -50,6 +50,7 @@ class ShapeDrawingTests(unittest.TestCase):
         next(b for b in self.window.command_tabs.widget(0).findChildren(QPushButton) if b.text() == text).click()  # the Create tab
 
     def test_box_is_drawn_on_the_floor_in_perspective(self):
+        self.window.draw_several.setChecked(True)
         self._view("perspective")
         before = len(self.scene.objects)
         self._button("Box")
@@ -154,6 +155,7 @@ class ShapeDrawingTests(unittest.TestCase):
         tabs.setCurrentIndex(next(index for index in range(tabs.count()) if tabs.tabText(index) == name))
 
     def test_leaving_the_create_tab_ends_drawing(self):
+        self.window.draw_several.setChecked(True)
         self._view("perspective")
         self._tab("Create")
         self._button("Box")

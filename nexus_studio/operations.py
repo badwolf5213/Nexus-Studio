@@ -877,7 +877,7 @@ class OperationEngine:
         if blocked:
             label = self.protected_components[blocked[0]]
             raise OperationError(f"Operation rejected: protected component {label!r} cannot be modified")
-        if operation_id == "delete_object":  # a group goes together with everything in it
+        if operation_id in ("delete_object", "delete_objects"):  # a group goes together with everything in it
             targets.update(walls.together(self.scene, targets))
         try:
             layers.refuse_frozen(self.scene, sorted(targets))
@@ -2142,6 +2142,12 @@ class OperationEngine:
             scene.delete_object(args["object_id"])
             return (), {"deleted_object_id": args["object_id"]}
 
+        def delete_objects(scene: Scene, args: Mapping[str, Any]):
+            object_ids = args["object_ids"]
+            if not isinstance(object_ids, list) or any(not isinstance(item, str) for item in object_ids):
+                raise OperationError("Deleting requires a list of object IDs")
+            return (), {"deleted_count": scene.delete_objects(object_ids)}
+
         def set_objects_hidden(scene: Scene, args: Mapping[str, Any]):
             object_ids = args["object_ids"]
             hidden = args["hidden"]
@@ -2571,6 +2577,7 @@ class OperationEngine:
             ("assign_face_material", {"object_id", "face_indices", "material_id"}, set(), assign_face_material, ("object_id",)),
             ("duplicate_object", {"object_id", "name"}, {"offset"}, duplicate_object, ("object_id",)),
             ("delete_object", {"object_id"}, set(), delete_object, ("object_id",)),
+            ("delete_objects", {"object_ids"}, set(), delete_objects, ("object_ids",)),
             ("set_objects_hidden", {"object_ids", "hidden"}, set(), set_objects_hidden, ()),
             ("isolate_objects", {"object_ids"}, set(), isolate_objects, ()),
             ("set_objects_frozen", {"object_ids", "frozen"}, set(), set_objects_frozen, ()),
