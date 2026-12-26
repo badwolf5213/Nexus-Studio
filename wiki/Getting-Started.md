@@ -25,7 +25,7 @@ When Nexus opens, it looks for a new version. If there is one, it shows what is 
 
 If the new version does not open on your computer, Nexus goes back to the one you had. To look yourself, choose **Help > Check for Updates…**. To change when Nexus asks, choose **Edit > Preferences… > Updates**.
 
-The page Nexus gets its updates from does not exist yet, so for now it says that updates are not set up.
+Version 0.1.116 and older cannot find updates. Download a newer one yourself once; from then on Nexus does it.
 
 If Windows shows a blue "Windows protected your PC" box, click **More info**, then **Run anyway**. It appears because test builds are not signed with a paid certificate.
 

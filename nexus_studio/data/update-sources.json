@@ -1,4 +1,6 @@
 {
-  "catalogs": [],
+  "catalogs": [
+    "https://github.com/badwolf5213/Nexus-Studio/releases/download/updates/catalog.json"
+  ],
   "public_keys": []
 }

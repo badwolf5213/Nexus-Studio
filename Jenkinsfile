@@ -45,14 +45,23 @@ exit /b 0
     return worked
 }
 
-// The key is a "Secret text" credential in the Nexus-Studio folder. Jenkins hides it in the log.
+// Both keys are "Secret text" credentials in the Nexus-Studio folder. Jenkins hides them in the log.
 def release(String options) {
-    withCredentials([string(credentialsId: 'nexus-studio-github-release', variable: 'NEXUS_RELEASE_TOKEN')]) {
-        withEnv(["RELEASE_OPTIONS=${options}"]) {
-            bat(label: 'GitHub release', script: '''@echo off
+    withEnv(["RELEASE_OPTIONS=${options}", "RELEASE_PYTHON=${pwd(tmp: true)}\\release-python"]) {
+        // The signing needs one package. It is installed beside the source, before the keys are there.
+        bat(label: 'Get ready to sign', script: '''@echo off
 set "NEXUS_PY=-3.11"
 py -3.11 -c "" >nul 2>&1 || set "NEXUS_PY=-3.12"
-py %NEXUS_PY% build_files\\standalone\\github_release.py %RELEASE_OPTIONS%
+set "NEXUS_PACKAGE="
+for /f "delims=" %%P in ('findstr /b /c:"cryptography==" requirements-standalone-ui.txt') do set "NEXUS_PACKAGE=%%P"
+if not defined NEXUS_PACKAGE exit /b 1
+py %NEXUS_PY% -m venv --clear "%RELEASE_PYTHON%" || exit /b 1
+"%RELEASE_PYTHON%\\Scripts\\python.exe" -m pip install -q --disable-pip-version-check --only-binary=:all: "%NEXUS_PACKAGE%" || exit /b 1
+''')
+        withCredentials([string(credentialsId: 'nexus-studio-github-release', variable: 'NEXUS_RELEASE_TOKEN'),
+                         string(credentialsId: 'nexus-studio-signing-key', variable: 'NEXUS_SIGNING_KEY')]) {
+            bat(label: 'GitHub release', script: '''@echo off
+"%RELEASE_PYTHON%\\Scripts\\python.exe" build_files\\standalone\\release_catalog.py %RELEASE_OPTIONS%
 ''')
         }
     }

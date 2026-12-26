@@ -49,7 +49,8 @@ that check, so it says nothing about how the app looks.
    - Choose an expiry date and note it. After that date a new key is needed.
 2. The Jenkins administrator saves it in the `Nexus-Studio` folder as a credential of the kind **Secret text**,
    with the ID `nexus-studio-github-release`. Send the key privately, never by issue, commit or chat log.
-3. Run one normal build. Jenkins shows the new boxes from the second build on.
+3. Set up the signing key, see **Updates inside Nexus** below.
+4. Run one normal build. Jenkins shows the new boxes from the second build on.
 
 ### Each release
 
@@ -57,7 +58,7 @@ that check, so it says nothing about how the app looks.
 2. Press **Build with Parameters** and tick `PUBLISH_RELEASE`. Write what is new in `WHATS_NEW` if you like.
 3. `SOFTWARE_GRAPHICS` decides, as always, whether the 3D views skip the graphics card. Such a zip ends in `-Safe-Graphics`.
 
-Jenkins first checks the key and the version, then builds and starts the app once. The files go to a hidden
+Jenkins first checks both keys and the version, then builds and starts the app once. The files go to a hidden
 draft, and the release appears only after GitHub confirms their checksums. If publishing fails, the zip
 stays in Jenkins and nothing is visible on GitHub. Versions before 1.0.0 are marked **Pre-release**.
 
@@ -66,19 +67,26 @@ The repository is public, so everybody can see and download releases.
 ## Updates inside Nexus
 
 Nexus reads a signed list of versions, `catalog.json`, and downloads the zip named in it. This works like the
-updater of the NLG Viewer. It is **off** until both parts of `nexus_studio/data/update-sources.json` are filled in:
+updater of the NLG Viewer. The list names the newest version only. It is the one file of a GitHub release with the
+tag `updates`, which Jenkins makes at the first release and refreshes at every later one. Leave that release and
+its tag in place: every Nexus looks there. Nexus sends no key or name when it looks.
 
-- `catalogs`: the web addresses of `catalog.json`, in the order to try. Nexus sends no key or name, so everybody
-  must be able to open them.
-- `public_keys`: the public half of the signing key.
+`nexus_studio/data/update-sources.json` is built into every Nexus:
 
-`release_catalog.py --new-key FILE` makes the key once and prints the public half. The private half belongs in a
-Jenkins credential and in one safe backup, never in the repository, an issue or a chat. Without it, no copy of
-Nexus that is already out can be updated any more.
+- `catalogs`: the web addresses of `catalog.json`, in the order to try.
+- `public_keys`: the public half of the signing key. While this is empty, updates are **off** and Jenkins refuses
+  to publish a release.
 
-`release_catalog.py --folder portable-output --site SITE` adds a release build to a copy of the public folder. It
-needs the `cryptography` package and the private key in `NEXUS_SIGNING_KEY`. Upload the zip before `catalog.json`.
-The Jenkins job does not do this yet, because the public place has not been chosen.
+### One-time setup of the signing key
+
+1. `release_catalog.py --new-key FILE` makes the key and prints the public half, which goes into
+   `update-sources.json`. FILE holds the private half, one line of 64 characters, and must be outside the project.
+2. Save that line in the `Nexus-Studio` folder in Jenkins as **Secret text** with the ID `nexus-studio-signing-key`.
+3. Keep one safe backup. The private half never goes into the repository, an issue or a chat. Without it, no copy
+   of Nexus that is already out can be updated any more.
+
+`release_catalog.py --check` runs before the build and `--folder portable-output` after it. The list is sent last. If
+only that step fails, the release is out but Nexus does not offer it; raise the version number and publish again.
 
 ## Building on a Windows PC instead
 

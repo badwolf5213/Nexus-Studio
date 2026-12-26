@@ -662,43 +662,31 @@ class RealStartTests(_Case):
 
 
 class SigningTests(_Case):
-    def test_a_build_ends_up_in_a_list_nexus_accepts(self):
-        version, build, site = "9.3.0", self.folder / "build", self.folder / "site"
-        build.mkdir()
+    def test_nexus_updates_from_a_list_made_by_the_release_script(self):
         body = self.pack(make_program(self.folder / "Signed", NEW, source_modified=False, software_graphics=True))
-        name = f"Nexus-Studio-{version}.{NEW[:8]}-Windows-Safe-Graphics.zip"
-        (build / name).write_bytes(body)
-        (build / "SHA256SUMS.txt").write_text(f"{hashlib.sha256(body).hexdigest()}  {name}\n")
-        for _twice in range(2):
-            release_catalog.add_build(build, site, version, "News", KEY)
-        self.server.files = {f"/nexus/{file.relative_to(site).as_posix()}": file.read_bytes()
-                             for file in site.rglob("*") if file.is_file()}
+        package = self.folder / f"Nexus-Studio-9.3.0.{NEW[:8]}-Windows-Safe-Graphics.zip"
+        package.write_bytes(body)
+        site = self.address.rsplit("/", 1)[0]
+        with patch.object(release_catalog, "DOWNLOADS", site):
+            self.server.files = {"/nexus/catalog.json": release_catalog.signed_list(package, "9.3.0", NEW, "News", KEY),
+                                 f"/nexus/v9.3.0/{package.name}": body}
         found = self.check(edition="safe-graphics")
-        self.assertEqual((version, "News"), (found.version, found.notes))
+        self.assertEqual(("9.3.0", "News"), (found.version, found.notes))
         self.assertEqual(NEW, revision_of(self.prepare(found) / "new"))
-        with self.assertRaisesRegex(release_catalog.ReleaseError, "not signed with this key"):
-            release_catalog.add_build(build, site, version, "", Ed25519PrivateKey.generate())
-        self.releases = json.loads(json.loads((site / "catalog.json").read_text())["payload"])["releases"]
-        self.assertEqual(1, len(self.releases))
-        self.releases[0]["artifacts"][0]["sha256"] = "0" * 64
-        self.sign()
-        (site / "catalog.json").write_bytes(self.server.files["/nexus/catalog.json"])
-        with self.assertRaisesRegex(release_catalog.ReleaseError, "already published"):
-            release_catalog.add_build(build, site, version, "", KEY)
 
     def test_the_private_key_stays_out_of_the_project_and_the_output(self):
-        path = self.folder / "key.pem"
+        path = self.folder / "key.txt"
         public = release_catalog.new_key(path)
         self.assertEqual(public, release_catalog.public_half(release_catalog.load_key(path.read_text())))
         with self.assertRaisesRegex(release_catalog.ReleaseError, "already exists"):
             release_catalog.new_key(path)
         with self.assertRaisesRegex(release_catalog.ReleaseError, "outside the project"):
-            release_catalog.new_key(ROOT / "key.pem")
-        self.assertFalse((ROOT / "key.pem").exists())
-        for text in ("", "nonsense"):
+            release_catalog.new_key(ROOT / "key.txt")
+        self.assertFalse((ROOT / "key.txt").exists())
+        for text in ("", "nonsense", path.read_text()[:-1]):
             with self.assertRaisesRegex(release_catalog.ReleaseError, "signing key"):
                 release_catalog.load_key(text)
-        self.assertNotIn("PRIVATE", updates.SOURCES.read_text())
+        self.assertEqual(1, len(path.read_text().splitlines()))  # Jenkins keeps one line
 
 
 if __name__ == "__main__":

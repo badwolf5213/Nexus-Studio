@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Publish a finished portable build as a GitHub release. Jenkins runs this when PUBLISH_RELEASE is ticked.
+"""Publish a finished portable build as a GitHub release. Jenkins runs this through release_catalog.py.
 
 The files go into a draft first, which only collaborators can see. The draft becomes a release after GitHub
 confirms every file. A version that is already published is never changed or replaced.
@@ -147,6 +147,33 @@ class GitHub:
         if done["draft"] or done["tag_name"] != tag:
             raise ReleaseError("GitHub kept the release as a draft.")
         return done["html_url"]
+
+    def replace_file(self, tag: str, name: str, data: bytes, title: str, text: str) -> None:
+        """Put one file in a release that stays. The old file goes only after the new one has arrived."""
+        release = self.request(f"{self.api}/releases/tags/{quote(tag)}", missing_ok=True)
+        if release is None:
+            release = self.request(self.api + "/releases", "POST", {
+                "tag_name": tag, "name": title, "body": f"{text}\n\n{MARK}", "draft": False, "prerelease": True})
+        elif MARK not in (release["body"] or ""):
+            raise ReleaseError(f"The release {tag} was not made by this script, so it was not changed.")
+        waiting, checksum = f"new-{name}", "sha256:" + hashlib.sha256(data).hexdigest()
+        assets = f"{self.api}/releases/assets/"
+        for item in release["assets"]:
+            if item["name"] == waiting:  # left behind by an interrupted run
+                self.request(assets + str(item["id"]), "DELETE")
+        sent = self.request(f"{self.uploads}/releases/{release['id']}/assets?name={quote(waiting)}", "POST", data,
+                            {"Content-Type": "application/octet-stream"})
+        for _try in range(5):
+            if sent.get("digest"):
+                break
+            time.sleep(3)
+            sent = self.request(assets + str(sent["id"]))
+        if (sent["state"], sent["size"], sent.get("digest")) != ("uploaded", len(data), checksum):
+            raise ReleaseError(f"GitHub received {name} incorrectly.")
+        for item in release["assets"]:
+            if item["name"] == name:
+                self.request(assets + str(item["id"]), "DELETE")
+        self.request(assets + str(sent["id"]), "PATCH", {"name": name})
 
 
 def main(arguments=None) -> int:

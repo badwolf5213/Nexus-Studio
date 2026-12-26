@@ -10,11 +10,11 @@ It is a program of its own and does not need Blender or any other 3D program. Au
 
 ## Where it stands
 
-**Version 0.1.116, December 26, 2026. Nexus Studio is still being made.**
+**Version 0.1.117, December 26, 2026. Nexus Studio is still being made.**
 
-- There are Windows test builds, but no finished release yet.
+- Early versions for Windows are under **Releases** on GitHub. There is no finished release yet.
 - The 3D modeling tools come first. Version 1.0.0 follows when all of them are done.
-- The automatic tests pass (1,575 on December 26, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
+- The automatic tests pass (1,580 on December 26, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
 - Uploading to a Viewer and wearing or using the results in-world have not been confirmed.
 
 Keep copies of work you care about.
@@ -52,7 +52,7 @@ Not everything in every file comes across. For example, modifiers in a Blender f
 - **Live Mesh**, to show a model in the Viewer while you work: written, but the connection with a Viewer has not been confirmed.
 - **Nyx**, the assistant: the sign-in has not been checked in this version.
 - **Views:** they show the diffuse picture only, not the other maps.
-- **Updates:** Nexus can look for a new version when it opens and update itself after asking. The place it gets them from does not exist yet, so for now it finds none.
+- **Updates:** Nexus can look for a new version when it opens and update itself after asking. It gets them from the releases on GitHub. No update has been done this way by a person yet.
 
 ## Start using it
 
