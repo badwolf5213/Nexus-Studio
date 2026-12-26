@@ -149,6 +149,55 @@ class ShapeDrawingTests(unittest.TestCase):
         self.assertFalse(done.isVisibleTo(self.window))
         self.assertFalse(self.window.shape_drawing.active)
 
+    def _tab(self, name):
+        tabs = self.window.command_tabs
+        tabs.setCurrentIndex(next(index for index in range(tabs.count()) if tabs.tabText(index) == name))
+
+    def test_leaving_the_create_tab_ends_drawing(self):
+        self._view("perspective")
+        self._tab("Create")
+        self._button("Box")
+        self._draw((-1, -1, 0), (1, 0.5, 0), (0, -60))
+        self.assertTrue(self.window.shape_drawing.active)
+        count = len(self.scene.objects)
+        self._tab("Modify")
+        self.assertFalse(self.window.shape_drawing.active)
+        self.window.level_buttons["vertex"].click()
+        self._click_a_corner()
+        self.assertEqual(count, len(self.scene.objects))
+        self.assertEqual([], self.errors)
+
+    def _click_a_corner(self):
+        box = self._new()
+        low, high = object_bounds(self.scene, box.id)
+        self._drag(self._at((low[0], low[1], high[2])), (0, 0))
+        self.assertEqual("vertex", self.scene.selection_mode)
+        self.assertEqual(1, len(self.scene.selected_vertex_indices))
+
+    def test_choosing_a_level_frees_the_mouse_for_selecting(self):
+        self._view("perspective")
+        window = self.window
+        window.shape_drawing.start("box")
+        self._draw((-1, -1, 0), (1, 0.5, 0), (0, -60))
+        self._tab("Modify")
+        takers = {"drawing": (lambda: window.shape_drawing.start("box"), lambda: window.shape_drawing.active),
+                  "measure": (lambda: window.measuring.set_on(True), lambda: window.measuring.on),
+                  "pictures": (lambda: window.picture_tools.set_on(True), lambda: window.picture_tools.on),
+                  "attach": (lambda: window.attach_tools.set_on(True), lambda: window.attach_tools.on),
+                  "rotate view": (lambda: window.rotate_view_action.setChecked(True),
+                                  window.rotate_view_action.isChecked)}
+        for name, (start, on) in takers.items():
+            for level in ("vertex", "object"):
+                with self.subTest(tool=name, level=level):
+                    window.set_edit_level("object")
+                    start()
+                    self.assertTrue(on())
+                    window.level_buttons[level].click()
+                    self.assertFalse(on())
+                    if level == "vertex":
+                        self._click_a_corner()
+        self.assertEqual([], self.errors)
+
     def test_a_made_up_name_from_an_earlier_session_is_not_reused(self):
         self.window.draw_in_view.setChecked(False)
         for left_over, expected in (("Sphere_002", "Plane"), ("My floor", "My floor")):

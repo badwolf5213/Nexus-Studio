@@ -1588,6 +1588,8 @@ class NexusMainWindow(QMainWindow):
         # As in 3ds Max, leaving the Hierarchy tab makes the handles move objects again.
         self.command_tabs.currentChanged.connect(
             lambda index: self.command_tabs.tabText(index) == "Hierarchy" or self.pivot_tools.set_on(False))
+        self.command_tabs.currentChanged.connect(  # leaving the Create tab ends drawing
+            lambda index: self.command_tabs.tabText(index) == "Create" or self.shape_drawing.stop())
         self.command_tabs.currentChanged.connect(  # and the frame of UVW Map stays with its tab
             lambda index: self.command_tabs.widget(index) is self.uv_material_scroll or self.uvw_tools.set_on(False))
         for section in self._command_sections().values():
@@ -10809,6 +10811,7 @@ class NexusMainWindow(QMainWindow):
     def set_edit_level(self, level: str):
         """Object, or one of 3ds Max's five parts of a mesh."""
         if level == "object":
+            self._free_clicks()
             self._whole_part = None
             self.selection_mode.setCurrentIndex(0)
             return
@@ -10902,6 +10905,7 @@ class NexusMainWindow(QMainWindow):
             canvas.update()
 
     def set_component_edit_mode(self, mode: str, object_id: str | None = None):
+        self._free_clicks()
         self._whole_part = None
         if mode not in {"vertex", "edge", "face"}:
             self.report_error("Choose vertex, edge, or polygon editing mode.")
@@ -11676,6 +11680,14 @@ class NexusMainWindow(QMainWindow):
         self.snapping.clear()
         self._stop_rotate_view()
         self._refresh_tool_row()
+
+    def _free_clicks(self):
+        """End what takes every click in the views, so that a click selects again."""
+        self.shape_drawing.stop()
+        self.attach_tools.set_on(False)
+        self.measuring.set_on(False)
+        self.picture_tools.set_on(False)
+        self._stop_rotate_view()
 
     def _refresh_tool_row(self):
         self.axis_tools.refresh()
