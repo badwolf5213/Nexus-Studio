@@ -220,11 +220,17 @@ class SnapWindowTests(unittest.TestCase):
 
     def test_the_three_snaps_have_their_own_switches(self):
         row = self.window.tool_row
-        row.angle.click()
-        self.assertTrue(self.window.angle_snap.isChecked() and row.angle.isChecked())
+        self.assertEqual("Snaps", row.snap_settings.text())
+        self.window._view_keys["A"].activated.emit()
+        self.assertTrue(self.window.angle_snap.isChecked())
+        self.assertEqual("Snaps: Angle", row.snap_settings.text())
         self.assertFalse(self.window.percent_snap.isChecked())
         self.window._view_keys["Ctrl+Shift+P"].activated.emit()
-        self.assertTrue(row.percent.isChecked())
+        self.assertEqual("Snaps: Angle, Percent", row.snap_settings.text())
+        panel = row.snap_settings.menu().actions()[0].defaultWidget()
+        for control in (self.window.snap_spacing, self.window.angle_snap, self.window.percent_snap):
+            self.assertTrue(panel.isAncestorOf(control))
+        self.assertFalse(panel.isAncestorOf(self.window.snap_toggle))  # the one check box in the row
         for key in ("S", "A"):
             self.assertIn(key, self.window._view_keys)
 

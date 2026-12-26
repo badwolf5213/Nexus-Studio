@@ -307,11 +307,8 @@ class ToolRow(QWidget):
         layout.addWidget(self.smooth)
         layout.addSpacing(10)
         layout.addWidget(window.snap_toggle)
-        layout.addWidget(window.snap_spacing)
         self.snap_settings = panel_button(
-            "Snap Settings", "What to snap to, and the steps for turning and scaling", SnapPanel(window))
-        self.angle = button("Angle Snap", "Turn in even steps (A)", window.angle_snap.toggle)
-        self.percent = button("Percent Snap", "Scale in even steps (Ctrl+Shift+P)", window.percent_snap.toggle)
+            "Snaps", "What to snap to, the grid step, Angle Snap (A) and Percent Snap (Ctrl+Shift+P)", SnapPanel(window))
         layout.addWidget(self.snap_settings)
         layout.addSpacing(10)
         self.done = button("Done", "", window._leave_view_tools, checkable=False)
@@ -750,28 +747,15 @@ class ToolRow(QWidget):
         self.separate.setVisible(window.drag_tools.tool in ("extrude", "inset", "bevel"))
         self.segments.setVisible(window.drag_tools.tool == "chamfer")
         self.depth.setVisible(window.drag_tools.tool == "chamfer" and window.bevel_segments.value() > 1)
-        for made in (self.soft, self.angle, self.percent):  # these do nothing while a polygon or edge tool is on
-            made.setVisible(window.drag_tools.tool is None and not drawing)
+        self.soft.setVisible(window.drag_tools.tool is None and not drawing)  # does nothing while another tool is on
         if whole:
             self.soft.setVisible(False)  # works on points, edges and polygons
         if line_chosen:
             self.soft.setVisible(editing and not drawing and window.drag_tools.tool is None
                                  and window.line_tools.clicking in (None, "add"))  # works on points
-            self.percent.setVisible(False)
-            self.angle.setVisible(False)  # also in Snap Settings; the line tools need the room
-        for made in (window.snap_toggle, window.snap_spacing):
-            made.setVisible(not lofting)  # shapes move in percent of the path
-        if line_chosen and whole and window.drag_tools.tool is None:
-            window.snap_spacing.setVisible(False)  # also in Snap Settings
-        if (not whole or editing) and window.drag_tools.tool is None and not drawing:
-            window.snap_spacing.setVisible(False)  # Copy and Exact Values need the room
-        if window.drag_tools.tool == "array":
-            window.snap_spacing.setVisible(False)  # its own settings need the room
+        window.snap_toggle.setVisible(not lofting)  # shapes move in percent of the path
         self.attach.setVisible(line_chosen and whole and not drawing and window.drag_tools.tool is None)
         self.attach.setChecked(window.attach_tools.on)
-        if drawing or not whole:  # the buttons of this level need the room; Snap Settings has these two as well
-            self.angle.setVisible(drawing)
-            self.percent.setVisible(False)
         if scene.selection_mode == "vertex":
             self.smooth.setVisible(False)  # it works on polygons and edges
         polygons = scene.selection_mode == "face" and window.drag_tools.tool is None
@@ -803,8 +787,8 @@ class ToolRow(QWidget):
         self.soft.setEnabled(not whole)
         self.soft.setChecked(window.soft_enabled.isChecked())
         self.smooth.setEnabled(chosen)
-        self.angle.setChecked(window.angle_snap.isChecked())
-        self.percent.setChecked(window.percent_snap.isChecked())
+        steps = [name for name, box in (("Angle", window.angle_snap), ("Percent", window.percent_snap)) if box.isChecked()]
+        self.snap_settings.setText(": ".join(("Snaps", ", ".join(steps))) if steps else "Snaps")  # seen without opening it
         self.done.setVisible(window.shape_drawing.active or window.pivot_tools.on or window.attach_tools.on
                              or window.drag_tools.tool is not None or window.line_tools.clicking is not None
                              or window.measuring.on or window.picture_tools.on or window.uvw_tools.on)

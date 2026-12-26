@@ -70,6 +70,7 @@ from .snap_tools import SnapTools
 from .tool_row import ToolRow
 from .splash import StartupSplash
 from .toolbar_icons import toolbar_icon
+from .view_menu import ViewsButton
 from .deform_tools import DeformPanel
 from .deforms import DEFAULTS as DEFORMS, NAMES as DEFORM_NAMES
 from .drag_tools import DragTools
@@ -1619,6 +1620,7 @@ class NexusMainWindow(QMainWindow):
             if target is self.appearance_action:
                 name = "dark" if self.light_mode else "light"
             target.setIcon(toolbar_icon(name, self.light_mode))
+        self.views_button.draw_icons()
         self.command_tabs.show_icons(lambda name: toolbar_icon(name, self.light_mode))
         self._refresh_material_swatch()
         for canvas in (*self._canvases.values(), self.uv_canvas):
@@ -9058,8 +9060,7 @@ class NexusMainWindow(QMainWindow):
         self.snap_toggle = QCheckBox("Snap")
         self.snap_toggle.setToolTip("Move and draw in exact places: on the grid, or on the corners of other objects (S)")
         self.snap_spacing = self._number(0.25, 0.0001, 100_000.0)
-        self.snap_spacing.setPrefix("m ")
-        self.snap_spacing.setMaximumWidth(88)
+        self.snap_spacing.setSuffix(" m")
         self.snap_spacing.setToolTip("Grid step for snapping, in meters")
         self.tool_row = ToolRow(self)
         self.centralWidget().layout().insertWidget(0, self.tool_row)
@@ -9177,20 +9178,10 @@ class NexusMainWindow(QMainWindow):
         toolbar.addWidget(self.display_menu_button)
         self._toolbar_icons.append((self.display_menu_button, "display"))
         toolbar.addSeparator()
-        for count, label in ((1, "Single"), (2, "2 Views"), (3, "3 Views"), (4, "Quad")):
-            action = QAction(label, self)
-            action.setToolTip(f"Show {count} independent viewport{'s' if count > 1 else ''}")
-            action.triggered.connect(lambda checked=False, n=count: self.set_view_count(n))
-            self._toolbar_action(toolbar, f"views_{count}", action)
-        for label, tip, icon_name, callback in (
-                ("Maximize Active", "Fill the window with the active view. Click again to go back",
-                 "maximize", self.maximize_active),
-                ("Restore Layout", "Show all your views again", "restore", self.restore_layout)):
-            action = QAction(label, self)
-            action.setToolTip(tip)
-            action.triggered.connect(lambda checked=False, run=callback: run())
-            self._toolbar_action(toolbar, icon_name, action)
-        toolbar.addWidget(self.active_view_combo)
+        self.active_view_combo.setParent(toolbar)
+        self.active_view_combo.hide()  # the Views list does its work; it only remembers the side
+        self.views_button = ViewsButton(self)
+        toolbar.addWidget(self.views_button)
         toolbar.addWidget(self.units_combo)
         toolbar.addSeparator()
         self._toolbar_action(toolbar, "light", self.appearance_action)
@@ -9744,6 +9735,8 @@ class NexusMainWindow(QMainWindow):
         blocker = QSignalBlocker(self.active_view_combo)
         self.active_view_combo.setCurrentIndex(self.active_view_combo.findData(active.view_type))
         del blocker
+        if hasattr(self, "views_button"):
+            self.views_button.refresh()
 
     def _set_active_view_type(self, index: int):
         view_type = self.active_view_combo.itemData(index)

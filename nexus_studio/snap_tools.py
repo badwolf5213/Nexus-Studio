@@ -158,7 +158,7 @@ class SnapTools:
 
 
 class SnapPanel(QWidget):
-    """All snap settings in one place, opened from the top bar."""
+    """Everything about snapping in one place: the Snaps list in the row above the views."""
 
     def __init__(self, window):
         super().__init__()
@@ -186,15 +186,7 @@ class SnapPanel(QWidget):
         window.percent_step.setDecimals(0)
         window.percent_step.setSuffix(" %")
         window.percent_step.setValue(10.0)
-        self.spacing = QDoubleSpinBox()  # the same as the box in the row, which lines leave no room for
-        self.spacing.setRange(window.snap_spacing.minimum(), window.snap_spacing.maximum())
-        self.spacing.setDecimals(window.snap_spacing.decimals())
-        self.spacing.setSuffix(" m")
-        self.spacing.setToolTip(window.snap_spacing.toolTip())
-        self.spacing.setValue(window.snap_spacing.value())
-        self.spacing.valueChanged.connect(window.snap_spacing.setValue)
-        window.snap_spacing.valueChanged.connect(self.spacing.setValue)
-        form.addRow("Grid step", self.spacing)
+        form.addRow("Grid step", window.snap_spacing)
         form.addRow(window.angle_snap, window.angle_step)
         form.addRow(window.percent_snap, window.percent_step)
         layout.addLayout(form)

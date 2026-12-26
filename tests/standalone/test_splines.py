@@ -443,7 +443,6 @@ class SplineWindowTests(unittest.TestCase):
         row.delete_point.click()
         self.assertEqual(["corner"] * 4, self.scene.objects[item].spline["types"])
         self.assertEqual("Open Line", row.line_actions["close"].text())
-        self.assertTrue(row.percent.isHidden() and row.angle.isHidden())  # the row must stay short
         row.line_actions["close"].trigger()
         self.assertFalse(self.scene.objects[item].spline["closed"])
         self.window.line_panel.steps.setValue(12)

@@ -179,9 +179,28 @@ def _maximize(p):
     p.path((10.2, 16.8), (6.5, 16.8), (6.5, 13.4), accent=True)
 
 
-def _restore(p):
-    p.box(3, 9, 12, 11)
-    p.path((8, 9), (8, 4), (21, 4), (21, 15), (15, 15), accent=True)
+# A see-through cube: its front is the lower left square, its back the upper right one.
+_SIDES = {"front": ((3, 9), (15, 9), (15, 21), (3, 21)), "back": ((9, 3), (21, 3), (21, 15), (9, 15)),
+          "top": ((3, 9), (9, 3), (21, 3), (15, 9)), "bottom": ((3, 21), (9, 15), (21, 15), (15, 21)),
+          "left": ((3, 9), (9, 3), (9, 15), (3, 21)), "right": ((15, 9), (21, 3), (21, 15), (15, 21))}
+
+
+def _side(name):
+    """The cube with the side filled in that the view looks at."""
+    def draw(p):
+        p.path(*_SIDES[name], accent=True, filled=True)
+        for side in ("front", "back") if name in ("back", "bottom", "left") else ("front",):
+            p.path(*_SIDES[side], closed=True)
+        p.path((3, 9), (9, 3), (21, 3), (21, 15), (15, 21))
+        p.path((15, 9), (21, 3))
+    return draw
+
+
+def _side_perspective(p):
+    """A floor that gets narrower with distance."""
+    p.path((8, 6), (16, 6), (22, 19), (2, 19), closed=True)
+    p.path((12, 6), (12, 19), accent=True)
+    p.path((5.7, 11), (18.3, 11), accent=True)
 
 
 def _page_create(p):
@@ -245,7 +264,8 @@ _DRAWINGS = {
     "rotate_view": _rotate_view, "frame_selected": _frame_selected, "frame_all": _frame_all,
     "knife": _knife, "loop": _loop, "measure": _measure, "pictures": _pictures, "display": _display, "light": _light, "dark": _dark,
     "views_1": _views(1), "views_2": _views(2), "views_3": _views(3), "views_4": _views(4),
-    "maximize": _maximize, "restore": _restore,
+    "maximize": _maximize, "side_perspective": _side_perspective,
+    **{f"side_{name}": _side(name) for name in _SIDES},
 }
 
 

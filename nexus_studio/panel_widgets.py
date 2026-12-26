@@ -21,6 +21,8 @@ QToolBar, QMenuBar, QMenu { background: #17232d; color: #dce6ed; border: 0; }
 QMenuBar::item:selected { background: #22535b; color: #f1fbfc; }
 QMenu::item { padding: 5px 28px 5px 22px; }
 QMenu::item:selected { background: #22535b; color: #f1fbfc; }
+QMenu::icon { margin-left: 4px; padding: 2px; border-radius: 4px; }
+QMenu::icon:checked { background: #176d67; }
 QToolButton, QPushButton { background: #20313c; color: #e4eef3; border: 1px solid #304550;
   border-radius: 3px; padding: 5px 8px; }
 QToolButton:hover, QPushButton:hover { background: #29444e; border-color: #38b9aa; }
