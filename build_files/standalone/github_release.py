@@ -25,11 +25,11 @@ API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 TOKEN_NAME = "NEXUS_RELEASE_TOKEN"
 MARK = "<!-- made by Nexus Jenkins -->"
-INTRO = """Portable Windows version of Nexus Studio. Nothing gets installed.
+INTRO = """Nexus Studio for Windows.
 
 1. Download the zip under **Assets**.
 2. Extract the **whole** zip to a normal folder. Nexus cannot run from inside the zip window.
-3. Double-click `NexusStudio.exe`.
+3. Double-click `NexusStudio.exe`, or **Install Nexus Studio** to put it in your Start menu.
 
 Nexus is still being made, so keep copies of work you care about. Windows may show a blue
 "Windows protected your PC" box, because this build is not signed. Click **More info**, then **Run anyway**."""

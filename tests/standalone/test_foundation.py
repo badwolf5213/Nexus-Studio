@@ -4178,7 +4178,10 @@ class DesktopShellWiringTests(unittest.TestCase):
             window.settings.setValue("standalone/alice_allow_separate_api_billing", False)
             def apply_preferences(dialog):
                 captured.append(dialog)
-                units = dialog.findChild(self.combo_class)
+                units = next(box for box in dialog.findChildren(self.combo_class) if box.findData("cm") >= 0)
+                updates = next(box for box in dialog.findChildren(self.combo_class) if box.findData("auto") >= 0)
+                self.assertEqual("ask", updates.currentData())
+                updates.setCurrentIndex(updates.findData("manual"))
                 units.setCurrentIndex(units.findData("cm"))
                 spins = dialog.findChildren(self.spin_class)
                 recent = next(widget for widget in spins if widget.suffix() == " projects")
@@ -4202,6 +4205,8 @@ class DesktopShellWiringTests(unittest.TestCase):
             with patch.object(self.dialog_class, "exec", new=apply_preferences):
                 window.show_preferences()
             self.assertEqual("cm", window.settings.value("standalone/default_display_unit"))
+            self.assertEqual("manual", window.settings.value("standalone/update_mode"))
+            self.assertIn("Check for Updates…", [action.text() for action in window.help_menu.actions()])
             self.assertEqual(4, window.settings.value("standalone/recent_project_limit"))
             self.assertEqual(9, window.settings.value("standalone/auto_recovery_interval_minutes"))
             self.assertEqual(3, window.settings.value("standalone/auto_recovery_retention"))

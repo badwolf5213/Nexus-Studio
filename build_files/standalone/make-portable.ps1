@@ -57,6 +57,7 @@ try {
     $package = Join-Path $work $name
     Move-Item -LiteralPath (Join-Path $built "NexusStudio") -Destination $package
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "portable-start-here.txt") -Destination (Join-Path $package "START HERE.txt")
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Install Nexus Studio.cmd") -Destination $package
 
     & $Python (Join-Path $PSScriptRoot "check_portable_start.py") (Join-Path $package "NexusStudio.exe")
     if ($LASTEXITCODE -ne 0) { throw "The finished app did not pass its start check." }

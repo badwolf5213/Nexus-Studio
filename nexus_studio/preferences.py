@@ -16,6 +16,7 @@ DEFAULTS: dict[str, Any] = {
     "standalone/auto_recovery_interval_minutes": 5,
     "standalone/auto_recovery_retention": 5,
     "standalone/recent_project_limit": 10,
+    "standalone/update_mode": "ask",
     "standalone/alice_allow_separate_api_billing": False,
     "standalone/live_mesh_viewer_port": 17655,
     "standalone/live_mesh_target_label": "Current Viewer grid",
@@ -72,6 +73,8 @@ class Preferences:
             self.backend.setValue("standalone/default_display_unit", "m")
         if self.backend.value("standalone/appearance", "dark") not in {"dark", "light"}:
             self.backend.setValue("standalone/appearance", "dark")
+        if self.backend.value("standalone/update_mode", "ask") not in {"ask", "auto", "manual"}:
+            self.backend.setValue("standalone/update_mode", "ask")
         for key, default, lower, upper in (
             ("standalone/auto_recovery_interval_minutes", 5, 1, 60),
             ("standalone/auto_recovery_retention", 5, 1, 20),

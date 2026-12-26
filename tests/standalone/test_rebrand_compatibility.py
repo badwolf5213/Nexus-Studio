@@ -134,6 +134,8 @@ class Splash(app.StartupSplash):
         QTimer.singleShot(0, QApplication.quit)
 
 class Window(QMainWindow):
+    updates = type("Updates", (), {"start": staticmethod(lambda: None)})
+
     def __init__(self, report):
         super().__init__()
         report("Halfway", 0.5)
@@ -174,6 +176,8 @@ def answer():
     box.accept()
 
 class Window(QMainWindow):
+    updates = type("Updates", (), {"start": staticmethod(lambda: None)})
+
     def __init__(self, report):
         super().__init__()
         QTimer.singleShot(1000, answer)

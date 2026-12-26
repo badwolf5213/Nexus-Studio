@@ -10,11 +10,11 @@ It is a program of its own and does not need Blender or any other 3D program. Au
 
 ## Where it stands
 
-**Version 0.1.114, December 26, 2026. Nexus Studio is still being made.**
+**Version 0.1.115, December 26, 2026. Nexus Studio is still being made.**
 
-- There are Windows test builds, but no finished release and no installer.
+- There are Windows test builds, but no finished release yet.
 - The 3D modeling tools come first. Version 1.0.0 follows when all of them are done.
-- The automatic tests pass (1,529 on December 26, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
+- The automatic tests pass (1,562 on December 26, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
 - Uploading to a Viewer and wearing or using the results in-world have not been confirmed.
 
 Keep copies of work you care about.
@@ -51,12 +51,12 @@ Not everything in every file comes across. For example, modifiers in a Blender f
 - **Live Mesh**, to show a model in the Viewer while you work: written, but the connection with a Viewer has not been confirmed.
 - **Nyx**, the assistant: the sign-in has not been checked in this version.
 - **Views:** they show the diffuse picture only, not the other maps.
-- **Updates:** Nexus cannot update itself yet.
+- **Updates:** Nexus can look for a new version when it opens and update itself after asking. The place it gets them from does not exist yet, so for now it finds none.
 
 ## Start using it
 
 1. Extract the **whole** zip of a test build to a normal folder. Nexus cannot run from inside the zip window.
-2. Double-click `NexusStudio.exe`. Nothing gets installed.
+2. Double-click `NexusStudio.exe`. To put Nexus in your Start menu, double-click **Install Nexus Studio** instead.
 3. Follow [Getting Started](wiki/Getting-Started.md).
 
 If Nexus does not start, see [Troubleshooting](wiki/Troubleshooting.md).

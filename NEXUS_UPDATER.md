@@ -1,5 +1,8 @@
 # Nexus Studio Update Manager and Updater
 
+> These notes describe the updater of the older, Blender-based Nexus. The standalone Nexus has its own: see
+> [Updates inside Nexus](build_files/standalone/JENKINS.md#updates-inside-nexus).
+
 ## Current source status
 
 The integrated Update Manager performs bounded release discovery without blocking Blender's UI thread, compares semantic release versions, shows release notes and publication time, and reports public development commits as source-only information. Stable and Preview release discovery is available in the Viewport sidebar; the stable check is also available from Help. Release metadata is constrained to the Nexus Studio GitHub repository and HTTPS release asset links. The source can download explicitly named `.nexus-update.zip` release assets with progress, pause/resume, a 4 GiB limit, and GitHub SHA-256 digest validation when the API provides one. Partial files stay in the established Aurora Systems/Nexus Studio per-user configuration directory so the rename preserves existing data paths. Installation remains disabled.

@@ -6,7 +6,26 @@
 2. Keep everything in that folder together.
 3. Double-click `NexusStudio.exe`.
 
-Nothing gets installed. To remove Nexus, delete the folder.
+That is enough to use Nexus. To remove it, delete the folder.
+
+### Put Nexus in your Start menu
+
+1. In the same folder, double-click **Install Nexus Studio**. Inside Nexus, **Help > Install Nexus Studio…** does the same.
+2. Choose whether you also want an icon on the desktop, and click **Install**.
+
+You do not need an administrator, and only you get it. To remove it, open Windows **Settings > Apps > Installed apps**, find Nexus Studio and choose **Uninstall**. Your projects and settings stay.
+
+## Updates
+
+When Nexus opens, it looks for a new version. If there is one, it shows what is new and asks:
+
+- **Update** downloads it while you keep working. Then **Restart and Update** closes Nexus, updates it and opens it again. If something is not saved yet, Nexus asks you first.
+- **Not Now** asks again the next time you open Nexus.
+- **Skip This Version** stays quiet until there is a newer one.
+
+If the new version does not open on your computer, Nexus goes back to the one you had. To look yourself, choose **Help > Check for Updates…**. To change when Nexus asks, choose **Edit > Preferences… > Updates**.
+
+The page Nexus gets its updates from does not exist yet, so for now it says that updates are not set up.
 
 If Windows shows a blue "Windows protected your PC" box, click **More info**, then **Run anyway**. It appears because test builds are not signed with a paid certificate.
 

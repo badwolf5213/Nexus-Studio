@@ -155,6 +155,10 @@ from .skeleton_import import SkeletonImportError, import_skeleton_file
 from .live_mesh import LiveMeshClient, LiveMeshError, capture_snapshot_source
 from .text_geometry import create_text_mesh
 from .build_version import full_version
+from . import update_install
+from .update_window import (
+    MODE as UPDATE_MODE, MODES as UPDATE_MODES, InstallWindow, Updates, run_helper, run_install, run_uninstall,
+)
 from .viewport import ViewportLayout, ViewportState
 from .viewport_render import (
     ViewportRenderError, _transform_point, _world_matrices, object_world_matrix,
@@ -9353,6 +9357,18 @@ class NexusMainWindow(QMainWindow):
         reset_workspace.triggered.connect(self.reset_workspace)
         help_menu = self.menuBar().addMenu("Help")
         self.help_menu = help_menu
+        self.updates = Updates(self, full_version(Path(__file__).resolve().parents[1]), self.log_directory.parent,
+                               install=update_install.install_folder())
+        update_action = help_menu.addAction("Check for Updates…")
+        update_action.setToolTip("See whether there is a newer Nexus, and what is new in it")
+        update_action.triggered.connect(lambda _checked=False: self.updates.look_now())
+        folder = self.updates.install
+        if folder is not None and not update_install.is_installed(folder, update_install.Places.usual()):
+            install_action = help_menu.addAction("Install Nexus Studio…")
+            install_action.setToolTip("Give Nexus its own place on this computer and an icon in the Start menu")
+            install_action.triggered.connect(
+                lambda _checked=False: InstallWindow(self, folder, self.updates.version).exec())
+        help_menu.addSeparator()
         about_action = help_menu.addAction("About Nexus Studio…")
         about_action.triggered.connect(self.show_about_dialog)
 
@@ -9599,6 +9615,17 @@ class NexusMainWindow(QMainWindow):
             "It never changes the ChatGPT workspace provider or enables automatic fallback. No manual API provider is connected yet."
         ))
         pages.addTab(alice, "Nyx & AI")
+
+        update_page = QWidget(dialog)
+        update_form = QFormLayout(update_page)
+        update_mode = QComboBox(update_page)
+        for label, mode in UPDATE_MODES:
+            update_mode.addItem(label, mode)
+        update_mode.setCurrentIndex(update_mode.findData(self.settings.value(UPDATE_MODE, "ask")))
+        update_form.addRow("New versions", update_mode)
+        update_form.addRow(self._notice_label(
+            "Nexus looks for a new version when it opens. It never installs one without asking you."))
+        pages.addTab(update_page, "Updates")
         outer.addWidget(pages, 1)
 
         buttons = QDialogButtonBox(
@@ -9615,6 +9642,7 @@ class NexusMainWindow(QMainWindow):
             self.settings.setValue("standalone/auto_recovery_interval_minutes", recovery_interval.value())
             self.settings.setValue("standalone/auto_recovery_retention", recovery_retention.value())
             self.settings.setValue("standalone/alice_allow_separate_api_billing", alice_api_billing.isChecked())
+            self.settings.setValue(UPDATE_MODE, update_mode.currentData())
             self.settings.sync()
             self._refresh_recent_projects_menu()
             selected_unit = self.units_combo.findData(default_units.currentData())
@@ -9629,6 +9657,7 @@ class NexusMainWindow(QMainWindow):
             recovery_interval.setValue(PREFERENCE_DEFAULTS["standalone/auto_recovery_interval_minutes"])
             recovery_retention.setValue(PREFERENCE_DEFAULTS["standalone/auto_recovery_retention"])
             alice_api_billing.setChecked(PREFERENCE_DEFAULTS["standalone/alice_allow_separate_api_billing"])
+            update_mode.setCurrentIndex(update_mode.findData(PREFERENCE_DEFAULTS[UPDATE_MODE]))
 
         apply_button.clicked.connect(apply_changes)
         defaults_button.clicked.connect(restore_defaults)
@@ -13300,6 +13329,7 @@ class NexusMainWindow(QMainWindow):
                 timer.stop()
             self._save_application_session()
             self.stop_live_mesh()
+            self.updates.stop()
             self._release_gpu_shared_buffers()
             event.accept()
         else:
@@ -13355,6 +13385,39 @@ def _views_work(window) -> bool:
     return not shown or window.isMinimized() or any(canvas.isValid() and canvas._gpu_ready for canvas in shown)
 
 
+def _small_window(kind: str, arguments: list[str], application, folder: Path, version: str) -> int:
+    """Install, uninstall, or change over to a new version, without opening Nexus itself."""
+    # Only read: Nexus itself fills in the settings the first time it opens.
+    light = QSettings("Aurora Systems", "Nexus Studio").value("standalone/appearance", "dark") == "light"
+    application.setStyleSheet(style_sheet(_STYLE, light))
+    art = folder / "_internal" / "nexus-art"
+    application.setWindowIcon(QIcon(str(art / "NS_Emblem_Clean.ico")))
+    if kind == update_install.INSTALL:
+        return run_install(folder, version)
+    if kind == update_install.UNINSTALL:
+        return run_uninstall(folder)
+    if len(arguments) != 3:
+        return 2
+    return run_helper(Path(arguments[2]), StartupSplash(QPixmap(str(art / "Nexus_Banner.png")), version))
+
+
+def _report_opened(window, report) -> QTimer:
+    """An update waits until the new Nexus is open: its window stays for a moment, or it asks something."""
+    watcher = QTimer(window)
+    watcher.setInterval(250)
+    shown = [0]
+
+    def look():
+        shown[0] += window.isVisible()
+        if shown[0] * watcher.interval() > _START_CHECK_MS or QApplication.activeModalWidget() is not None:
+            watcher.stop()
+            report.say("opened")
+
+    watcher.timeout.connect(look)
+    watcher.start()
+    return watcher
+
+
 def _finish_start(application, window, start_check: StartCheck, logger):
     """The window has been open for a moment: are the views drawn? If not, start again without the graphics card."""
     if start_check.repaired:
@@ -13388,6 +13451,11 @@ def main(argv: list[str] | None = None) -> int:
     ))
     copy_missing_user_files(app_data.parent / "Aurora Nexus", app_data)
     hidden = os.environ.get("QT_QPA_PLATFORM") == "offscreen"  # tests draw nothing
+    arguments = list(argv if argv is not None else sys.argv)
+    small_window = update_install.special_start(arguments)
+    if small_window:
+        return _small_window(small_window, arguments, QApplication(arguments[:1]), update_install.install_folder(), version)
+    report = update_install.StartReport()
     software_graphics = software_graphics_requested(build_info_directory, os.environ)
     start_check = None
     if not (software_graphics or hidden or os.environ.get(SOFTWARE_GRAPHICS_VARIABLE, "").strip() == "0"):
@@ -13440,6 +13508,7 @@ def main(argv: list[str] | None = None) -> int:
         if not logo.isNull():
             splash = StartupSplash(logo, version)
             splash.show()
+            report.say("splash")
             _close_splash_for_questions(splash)
             application.processEvents()
     window = NexusMainWindow(report=splash.step if splash is not None else None)
@@ -13448,6 +13517,11 @@ def main(argv: list[str] | None = None) -> int:
     if splash is not None:
         splash.step("Opening the window", 0.97)
     window.show()
+    _report_opened(window, report)
+    window.updates.failure = report.failure
+    if update_install.install_folder() is not None:
+        update_install.refresh_registration(update_install.install_folder(), version, update_install.Places.usual())
+    QTimer.singleShot(_START_CHECK_MS, window, window.updates.start)
     if start_check is not None:
         QTimer.singleShot(_START_CHECK_MS, window, lambda: _finish_start(application, window, start_check, logger))
     if splash is not None:
@@ -13457,4 +13531,6 @@ def main(argv: list[str] | None = None) -> int:
         application.processEvents()
         splash.step("Everything is loaded", 1.0, "Ready")
         QTimer.singleShot(_SPLASH_DELAY_MS, splash, splash.close)
-    return application.exec()
+    result = application.exec()
+    report.say("opened")  # closed again very quickly, which is no failure
+    return result

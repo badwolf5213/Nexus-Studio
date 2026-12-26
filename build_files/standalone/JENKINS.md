@@ -63,6 +63,23 @@ stays in Jenkins and nothing is visible on GitHub. Versions before 1.0.0 are mar
 
 While the repository is private, only its collaborators can see and download releases.
 
+## Updates inside Nexus
+
+Nexus reads a signed list of versions, `catalog.json`, and downloads the zip named in it. This works like the
+updater of the NLG Viewer. It is **off** until both parts of `nexus_studio/data/update-sources.json` are filled in:
+
+- `catalogs`: the web addresses of `catalog.json`, in the order to try. Nexus sends no key or name, so everybody
+  must be able to open them. Releases in a private repository do not work for this.
+- `public_keys`: the public half of the signing key.
+
+`release_catalog.py --new-key FILE` makes the key once and prints the public half. The private half belongs in a
+Jenkins credential and in one safe backup, never in the repository, an issue or a chat. Without it, no copy of
+Nexus that is already out can be updated any more.
+
+`release_catalog.py --folder portable-output --site SITE` adds a release build to a copy of the public folder. It
+needs the `cryptography` package and the private key in `NEXUS_SIGNING_KEY`. Upload the zip before `catalog.json`.
+The Jenkins job does not do this yet, because the public place has not been chosen.
+
 ## Building on a Windows PC instead
 
 ```powershell

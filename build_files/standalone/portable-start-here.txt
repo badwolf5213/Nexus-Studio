@@ -5,7 +5,11 @@ Nexus Studio - portable test build
 2. Keep everything in that folder together.
 3. Double-click NexusStudio.exe to open Nexus.
 
-Nothing gets installed. To remove this build, delete this folder.
+That is all you need. To remove this build, delete this folder.
+
+Do you want Nexus in your Start menu? Double-click "Install Nexus Studio",
+or choose Help > Install Nexus Studio inside Nexus. To remove it later, use
+Windows Settings > Apps > Installed apps.
 
 If Windows shows a blue "Windows protected your PC" box, click
 "More info", then "Run anyway". It appears because this test build is not
