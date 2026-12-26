@@ -1,9 +1,6 @@
 # Nexus Studio
 
 <p align="center">
-  <img src="build_files/nexus_studio/branding/Nexus_Emblem_Clean.png" alt="Nexus Studio emblem" width="150">
-</p>
-<p align="center">
   <img src="build_files/nexus_studio/branding/Nexus_Banner.png" alt="Nexus Studio: Imagine it. Create it. Bring it to life." width="520">
 </p>
 
@@ -95,5 +92,8 @@ This repository includes code from Blender, work made for Nexus and parts by oth
 
 ---
 
+<p align="center">
+  <img src="build_files/nexus_studio/branding/Nexus_Emblem_Clean.png" alt="Nexus Studio emblem" width="150">
+</p>
 **Imagine it. Create it. Bring it to life.**
 Nexus Studio | Developed by Aurora Systems
