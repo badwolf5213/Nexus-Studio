@@ -12,7 +12,7 @@
 
 ## Correct workflow
 
-Repository: `badwolf5213/Nexus-Studio`; branch: `main`.
+Repository: `badwolf5213/Nexus-Studio`. These steps are for the old Blender-based builds; the `main` branch they used was removed on 2026-12-26.
 
 Use **Nexus Studio Windows preview**, `.github/workflows/nexus-studio-preview.yml`.
 

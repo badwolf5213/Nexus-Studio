@@ -414,7 +414,7 @@ The UI dependency is pinned to the PySide6 Essentials wheel `6.12.1`, which prov
 
 ## Current implementation status — 2026-12-16
 
-Work is being developed on the separate `Nexus-Development` branch. The existing Blender application on `main` remains the behavior and feature reference; this prototype does not replace it or change the preview packaging route.
+Work is being developed on `Nexus-Development`, the only branch since 2026-12-26. The existing Blender application in its history (commit `d1292646`) remains the behavior and feature reference; this prototype does not replace it or change the preview packaging route.
 
 | Area | State | Evidence / limits |
 |---|---|---|

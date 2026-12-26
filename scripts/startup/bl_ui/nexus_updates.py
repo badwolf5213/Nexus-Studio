@@ -19,7 +19,7 @@ from . import nexus_modules as modules
 from . import nexus_identity as identity
 
 RELEASES = "https://api.github.com/repos/badwolf5213/Nexus-Studio/releases?per_page=30"
-DEVELOPMENT_COMMITS = "https://api.github.com/repos/badwolf5213/Nexus-Studio/commits?sha=main&per_page=1"
+DEVELOPMENT_COMMITS = "https://api.github.com/repos/badwolf5213/Nexus-Studio/commits?sha=Nexus-Development&per_page=1"
 MAX_RESPONSE = 1_000_000
 _worker = None
 _worker_lock = threading.Lock()

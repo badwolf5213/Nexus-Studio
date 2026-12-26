@@ -9,7 +9,7 @@
 
 Nexus Studio is being redesigned as a **standalone 3D creation application** by Aurora Systems. The standalone product is intended to own its UI, viewport, scene/modeling services, and `.nexus` project format, without installing, bundling, linking, or calling Blender.
 
-This branch, `Nexus-Development`, contains the standalone prototype. The default `main` branch still holds the legacy Blender-derived application as a temporary feature and behavior reference. Development notes and workflow guidance here apply to this branch; they do not authorize running a workflow, build, package, installer, or release.
+`Nexus-Development` is the only branch, and it contains the standalone prototype. The legacy Blender-derived application is kept in its history (last state: commit `d1292646`). Development notes and workflow guidance here do not authorize running a workflow, build, package, installer, or release.
 
 ## Current prototype
 

@@ -15,7 +15,7 @@ Nexus Studio is an AI-assisted 3D creation studio in development by **Aurora Sys
 
 Nexus Studio is being redesigned as a **standalone application**. The target application owns its interface, scene and project data, viewport, modeling tools, and native `.nexus` project format. It must run without installing, bundling, linking, or calling Blender.
 
-The repository's `Nexus-Development` branch contains the standalone prototype. The legacy application on `main` remains a temporary feature and behavior reference during migration; it is not the runtime for the standalone app.
+`Nexus-Development` is the only branch, and it contains the standalone prototype. The legacy Blender-based application is kept in its history (last state: commit `d1292646`) as a feature and behavior reference during migration; it is not the runtime for the standalone app.
 
 ## Current progress
 

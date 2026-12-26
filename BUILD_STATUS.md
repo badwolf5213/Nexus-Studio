@@ -72,7 +72,7 @@ The 1.0.7 interactive corrections are being implemented against source. Preserve
 
 Local standard-path inspection found no installed `blender.exe`; therefore this turn can provide source checks but not Blender runtime or visual verification. Added regression cases are pending execution by the authorized preview workflow.
 
-**For all routine Windows Alpha test builds, follow [ALPHA_BUILD_HOWTO.md](https://github.com/badwolf5213/Nexus-Studio/blob/main/ALPHA_BUILD_HOWTO.md).** Use the successful preview packaging workflow, not the separate native engine compilation workflow.
+**For all routine Windows Alpha test builds, follow [ALPHA_BUILD_HOWTO.md](ALPHA_BUILD_HOWTO.md).** Use the successful preview packaging workflow, not the separate native engine compilation workflow.
 
 
 ## Current final-development gate - 2026-12-15
