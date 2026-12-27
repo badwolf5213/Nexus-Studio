@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, Freeze and layers in 0.1.87, Cut and Paint in 0.1.88, the modifier list and Noise in 0.1.89, FFD in 0.1.90, Edit Poly in 0.1.91, unwrapping with seams and AO maps in 0.1.92, LOD models, physics shapes and the land impact estimate in 0.1.93, and walls, doors and windows in 0.1.94, stairs and railings in 0.1.95 and roofs in 0.1.96 (not separate lines in this list), FBX in 0.1.97, and Remove, Constraints, chamfer Depth and Repeat Last in 0.1.98, and Preserve UVs, Loop and Ring for polygons and Target Weld for edges in 0.1.99. Check Model with Repair and Close Holes was added in 0.1.120. Optimize was added in 0.1.121. Slice and Crease were added in 0.1.122. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, Freeze and layers in 0.1.87, Cut and Paint in 0.1.88, the modifier list and Noise in 0.1.89, FFD in 0.1.90, Edit Poly in 0.1.91, unwrapping with seams and AO maps in 0.1.92, LOD models, physics shapes and the land impact estimate in 0.1.93, and walls, doors and windows in 0.1.94, stairs and railings in 0.1.95 and roofs in 0.1.96 (not separate lines in this list), FBX in 0.1.97, and Remove, Constraints, chamfer Depth and Repeat Last in 0.1.98, and Preserve UVs, Loop and Ring for polygons and Target Weld for edges in 0.1.99. Check Model with Repair and Close Holes was added in 0.1.120. Optimize was added in 0.1.121. Slice and Crease were added in 0.1.122. Extrude Along Spline was added in 0.1.128. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 636 |
+| Done | 637 |
 | 🟡 Partly | 111 |
 | 🟠 Wrong | 0 |
-| Missing | 598 |
+| Missing | 597 |
 | ⚪ Not needed | 68 |
 | Total | 1413 |
 
@@ -442,7 +442,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Extrude along normals
 - [ ] Extrude along axis
 - [ ] Extrude to cursor
-- [ ] Extrude along path
+- [x] Extrude along path
 - [x] Inset face
 - [x] Inset region
 - [x] Inset individual faces

@@ -16,6 +16,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
+from .along_tools import LABEL as ALONG, TIP as ALONG_TIP, TODO as ALONG_TODO, AlongTool
 from .array_tools import TIP as ARRAY_TIP, ArrayTool
 from .cut_tools import TIP as CUT_TIP, CutTool
 from .deform_tools import TIPS as DEFORM_TIPS, WORDS as DEFORM_WORDS, DeformHandles
@@ -50,6 +51,7 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
               "Drag the orange square inward, or drag any polygon up."),
     "bevel": ("Bevel", "face", "Pull polygons out, then make their end smaller or larger",
               "Drag the orange arrow for the height. Then drag the orange square to make the end smaller or larger."),
+    "along": (ALONG, "face", ALONG_TIP, ALONG_TODO),
     "chamfer": ("Chamfer", "edge", "Cut off or round the selected edges",
                 "Drag the orange square away from the edge, or drag any edge up."),
     "connect": ("Connect", "edge", "Put new edges between the selected ones. Ring selects edges that fit together",
@@ -98,7 +100,8 @@ _KEPT = ("amount", "degrees", "size", "angle", "slide", *_LOFT)  # these start f
 _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer",
           "fillet": "Radius", "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide",
           "offset": "Offset", "plane": "Mirror", "slice": "Slice", "tilt": "Tilt",
-          "place": "Place", "loft_size": "Size", "loft_angle": "Angle"}
+          "place": "Place", "loft_size": "Size", "loft_angle": "Angle",
+          "along_size": "Taper", "along_angle": "Twist", "along_turn": "Rotation"}
 CLICKING = ("target", "cut", "swift", "create", "paint", "ffd")  # these have no handles of their own
 _ARROWS = ("extrude", "height", "amount")
 
@@ -127,6 +130,7 @@ class DragTools:
         self.symmetry = SymmetryHandles(window)
         self.slicer = SliceHandles(window)
         self.array = ArrayTool(window)
+        self.along = AlongTool(window)
 
     @property
     def line(self):
@@ -164,6 +168,8 @@ class DragTools:
             self._connect_now(wanted is None)
             return
         self.window._leave_view_tools()
+        if wanted == "along":
+            self.along.start()
         if wanted == "paint" and self.window.scene.selection_mode == "object":
             self.window.set_edit_level("vertex")
         if wanted in DEFORMS:
@@ -374,7 +380,7 @@ class DragTools:
         self.picking = on
         self.window.statusBar().showMessage(
             "" if not on else "Click the object that should be in the middle." if self.array.kind == "circle" else
-            "Click the line to put the copies along." if self.tool == "array" else "Click the line whose form should run along this one." if self.tool != "loft" else
+            "Click the line to put the copies along." if self.tool == "array" else "Click the line to extrude along." if self.tool == "along" else "Click the line whose form should run along this one." if self.tool != "loft" else
             "Click a line to use as the next shape." if self._made(self._line(), "loft") else
             "Click the line to use as the shape at the start.", 15000)
         self.window._refresh_tool_row()
@@ -431,6 +437,9 @@ class DragTools:
                 "Now click the line for the other end. The same line works too. Or click Done to keep one shape.", 15000)
 
     def _picked(self, object_id: str):
+        if self.tool == "along":
+            self.along.picked(object_id)
+            return
         if self.tool == "array":
             if self.array.picked(object_id):
                 self._pick(False)
@@ -463,12 +472,14 @@ class DragTools:
         self._pick(False)
         if self.tool == "array":
             self.array.stop()
+        if self.tool == "along":
+            self.along.stop()
         self.weld.clear()
         for clicked in (self.cutter, self.swift, self.creator):
             clicked.clear()
         self.painter.stop()
         self.ffd.clear()
-        self.tool, self._last = tool, None
+        self.tool, self._last, self.picking = tool, None, tool == "along"
         if tool == "paint":
             self.painter.start()
         if tool == "ffd":
@@ -483,6 +494,7 @@ class DragTools:
         self.window.symmetry_panel.refresh()
         self.window.slice_panel.refresh()
         self.window.ffd_panel.refresh()
+        self.window.poly_panel.refresh()
 
     def set_separate(self, on: bool):
         self.separate, self._last = bool(on), None
@@ -507,6 +519,8 @@ class DragTools:
         if self.tool in ("connect", "chamfer") and self._last is not None and self.window.scene.selected_edges != self._last["made"]:
             self._last = None  # other edges were selected
         self.loft_shape = max(0, min(self.loft_shape, len(self.shapes()) - 1))
+        if self.tool == "along":
+            self.along.refresh()
 
     # -- handles ----------------------------------------------------------
 
@@ -541,6 +555,8 @@ class DragTools:
             return self.array.places()
         if self.tool == "slice":
             return self.slicer.places()
+        if self.tool == "along":
+            return self.along.places()
         if self.tool in MIRRORS:
             return self.mirror.places() if self.tool == "mirror" else self.symmetry.places()
         points, faces = obj.mesh.vertices, obj.mesh.faces
@@ -628,7 +644,7 @@ class DragTools:
             places = self._places()
         except (ValueError, IndexError):
             return []
-        matrix = (np.eye(4) if self.tool in ("mirror", "array") else  # its places are in the world
+        matrix = (np.eye(4) if self.tool in ("mirror", "array", "along") else  # its places are in the world
                   object_world_matrix(self.window.scene, obj.id))
         found = []
         for what, place, direction in places:
@@ -646,10 +662,11 @@ class DragTools:
                 if length < 1e-6 or _travel_along(canvas, world, along, QPointF(), QPointF(1, 1)) is None:
                     dx, dy, length = 0.0, -1.0, 1.0  # it points at the viewer, so the arrow stands up
                 spot = (foot[0] + _ARROW * dx / length, foot[1] + _ARROW * dy / length)
-            elif self.tool == "sweep" or what in ("loft_size", "loft_angle"):
+            elif self.tool == "sweep" or what in ("loft_size", "loft_angle", "along_size", "along_angle", "along_turn"):
                 # a thin pipe has its squares far enough apart to grab
                 middle = project_world_point(canvas.state, *_size(canvas), _transform_point(
                     matrix, sweep_places(obj)["middle"] if self.tool == "sweep" else
+                    self.along.middle() if self.tool == "along" else
                     places[min(self.loft_shape, len(places) - 3)][1]))
                 dx, dy = (0.0, 0.0) if middle is None else (foot[0] - middle[0][0], foot[1] - middle[0][1])
                 length, least = math.hypot(dx, dy), 28.0 if what.endswith("size") else 58.0
@@ -707,13 +724,19 @@ class DragTools:
                     "Fillet needs a corner with a straight piece on both sides.", 6000)
             self._begin(canvas, "fillet", point, False)
             return True
-        scene, mode = self.window.scene, TOOLS[self.tool][1]
+        scene, mode = self.window.scene, "object" if self.tool == "along" else TOOLS[self.tool][1]
         try:
             hit = pick_scene(scene, canvas.state, *_size(canvas), point.x(), point.y(), mode, validate_scene=False)
         except (ValueError, KeyError):
             return False
         if hit is None:
             return False
+        if self.tool == "along":  # a click on the model chooses other polygons, and one on a line follows it
+            if hit == scene.component_object_id:
+                canvas._select_at(point)
+            else:
+                self._picked(hit)
+            return True
         if self.picking:
             self._picked(hit if isinstance(hit, str) else hit[0])
             return True
@@ -745,6 +768,15 @@ class DragTools:
         elif self.tool == "ffd" and not self.window.rotate_view_action.isChecked():
             self.ffd.hover(canvas, point)
 
+    def refusal(self, obj) -> str:
+        """Why the polygons of an object cannot change, or nothing."""
+        return ("This object is protected." if obj.id in self.window.scene.protected_components else
+                "This object is attached to a skeleton, so its polygons can't change." if (
+                    obj.skin_binding is not None or obj.unresolved_skin is not None
+                    or obj.collada_skin_controller is not None) else
+                "This object is cloth. Change its polygons before turning it into cloth."
+                if obj.cloth_settings is not None else "")
+
     def _begin(self, canvas, what, point, on_handle) -> bool:
         window = self.window
         obj, parts = self._parts()
@@ -754,12 +786,7 @@ class DragTools:
         what, _colon, part = what.partition(":")
         if obj is None or found is None:
             return False
-        reason = ("This object is protected." if obj.id in window.scene.protected_components else
-                  "This object is attached to a skeleton, so its polygons can't change." if (
-                      obj.skin_binding is not None or obj.unresolved_skin is not None
-                      or obj.collada_skin_controller is not None) else
-                  "This object is cloth. Change its polygons before turning it into cloth."
-                  if obj.cloth_settings is not None else "")
+        reason = self.refusal(obj)
         if reason:
             window.statusBar().showMessage(reason, 5000)
             return False
@@ -784,6 +811,8 @@ class DragTools:
             self.deforms.begin(self.drag, part)
         elif what == "array":
             self.array.begin(self.drag, part)
+        elif what.startswith("along"):
+            self.along.begin(self.drag)
         elif what == "plane":
             self.symmetry.begin(self.drag)
         elif what in ("slice", "tilt"):
@@ -914,6 +943,10 @@ class DragTools:
             self.array.move(drag, point)
             window._refresh_transform_preview()
             return
+        if drag["what"].startswith("along"):
+            self.along.preview(drag, self.along.value(drag, drag["begin"] + self._amount(point)))
+            window._refresh_transform_preview()
+            return
         value = self._place(point) if drag["what"] == "place" else drag["begin"] + self._amount(point)
         if drag["what"] in ("degrees", "angle", "loft_angle", "tilt"):
             step = window.angle_step.value() if window.angle_snap.isChecked() else 1.0
@@ -1024,6 +1057,11 @@ class DragTools:
             self.array.finish(drag)
             window._refresh_transform_preview()
             return
+        if drag["what"].startswith("along"):
+            self.drag = None
+            self.along.finish(drag)
+            window._refresh_transform_preview()
+            return
         request = self._request(drag["value"]) if drag["moving"] and drag["value"] != drag["begin"] else None
         self.drag = None
         if request is None:
@@ -1093,6 +1131,8 @@ class DragTools:
             return self.deforms.readout(drag)
         if drag["what"] == "array":
             return self.array.readout(drag)
+        if drag["what"].startswith("along"):
+            return self.along.readout(drag)
         if drag["what"] == "degrees":
             return f"Degrees {drag['value']:.0f}\u00b0"
         if drag["what"] == "place":

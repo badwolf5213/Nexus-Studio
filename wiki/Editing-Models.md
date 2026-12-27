@@ -26,6 +26,7 @@ A shape you just drew keeps its size settings. To edit it freely, right-click it
 | **Extrude** | Pulls polygons out, or pushes them in |
 | **Inset** | Makes a smaller polygon inside |
 | **Bevel** | Pulls out, then makes the end smaller or larger |
+| **Extrude Along Spline** | Pulls polygons out along a line you drew |
 | **Cut** | Cuts along a line you click |
 
 ## Tools for edges
@@ -60,6 +61,24 @@ In the **Modify** tab, under **Edit Geometry**:
 - **Attach:** turn it on, then click other objects to join them to this one.
 - **Detach:** splits the selected polygons off.
 - **Separate Pieces:** makes every loose piece its own object.
+
+## Pull polygons out along a line
+
+**Extrude Along Spline** makes handles, spouts, horns and branches in one go.
+
+1. Draw a line in the form you want, with **Line** in the **Create** tab. It must be open and in one piece. It does not have to touch the model.
+2. Select your model. In the **Modify** tab, click **Polygon**, then click the polygons that should grow.
+3. Under **Edit Polygons**, click **Extrude Along Spline**. Then click the line in a view.
+4. Drag the orange squares at the end: **Taper** makes the end smaller or larger, and **Twist** turns it.
+5. Click **Done**.
+
+The row above the views has the same settings as numbers, and **Segments** for a smoother curve. The **Modify** tab has a few more:
+
+- **Taper Curve** makes the middle thicker or thinner.
+- **Align to Face Normal** makes the line start straight out of the polygons. It turns itself on when your line does not lead away from them. **Rotation** then turns the whole curve around.
+- **Start at Other End** follows the line from its other end.
+
+The line stays in your scene and you can delete it afterward. Changing the line later does not change the model.
 
 ## Cut a model with a flat sheet
 

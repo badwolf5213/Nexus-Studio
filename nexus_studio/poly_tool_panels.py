@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QCheckBox, QDoubleSpinBox, QGridLayout, QComboBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from .along_tools import LABEL as ALONG, TIP as ALONG_TIP, AlongPanel
 from .constraints import KINDS as CONSTRAINTS
 from .crease_tools import CreaseRow
 from .loop_clicks import CREATE_TIP, SWIFT_TIP
@@ -32,6 +33,7 @@ SELECTING = (("grow", "Grow", "Also select everything beside the selection", Non
 # operation: (what the button calls it, the level it works on, the setting that holds the selection)
 _REPEATS = {"bevel_selected_edges": ("Chamfer", "edge", "edges"), "connect_edges": ("Connect", "edge", "edges"),
             "connect_vertices": ("Connect", "vertex", "vertex_indices"), "extrude_faces": ("Extrude", "face", "face_indices"),
+            "extrude_along_spline": (ALONG, "face", "face_indices"),
             "triangulate_faces": ("Triangulate", "face", "face_indices"),
             "extrude_boundary_edges": ("Extrude Edges", "edge", "edges"),
             "collapse_selection": ("Collapse", None, "indices"), "remove_selection": ("Remove", None, "indices"),
@@ -39,7 +41,7 @@ _REPEATS = {"bevel_selected_edges": ("Chamfer", "edge", "edges"), "connect_edges
             "adjust_loops": ("Loop Tools", None, "indices"),
             "make_planar": ("Make Planar", None, "indices"), "relax_mesh": ("Relax", None, "vertex_indices")}
 _LEVELS = {"vertex": "points", "edge": "edges", "face": "polygons"}
-_DRAGGED = {"extrude": "extrude", "bevel": "bevel", "inset": "inset", "chamfer": "chamfer", "connect": "connect",
+_DRAGGED = {"extrude": "extrude", "bevel": "bevel", "inset": "inset", "chamfer": "chamfer", "connect": "connect", "along": "along",
             "weld": "target", "cut": "cut", "swift": "swift", "create": "create", "paint": "paint"}  # button -> its tool in the views
 _ALWAYS = ("repeat", "collapse", "cut", "swift", "create", "paint")  # in Edit Geometry
 REPEAT_TIP = "Do the last change again, with the same settings, on what is selected now (;)"
@@ -364,6 +366,7 @@ class PolyPanel(QWidget):
                 ("extrude", "Extrude", "Pull polygons out or push them in", lambda: drag("extrude"), ("face",)),
                 ("bevel", "Bevel", "Pull polygons out, then make their end smaller or larger", lambda: drag("bevel"), ("face",)),
                 ("inset", "Inset", "Make a smaller polygon inside the selected ones", lambda: drag("inset"), ("face",)),
+                ("along", ALONG, ALONG_TIP, lambda: drag("along"), ("face",)),
                 ("flip", "Flip", "Turn the selected polygons to face the other way", window.flip_selected_faces, ("face",)),
                 ("chamfer", "Chamfer", "Cut off or round the selected edges", lambda: drag("chamfer"), ("edge",)),
                 ("connect", "Connect", "Put new edges between the selected edges or points", tools.connect, ("vertex", "edge")),
@@ -393,6 +396,8 @@ class PolyPanel(QWidget):
             made.setCheckable(name in _DRAGGED)
             self.actions[name] = made, levels
         layout.addLayout(self.grid)
+        self.along = AlongPanel(window)
+        layout.addWidget(self.along)
         layout.addWidget(self.tidy.keep)
         self.crease = CreaseRow(window)
         layout.addWidget(self.crease)
@@ -447,6 +452,7 @@ class PolyPanel(QWidget):
         self.select.refresh()
         self.tidy.refresh()
         self.crease.refresh()
+        self.along.refresh()
         self.preserve.setChecked(window.poly_tools.preserve_uvs)
         self.constraint.setCurrentIndex(self.constraint.findData(window.poly_tools.constraint))
         for name, (made, levels) in self.actions.items():

@@ -178,6 +178,7 @@ class PartTools:
             made.setEnabled(ready)
             return made
 
+        from .along_tools import LABEL as ALONG, TIP as ALONG_TIP
         from .crease_tools import CLEAR_TIP, CREASE_TIP, SELECT_TIP
         from .loop_clicks import CREATE_TIP, SWIFT_TIP
         from .loops import ADJUST
@@ -189,6 +190,7 @@ class PartTools:
             add("Extrude", lambda: pull("extrude"), "Pull polygons out or push them in")
             add("Inset", lambda: pull("inset"), "Make a smaller polygon inside the selected ones")
             add("Bevel", lambda: pull("bevel"), "Pull polygons out, then make their end smaller or larger")
+            add(ALONG, lambda: pull("along"), ALONG_TIP)
             menu.addSeparator()
             add("Copy", window.toggle_copy_next, "Then drag an arrow, ring or box to place the copy")
             add("Detach…", window.attach_tools.detach, "Split the selected polygons off")

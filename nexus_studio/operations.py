@@ -20,6 +20,7 @@ import zlib
 
 from .preserve_uvs import preserved
 from .scene import Material, MeshData, Scene, SceneError
+from .spline_extrude import DEFAULTS as ALONG_SETTINGS, extrude_in_scene
 from .rigging import Skeleton
 from . import arrays, clipboard, creases, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, main_prim, mesh_check, mirrors, poly_tools, railings, reference_pictures, roofs, slicing, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
 from .viewport_render import object_world_matrix, rotate_object_world, scene_bounds, translate_object_world
@@ -1340,6 +1341,13 @@ class OperationEngine:
             return (), {"object_id": args["object_id"], "top_face_indices": list(top_faces),
                         "side_face_indices": list(side_faces)}
 
+        def extrude_along_spline(scene: Scene, args: Mapping[str, Any]):
+            values = {key: value for key, value in args.items() if key not in ("object_id", "face_indices", "path_id")}
+            top_faces, side_faces, folded = extrude_in_scene(
+                scene, args["object_id"], args["face_indices"], args["path_id"], **values)
+            return (), {"object_id": args["object_id"], "top_face_indices": list(top_faces),
+                        "side_face_indices": list(side_faces), "folded": folded}
+
         def triangulate_faces(scene: Scene, args: Mapping[str, Any]):
             result = scene.triangulate_faces(args["object_id"], args["face_indices"])
             return (), {"object_id": args["object_id"],
@@ -2477,6 +2485,8 @@ class OperationEngine:
             ("extrude_face", {"object_id", "face_index", "distance"}, set(), extrude_face, ("object_id",)),
             ("extrude_faces", {"object_id", "face_indices", "distance"}, set(), extrude_faces, ("object_id",)),
             ("inset_face", {"object_id", "face_index", "amount"}, set(), inset_face, ("object_id",)),
+            ("extrude_along_spline", {"object_id", "face_indices", "path_id"}, set(ALONG_SETTINGS),
+             extrude_along_spline, ("object_id",)),
             ("bevel_faces", {"object_id", "face_indices", "height"}, {"outline", "separate"}, bevel_faces, ("object_id",)),
             ("triangulate_faces", {"object_id", "face_indices"}, set(), triangulate_faces, ("object_id",)),
             ("solidify_mesh", {"object_id", "thickness"}, set(), solidify_mesh, ("object_id",)),

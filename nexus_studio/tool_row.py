@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QWidget, QWidgetAction,
 )
 
+from .along_tools import ALIGN_TIP, fit_field
 from .array_tools import TIP as ARRAY_TIP, TIPS as ARRAY_TIPS, ArrayPanel
 from .arrays import KINDS as ARRAYS, MAX_COPIES
 from .constraints import KINDS as CONSTRAINTS
@@ -236,6 +237,20 @@ class ToolRow(QWidget):
         self.separate.setToolTip("On: every polygon moves by itself. Off: polygons that touch move together")
         self.separate.toggled.connect(window.drag_tools.set_separate)
         layout.addWidget(self.separate)
+        self.along_pick = button("Pick Line", "Click this, then click another line in a view to follow that one instead",
+                                 window.drag_tools.along.pick_again)
+        self.along = {}
+        for name, prefix, made in (("segments", "Segments ", QSpinBox()), ("taper", "Taper ", QDoubleSpinBox()),
+                                   ("twist", "Twist ", QDoubleSpinBox())):
+            made.setPrefix(prefix)
+            fit_field(made, name)
+            made.valueChanged.connect(lambda value, setting=name: self._change_along(**{setting: value}))
+            layout.addWidget(made)
+            self.along[name] = made
+        self.along_align = QCheckBox("Align")
+        self.along_align.setToolTip(f"Align to Face Normal. {ALIGN_TIP}")
+        self.along_align.toggled.connect(lambda on: self._change_along(align=on))
+        layout.addWidget(self.along_align)
         self.connect_points = button("Connect", "Put an edge between two selected points of the same polygon",
                                      window.poly_tools.connect, checkable=False)
         self.tidy = panel_button("Tidy Up", "Remove takes points or edges away without a hole, Collapse shrinks the selected part to one point, Make Planar flattens it, "
@@ -565,6 +580,25 @@ class ToolRow(QWidget):
         for panel in (self.select, self.tidy):
             panel.menu().actions()[0].defaultWidget().refresh()
 
+    def _change_along(self, **values):
+        if not self._loading:
+            self.window.drag_tools.along.change(**values)
+
+    def _refresh_along(self, window):
+        """Extrude Along Spline has its main settings here, so nobody has to scroll for them."""
+        tools, own = window.drag_tools, (self.along_pick, *self.along.values(), self.along_align)
+        for made in own:
+            made.setVisible(tools.tool == "along")
+        if tools.tool != "along":
+            return
+        settings, self._loading = tools.along.settings, True
+        for name, made in self.along.items():
+            made.setValue(settings[name])
+        self.along_align.setChecked(settings["align"])
+        self._loading = False
+        self.along_pick.setChecked(tools.picking)
+        self._only((self.pulls["along"], *own, self.done))
+
     def _fillet_radius(self, value: float):
         if not self._loading:
             self.window.drag_tools.radius = value * self.window._unit_to_meters(self.window.display_unit)
@@ -772,7 +806,7 @@ class ToolRow(QWidget):
                 made.setVisible(False)
         if scene.selection_mode == "edge" and window.drag_tools.tool != "target":
             self.pulls["target"].setVisible(False)  # no room: at this level it is in the Modify tab and the right-click menu
-        for tool, level in (("swift", "edge"), ("create", None)):  # elsewhere in the Modify tab and the right-click menu
+        for tool, level in (("swift", "edge"), ("create", None), ("along", None)):  # elsewhere in the Modify tab and the right-click menu
             if window.drag_tools.tool != tool and (
                     scene.selection_mode != level or window.drag_tools.tool is not None or window.poly_tools.constraint != "none"):
                 self.pulls[tool].setVisible(False)
@@ -811,5 +845,6 @@ class ToolRow(QWidget):
         self._refresh_brush(window)
         self._refresh_measuring(window)
         self._refresh_pictures(window)
+        self._refresh_along(window)
         for canvas in window._canvases.values():
             canvas.update()
