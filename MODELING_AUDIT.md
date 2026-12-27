@@ -1,6 +1,6 @@
 # Nexus Studio — Master 3D Modeling Tool Checklist
 
-**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, Freeze and layers in 0.1.87, Cut and Paint in 0.1.88, the modifier list and Noise in 0.1.89, FFD in 0.1.90, Edit Poly in 0.1.91, unwrapping with seams and AO maps in 0.1.92, LOD models, physics shapes and the land impact estimate in 0.1.93, and walls, doors and windows in 0.1.94, stairs and railings in 0.1.95 and roofs in 0.1.96 (not separate lines in this list), FBX in 0.1.97, and Remove, Constraints, chamfer Depth and Repeat Last in 0.1.98, and Preserve UVs, Loop and Ring for polygons and Target Weld for edges in 0.1.99. Marked copy of the original checklist; the original wording is unchanged.
+**Checked on 2026-12-23 against Nexus Studio 0.1.63 (3deff86e).** The 10 wrong results found then are fixed in 0.1.64. Snapping was added in 0.1.65, drawing lines in 0.1.72, Extrude for lines in 0.1.73, Lathe and holes for lines in 0.1.74, Sweep in 0.1.75, the everyday polygon tools in 0.1.76, Loft in 0.1.77, Bend, Twist, Taper and Stretch in 0.1.78, Mirror and Symmetry in 0.1.79, Array and Measure Distance in 0.1.80, copying polygons, exact values and right-click menus for selected parts in 0.1.81, Tube, Pyramid, Prism, Wedge and Rounded Box in 0.1.82, Ellipse, Polygon, Star, Helix and Text lines and Fillet in 0.1.83, Break and Trim for lines in 0.1.84, Weld for lines in 0.1.85, reference pictures in 0.1.86, Freeze and layers in 0.1.87, Cut and Paint in 0.1.88, the modifier list and Noise in 0.1.89, FFD in 0.1.90, Edit Poly in 0.1.91, unwrapping with seams and AO maps in 0.1.92, LOD models, physics shapes and the land impact estimate in 0.1.93, and walls, doors and windows in 0.1.94, stairs and railings in 0.1.95 and roofs in 0.1.96 (not separate lines in this list), FBX in 0.1.97, and Remove, Constraints, chamfer Depth and Repeat Last in 0.1.98, and Preserve UVs, Loop and Ring for polygons and Target Weld for edges in 0.1.99. Check Model with Repair and Close Holes was added in 0.1.120. Marked copy of the original checklist; the original wording is unchanged.
 
 - `[x]` = done: found in the code. Main polygon tools, undo and saving were also run on simple test shapes. **It does not mean somebody tried it by hand in the running app.**
 - 🟡 = partly there, with what is missing
@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 600 |
+| Done | 623 |
 | 🟡 Partly | 112 |
 | 🟠 Wrong | 0 |
-| Missing | 633 |
+| Missing | 610 |
 | ⚪ Not needed | 68 |
 | Total | 1413 |
 
@@ -159,9 +159,9 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [ ] Select triangles
 - [ ] Select quads
 - [ ] Select N-gons
-- [ ] Select non-manifold geometry
-- [ ] Select loose geometry
-- [ ] Select overlapping geometry
+- [x] Select non-manifold geometry
+- [x] Select loose geometry
+- [ ] 🟡 Select overlapping geometry (partly: polygons that are exactly the same)
 - [ ] Select interior faces
 - [x] Select open boundaries
 - [ ] Select UV seams
@@ -867,7 +867,7 @@ This should be a core architectural feature of Nexus Studio if professional mode
 - [ ] Adjustable normal display length
 - [ ] Face orientation overlay
 - [ ] Backface culling
-- [ ] Detect inverted faces
+- [x] Detect inverted faces
 
 ---
 
@@ -877,24 +877,24 @@ This is one of the most commonly underestimated areas of modeling software.
 
 ### Detection
 
-- [ ] Duplicate vertices
+- [x] Duplicate vertices
 - [ ] Duplicate edges
 - [x] Duplicate faces
-- [ ] Overlapping vertices
-- [ ] Overlapping faces
-- [ ] 🟡 Non-manifold edges (partly: some tools notice and refuse; no search)
+- [ ] 🟡 Overlapping vertices (partly: along open edges)
+- [ ] 🟡 Overlapping faces (partly: only when they are exactly the same)
+- [x] Non-manifold edges
 - [ ] Non-manifold vertices
 - [x] Open boundaries
-- [ ] 🟡 Holes (partly: found as open borders)
-- [ ] Loose vertices
+- [x] Holes
+- [x] Loose vertices
 - [ ] Loose edges
 - [ ] 🟡 Disconnected geometry (partly: one connected part at a time)
 - [ ] Internal faces
-- [ ] Inverted normals
-- [ ] Inconsistent normals
-- [ ] Zero-length edges
-- [ ] Zero-area faces
-- [ ] Degenerate polygons
+- [x] Inverted normals
+- [x] Inconsistent normals
+- [x] Zero-length edges
+- [x] Zero-area faces
+- [x] Degenerate polygons
 - [ ] Self-intersections
 - [ ] Non-planar faces
 - [ ] Concave polygons
@@ -906,26 +906,26 @@ This is one of the most commonly underestimated areas of modeling software.
 
 - [x] Merge by distance
 - [x] Remove doubles
-- [ ] Delete loose geometry
-- [ ] Remove duplicate faces
+- [x] Delete loose geometry
+- [x] Remove duplicate faces
 - [ ] Remove internal faces
-- [ ] Degenerate dissolve
+- [x] Degenerate dissolve
 - [ ] Limited dissolve
 - [x] Fill holes
 - [x] Cap boundaries
-- [ ] Repair normals
-- [ ] 🟡 Weld boundaries (partly: by Weld by Distance)
+- [x] Repair normals
+- [x] Weld boundaries
 - [x] Make faces planar
 - [ ] Split non-planar faces
 - [ ] Split concave faces
 - [ ] 🟡 Triangulate invalid polygons (partly: by hand with Triangulate)
-- [ ] Rebuild mesh connectivity
+- [x] Rebuild mesh connectivity
 - [ ] Recalculate mesh data
-- [ ] Automated cleanup with preview
+- [ ] 🟡 Automated cleanup with preview (partly: problems are listed and marked first; no picture of the result)
 - [ ] 🟡 Configurable cleanup tolerance (partly: weld distance only)
-- [ ] Select detected problems
-- [ ] Mesh integrity report
-- [ ] Watertight mesh validation
+- [x] Select detected problems
+- [x] Mesh integrity report
+- [x] Watertight mesh validation
 
 ---
 
@@ -1322,7 +1322,7 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [x] UV seam colors
 - [ ] Crease colors
 - [ ] Bevel weight colors
-- [ ] Non-manifold highlighting
+- [x] Non-manifold highlighting
 - [ ] Object names
 - [ ] Relationship lines
 - [ ] Dimensions
@@ -1742,7 +1742,7 @@ These are underlying requirements that determine whether the modeling tools actu
 - [ ] 🟡 Numerical tolerance management (partly: fixed values)
 - [ ] 🟡 Large-coordinate handling (partly: not tested)
 - [ ] 🟡 Small-geometry precision (partly: not tested)
-- [ ] 🟡 Degenerate geometry handling (partly: tools refuse bad polygons; no repair)
+- [x] Degenerate geometry handling
 - [x] Geometry validation after editing
 - [x] Prevent invalid mesh states
 - [ ] 🟡 Preserve mesh attributes during topology changes (partly: Boolean works smoothing groups out again instead of keeping them)
@@ -1809,7 +1809,7 @@ These are underlying requirements that determine whether the modeling tools actu
 | 39 | Smooth shading by angle | 🔴 | ✅ Done |
 | 40 | Non-manifold selection | 🔴 | ❌ Missing |
 | 41 | Internal face detection | 🟠 | ❌ Missing |
-| 42 | Duplicate geometry cleanup | 🔴 | 🟡 Partly: weld points only |
+| 42 | Duplicate geometry cleanup | 🔴 | ✅ Done |
 | 43 | UV preservation during mesh editing | 🔴 | ✅ Done |
 | 44 | Material preservation during mesh editing | 🔴 | ✅ Done |
 | 45 | Per-face material assignment | 🔴 | ✅ Done |

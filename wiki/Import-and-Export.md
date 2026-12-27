@@ -23,6 +23,8 @@ Pictures are saved beside a DAE file. Keep them together.
 
 A model in-world needs simpler versions for far away (LOD) and a shape that avatars bump into (physics).
 
+First [check your model](Editing-Models.md#check-and-repair-a-model) for holes and other mistakes. Then:
+
 1. Select your model.
 2. At the bottom of the right column, click **Nexus**, then open **LOD and Physics**.
 3. Click **Make LOD and Physics**. You also see an estimate of the land impact.

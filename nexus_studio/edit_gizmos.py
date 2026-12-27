@@ -439,6 +439,7 @@ class EditGizmos:
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         self.canvas.window.group_tools.draw(painter, self.canvas)
+        self.canvas.window.check_tools.draw(painter, self.canvas)
         self.canvas.window.drag_tools.symmetry.draw_half(painter, self.canvas)
         painter.restore()
         if self.canvas.window.measuring.on:

@@ -25,7 +25,7 @@ At its bottom you choose between **Command**, **Nexus** and **Nyx**. Command has
 | **Hierarchy** | Work with pivots, groups and linked objects |
 | **Motion** | Animate |
 | **Display** | Hide or freeze objects |
-| **Utilities** | Import, export and save selections |
+| **Utilities** | Import, export, check and repair models, and save selections |
 | **Avatar** | Work with skeletons, weights and clothing |
 
 **Nexus** has Live Mesh, LOD and Physics, and Cloth. **Nyx** is the assistant.

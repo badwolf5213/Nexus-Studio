@@ -21,7 +21,7 @@ import zlib
 from .preserve_uvs import preserved
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, clipboard, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
+from . import arrays, clipboard, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, mesh_check, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
 from .viewport_render import object_world_matrix, rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -2235,6 +2235,29 @@ class OperationEngine:
         def drop_to_ground(scene: Scene, args: Mapping[str, Any]):
             return (), {"moved": clipboard.drop_to_ground(scene, object_list(args))}
 
+        def repair_meshes(scene: Scene, args: Mapping[str, Any]):
+            done: dict[str, int] = {}
+            for object_id in object_list(args):
+                found = mesh_check.repair(editable_mesh(scene, object_id))
+                for kind, number in found.items():
+                    done[kind] = done.get(kind, 0) + number
+                if found and scene.component_object_id == object_id and scene.selection_mode != "object":
+                    scene.set_component_selection(object_id, scene.selection_mode, [])
+            return (), {"repaired": {kind: done[kind] for kind in mesh_check.MENDED if kind in done}}
+
+        def close_holes(scene: Scene, args: Mapping[str, Any]):
+            object_ids, holes = object_list(args), args["holes"]
+            if not isinstance(holes, (list, tuple)) or len(holes) != len(object_ids):
+                raise OperationError("Give the holes of every object")
+            closed, reasons = 0, []
+            for object_id, edges in zip(object_ids, holes):
+                _made, why = mesh_check.close_holes(editable_mesh(scene, object_id), edges)
+                closed += len(edges) - len(why)
+                reasons += why
+            if reasons and not closed:
+                raise OperationError(reasons[0])
+            return (), {"closed": closed, "reasons": reasons}
+
         def align_objects(scene: Scene, args: Mapping[str, Any]):
             from .viewport_render import object_bounds, translate_object_world
 
@@ -2609,6 +2632,8 @@ class OperationEngine:
             ("unhide_all", set(), set(), unhide_all, ()),
             ("paste_objects", {"clip"}, {"turn"}, paste_objects, ()),
             ("drop_to_ground", {"object_ids"}, set(), drop_to_ground, ("object_ids",)),
+            ("repair_meshes", {"object_ids"}, set(), repair_meshes, ("object_ids",)),
+            ("close_holes", {"object_ids", "holes"}, set(), close_holes, ("object_ids",)),
             ("align_objects", {"object_ids", "reference_id", "axes", "anchor"}, set(), align_objects, ("object_ids",)),
             ("distribute_objects", {"object_ids", "axis", "anchor"}, set(), distribute_objects, ("object_ids",)),
         ):

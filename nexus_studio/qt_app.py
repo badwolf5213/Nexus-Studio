@@ -108,6 +108,7 @@ from . import command_column
 from .uv_checker import CHECKER, CheckerView, checker_picture
 from .uv_editor_window import UvEditorPanel, help_for
 from .lod_tools import LodPanel, LodTools
+from .check_tools import CHECK_TIP, CheckPanel, CheckTools
 from .upload_models import companions, refusal as upload_refusal
 from . import uv_page
 from .uv_layouts import MAP_NAME, refusal
@@ -1496,6 +1497,7 @@ class NexusMainWindow(QMainWindow):
         self.uvw_tools = UvwTools(self)
         self.checker_view = CheckerView(self)
         self.lod_tools = LodTools(self)
+        self.check_tools = CheckTools(self)
         self.measuring = MeasureTool(self)
         self.picture_tools = PictureTools(self)
         self._copy_next = False  # the Copy button: the next drag leaves the original behind
@@ -4312,6 +4314,9 @@ class NexusMainWindow(QMainWindow):
         unify.setToolTip("Turn every polygon that faces the wrong way, in the whole object. "
                          "Use it when Shell or Bevel says that polygons face the wrong way")
         unify.clicked.connect(self.unify_normals)
+        check_model = QPushButton("Check Model")
+        check_model.setToolTip(f"{CHECK_TIP}.\nThe list opens in the Utilities tab")
+        check_model.clicked.connect(lambda _checked=False: self.check_tools.open())
         knife_form = QFormLayout()
         self.knife_first_edge = QSpinBox()
         self.knife_first_edge.setRange(0, 4095)
@@ -4499,7 +4504,7 @@ class NexusMainWindow(QMainWindow):
         boxes["part"] = CollapsibleSection("Edit Part", command_column.plain(
             self.poly_panel, CollapsibleSection("Type Numbers", command_column.plain(face_content, vertex_group))), expanded=True)
         boxes["geometry"] = CollapsibleSection("Edit Geometry", command_column.plain(
-            self.attach_tools.panel(), self.poly_panel.geometry_box, unify,
+            self.attach_tools.panel(), self.poly_panel.geometry_box, unify, check_model,
             CollapsibleSection("Bevel, Weld and Shell", command_column.plain(weld_group, shell_group))), expanded=True)
         boxes["smoothing"] = CollapsibleSection("Smoothing Groups", self.smoothing_panel)
         object_buttons = QHBoxLayout()
@@ -8588,6 +8593,9 @@ class NexusMainWindow(QMainWindow):
             "Available standalone formats: FBX, BLEND mesh subset, DAE, glTF/GLB, MA mesh subset, OBJ, STL and 3DS. "
             "MAX and STEP files cannot be opened. Export them as FBX in the program they come from."
         ))
+        check = CheckPanel(self.check_tools)
+        check.section = CollapsibleSection("Check Model", check, expanded=True)
+        layout.addWidget(check.section)
         layout.addWidget(CollapsibleSection("Selection Sets", self.selection_set_box, expanded=True))
         layout.addStretch(1)
         return page
@@ -10626,6 +10634,7 @@ class NexusMainWindow(QMainWindow):
         self._sync_display_controls()
         self._refresh_uv_controls(active)
         self.lod_tools.refresh()
+        self.check_tools.refresh()
         self._refresh_material_controls(active)
         self._refresh_selection_set_controls()
         self._refresh_rig_controls()
@@ -11259,6 +11268,7 @@ class NexusMainWindow(QMainWindow):
         menu.addAction("Save as Selection Set…", lambda: self.create_selection_set_for_object(object_id))
         menu.addSeparator()
         self.select_tools.fill_object_menu(menu, object_id)
+        menu.addAction("Check Model", self.check_tools.open).setToolTip(CHECK_TIP)
         menu.addSeparator()
         menu.addAction("Hide Object", lambda: self._run("set_objects_hidden", {
             "object_ids": [object_id], "hidden": True,

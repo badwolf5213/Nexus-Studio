@@ -61,6 +61,19 @@ In the **Modify** tab, under **Edit Geometry**:
 - **Detach:** splits the selected polygons off.
 - **Separate Pieces:** makes every loose piece its own object.
 
+## Check and repair a model
+
+Holes, doubled polygons and polygons facing the wrong way often cause trouble in-world. To find them:
+
+1. Select your model. With nothing selected, Nexus checks everything.
+2. In the **Utilities** tab, under **Check Model**, click **Check Model**. You can also right-click the model and choose **Check Model**.
+3. Click a problem in the list to see it on the model, in orange. **Next** takes you to them one by one.
+4. Click **Repair** to fix what is safe to fix. One Undo brings everything back.
+
+**Repair** does not close holes, because some are there on purpose, such as the openings of a shirt. Click the holes in the list, then **Next** until you see the right one, and click **Close This Hole**. **Close Holes** closes all of them.
+
+Nexus cannot repair a model that is attached to a skeleton, or that is cloth. Repair it before that step.
+
 ## Edit half, get both
 
 For anything with two equal sides, click **Mirror** above the views and choose **Symmetry**. Edit one half and the other follows.

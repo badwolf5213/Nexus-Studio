@@ -23,7 +23,7 @@ PAGES = {  # name -> (icon, tip)
     "Hierarchy": ("page_hierarchy", "Pivots, groups, and objects that move together"),
     "Motion": ("page_motion", "Animation"),
     "Display": ("page_display", "Hide, freeze, and what the views show"),
-    "Utilities": ("page_utilities", "Import, export, selection sets and measuring"),
+    "Utilities": ("page_utilities", "Import, export, checking models and selection sets"),
     "Avatar": ("page_avatar", "Skeletons, weights and clothing for avatars"),
 }
 _ICON = 20
