@@ -22,9 +22,12 @@ Setup. Jenkins keeps them and their SHA-256 checksums with the build. It publish
 
 - The label `rain-windows`. To use another Windows x64 machine, change the label in the `Jenkinsfile`.
 - Git, and 64-bit Python 3.11 with the `py` launcher. Python 3.12 is used when 3.11 is missing.
-- Inno Setup 6.3 or newer, from <https://jrsoftware.org/isdl.php>, installed **for all users**. Without it the build still
-  works, but the log says `NO SETUP WAS MADE` and there is only a zip.
 - Internet access to GitHub and PyPI. The build itself installs nothing system-wide.
+
+**Inno Setup does not have to be installed.** Like the build of Adaptive Resource Monitor, each build downloads the
+official Inno Setup 7.1.1, checks its SHA-256, and unpacks a portable copy into its own temporary folder, which is
+deleted at the end. It needs no administrator. If that fails, a release stops before building anything; a test build
+goes on, but its log says `NO SETUP WAS MADE` and there is only a zip.
 
 ## Making a build
 

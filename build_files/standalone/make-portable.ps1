@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Makes the Windows build: a zip to unpack and run, and a Setup when Inno Setup is on this computer. Jenkins runs this, and it also works on a developer PC.
+# Makes the Windows build: a zip to unpack and run, and a Setup. Jenkins runs this, and it also works on a developer PC.
 # Works in Windows PowerShell 5.1.
 [CmdletBinding()]
 param(
@@ -12,11 +12,40 @@ param(
     [switch]$SoftwareGraphics,
     # Names the zip as a release instead of a test build.
     [switch]$Release,
-    # The Inno Setup compiler. Leave empty to look in the usual places.
+    # ISCC.exe of Inno Setup. Leave empty to use a temporary copy; nothing gets installed on this computer.
     [string]$InnoSetup = ""
 )
 
 $ErrorActionPreference = "Stop"
+
+# Downloads the official Inno Setup, checks it, and unpacks it as a portable copy into $Folder.
+# It needs no administrator, and leaves nothing behind once $Folder is deleted.
+function Get-InnoSetup([string]$Folder) {
+    $address = "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe"
+    $sha256 = "8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0"
+    New-Item -ItemType Directory -Path $Folder | Out-Null
+    $download = Join-Path $Folder "innosetup.exe"
+    $ProgressPreference = "SilentlyContinue"  # the progress bar makes downloads very slow in PowerShell 5.1
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri $address -OutFile $download -TimeoutSec 120
+    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $sha256) {
+        throw "The download of Inno Setup is not the expected file."
+    }
+    $place = Join-Path $Folder "program"
+    $process = Start-Process -FilePath $download -PassThru -ArgumentList @(
+        "/PORTABLE=1", "/CURRENTUSER", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$place`"")
+    $null = $process.Handle  # without this, PowerShell 5.1 does not keep the exit code
+    if (-not $process.WaitForExit(180000)) {
+        & taskkill.exe /T /F /PID $process.Id | Out-Null
+        throw "Inno Setup did not finish unpacking."
+    }
+    $compiler = Join-Path $place "ISCC.exe"
+    if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
+        throw "Inno Setup could not be unpacked (code $($process.ExitCode))."
+    }
+    return $compiler
+}
+
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $output = [System.IO.Path]::GetFullPath($OutputRoot)
 if ((Test-Path -LiteralPath $output) -and (Get-ChildItem -LiteralPath $output -Force | Select-Object -First 1)) {
@@ -27,6 +56,17 @@ New-Item -ItemType Directory -Path $output -Force | Out-Null
 $work = Join-Path ([System.IO.Path]::GetTempPath()) ("Nexus-Portable-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $work | Out-Null
 try {
+    if (-not $InnoSetup) {
+        # First, so that a release that cannot have a Setup stops at once.
+        try {
+            $InnoSetup = Get-InnoSetup (Join-Path $work "inno")
+            Write-Host "Inno Setup is ready (a temporary copy)."
+        }
+        catch {
+            if ($Release) { throw "A release needs a Setup. $($_.Exception.Message)" }
+            Write-Warning "Inno Setup is not available: $($_.Exception.Message)"
+        }
+    }
     if (-not $Python) {
         $found = $null
         foreach ($candidate in @("3.11", "3.12")) {
@@ -69,14 +109,6 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not zip the build." }
     $files = @($zip)
 
-    if (-not $InnoSetup) {
-        $command = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
-        $places = @(if ($command) { $command.Source })
-        foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, "$env:LOCALAPPDATA\Programs")) {
-            foreach ($number in @("7", "6")) { $places += "$base\Inno Setup $number\ISCC.exe" }
-        }
-        $InnoSetup = $places | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-    }
     if ($InnoSetup) {
         $numbers = ($version -split "\.")[0..2] -join "."
         & $InnoSetup /Qp "/DPackage=$package" "/DVersion=$version" "/DNumbers=$numbers.0" "/DOutputFolder=$output" `
@@ -86,7 +118,7 @@ try {
         $files += Join-Path $output "$name-Setup.exe"
     }
     else {
-        Write-Warning "NO SETUP WAS MADE: Inno Setup is not on this computer. Only the zip is ready."
+        Write-Warning "NO SETUP WAS MADE. Only the zip is ready. The reason is near the start of this log."
     }
     $sums = foreach ($file in $files) {
         (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + (Split-Path -Leaf $file) + "`n"

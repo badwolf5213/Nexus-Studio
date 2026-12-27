@@ -1,4 +1,4 @@
-// Windows build of Nexus Studio: a zip, and a Setup when the machine has Inno Setup. Neither is signed.
+// Windows build of Nexus Studio: a zip and a Setup. Neither is signed.
 // It goes to GitHub as a release only when PUBLISH_RELEASE is ticked.
 // There is no trigger on purpose: a build starts only when someone presses Build.
 // Setup notes: build_files/standalone/JENKINS.md
