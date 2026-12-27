@@ -48,6 +48,8 @@ except ImportError as exc:  # pragma: no cover - requires optional desktop depen
     ) from exc
 
 from .auto_recovery import AutoRecoveryEntry, AutoRecoveryStore
+from .nyx_openrouter import OpenRouterProvider
+from .nyx_openrouter_panel import OpenRouterPanel
 from .background_workers import (
     _AliceAuthWorker, _AliceRequestWorker, _AutoRecoveryWorker, _ExportWorker, _ImportWorker,
     _LiveMeshBuildWorker, _MAX_UV_PREVIEW_IMAGE_PIXELS,
@@ -1544,7 +1546,11 @@ class NexusMainWindow(QMainWindow):
         )) / "ChatGPT"
         self._chatgpt_provider = ChatGPTWorkspaceProvider(alice_auth_root)
         self.alice_service.register_provider(self._chatgpt_provider)
-        self.alice_service.select_provider(self._chatgpt_provider.provider_id)
+        self._openrouter_provider = OpenRouterProvider(alice_auth_root.with_name("OpenRouter"))
+        self.alice_service.register_provider(self._openrouter_provider)
+        chosen = self.settings.value("standalone/nyx_provider", self._chatgpt_provider.provider_id)
+        self.alice_service.select_provider(
+            chosen if chosen == self._openrouter_provider.provider_id else self._chatgpt_provider.provider_id)
         self._alice_pool = QThreadPool(self)
         self._alice_pool.setMaxThreadCount(1)
         self._alice_request_worker = None
@@ -8841,7 +8847,7 @@ class NexusMainWindow(QMainWindow):
         explanation = QLabel(
             "Continue with ChatGPT to authorize an account and workspace using Nexus Studio's existing browser sign-in. "
             "The standalone app keeps tokens in Windows-protected storage and never falls back to separately billed API usage. "
-            "Manual API setup remains a separate, optional provider and is not enabled here."
+            "To use OpenRouter instead, with free and paid models, choose it under Provider."
         )
         explanation.setWordWrap(True)
         self.alice_connection_explanation = explanation
@@ -8858,15 +8864,19 @@ class NexusMainWindow(QMainWindow):
         self.alice_provider_select.currentIndexChanged.connect(self._alice_provider_selected)
         provider_row.addWidget(self.alice_provider_select, 1)
         layout.addLayout(provider_row)
+        self.openrouter_panel = OpenRouterPanel(self._openrouter_provider, self.settings, self._alice_pool, self)
+        self.openrouter_panel.changed.connect(self.refresh_alice_provider_status)
+        self.openrouter_panel.said.connect(lambda text: self._append_alice_message("Nyx status", text))
+        self.openrouter_panel.new_chat.connect(self.new_nyx_chat)
+        layout.addWidget(self.openrouter_panel)
         self.alice_conversation = QTextBrowser()
         self.alice_conversation.setOpenExternalLinks(False)
         self.alice_conversation.setPlainText(
-            "Sign in to your ChatGPT account and authorize the intended workspace to start a conversation. "
-            "Account and workspace selection are available in ChatGPT Account Settings."
+            "Choose a provider above and connect it to start a conversation."
         )
         layout.addWidget(self.alice_conversation, 1)
         self.alice_composer = QPlainTextEdit()
-        self.alice_composer.setPlaceholderText("Message Nyx after connecting ChatGPT…")
+        self.alice_composer.setPlaceholderText("Message Nyx…")
         self.alice_composer.setMaximumHeight(100)
         layout.addWidget(self.alice_composer)
         controls = QHBoxLayout()
@@ -8886,7 +8896,6 @@ class NexusMainWindow(QMainWindow):
         self.alice_approval_label.setWordWrap(True)
         layout.addLayout(controls)
         layout.addWidget(self.alice_approval_label)
-        layout.addStretch(1)
         self.alice_dock = self._dock("Nyx", self.alice_panel, Qt.DockWidgetArea.RightDockWidgetArea,
                                      object_name="NexusDockAlice")
         self.tabifyDockWidget(self.nexus_dock, self.alice_dock)
@@ -8909,17 +8918,26 @@ class NexusMainWindow(QMainWindow):
             index = self.alice_provider_select.findData(current_id)
             self.alice_provider_select.setCurrentIndex(index if index >= 0 else 0)
         del blocker
+        openrouter = current_id == self._openrouter_provider.provider_id
+        self.openrouter_panel.setVisible(openrouter)
+        self.openrouter_panel.refresh(busy=self._alice_request_worker is not None)
+        self.alice_account_button.setVisible(not openrouter)
         status = self.alice_service.status()
         if status is None:
-            self.alice_connection_status.setText("ChatGPT workspace: not connected")
+            self.alice_connection_status.setText("No provider is chosen")
             self.alice_send_button.setEnabled(False)
             self.alice_connection_status.setVisible(True)
             self.alice_connection_explanation.setVisible(True)
         else:
-            self.alice_connection_status.setText(f"{status.display_name}: {status.detail}")
+            connecting = openrouter and self.openrouter_panel.connecting
+            self.alice_connection_status.setText(
+                "Waiting for you in the web browser…" if connecting
+                else f"{status.display_name}: working…" if self._alice_request_worker is not None
+                else f"{status.display_name}: {status.detail}")
             self.alice_send_button.setEnabled(status.connected and self._alice_request_worker is None)
-            self.alice_connection_status.setVisible(not status.connected)
-            self.alice_connection_explanation.setVisible(not status.connected)
+            self.alice_connection_status.setVisible(
+                connecting or not status.connected or self._alice_request_worker is not None)
+            self.alice_connection_explanation.setVisible(not status.connected and not openrouter)
 
     def show_alice_account_settings(self):
         dialog = QDialog(self)
@@ -9039,9 +9057,17 @@ class NexusMainWindow(QMainWindow):
             self.alice_apply_button.setEnabled(False)
         try:
             self.alice_service.select_provider(provider_id)
+            if provider_id is not None:
+                self.settings.setValue("standalone/nyx_provider", provider_id)
         except AliceError as exc:
             self._append_alice_message("System", str(exc))
         self.refresh_alice_provider_status()
+
+    def new_nyx_chat(self):
+        self._openrouter_provider.new_chat()
+        self.alice_conversation.clear()
+        self._alice_pending_proposal = None
+        self.alice_apply_button.setEnabled(False)
 
     def _append_alice_message(self, speaker: str, text: str):
         self.alice_conversation.append(f"<b>{speaker}</b><br>{text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;').replace(chr(10), '<br>')}<br>")
@@ -9055,7 +9081,11 @@ class NexusMainWindow(QMainWindow):
             if status is None or not status.connected:
                 raise AliceError("No connected provider is selected. No request was sent.")
             api_billing_consent = False
-            if status.billing_mode == "separate_api":
+            if status.provider_id == self._openrouter_provider.provider_id:
+                if not self.openrouter_panel.allow_cost():
+                    return
+                api_billing_consent = True
+            elif status.billing_mode == "separate_api":
                 if not self.settings.value(
                         "standalone/alice_allow_separate_api_billing", False, type=bool):
                     raise AliceError(
@@ -9091,7 +9121,9 @@ class NexusMainWindow(QMainWindow):
         self._alice_request_worker = worker
         self.alice_send_button.setEnabled(False)
         self.alice_stop_button.setEnabled(True)
+        self.openrouter_panel.refresh(busy=True)
         self.alice_connection_status.setText(f"{status.display_name}: working…")
+        self.alice_connection_status.setVisible(True)
         self._alice_pool.start(worker)
 
     def stop_alice_request(self):
@@ -9104,7 +9136,8 @@ class NexusMainWindow(QMainWindow):
         if worker is not self._alice_request_worker:
             return
         cancelled = self._alice_cancel_event is not None and self._alice_cancel_event.is_set()
-        stale = (
+        # Only a scene change depends on the scene. An answer in words still counts, and may have been paid for.
+        stale = proposal is not None and bool(proposal.actions) and (
             worker.engine is not self.engine
             or worker.generation != self.engine.generation
             or worker.provider_id != self.alice_service.selected_provider_id
@@ -9120,6 +9153,7 @@ class NexusMainWindow(QMainWindow):
             self._append_alice_message("Nyx error", redact_error(error))
         else:
             self._append_alice_message("Nyx", proposal.text)
+            self.openrouter_panel.show_cost()
             self._alice_pending_proposal = proposal if proposal.actions else None
             if proposal.actions:
                 self._alice_pending_generation = worker.generation
@@ -9693,15 +9727,15 @@ class NexusMainWindow(QMainWindow):
         alice = QWidget(dialog)
         alice_form = QFormLayout(alice)
         alice_api_billing = QCheckBox(
-            "Allow separately billed usage from a manually selected API provider", alice
+            "Allow paid AI models from a manually selected API provider, such as OpenRouter", alice
         )
         alice_api_billing.setChecked(self.settings.value(
             "standalone/alice_allow_separate_api_billing", False, type=bool
         ))
         alice_form.addRow(alice_api_billing)
         alice_form.addRow(self._notice_label(
-            "Off by default. This applies only after you explicitly configure and select a manual API provider. "
-            "It never changes the ChatGPT workspace provider or enables automatic fallback. No manual API provider is connected yet."
+            "Off by default. Free models on OpenRouter always work. The first time you use a paid one, Nyx asks, and yes turns "
+            "this on. Paid models use the credit on your own account. This never changes the ChatGPT workspace provider."
         ))
         pages.addTab(alice, "Nyx & AI")
 
@@ -13469,6 +13503,10 @@ class NexusMainWindow(QMainWindow):
             self._save_application_session()
             self.stop_live_mesh()
             self.updates.stop()
+            for event_to_stop in (self._alice_cancel_event, self._alice_auth_cancel_event):
+                if event_to_stop is not None:
+                    event_to_stop.set()
+            self.openrouter_panel.cancel()
             self._release_gpu_shared_buffers()
             event.accept()
         else:

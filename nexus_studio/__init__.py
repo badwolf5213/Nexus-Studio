@@ -9,4 +9,4 @@ import os
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 # release.feature.bugfix; builds add the Git commit as a fourth part (build_version.py).
-__version__ = "0.1.124"
+__version__ = "0.1.125"

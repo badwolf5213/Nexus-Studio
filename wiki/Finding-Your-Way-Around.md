@@ -30,6 +30,18 @@ At its bottom you choose between **Command**, **Nexus** and **Nyx**. Command has
 
 **Nexus** has Live Mesh, LOD and Physics, and Cloth. **Nyx** is the assistant.
 
+## Ask Nyx
+
+Nyx answers questions through an AI account of your own. It does not see or change your scene.
+
+1. Open the **Nyx** tab and choose **OpenRouter** under **Provider**.
+2. Click **Connect OpenRouter**. Your web browser opens. Sign in or make an account, check the spending limit, and allow Nexus Studio.
+3. Go back to Nexus, type your question, and click **Send**.
+
+It starts with **Any free model**, which costs nothing but has a daily limit. To use another, choose it under **Model** or click **More Models**. Models with **$** signs use the credit on your OpenRouter account. Nexus asks before the first paid one, and shows what each reply cost.
+
+OpenRouter and the makers of the AI models receive what you type, and free models may keep it. Do not type passwords or private things.
+
 ## Move around in the views
 
 | To do this | Do this |

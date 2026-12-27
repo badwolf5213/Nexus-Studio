@@ -19,7 +19,7 @@ This roadmap reflects the `Nexus-Development` branch at commit `d4bb8e8f`. The f
 | Rigging and animation | Weight painting and transfer, ready-made Ruth2 v4 and Roth2 v2 weights by garment, rig profiles, keyframes | Avastar bind pose and joint offsets |
 | Avatar and clothing | Shape sliders, reference avatar preview, fit diagnostics and previews with measurements | Trying it on real garments, morphs on your own meshes, posed-pose fitting |
 | Live Mesh | Static meshes with diffuse textures to Aurora Viewer | Rigged meshes, other map types, broader Viewer testing |
-| AI assistant (Nyx, formerly Alice) | ChatGPT sign-in ported, approved scene actions | A live check of the sign-in, a new AI in place of ChatGPT (not chosen yet), Rain, more actions |
+| AI assistant (Nyx, formerly Alice) | OpenRouter with a choice of models, costs and a spending limit; ChatGPT sign-in ported | A live check of both sign-ins, scene actions through OpenRouter, Rain |
 
 The older Blender-based build also has partial versions of the Asset Library, Recovery Manager, Texture Studio, LSL Script Studio, architecture tools, OAR/IAR handling, Performance Analyzer and updater (in `build_files/nexus_studio`). They are useful references, but no standalone versions of them were found apart from basic recovery.
 
@@ -81,8 +81,8 @@ The tools a 3ds Max user expects, in five stages. The full checklist is in `MODE
 - [ ] Replace the ChatGPT integration with the chosen AI; the ChatGPT sign-in stays until the replacement works
 - [ ] More approved assistant actions, with multi-step plans you can stop or undo
 - [ ] Rain as an optional local provider, never required for building or testing
-- [ ] Separately billed API use only with your consent
-- [ ] Each user signs in with their own account and pays for their own use, with costs shown and a spending limit
+- [x] Separately billed API use only with your consent
+- [x] Each user signs in with their own account and pays for their own use, with costs shown and a spending limit
 - [ ] Turn a picture or an idea into a build, one visible step at a time
 - [ ] Pause, redirect and resume a build
 - [ ] Teaching mode: the assistant shows a step, or checks the user's own attempt
@@ -134,7 +134,7 @@ These do not hold up the phases above. Each can start once the evidence arrives.
 - Whether the Asset Library and Recovery Manager should come before the rest of the avatar work
 - Whether the older Blender-based features should be ported closely or redesigned
 - Which leftover Blender source folders and test builds can be removed from the repository
-- Which AI model will replace ChatGPT (the assistant is called Nyx)
+- Whether OpenRouter replaces the ChatGPT sign-in for Nyx, or both stay
 
 
 

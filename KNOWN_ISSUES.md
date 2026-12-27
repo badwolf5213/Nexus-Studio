@@ -9,7 +9,7 @@
 - Fit Garment to Body: up to 20,000 points, neutral pose only, no fabric-to-fabric collision, and only the built-in Ruth2 and Roth2 bodies.
 - Ready-made weights and garment fitting have not been tried on real clothing, in a Viewer or in-world.
 - Light mode has not been reviewed in the running app. The title bar and splash screen do not change with it.
-- A live ChatGPT sign-in and a message to Nyx have not been checked in the standalone app.
+- A live sign-in to ChatGPT or OpenRouter and a message to Nyx have not been checked in the standalone app.
 
 Entries below are dated history. They describe the app as it was then, including the assistant under its earlier name, Alice.
 
