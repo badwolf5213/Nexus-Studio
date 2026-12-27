@@ -48,7 +48,8 @@ A shape you just drew keeps its size settings. To edit it freely, right-click it
 - **Select** has **Grow**, **Shrink**, **Loop** and **Ring**, to select more with one click.
 - **Soft Selection** lets nearby points follow along, for smooth bumps and curves.
 - **Tidy Up** removes parts without leaving a hole, and makes parts flat, straight, round or even.
-- **Exact** lets you type a position, turn or size.
+- **Exact** lets you type a position, turn or size. The X, Y and Z boxes at the bottom of the window do that too.
+- **X-Ray**, under **Display** in the top row, lets you see and click the points and edges at the back.
 - **Paint** shapes the model with a brush, like clay.
 - **Smooth** rounds the look of curves, or keeps edges hard.
 

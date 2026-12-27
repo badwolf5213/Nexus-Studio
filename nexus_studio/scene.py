@@ -5482,26 +5482,44 @@ class Scene:
     def invert_selection(self) -> None:
         if self.selection_mode == "object":
             selected = set(self.selected_object_ids)
-            object_ids = [object_id for object_id in self.objects if object_id not in selected]
+            object_ids = [object_id for object_id in self.selectable_objects() if object_id not in selected]
             self.set_object_selection(object_ids, object_ids[0] if object_ids else None)
             return
-        object_id = self.component_object_id
-        if object_id is None or object_id not in self.objects:
-            raise SceneError("Select a mesh object before inverting component selection")
-        mesh = self.objects[object_id].mesh
+        selected = {"vertex": self.selected_vertex_indices, "edge": self.selected_edges,
+                    "face": self.selected_face_indices}[self.selection_mode]
+        self.set_component_selection(self.component_object_id, self.selection_mode,
+                                     sorted(self._all_parts() - set(selected)))
+
+    def selectable_objects(self) -> list[str]:
+        """Everything a click could select: in sight, not frozen, and a closed group as one thing."""
+        from .groups import selection_targets
+        from .viewport_render import hidden_object_ids
+        out = hidden_object_ids(self) | frozen_object_ids(self)
+        return [item for item in selection_targets(self, [item for item in self.objects if item not in out])
+                if item not in out and self.objects[item].group != "open"]
+
+    def _all_parts(self) -> set:
+        obj = self.objects.get(self.component_object_id)
+        if obj is None:
+            raise SceneError("Select a mesh object before selecting its points, edges or polygons")
         if self.selection_mode == "vertex":
-            available = set(range(0, len(mesh.vertices), 3 if self.objects[object_id].spline is not None else 1))
-            selected = set(self.selected_vertex_indices)
-            indices = sorted(available - selected)
-        elif self.selection_mode == "edge":
-            available = set(mesh.edges)
-            selected = set(self.selected_edges)
-            indices = sorted(available - selected)
+            return set(range(0, len(obj.mesh.vertices), 3 if obj.spline is not None else 1))
+        return obj.mesh.edges if self.selection_mode == "edge" else set(range(len(obj.mesh.faces)))
+
+    def select_all(self) -> None:
+        """Every object, or every point, edge or polygon of the object being edited."""
+        if self.selection_mode == "object":
+            chosen = self.selectable_objects()
+            active = self.active_object_id if self.active_object_id in chosen else chosen[-1] if chosen else None
+            self.set_object_selection(chosen, active)
         else:
-            available = set(range(len(mesh.faces)))
-            selected = set(self.selected_face_indices)
-            indices = sorted(available - selected)
-        self.set_component_selection(object_id, self.selection_mode, indices)
+            self.set_component_selection(self.component_object_id, self.selection_mode, sorted(self._all_parts()))
+
+    def select_none(self) -> None:
+        if self.selection_mode == "object":
+            self.set_object_selection([])
+        else:
+            self.set_component_selection(self.component_object_id, self.selection_mode, [])
 
     def select_connected_element(self, object_id: str, seed_face_indices: list[int]) -> list[int]:
         """Select polygons connected to the seed polygons through shared edges."""

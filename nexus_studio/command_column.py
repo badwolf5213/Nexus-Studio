@@ -165,6 +165,7 @@ def fill_display_boxes(window):
     window.display_switches = []
     for action, tip in ((window.grid_display_action, "The lines on the ground (G)"),
                         (window.edged_faces_action, "The edges of the model on top of its surface (F4)"),
+                        (window.xray_action, "See through the models, and click points and edges at the back (Alt+X)"),
                         (window.overlay_display_action, "The marks on what is selected"),
                         (window.pictures_display_action, "The pictures you model after"),
                         (window.gray_frozen_action, "Frozen objects lose their colors"),

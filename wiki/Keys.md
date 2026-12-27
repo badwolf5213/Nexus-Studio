@@ -14,6 +14,10 @@ Keys are always optional. Every tool also has a button or a handle. They follow 
 | A | Angle Snap on or off |
 | Ctrl + Shift + P | Percent Snap on or off |
 | ; | Repeat Last |
+| Ctrl + A | Select All |
+| Ctrl + D | Select None |
+| Ctrl + I | Select what is not selected, and drop the rest |
+| Ctrl + C, Ctrl + X, Ctrl + V | Copy, Cut and Paste objects |
 | Delete | Delete what is selected |
 | Backspace | Remove points or edges without leaving a hole |
 
@@ -39,6 +43,7 @@ Keys are always optional. Every tool also has a button or a handle. They follow 
 | G | Grid on or off |
 | F3 | Wireframe on or off |
 | F4 | Show edges on the surface |
+| Alt + X | X-Ray on or off |
 
 ## Files
 

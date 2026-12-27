@@ -1131,21 +1131,10 @@ def _pick_object_faces_numpy(obj, world_matrix, camera, width: int, height: int,
     if not mesh.vertices or not mesh.faces:
         return True, None
 
-    local = np.asarray(mesh.vertices, dtype=np.float64)
-    matrix = np.asarray(world_matrix, dtype=np.float64)
-    world = local @ matrix[:3, :3].T + matrix[:3, 3]
-    relative = world - np.asarray(camera.position, dtype=np.float64)
-    depths = relative @ np.asarray(camera.forward, dtype=np.float64)
-    if camera.perspective:
-        valid_vertices = depths > 1e-5
-        safe_depths = np.where(valid_vertices, depths, 1.0)
-        factor = camera.focal_pixels / safe_depths
-    else:
-        valid_vertices = np.ones(len(depths), dtype=bool)
-        factor = camera.pixels_per_unit
-    sx = width * 0.5 + (relative @ np.asarray(camera.right, dtype=np.float64)) * factor
-    sy = height * 0.5 - (relative @ np.asarray(camera.up, dtype=np.float64)) * factor
-    screen = np.column_stack((sx, sy))
+    from .seen_parts import Spots, depth_at
+    spots = Spots(mesh.vertices, world_matrix, camera, width, height)
+    screen, valid_vertices = spots.screen, spots.usable
+    start, way = spots.rays(np.array(((x, y),), dtype=np.float64))
 
     groups: dict[int, list[tuple[int, ...]]] = {}
     face_indices: dict[int, list[int]] = {}
@@ -1159,7 +1148,6 @@ def _pick_object_faces_numpy(obj, world_matrix, camera, width: int, height: int,
             continue
         indices = np.asarray(face_group, dtype=np.intp)
         polygons = screen[indices]
-        polygon_depths = depths[indices]
         valid = np.all(valid_vertices[indices], axis=1)
         bounds = (np.min(polygons[:, :, 0], axis=1) <= x) & (x <= np.max(polygons[:, :, 0], axis=1))
         bounds &= (np.min(polygons[:, :, 1], axis=1) <= y) & (y <= np.max(polygons[:, :, 1], axis=1))
@@ -1182,7 +1170,8 @@ def _pick_object_faces_numpy(obj, world_matrix, camera, width: int, height: int,
         hits = candidates[inside]
         if not len(hits):
             continue
-        hit_depths = np.mean(polygon_depths[hits], axis=1)
+        # How far away the polygon is right at the pointer: a large one in front may have its middle far off.
+        hit_depths = depth_at(spots.places[indices[hits]], start[0], way[0])
         local_hit = int(np.argmin(hit_depths))
         candidate = (float(hit_depths[local_hit]), face_indices[corner_count][int(hits[local_hit])])
         if nearest is None or candidate[0] < nearest[0]:
@@ -1255,6 +1244,32 @@ def near_line(scene: Scene, object_id: str, viewport: ViewportState, width: int,
     return min((spot for spot in found if spot is not None), key=lambda spot: spot.distance, default=None)
 
 
+def _first_in_sight(scene, matrices, hidden, camera, width: int, height: int, obj, points, depths, own) -> list[int]:
+    """The first of these places on the points or edges of ``obj`` that no surface hides, as a list of one or none.
+
+    ``own`` names the corners each place lies on.
+    """
+    import numpy as np
+    from .seen_parts import Spots, in_sight
+
+    if obj.spline is not None:  # the points of a line are drawn over everything
+        return [0] if len(points) else []
+    blockers = []
+    for other in scene.objects.values():
+        if other.id in hidden or other.group or other.light is not None or is_flat(other):
+            continue
+        mesh = obj.mesh if other is obj else other.shown_mesh()
+        if mesh.vertices and mesh.faces:
+            blockers.append((Spots(mesh.vertices, matrices[other.id], camera, width, height), mesh.faces,
+                             other is obj))
+    for begin in range(0, len(points), 32):  # the first few are usually enough, also on a dense model
+        part = slice(begin, begin + 32)
+        found = np.flatnonzero(in_sight(points[part], depths[part], own[part], blockers))
+        if len(found):
+            return [begin + int(found[0])]
+    return []
+
+
 def pick_scene(
     scene: Scene,
     viewport: ViewportState,
@@ -1299,10 +1314,13 @@ def pick_scene(
         close = np.flatnonzero(usable & (distances <= 9.0 * 9.0))
         if obj.spline is not None:
             close = close[close % 3 == 0]  # points, not their handles
-        if not len(close):
-            return None
-        best = close[np.lexsort((distances[close], depths[close]))[0]]
-        return obj.id, int(best)
+        if viewport.see_through:
+            close = close[np.lexsort((distances[close], depths[close]))]
+        else:
+            close = close[np.lexsort((depths[close], distances[close]))]
+            close = close[_first_in_sight(scene, matrices, hidden, camera, width, height, obj, screen[close],
+                                          depths[close], close[:, None])]
+        return (obj.id, int(close[0])) if len(close) else None
 
     if mode == "edge":
         import numpy as np
@@ -1311,7 +1329,7 @@ def pick_scene(
         obj = scene.objects.get(object_id) if object_id and scene.selection_mode == "edge" else None
         if obj is None or obj.id in hidden or not obj.mesh.faces:
             return None
-        screen, _depths, usable = _project_vertices(obj.mesh.vertices, matrices[obj.id], camera, width, height)
+        screen, depths, usable = _project_vertices(obj.mesh.vertices, matrices[obj.id], camera, width, height)
         counts = np.fromiter(map(len, obj.mesh.faces), np.intp, len(obj.mesh.faces))
         corners = np.fromiter((index for face in obj.mesh.faces for index in face), np.intp, int(counts.sum()))
         edges = mesh_edge_array(corners, np.concatenate(([0], np.cumsum(counts)[:-1])).astype(np.intp), counts)
@@ -1324,8 +1342,17 @@ def pick_scene(
         amount = np.clip(along / np.where(length_squared == 0, 1.0, length_squared), 0.0, 1.0)
         nearest = first + amount[:, None] * span
         distances = (x - nearest[:, 0]) ** 2 + (y - nearest[:, 1]) ** 2
-        best = int(np.argmin(distances))
-        return (obj.id, tuple(edges[best].tolist())) if distances[best] <= 7.0 * 7.0 else None
+        close = np.flatnonzero(distances <= 7.0 * 7.0)
+        close = close[np.argsort(distances[close], kind="stable")]
+        if not viewport.see_through and len(close):
+            near, far, share = depths[edges[close, 0]], depths[edges[close, 1]], amount[close]
+            if camera.perspective:  # equal steps on screen are not equal steps in depth
+                away = 1.0 / ((1.0 - share) / near + share / far)
+            else:
+                away = near + share * (far - near)
+            close = close[_first_in_sight(scene, matrices, hidden, camera, width, height, obj, nearest[close], away,
+                                          edges[close])]
+        return (obj.id, tuple(edges[close[0]].tolist())) if len(close) else None
 
     if mode == "object":  # lights and lines are drawn over everything else, so they are picked first
         near = []
@@ -1369,8 +1396,11 @@ def pick_scene(
                     depth = sum(item[1] for item in projected) / len(projected)
                     if nearest_face is None or depth < nearest_face[0]:
                         nearest_face = (depth, obj.id, face_index)
-        elif candidate is not None and (nearest_face is None or candidate[0] < nearest_face[0]):
-            nearest_face = (candidate[0], obj.id, candidate[1])
+        elif candidate is not None:
+            # Where two surfaces lie in the same place, the object being worked on comes first.
+            depth = candidate[0] - (1e-6 * abs(candidate[0]) if obj.id == scene.active_object_id else 0.0)
+            if nearest_face is None or depth < nearest_face[0]:
+                nearest_face = (depth, obj.id, candidate[1])
     if nearest_face is None:
         return None
     return nearest_face[1] if mode == "object" else (nearest_face[1], nearest_face[2])

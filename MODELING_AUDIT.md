@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 593 |
-| 🟡 Partly | 113 |
+| Done | 600 |
+| 🟡 Partly | 112 |
 | 🟠 Wrong | 0 |
-| Missing | 639 |
+| Missing | 633 |
 | ⚪ Not needed | 68 |
 | Total | 1413 |
 
@@ -114,15 +114,15 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Add to selection
 - [x] Subtract from selection
 - [x] Toggle selection
-- [ ] 🟡 Select all (partly: only in the UV Editor)
+- [x] Select all
 - [x] Deselect all
 - [x] Invert selection
 - [x] Box selection
 - [ ] Circle / Brush selection
 - [ ] Lasso selection
 - [ ] Paint selection
-- [ ] 🟡 Select through geometry (partly: box selection always goes through; no switch)
-- [ ] Visible-only selection
+- [ ] 🟡 Select through geometry (partly: clicks go through with X-Ray; a box always goes through)
+- [ ] 🟡 Visible-only selection (partly: clicks, not a box)
 - [ ] Backface selection filtering
 - [ ] Selection cycling through overlapping objects
 - [ ] Selection history
@@ -217,7 +217,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Exact rotation entry
 - [x] Exact scale entry
 - [ ] 🟡 Exact dimension entry (partly: only for starter shapes that were not edited yet)
-- [ ] 🟡 Relative numerical entry (partly: for selected parts)
+- [x] Relative numerical entry
 - [x] Absolute numerical entry
 - [ ] Mathematical expression input
 - [ ] 🟡 Incremental transformation (partly: Move only)
@@ -334,7 +334,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Distribute objects evenly
 - [ ] Distribute components evenly
 - [ ] 🟡 Equal spacing (partly: spaces the objects by one side or center, not by equal gaps)
-- [ ] Drop to ground
+- [x] Drop to ground
 - [ ] Place on surface
 - [ ] 🟡 Match position (partly: by Align, one side or center)
 - [ ] Match rotation
@@ -1169,9 +1169,9 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [x] Rename object
 - [ ] Batch rename
 - [x] Duplicate object
-- [ ] Copy object
-- [ ] Cut object
-- [ ] Paste object
+- [x] Copy object
+- [x] Cut object
+- [x] Paste object
 - [x] Join objects
 - [x] Separate by selection
 - [ ] Separate by material
@@ -1288,7 +1288,7 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 - [x] Solid mode
 - [ ] 🟡 Material preview (partly: color and diffuse picture)
 - [ ] Rendered preview
-- [ ] X-ray mode
+- [x] X-ray mode
 - [ ] Adjustable X-ray opacity
 - [ ] MatCap display
 - [ ] Studio lighting

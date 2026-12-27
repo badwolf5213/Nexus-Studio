@@ -42,6 +42,8 @@ QTreeWidget, QTextEdit, QPlainTextEdit, QLineEdit, QDoubleSpinBox, QSpinBox, QCo
   background: #18242d; color: #e0e9ed; border: 1px solid #30424c; padding: 4px;
 }
 QStatusBar { background: #15222b; color: #8ccbc5; }
+QStatusBar::item { border: 0; }
+QStatusBar QLabel { background: transparent; }
 QGroupBox { border: 1px solid #30424c; margin-top: 10px; padding-top: 8px; }
 QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; color: #53c8ba; }
 QToolButton[nexusRole="section"] { color: #53c8ba; font-weight: 600; text-align: left;

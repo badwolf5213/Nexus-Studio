@@ -20,10 +20,15 @@ Click **Size** above the views to change it later. **Size** also works on walls,
 - **One copy or a few:** click **Copy** above the views, then drag a handle. Holding Shift while you drag does the same.
 - **Many at once:** click **Array** and choose **Row**, **Grid**, **Circle** or **Along a Line**.
 - **A flipped copy:** click **Mirror**.
+- **Into another project:** right-click the object and choose **Copy**. Open the other project, then choose **Edit > Paste**. Its materials and pictures go along, but not its skeleton.
 
 ## Place things exactly
 
 Tick **Snap** above the views, then open **Snaps** beside it to choose what to stick to: the grid, corners, edges, faces and more. **Angle Snap** turns in even steps, and **Percent Snap** scales in even steps.
+
+**The boxes at the bottom of the window** show the X, Y and Z of what is selected. With Move they show its place, with Rotate its turn and with Scale its size. Type a number and press Enter. The button beside them says **Absolute**: the number is the new place. Click it for **Offset**: the number is added.
+
+**Drop to Ground** puts an object with its lowest point on the ground. Right-click the object to find it, or open the **Edit** menu.
 
 **Measure Distance** (the ruler in the top row) shows how far apart two spots are.
 

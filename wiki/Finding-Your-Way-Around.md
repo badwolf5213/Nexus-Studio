@@ -7,6 +7,7 @@
 | Top row | Undo, Move, Rotate, Scale, Focus, and how the views look |
 | Row above the views | Tools for what you are working on. They change with your selection |
 | The views | Your scene, from up to four sides |
+| Bottom row | Boxes for X, Y and Z, to type an exact place, turn or size |
 | **Scene Explorer** | A list of every object. Click a name to select it |
 | Column on the right | Tabs for making and changing things |
 
@@ -55,6 +56,9 @@ To choose how many views you see, and which side each one shows, click **Views**
 | Select several | Drag a box around them |
 | Add to the selection | Hold Ctrl and click |
 | Take away from the selection | Hold Alt and click |
+| Select everything, or nothing | Choose **Edit > Select All** or **Edit > Select None** |
 | Delete everything selected | Press Delete, or choose **Edit > Delete Selection** |
 
 Right-click an object for the tools that fit it.
+
+**A click only takes what you can see**, so you never change a point at the back by accident. To reach the back as well, click **Display** in the top row and choose **X-Ray**: the models in that view become see-through. A box you drag always takes the back too.

@@ -38,6 +38,7 @@ class ViewportState:
     shading: str = "solid"
     grid_visible: bool = True
     overlays_visible: bool = True
+    xray: bool = False  # see through the models, and click what is behind them
 
     def validate(self) -> None:
         try:
@@ -54,8 +55,13 @@ class ViewportState:
         _finite_vector(self.orbit_degrees, 2, "Viewport orbit")
         if isinstance(self.distance, bool) or not isinstance(self.distance, (int, float)) or not math.isfinite(self.distance) or self.distance <= 0:
             raise ViewportError("Viewport distance must be a finite positive number")
-        if type(self.grid_visible) is not bool or type(self.overlays_visible) is not bool:
+        if any(type(flag) is not bool for flag in (self.grid_visible, self.overlays_visible, self.xray)):
             raise ViewportError("Viewport display flags must be boolean")
+
+    @property
+    def see_through(self) -> bool:
+        """Whether a click may take points and edges from the back of a model: only where those are drawn."""
+        return self.xray or self.shading == "wireframe"
 
     def to_dict(self) -> dict[str, Any]:
         self.validate()
@@ -69,6 +75,7 @@ class ViewportState:
             "shading": self.shading,
             "grid_visible": self.grid_visible,
             "overlays_visible": self.overlays_visible,
+            **({"xray": True} if self.xray else {}),
         }
 
     @classmethod
@@ -85,6 +92,7 @@ class ViewportState:
             shading=data.get("shading", "solid"),
             grid_visible=data.get("grid_visible", True),
             overlays_visible=data.get("overlays_visible", True),
+            xray=data.get("xray", False),
         )
         state.validate()
         return state

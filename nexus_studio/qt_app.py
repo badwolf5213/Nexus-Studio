@@ -67,6 +67,8 @@ from .light_tools import LightBox, LightPanel, LightTools
 from .lights import FRAGMENT as LIGHT_FRAGMENT, MOST as MOST_LIGHTS, VERTEX as LIGHT_VERTEX, uniforms as light_uniforms
 from .line_models import is_flat, surface_maker
 from .pivot_tools import PivotTools
+from .type_in import TypeIn
+from .select_tools import ALL_TIP, DROP_TIP, INVERT_TIP, NONE_TIP, SelectTools
 from .snap_tools import SnapTools
 from .tool_row import ToolRow
 from .splash import StartupSplash
@@ -268,6 +270,9 @@ def lit_program(owner):
     return program if program.link() else None
 
 
+XRAY = 0.3  # how much of a surface is left in the X-Ray view
+
+
 class ViewportCanvas(QOpenGLWidget):
     """GPU-rasterized viewport with the CPU painter retained as a safe fallback."""
 
@@ -389,6 +394,19 @@ class ViewportCanvas(QOpenGLWidget):
     def _draw_surfaces(self, triangle_buffer, textured_buffers):
         """The models themselves, plain ones first and then those that wear a picture."""
         self._program.setUniformValue1i("u_lighting", 0 if self.state.shading == "material" else 1)
+        if self.state.xray:  # as thin as glass, and nothing behind it is hidden
+            self._gl.glEnable(0x0BE2)
+            self._gl.glBlendColor(0.0, 0.0, 0.0, XRAY)
+            self._gl.glBlendFuncSeparate(0x8003, 0x8004, 0, 1)  # by the constant alpha; the view itself stays solid
+            self._gl.glDepthMask(False)
+        try:
+            self._draw_models(triangle_buffer, textured_buffers)
+        finally:
+            if self.state.xray:
+                self._gl.glDepthMask(True)
+                self._gl.glDisable(0x0BE2)
+
+    def _draw_models(self, triangle_buffer, textured_buffers):
         if self._geometry.triangle_vertices:
             self._draw(triangle_buffer, self._geometry.triangle_vertices, 10, 0x0004, 0, 3, 6)
         self._gl.glDepthFunc(0x0203)  # allow texture fragments at the base pass depth
@@ -760,11 +778,13 @@ class ViewportCanvas(QOpenGLWidget):
                 painter.setPen(QPen(self._view_color(*line.color), line.width))
                 painter.drawLine(QPointF(*line.start), QPointF(*line.end))
             if self.state.shading != "wireframe":
+                painter.setOpacity(XRAY if self.state.xray else 1.0)
                 for face in frame.faces:
                     painter.setPen(Qt.PenStyle.NoPen)
                     painter.setBrush(_color(face.color))
                     painter.drawPolygon(QPolygonF([QPointF(*point) for point in face.points]))
                 self._cpu_texture_note = self._paint_cpu_texture_faces(painter, frame)
+                painter.setOpacity(1.0)
             for line in frame.edges:
                 painter.setPen(QPen(self._view_color(*line.color), line.width))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1467,6 +1487,7 @@ class NexusMainWindow(QMainWindow):
         self.pivot_tools = PivotTools(self)
         self.axis_tools = AxisTools(self)
         self.group_tools = GroupTools(self)
+        self.select_tools = SelectTools(self)
         self.attach_tools = AttachTools(self)
         self.drag_tools = DragTools(self)
         self.poly_tools = PolyTools(self)
@@ -1552,6 +1573,8 @@ class NexusMainWindow(QMainWindow):
         self._build_menus()
         self._build_quick_access_toolbar()
         self._build_tool_row()
+        self.type_in = TypeIn(self)
+        self.statusBar().addPermanentWidget(self.type_in)
         self._build_view_keys()
         self.resizeDocks([self.command_dock], [300], Qt.Orientation.Horizontal)
         self._default_workspace_state = self.saveState(1)
@@ -4256,8 +4279,11 @@ class NexusMainWindow(QMainWindow):
             selection_set_buttons.addWidget(button)
         selection_set_layout.addLayout(selection_set_buttons)
         invert_selection = QPushButton("Invert Selection")
-        invert_selection.setToolTip("Invert the current object, vertex, edge, or polygon selection")
+        invert_selection.setToolTip(INVERT_TIP)
         invert_selection.clicked.connect(self.invert_selection)
+        selection_set_layout.addLayout(command_column.pairs(
+            command_column.button("Select All", ALL_TIP, self.select_tools.select_all),
+            command_column.button("Select None", NONE_TIP, self.select_tools.select_none)))
         selection_set_layout.addWidget(invert_selection)
         self.selection_set_box = selection_sets  # in the Utilities tab
         face_form = QFormLayout()
@@ -4558,6 +4584,7 @@ class NexusMainWindow(QMainWindow):
         align_button = QPushButton("Align Selected")
         align_button.clicked.connect(self.align_selected_to_active)
         align_layout.addWidget(align_button)
+        align_layout.addWidget(command_column.button("Drop to Ground", DROP_TIP, self.select_tools.drop))
         layout.addWidget(CollapsibleSection.from_group(align_group))
         distribute_group = QGroupBox("Distribute Selected Evenly")
         distribute_layout = QVBoxLayout(distribute_group)
@@ -9181,6 +9208,9 @@ class NexusMainWindow(QMainWindow):
         self.edged_faces_action = self.display_menu.addAction("Edged Faces (F4)")
         self.edged_faces_action.setCheckable(True)
         self.edged_faces_action.toggled.connect(self._toggle_edged_faces)
+        self.xray_action = self.display_menu.addAction("X-Ray (Alt+X)")
+        self.xray_action.setCheckable(True)
+        self.xray_action.toggled.connect(self._set_xray)
         self.overlay_display_action = self.display_menu.addAction("Show Selection Overlays")
         self.overlay_display_action.setCheckable(True)
         self.overlay_display_action.toggled.connect(self._set_overlays_visible)
@@ -9267,6 +9297,8 @@ class NexusMainWindow(QMainWindow):
         if mode:
             self._sync_transform_tool_actions(mode)
             self._leave_view_tools(keep_pivot=mode in ("move", "rotate"))
+            if hasattr(self, "type_in"):
+                self.type_in.refresh()
             for canvas in self._canvases.values():
                 canvas.update()
 
@@ -9335,6 +9367,8 @@ class NexusMainWindow(QMainWindow):
         edit_menu = self.menuBar().addMenu("Edit")
         edit_menu.addAction(self._undo_action())
         edit_menu.addAction(self._redo_action())
+        edit_menu.addSeparator()
+        self.select_tools.fill_edit_menu(edit_menu)
         edit_menu.addSeparator()
         edit_menu.addAction("Delete Selection\tDel", self.delete_selection)
         edit_menu.addAction("Delete All Objects…", self.delete_all_objects)
@@ -10395,6 +10429,7 @@ class NexusMainWindow(QMainWindow):
 
     def _refresh_transform_preview(self):
         self._scene_generation += 1
+        self.type_in.refresh()
         for canvas in self._canvases.values():
             canvas.update()
 
@@ -10586,6 +10621,7 @@ class NexusMainWindow(QMainWindow):
         self.line_tools.refresh()
         self.line_panel.refresh()
         self._refresh_tool_row()
+        self.type_in.refresh()
         self._refresh_modifier_controls(active)
         self._sync_display_controls()
         self._refresh_uv_controls(active)
@@ -10980,7 +11016,10 @@ class NexusMainWindow(QMainWindow):
             "F4": lambda: self.edged_faces_action.toggle(), "G": lambda: self.grid_display_action.toggle(),
             "S": lambda: self.snap_toggle.toggle(), "A": lambda: self.angle_snap.toggle(),
             "Ctrl+Shift+P": lambda: self.percent_snap.toggle(), "Ctrl+Y": self._redo_action().trigger,
-            ";": self.poly_tools.repeat,
+            ";": self.poly_tools.repeat, "Alt+X": lambda: self.xray_action.toggle(),
+            "Ctrl+A": self.select_tools.select_all, "Ctrl+D": self.select_tools.select_none,
+            "Ctrl+I": self.invert_selection, "Ctrl+X": self.select_tools.cut, "Ctrl+C": self.select_tools.copy,
+            "Ctrl+V": self.select_tools.paste,
         }
         for key, level in zip("123456", ("vertex", "edge", "border", "face", "element", "object")):
             keys[key] = lambda chosen=level: self.set_edit_level(chosen)
@@ -11218,6 +11257,9 @@ class NexusMainWindow(QMainWindow):
         for kind, label in ARRAYS.items():
             array.addAction(label, lambda chosen=kind: self._array(object_id, chosen)).setToolTip(ARRAY_TIPS[kind])
         menu.addAction("Save as Selection Set…", lambda: self.create_selection_set_for_object(object_id))
+        menu.addSeparator()
+        self.select_tools.fill_object_menu(menu, object_id)
+        menu.addSeparator()
         menu.addAction("Hide Object", lambda: self._run("set_objects_hidden", {
             "object_ids": [object_id], "hidden": True,
         }))
@@ -11288,8 +11330,8 @@ class NexusMainWindow(QMainWindow):
         if object_id is None:
             active_id = self.scene.active_object_id
             if active_id not in self.scene.selected_object_ids:
-                menu = self.layer_panel.bring_back_menu(QMenu(self))
-                if menu.actions():  # frozen objects cannot be clicked, so this is their way back
+                menu = self.layer_panel.bring_back_menu(self.select_tools.fill_empty_menu(QMenu(self)))
+                if menu.actions():  # frozen objects cannot be clicked, so this is also their way back
                     menu.exec(canvas.mapToGlobal(position))
                 return
             object_id = active_id
@@ -12503,6 +12545,10 @@ class NexusMainWindow(QMainWindow):
             blocker = QSignalBlocker(self.grid_display_action)
             self.grid_display_action.setChecked(state.grid_visible)
             del blocker
+        if hasattr(self, "xray_action"):
+            blocker = QSignalBlocker(self.xray_action)
+            self.xray_action.setChecked(state.xray)
+            del blocker
         if hasattr(self, "overlay_display_action"):
             blocker = QSignalBlocker(self.overlay_display_action)
             self.overlay_display_action.setChecked(state.overlays_visible)
@@ -12516,6 +12562,16 @@ class NexusMainWindow(QMainWindow):
         state.grid_visible = bool(visible)
         self.mark_dirty()
         self.refresh_viewports()
+
+    def _set_xray(self, on: bool):
+        state = self._active_view()
+        if state.xray == bool(on):
+            return
+        state.xray = bool(on)
+        self.mark_dirty()
+        self.refresh_viewports()
+        self.statusBar().showMessage("X-Ray: clicks also reach points and edges at the back." if on else
+                                     "X-Ray is off: clicks only take what you can see.", 5000)
 
     def _set_overlays_visible(self, visible: bool):
         state = self._active_view()

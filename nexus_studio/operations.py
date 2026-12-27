@@ -21,7 +21,7 @@ import zlib
 from .preserve_uvs import preserved
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
+from . import arrays, clipboard, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
 from .viewport_render import object_world_matrix, rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -2228,6 +2228,13 @@ class OperationEngine:
             return (), {"layer_id": args["layer_id"],
                         "moved_count": layers.move(scene, object_list(args), args["layer_id"])}
 
+        def paste_objects(scene: Scene, args: Mapping[str, Any]):
+            made, unbound = clipboard.put(scene, args["clip"], args.get("turn", 1))
+            return tuple(made), {"pasted_count": len(scene.selected_object_ids), "unbound": unbound}
+
+        def drop_to_ground(scene: Scene, args: Mapping[str, Any]):
+            return (), {"moved": clipboard.drop_to_ground(scene, object_list(args))}
+
         def align_objects(scene: Scene, args: Mapping[str, Any]):
             from .viewport_render import object_bounds, translate_object_world
 
@@ -2600,6 +2607,8 @@ class OperationEngine:
             ("delete_layer", {"layer_id"}, set(), delete_layer, ()),
             ("move_to_layer", {"object_ids", "layer_id"}, set(), move_to_layer, ()),
             ("unhide_all", set(), set(), unhide_all, ()),
+            ("paste_objects", {"clip"}, {"turn"}, paste_objects, ()),
+            ("drop_to_ground", {"object_ids"}, set(), drop_to_ground, ("object_ids",)),
             ("align_objects", {"object_ids", "reference_id", "axes", "anchor"}, set(), align_objects, ("object_ids",)),
             ("distribute_objects", {"object_ids", "axis", "anchor"}, set(), distribute_objects, ("object_ids",)),
         ):
