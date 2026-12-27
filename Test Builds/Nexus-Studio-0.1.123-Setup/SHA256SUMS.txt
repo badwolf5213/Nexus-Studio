@@ -1,0 +1,2 @@
+c51eee0a76aa4318aae8f4f227d7cd52648d6e6d67ebed515484ef4a7c2e4e38  Nexus-Studio-0.1.123.37030ccd-Windows.zip
+c20eda78985a2561dd4d66cedfcb3539e3655937e67cfa0a0ec989e4142ed401  Nexus-Studio-0.1.123.37030ccd-Windows-Setup.exe
