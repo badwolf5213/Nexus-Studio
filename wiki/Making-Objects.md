@@ -6,8 +6,10 @@ Open the **Create** tab, keep **Geometry** on, and choose a group from the list.
 
 | Group | Shapes |
 |---|---|
-| Standard Primitives | Box, Sphere, Cylinder, Cone, Plane, Torus, Tube, Pyramid |
+| Standard Primitives | Box, Sphere, GeoSphere, Cylinder, Cone, Plane, Torus, Tube, Pyramid |
 | Extended Primitives | Capsule, Prism, Wedge, Rounded Box |
+
+**Domes and other balls:** GeoSphere is a ball without poles. In the **Modify** tab choose its **Type** (three kinds of triangles, honeycomb or squares), its **Segments**, and tick **Hemisphere (dome)** for the upper half. A normal Sphere has **Hemisphere (%)** there: 50 leaves half of it. **Size** above the views shows a square for that as well.
 
 Click a shape, then drag in a view. To make it an exact size instead, open **Keyboard Entry**, type the size, and click the button there.
 

@@ -78,11 +78,11 @@ class ShapeDrawingTests(unittest.TestCase):
         for view, (start, end) in corners.items():
             self._view(view)
             for kind in ("box", "plane", "sphere", "cylinder", "cone", "torus", "capsule", "tube", "pyramid", "prism",
-                         "wedge", "rounded_box"):
+                         "wedge", "rounded_box", "geosphere"):
                 with self.subTest(view=view, kind=kind):
                     count = len(self.scene.objects)
                     self.window.shape_drawing.start(kind)
-                    self._draw(start, end, None if kind in ("plane", "sphere") else (0, -50))
+                    self._draw(start, end, None if kind in ("plane", "sphere", "geosphere") else (0, -50))
                     self.assertEqual(count + 1, len(self.scene.objects))
                     obj = self._new()
                     self.assertEqual(kind, self.scene.shape_settings(obj.id)[0])

@@ -15,6 +15,8 @@ from itertools import chain
 import math
 from typing import Any, Mapping
 
+from . import geospheres
+
 MAX_FACES = 100_000
 _LONGEST = 100_000.0
 
@@ -122,7 +124,10 @@ SHAPES: dict[str, tuple[Setting, ...]] = {
               _count("width_segments", "Width segments", 1, 1, 300),
               _count("depth_segments", "Depth segments", 1, 1, 300)),
     "sphere": (Setting("radius", "Radius", 0.5), _count("segments", "Sides", 32, 3, 1024),
-               _count("rings", "Rings", 16, 2, 1024)),
+               _count("rings", "Rings", 16, 2, 1024),
+               Setting("hemisphere", "Hemisphere (%)", 0.0, 0.0, 95.0, True)),  # how much is cut off the bottom
+    "geosphere": (Setting("radius", "Radius", 0.5), Setting("type", "Type", "icosa", choices=geospheres.TYPES),
+                  _count("segments", "Segments", 4, 1, 128), Setting("dome", "Hemisphere (dome)", False)),
     "cylinder": (Setting("radius", "Radius", 0.5), Setting("height", "Height", 1.0),
                  _count("segments", "Sides", 32, 3, 1024), _count("height_segments", "Height segments", 1, 1, 500)),
     "cone": (Setting("radius", "Bottom radius", 0.5), Setting("top_radius", "Top radius", 0.0, 0.0),
@@ -174,7 +179,7 @@ SHAPES: dict[str, tuple[Setting, ...]] = {
 }
 SHAPES.update(OPENINGS)
 SHAPES.update(STAIRS)
-_NAMES = {"bifold_door": "BiFold Door", "l_stairs": "L-Shaped Stairs", "u_stairs": "U-Shaped Stairs"}
+_NAMES = {"geosphere": "GeoSphere", "bifold_door": "BiFold Door", "l_stairs": "L-Shaped Stairs", "u_stairs": "U-Shaped Stairs"}
 LINE_SHAPES = ("rectangle", "circle", "arc", "ellipse", "polygon", "star", "helix", "text")  # these are lines without polygons, see splines.py
 
 
@@ -271,6 +276,8 @@ def _face_count(kind: str, s: Mapping[str, Any]) -> int:
         return s["width_segments"] * s["depth_segments"]
     if kind == "sphere":
         return s["segments"] * s["rings"]
+    if kind == "geosphere":
+        return geospheres.face_count(s["type"], s["segments"])
     if kind == "torus":
         return s["major_segments"] * s["minor_segments"]
     if kind == "capsule":
@@ -379,6 +386,8 @@ def solid_geometry(kind: str, s: Mapping[str, Any]):
         return rounded_box_geometry(s)
     if kind == "tube":
         return tube_geometry(**s)
+    if kind == "geosphere":
+        return geospheres.geometry(**s)
     sizes = s["width"], s["depth"], s["height"]
     if kind == "pyramid":
         return pyramid_geometry(*sizes, s["width_segments"], s["depth_segments"], s["height_segments"])
@@ -486,8 +495,13 @@ def size_handles(kind: str, s: Mapping[str, Any]) -> tuple[SizeHandle, ...]:
         middle = math.radians(s["start"] + ((s["end"] - s["start"]) % 360.0 or 360.0) / 2.0)
         out = (math.cos(middle), math.sin(middle), 0.0)
         return (SizeHandle("radius", "Radius", (s["radius"] * out[0], s["radius"] * out[1], 0.0), out, 1.0),)
-    if kind in ("sphere", "circle"):
-        return (SizeHandle("radius", "Radius", (s["radius"], 0.0, 0.0), x, 1.0),)
+    if kind in ("sphere", "geosphere", "circle"):
+        reach = SizeHandle("radius", "Radius", (s["radius"], 0.0, 0.0), x, 1.0)
+        if kind != "sphere":
+            return (reach,)
+        level = s["hemisphere"] / 50.0 - 1.0  # where the bottom is cut, on the border the starting view shows
+        return (reach, SizeHandle("hemisphere", "Hemisphere", (0.0, -s["radius"] * math.sqrt(1.0 - level * level),
+                                                                s["radius"] * level), z, 50.0 / s["radius"]))
     if kind == "torus":
         return (SizeHandle("major_radius", "Ring radius", (0.0, -s["major_radius"], 0.0), front, 1.0),
                 SizeHandle("minor_radius", "Tube radius", (s["major_radius"], 0.0, s["minor_radius"]), z, 1.0))

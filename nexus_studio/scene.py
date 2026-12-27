@@ -4318,7 +4318,7 @@ class Scene:
             "capsule", radius=radius, height=height, segments=segments, hemisphere_rings=hemisphere_rings))
 
     def add_sphere(
-        self, name: str, radius: float, *, segments: int = 32, rings: int = 16
+        self, name: str, radius: float, *, segments: int = 32, rings: int = 16, hemisphere: float = 0.0
     ) -> SceneObject:
         radius = _number(radius, "Sphere radius")
         if radius <= 0.0:
@@ -4330,10 +4330,15 @@ class Scene:
         if segments * rings > 100_000:
             raise SceneError("Requested sphere resolution would exceed the safe primitive allocation limit")
 
-        vertices: list[Vec3] = [(0.0, 0.0, -radius)]
+        # A part of the height can be cut off the bottom, which then is one flat polygon.
+        hemisphere = _number(hemisphere, "Hemisphere")
+        if not 0.0 <= hemisphere <= 95.0:
+            raise SceneError("Hemisphere must be from 0 to 95 percent")
+        lowest = math.asin(hemisphere / 50.0 - 1.0) if hemisphere else -math.pi / 2.0
+        vertices: list[Vec3] = [] if hemisphere else [(0.0, 0.0, -radius)]
         ring_indices: list[list[int]] = []
-        for ring in range(1, rings):
-            latitude = -math.pi / 2.0 + math.pi * ring / rings
+        for ring in range(0 if hemisphere else 1, rings):
+            latitude = lowest + (math.pi / 2.0 - lowest) * ring / rings
             row: list[int] = []
             for segment in range(segments):
                 longitude = 2.0 * math.pi * segment / segments
@@ -4349,9 +4354,12 @@ class Scene:
 
         faces: list[tuple[int, ...]] = []
         first_row = ring_indices[0]
-        for segment in range(segments):
-            following = (segment + 1) % segments
-            faces.append((0, first_row[following], first_row[segment]))
+        if hemisphere:
+            faces.append(tuple(reversed(first_row)))
+        else:
+            for segment in range(segments):
+                following = (segment + 1) % segments
+                faces.append((0, first_row[following], first_row[segment]))
         for ring in range(len(ring_indices) - 1):
             lower, upper = ring_indices[ring], ring_indices[ring + 1]
             for segment in range(segments):
@@ -4362,7 +4370,7 @@ class Scene:
             following = (segment + 1) % segments
             faces.append((last_row[segment], last_row[following], top_index))
         return self._add_object(name, MeshData(vertices, faces), _shape_settings(
-            "sphere", radius=radius, segments=segments, rings=rings))
+            "sphere", radius=radius, segments=segments, rings=rings, hemisphere=hemisphere))
 
     def add_shape(self, kind: str, name: str, settings: Mapping[str, Any]) -> SceneObject:
         """Create any starter shape from the settings listed in shapes.py."""
@@ -4392,7 +4400,7 @@ class Scene:
                                     top_radius=s.get("top_radius"), height_segments=s["height_segments"])
             obj.shape = shape_record(kind, s, obj.mesh.vertices, obj.mesh.faces)  # a straight cone stays a cone
             return obj
-        if kind in ("tube", "pyramid", "prism", "wedge", "rounded_box"):
+        if kind in ("tube", "pyramid", "prism", "wedge", "rounded_box", "geosphere"):
             return self._add_object(name, MeshData(*solid_geometry(kind, s)), (kind, s))
         return {"sphere": self.add_sphere, "torus": self.add_torus, "capsule": self.add_capsule}[kind](name, **s)
 

@@ -3564,7 +3564,11 @@ class NexusMainWindow(QMainWindow):
             grid.setContentsMargins(0, 0, 0, 0)
         extended = ("capsule", "prism", "wedge", "rounded_box")
         for label, op, tip in (
-            ("Box", "box", ""), ("Sphere", "sphere", ""), ("Cylinder", "cylinder", ""),
+            ("Box", "box", ""),
+            ("Sphere", "sphere", "A globe with rings and sides. Modify > Hemisphere cuts it to a dome"),
+            ("GeoSphere", "geosphere", "A ball without poles, for domes. Choose the Type in the Modify tab: "
+                                       "triangles, honeycomb or squares"),
+            ("Cylinder", "cylinder", ""),
             ("Cone", "cone", ""), ("Plane", "plane", ""), ("Torus", "torus", ""),
             ("Capsule", "capsule", ""), ("Tube", "tube", "A pipe with a wall, for rings and round frames"),
             ("Pyramid", "pyramid", "Four sides that meet in a point, for roofs and spikes"),
@@ -11766,6 +11770,8 @@ class NexusMainWindow(QMainWindow):
         else:
             sizes = ({"radius": min(x, y) / 2, "inner_radius": min(x, y) * 0.4, "height": z} if primitive == "tube" else
                      {"width": x, "depth": y, "height": z})
+            if primitive == "geosphere":
+                sizes = {"radius": max(x, y, z) / 2}
             if primitive == "rounded_box":
                 sizes["rounding"] = 0.1 * min(x, y, z)
             operation, parameters = "create_shape", {"kind": primitive, "name": name, "settings": sizes}

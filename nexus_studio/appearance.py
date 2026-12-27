@@ -83,12 +83,6 @@ QCheckBox::indicator:disabled { background: #e3dfd4; border-color: #c3beb0; }
 QDockWidget { titlebar-close-icon: url("ICONS/close.png"); titlebar-normal-icon: url("ICONS/float.png"); }
 QComboBox::drop-down { border: 0; width: 20px; }
 QComboBox::down-arrow { image: url("ICONS/down.png"); width: 14px; height: 14px; }
-QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { border: 0; width: 16px; background: transparent; }
-QAbstractSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; }
-QAbstractSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; }
-QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background: #d5e8e3; }
-QAbstractSpinBox::up-arrow { image: url("ICONS/up.png"); width: 12px; height: 12px; }
-QAbstractSpinBox::down-arrow { image: url("ICONS/down.png"); width: 12px; height: 12px; }
 QTabBar QToolButton::left-arrow { image: url("ICONS/left.png"); }
 QTabBar QToolButton::right-arrow { image: url("ICONS/right.png"); }
 QScrollBar { background: #ece8de; border: 0; }
@@ -106,6 +100,29 @@ QAbstractItemView, QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox {
   selection-background-color: #bfe0da; selection-color: #10292c; }
 QAbstractItemView::item:selected { background: #bfe0da; color: #10292c; }
 """
+
+
+# Number boxes in both looks: less on the left, more on the right. The Windows style has them the other way
+# round, with arrows that cannot be seen on our dark background.
+_SPINNERS = """
+QAbstractSpinBox { padding-right: 37px; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button { subcontrol-origin: border; subcontrol-position: center right;
+  width: 17px; height: 100px; border: 0; border-left: 1px solid LINE; background: transparent; }
+QAbstractSpinBox::down-button { right: 18px; }
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background: HOVER; }
+QAbstractSpinBox::up-button:pressed, QAbstractSpinBox::down-button:pressed { background: PRESSED; }
+QAbstractSpinBox::up-arrow { image: url("ICONS/moreLOOK.png"); width: 10px; height: 10px; }
+QAbstractSpinBox::down-arrow { image: url("ICONS/lessLOOK.png"); width: 10px; height: 10px; }
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off { image: url("ICONS/more-off.png"); }
+QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off { image: url("ICONS/less-off.png"); }
+"""
+
+
+def _spinners(light: bool) -> str:
+    text = _SPINNERS.replace("LOOK", "" if light else "-dark")
+    for name, color in (("LINE", "#304550"), ("HOVER", "#29444e"), ("PRESSED", "#176d67")):
+        text = text.replace(name, style_color(color, light))
+    return text
 
 
 # On the dark background an empty box of the Windows style can hardly be seen.
@@ -127,9 +144,9 @@ def style_color(color: str, light: bool) -> str:
 def style_sheet(dark_style: str, light: bool) -> str:
     """Return the dark style sheet, or with every color swapped for light."""
     if not light:
-        return dark_style + _DARK_CONTROLS.replace("ICONS", _ICONS)
+        return dark_style + (_DARK_CONTROLS + _spinners(light)).replace("ICONS", _ICONS)
     swapped = re.sub(r"#[0-9a-fA-F]{6}\b", lambda match: _LIGHT_STYLE_COLORS[match.group()], dark_style)
-    return swapped + _LIGHT_CONTROLS.replace("ICONS", _ICONS)
+    return swapped + (_LIGHT_CONTROLS + _spinners(light)).replace("ICONS", _ICONS)
 
 
 def view_color(rgb, light: bool) -> tuple[int, int, int]:

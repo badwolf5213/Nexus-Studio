@@ -74,7 +74,7 @@ A checked box means the tool exists in the code and has automatic tests. It does
 - [x] Noise: random bumps for ground and rocks, with squares to drag for the strength and the width of the bumps
 - [x] FFD 2x2x2, 3x3x3 and 4x4x4: a cage around the model with control points to drag
 - [x] Edit Poly: edit points and polygons on top of other modifiers; the edits follow when something below changes
-- [x] Tube, Pyramid, Prism, Wedge and Rounded Box primitives
+- [x] Tube, Pyramid, Prism, Wedge, Rounded Box and GeoSphere primitives, and domes
 
 ## Stage 5: Finishing for virtual worlds
 

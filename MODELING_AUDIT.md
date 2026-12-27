@@ -10,10 +10,10 @@
 
 | Result | Items |
 |---|---:|
-| Done | 591 |
+| Done | 593 |
 | 🟡 Partly | 113 |
 | 🟠 Wrong | 0 |
-| Missing | 641 |
+| Missing | 639 |
 | ⚪ Not needed | 68 |
 | Total | 1413 |
 
@@ -42,7 +42,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Plane
 - [x] Grid
 - [x] UV Sphere
-- [ ] Icosphere
+- [x] Icosphere
 - [x] Cylinder
 - [x] Cone
 - [x] Truncated cone
@@ -56,7 +56,7 @@ I've included foundational tools, professional modeling essentials, editing oper
 - [x] Pyramid
 - [x] Capsule
 - [x] Tube / Hollow cylinder
-- [ ] Hemisphere
+- [x] Hemisphere
 - [ ] Empty mesh
 - [ ] Single vertex
 - [ ] Empty / Null object
