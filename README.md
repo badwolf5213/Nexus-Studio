@@ -10,11 +10,11 @@ It is a program of its own and does not need Blender or any other 3D program. Au
 
 ## Where it stands
 
-**Version 0.1.121, December 27, 2026. Nexus Studio is still being made.**
+**Version 0.1.122, December 27, 2026. Nexus Studio is still being made.**
 
 - Early versions for Windows are under **Releases** on GitHub. There is no finished release yet.
 - The 3D modeling tools come first. Version 1.0.0 follows when all of them are done.
-- The automatic tests pass (1,662 on December 27, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
+- The automatic tests pass (1,688 on December 27, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
 - Uploading to a Viewer and wearing or using the results in-world have not been confirmed.
 
 Keep copies of work you care about.
@@ -27,7 +27,7 @@ Keep copies of work you care about.
 | **Build** | Walls, doors, windows, roofs, stairs and railings that fit together |
 | **Edit models** | Points, edges, borders, polygons and elements, with Extrude, Inset, Bevel, Chamfer, Cut, Connect, Swift Loop, Weld, Soft Selection and a sculpting brush |
 | **Turn lines into models** | Extrude, Lathe, Sweep and Loft |
-| **Change a whole model** | Bend, Twist, Taper, Stretch, Noise, FFD cages, Mirror, Symmetry, Shell and Subdivision. You can change or remove them later |
+| **Change a whole model** | Bend, Twist, Taper, Stretch, Noise, FFD cages, Mirror, Symmetry, Slice, Shell and Subdivision, with creases that stay sharp. You can change or remove them later |
 | **Copy and arrange** | Copy, Array, Align, snaps, groups, layers, freezing and exact measurements |
 | **Colors and pictures** | Diffuse, bump, normal, specular and alpha maps, UV mapping and unwrapping, AO maps, and Paint Light to keep the glow of lights on a model |
 | **Clothing and avatars** | Skeletons, weight painting, ready-made weights and garment fitting for Ruth2 v4 and Roth2 v2, tested with simple garments only |

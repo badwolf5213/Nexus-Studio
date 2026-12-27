@@ -20,6 +20,7 @@ import numpy as np
 
 from .deforms import DEFAULTS as DEFORMS, moved as moved_deform
 from .ffd import moved as moved_ffd
+from .slicing import moved as moved_slice
 from .symmetry import moved as moved_symmetry
 from .splines import _segment_ends, controls, curve, curves, handles, parts_of, single
 from .railings import DEFAULTS as RAILING, moved as moved_railing, railed, settings_problem as railing_problem
@@ -785,6 +786,8 @@ def shifted(modifiers, shift) -> list[dict]:
             item = {**item, "parameters": moved_ffd(item["parameters"], shift)}
         elif item["type"] == "symmetry":
             item = {**item, "parameters": moved_symmetry(item["parameters"], shift)}
+        elif item["type"] == "slice":
+            item = {**item, "parameters": moved_slice(item["parameters"], shift)}
         elif item["type"] == "extrude":
             old = item["parameters"]
             way = np.asarray(shift, dtype=float)[:3, :3] @ np.array(old["direction"], dtype=float)

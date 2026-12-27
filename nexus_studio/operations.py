@@ -21,7 +21,7 @@ import zlib
 from .preserve_uvs import preserved
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, clipboard, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, mesh_check, mirrors, poly_tools, railings, reference_pictures, roofs, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
+from . import arrays, clipboard, creases, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, mesh_check, mirrors, poly_tools, railings, reference_pictures, roofs, slicing, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
 from .viewport_render import object_world_matrix, rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -1081,6 +1081,9 @@ class OperationEngine:
         def symmetry_object(scene: Scene, args: Mapping[str, Any]):
             return (), {"object_id": args["object_id"], "modifier_id": symmetry.symmetry_object(scene, **args)}
 
+        def slice_object(scene: Scene, args: Mapping[str, Any]):
+            return (), {"object_id": args["object_id"], "modifier_id": slicing.slice_object(scene, **args)}
+
         def ffd_object(scene: Scene, args: Mapping[str, Any]):
             return (), {"object_id": args["object_id"], "modifier_id": ffd.ffd_object(scene, **args)}
 
@@ -1878,6 +1881,14 @@ class OperationEngine:
             )
             return (), {"object_id": args["object_id"], "map_name": args["map_name"], **result}
 
+        def set_crease(scene: Scene, args: Mapping[str, Any]):
+            count = creases.set_creases(scene, args["object_id"], args["edges"], args["weight"])
+            return (), {"object_id": args["object_id"], "creases": count}
+
+        def select_creased_edges(scene: Scene, args: Mapping[str, Any]):
+            edges = creases.select_creased(scene, args["object_id"])
+            return (), {"object_id": args["object_id"], "edges": [list(edge) for edge in edges], "selected_count": len(edges)}
+
         def set_uv_seams(scene: Scene, args: Mapping[str, Any]):
             count = uv_layouts.set_seams(scene, args["object_id"], args["how"], args.get("edges", ()))
             return (), {"object_id": args["object_id"], "seams": count}
@@ -2401,6 +2412,8 @@ class OperationEngine:
             ("deform_object", {"object_id", "kind"},
              {"modifier_id", "new", "align", *(name for values in deforms.DEFAULTS.values() for name in values)} - {"turn"},
              deform_object, ("object_id",)),
+            ("slice_object", {"object_id"}, {"modifier_id", "new", "align", "enabled", "axis", "kind", "cap", "tilt", "center"},
+             slice_object, ("object_id",)),
             ("symmetry_object", {"object_id"}, {"modifier_id", "new", "align", "enabled", "axis", "flip", "slice", "weld",
                                                 "threshold", "center"}, symmetry_object, ("object_id",)),
             ("ffd_object", {"object_id"}, {"size", "modifier_id", "new", "offsets", "reset", "outside", "enabled"},
@@ -2572,6 +2585,8 @@ class OperationEngine:
             ("select_uv_islands", {"object_id", "map_name", "face_indices"}, set(), select_uv_islands, ("object_id",)),
             ("pack_uv_islands", {"object_id", "map_name", "face_indices"},
              {"padding", "allow_rotation"}, pack_uv_islands, ("object_id",)),
+            ("set_crease", {"object_id", "edges", "weight"}, set(), set_crease, ("object_id",)),
+            ("select_creased_edges", {"object_id"}, set(), select_creased_edges, ()),
             ("set_uv_seams", {"object_id", "how"}, {"edges"}, set_uv_seams, ("object_id",)),
             ("set_uv_layout", {"object_id", "map_name", "uv_faces"}, set(), set_uv_layout, ("object_id",)),
             ("apply_uvw_map", {"object_id", "frame"}, set(), apply_uvw_map, ("object_id",)),

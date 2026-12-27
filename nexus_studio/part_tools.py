@@ -178,6 +178,7 @@ class PartTools:
             made.setEnabled(ready)
             return made
 
+        from .crease_tools import CLEAR_TIP, CREASE_TIP, SELECT_TIP
         from .loop_clicks import CREATE_TIP, SWIFT_TIP
         from .loops import ADJUST
         from .poly_tool_panels import REPEAT_TIP, SPLIT_TIP, TURN_TIP, repeat_text
@@ -198,6 +199,8 @@ class PartTools:
             add("Split", tools.split, SPLIT_TIP)
             add("Target Weld", lambda: pull("target"), "Drag an open border edge onto another one to join them", True)
             add("Bridge", window.bridge_selected_boundaries, "Join two open borders with new polygons")
+            add("Crease", lambda: window.crease_tools.set(100), CREASE_TIP)
+            add("Remove Crease", lambda: window.crease_tools.set(0), CLEAR_TIP)
             add("Mark Seam", lambda: window.uv_tools.mark("add"), "Cut the model open here when it is unwrapped")
             add("Clear Seam", lambda: window.uv_tools.mark("remove"), "No longer cut the model here")
             add("Cap Hole", window.fill_selected_boundary, "Close the selected open border with one polygon")
@@ -245,6 +248,7 @@ class PartTools:
                 some, select)
         if level == "edge":
             add("Open Borders", window.select_open_borders, "Select every edge at the rim of a hole", True, select)
+            add("Creased", window.crease_tools.select, SELECT_TIP, True, select)
         if level != "edge":
             menu.addSeparator()
             if level == "face":

@@ -939,24 +939,28 @@ def carried_seams(points, faces, seams, mesh) -> list:
     """The seams of a model after its polygons changed: every edge that lies on an old seam."""
     if faces == mesh.faces and len(points) == len(mesh.vertices):
         return list(seams)
+    return sorted(carried_edges(points, faces, seams, mesh))
+
+
+def carried_edges(points, faces, seams, mesh) -> dict:
+    """{edge of the changed model: the old edge it lies on}, for some edges of the model before."""
     if not seams or not mesh.vertices:
-        return []
+        return {}
     seams = [edge for edge in seams if max(edge) < len(points)]
     spots = _welded(np.array([*points, *mesh.vertices], dtype=float))
     before, after = spots[:len(points)], spots[len(points):]
     wanted = {_key(int(before[one]), int(before[two])): (one, two) for one, two in seams}
-    found, missing = [], dict(wanted)
+    found, missing = {}, dict(wanted)
     edges = sorted(mesh.edges)
     for one, two in edges:
         key = _key(int(after[one]), int(after[two]))
         if key in wanted:
-            found.append((one, two))
+            found[one, two] = wanted[key]
             missing.pop(key, None)
     if missing:  # split into shorter edges, perhaps
         new = np.array(mesh.vertices, dtype=float)
         ends = np.array(edges, dtype=np.intp).reshape(-1, 2)
         close = 1e-5 * max(float(np.ptp(new, axis=0).max()), 1e-9)
-        known = set(found)
         for one, two in missing.values():
             start, way = np.array(points[one], dtype=float), np.array(points[two], dtype=float) - points[one]
             long = float(way @ way)
@@ -966,7 +970,5 @@ def carried_seams(points, faces, seams, mesh) -> list:
             off = np.linalg.norm(new - start - np.clip(along, 0.0, 1.0)[:, None] * way, axis=1)
             on = off <= close
             for edge in map(tuple, ends[on[ends].all(axis=1)].tolist()):
-                if edge not in known:
-                    known.add(edge)
-                    found.append(edge)
-    return sorted(found)
+                found.setdefault(edge, (one, two))
+    return found

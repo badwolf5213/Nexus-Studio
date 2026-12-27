@@ -235,7 +235,7 @@ class MeshDisplayCache:
             return obj.shown_mesh()  # remembers its own results
         mesh, found = obj.mesh, self._evaluated.get(obj.id)
         inputs = (repr(obj.modifiers), mesh.active_uv_map, mesh.face_material_ids, mesh.uv_maps,
-                  mesh.face_smoothing)
+                  mesh.face_smoothing, mesh.creases)
         if (found is not None and found[2] == inputs
                 and _same_items(found[0], mesh.vertices) and _same_items(found[1], mesh.faces)):
             return found[3]
@@ -247,7 +247,7 @@ class MeshDisplayCache:
             uv_maps = {name: [list(face) for face in faces] for name, faces in mesh.uv_maps.items()}
             self._evaluated[obj.id] = (
                 list(mesh.vertices), list(mesh.faces),
-                (inputs[0], inputs[1], list(inputs[2]), uv_maps, list(inputs[4])), result)
+                (inputs[0], inputs[1], list(inputs[2]), uv_maps, list(inputs[4]), list(inputs[5])), result)
         else:
             self._evaluated.pop(obj.id, None)
         return result

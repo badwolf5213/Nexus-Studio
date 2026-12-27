@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from .constraints import KINDS as CONSTRAINTS
+from .crease_tools import CreaseRow
 from .loop_clicks import CREATE_TIP, SWIFT_TIP
 from .loops import ADJUST
 from .preserve_uvs import TIP as PRESERVE_TIP
@@ -393,6 +394,8 @@ class PolyPanel(QWidget):
             self.actions[name] = made, levels
         layout.addLayout(self.grid)
         layout.addWidget(self.tidy.keep)
+        self.crease = CreaseRow(window)
+        layout.addWidget(self.crease)
         self.constraint = QComboBox()
         for index, (kind, label, tip) in enumerate(CONSTRAINTS):
             self.constraint.addItem(label, kind)
@@ -435,6 +438,7 @@ class PolyPanel(QWidget):
                     place += 1
                 made.setVisible(level in levels)
         self.tidy.keep.setVisible(level == "edge")
+        self.crease.setVisible(level == "edge")
 
     def refresh(self):
         window = self.window
@@ -442,6 +446,7 @@ class PolyPanel(QWidget):
         self._show_level(window.scene.selection_mode)
         self.select.refresh()
         self.tidy.refresh()
+        self.crease.refresh()
         self.preserve.setChecked(window.poly_tools.preserve_uvs)
         self.constraint.setCurrentIndex(self.constraint.findData(window.poly_tools.constraint))
         for name, (made, levels) in self.actions.items():

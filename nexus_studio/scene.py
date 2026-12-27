@@ -22,11 +22,13 @@ from .rigging import (
 )
 from .animation import AnimationClip, AnimationCurve, AnimationError, AnimationKeyframe
 from .avatar_rig import create_classic_skeleton
+from .creases import as_list, follow, real_creases
 from .deforms import DEFAULTS as DEFORMS, deformed, settings_problem as deform_problem
 from .edit_levels import DEFAULTS as EDITS, applied, below_problem, misfit as edit_misfit, settings_problem as edit_problem
 from .ffd import DEFAULTS as FFD, formed, settings_problem as ffd_problem
 from .line_models import DEFAULTS as LINE_MODIFIERS, shape_problem
 from .optimize import OPTIMIZE, optimize_problem, optimized
+from .slicing import DEFAULTS as SLICE, settings_problem as slice_problem, sliced
 from .symmetry import DEFAULTS as SYMMETRY, settings_problem as symmetry_problem, symmetrical
 from .layers import MAIN, MOST as MOST_LAYERS, Layer, LayerError, frozen_object_ids
 from .reference_pictures import MOST as MOST_PICTURES, PictureError, ReferencePicture
@@ -37,7 +39,7 @@ from .shapes import (
     box_geometry, fingerprint, fitted_settings, plane_geometry, readable_record, shape_record,
     solid_geometry,
 )
-from .smoothing import ALL_GROUPS, DEFAULT_ANGLE, auto_groups, free_group
+from .smoothing import ALL_GROUPS, DEFAULT_ANGLE, auto_groups, free_group, groups_from_edges
 
 
 Vec3 = tuple[float, float, float]
@@ -89,6 +91,8 @@ class MeshData:
     # Edges where Unwrap cuts the model open, as pairs of vertices. An edit can leave some behind that
     # are no longer an edge, so readers go through uv_unwrap.real_seams.
     seams: list[tuple[int, int]] = field(default_factory=list)
+    # Edges that Subdivision keeps sharp: (vertex, vertex, weight up to 1). Read them with creases.real_creases.
+    creases: list[tuple[int, int, float]] = field(default_factory=list)
 
     def mirrored(self, axis: str = "X", merge_distance: float = 0.0001) -> MeshData:
         """Return a mirrored mesh while preserving per-corner UVs and face materials."""
@@ -139,6 +143,7 @@ class MeshData:
                 continue
             params = modifier["parameters"]
             kind = modifier["type"]
+            before = (list(result.vertices), list(result.faces), result.creases) if result.creases else None
             if kind == "mirror":
                 result = result.mirrored(params["axis"], params["merge_distance"])
             elif kind == "bevel":
@@ -156,12 +161,16 @@ class MeshData:
                 result.vertices = formed(result.vertices, params)
             elif kind == "symmetry":
                 result = symmetrical(result, params)
+            elif kind == "slice":
+                result = sliced(result, params)
             elif kind == "optimize":
                 result = optimized(result, params)
             elif kind in LINE_MODIFIERS:
                 raise SceneError("Extrude, Lathe, Sweep, Loft, Wall, Railing and Roof work on a line, and one of them has to be its first modifier")
             else:
                 raise SceneError(f"Unsupported modifier type: {kind!r}")
+            if before is not None:
+                follow(before, result, kind, params)
         return result
 
     def _inherit_face_data(self, candidate: MeshData) -> None:
@@ -240,6 +249,7 @@ class MeshData:
         if generated_vertex_count > 500_000:
             raise SceneError("Subdivision would create more than 500,000 vertices")
 
+        creased = real_creases(self)
         edge_points: dict[tuple[int, int], Vec3] = {}
         for edge, adjacent_faces in edge_faces.items():
             first, second = edge
@@ -251,6 +261,11 @@ class MeshData:
                 edge_points[edge] = tuple(
                     (p[axis] + q[axis] + f0[axis] + f1[axis]) * 0.25 for axis in range(3)
                 )
+                weight = creased.get(edge)
+                if weight:  # toward the middle of the edge, where a sharp one stays
+                    edge_points[edge] = tuple(
+                        (1.0 - weight) * edge_points[edge][axis] + weight * (p[axis] + q[axis]) * 0.5
+                        for axis in range(3))
 
         updated_vertices: list[Vec3] = []
         for vertex_index, point in enumerate(self.vertices):
@@ -280,6 +295,22 @@ class MeshData:
                     (average_face[axis] + 2.0 * average_mid[axis] + (n - 3) * point[axis]) / n
                     for axis in range(3)
                 ))
+        if creased:  # one creased edge just ends, two are a line that runs on, and three meet in a corner
+            sharp: dict[int, list[tuple[float, int]]] = {}
+            for edge, adjacent_faces in edge_faces.items():
+                weight = 1.0 if len(adjacent_faces) == 1 else creased.get(edge, 0.0)
+                if weight:
+                    sharp.setdefault(edge[0], []).append((weight, edge[1]))
+                    sharp.setdefault(edge[1], []).append((weight, edge[0]))
+            for vertex_index, ends in sharp.items():
+                if len(ends) < 2:
+                    continue
+                (_most, a), (line, b), (corner, _c) = (*sorted(ends, reverse=True), (0.0, 0))[:3]
+                point, smooth = self.vertices[vertex_index], updated_vertices[vertex_index]
+                a, b = self.vertices[a], self.vertices[b]
+                updated_vertices[vertex_index] = tuple(
+                    (1.0 - line) * smooth[axis] + (line - corner) * (6.0 * point[axis] + a[axis] + b[axis]) / 8.0
+                    + corner * point[axis] for axis in range(3))
 
         vertices = updated_vertices
         edge_indices: dict[tuple[int, int], int] = {}
@@ -322,6 +353,11 @@ class MeshData:
                     material_ids.append(self.face_material_ids[face_index])
         # Subdividing rounds the shape off, so its result is one smooth surface, as in 3ds Max.
         candidate = MeshData(vertices, faces, uv_maps, self.active_uv_map, material_ids, [1] * len(faces))
+        if creased:  # both halves of a creased edge are creased too, and a fully sharp one also looks sharp
+            candidate.creases = as_list({(end, edge_indices[edge]): weight for edge, weight in creased.items() for end in edge})
+            hard = [(one, two) for one, two, weight in candidate.creases if weight >= 1.0]
+            if hard:
+                candidate.face_smoothing = groups_from_edges(vertices, faces, [True] * len(faces), hard)
         candidate.validate()
         self.vertices = candidate.vertices
         self.faces = candidate.faces
@@ -329,6 +365,7 @@ class MeshData:
         self.active_uv_map = candidate.active_uv_map
         self.face_material_ids = candidate.face_material_ids
         self.face_smoothing = candidate.face_smoothing
+        self.creases = candidate.creases
 
     def __getstate__(self):
         # Copies re-check themselves instead of carrying the record of checked items.
@@ -405,6 +442,11 @@ class MeshData:
                 type(edge) is not tuple or len(edge) != 2 or type(edge[0]) is not int or type(edge[1]) is not int
                 or min(edge) < 0 or edge[0] == edge[1] for edge in self.seams)):
             raise SceneError("Seams must be pairs of vertices")
+        if self.creases and (not isinstance(self.creases, list) or any(
+                type(edge) is not tuple or len(edge) != 3 or type(edge[0]) is not int or type(edge[1]) is not int
+                or type(edge[2]) not in (int, float) or not 0 <= edge[0] < edge[1] or not 0.0 < edge[2] <= 1.0
+                for edge in self.creases)):
+            raise SceneError("Creases must be pairs of vertices with a weight up to 1")
         self.__dict__["_checked"] = (
             [vertex if type(vertex) is tuple else _UNCHECKED for vertex in self.vertices],
             [face if type(face) is tuple else _UNCHECKED for face in self.faces], count, checked_uvs)
@@ -1654,6 +1696,8 @@ class MeshData:
             result["face_smoothing"] = list(self.face_smoothing)
         if self.seams:
             result["seams"] = [list(edge) for edge in self.seams]
+        if self.creases:
+            result["creases"] = [list(edge) for edge in self.creases]
         return result
 
     @classmethod
@@ -1692,8 +1736,11 @@ class MeshData:
         seams = data.get("seams", [])
         if not isinstance(seams, list) or any(not isinstance(edge, (list, tuple)) for edge in seams):
             raise SceneError("Seams must be a list")
+        creases = data.get("creases", [])
+        if not isinstance(creases, list) or any(not isinstance(edge, (list, tuple)) for edge in creases):
+            raise SceneError("Creases must be a list")
         mesh = cls(vertices, faces, uv_maps, data.get("active_uv_map"), face_material_ids, list(face_smoothing),
-                   [tuple(edge) for edge in seams])
+                   [tuple(edge) for edge in seams], [tuple(edge) for edge in creases])
         mesh.validate()
         return mesh
 
@@ -1752,6 +1799,7 @@ _MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
     **DEFORMS,
     **SYMMETRY,
     **OPTIMIZE,
+    **SLICE,
     **FFD,
     **EDITS,
 }
@@ -1810,6 +1858,10 @@ def validate_modifiers(modifiers: Any) -> None:
                 raise SceneError(wrong)
         elif kind in FFD:
             wrong = ffd_problem(parameters)
+            if wrong:
+                raise SceneError(wrong)
+        elif kind in SLICE:
+            wrong = slice_problem(parameters)
             if wrong:
                 raise SceneError(wrong)
         elif kind in OPTIMIZE:

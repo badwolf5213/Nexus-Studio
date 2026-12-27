@@ -33,6 +33,58 @@ _SEAM = QColor("#ff5fa2")
 _NO_MODEL = "Select a model first."
 
 
+class EdgeLines:
+    """Draws some edges of a model over a view, and remembers which polygons are beside them."""
+
+    def __init__(self):
+        self._known = None
+
+    def draw(self, painter, canvas, scene, obj, key, find, color, widths=3.0):
+        """``find`` gives the edges again when the object ``key`` or the polygons changed. Hidden ones are faint."""
+        mesh = obj.mesh
+        known = self._known
+        if known is None or known[0] is not key or known[1] is not mesh.faces:
+            seams = find()
+            beside = {edge: [] for edge in seams}
+            for face in mesh.faces:
+                for one, two in zip(face, (*face[1:], face[0])):
+                    found = beside.get((min(one, two), max(one, two)))
+                    if found is not None:
+                        found.append(face[:3])
+            near = [(places + places)[:2] if places else [(0, 0, 0)] * 2 for places in beside.values()]
+            known = self._known = (key, mesh.faces, np.array(seams, dtype=np.intp).reshape(-1, 2),
+                                        np.array(near, dtype=np.intp).reshape(-1, 2, 3))
+        _key, _faces, ends, near = known
+        if not len(ends):
+            return
+        size = max(1, canvas.width()), max(1, canvas.height())
+        world = np.array(object_world_matrix(scene, obj.id), dtype=float)
+        used, slots = np.unique(np.concatenate((ends.reshape(-1), near.reshape(-1))), return_inverse=True)
+        points = np.array([mesh.vertices[index] for index in used.tolist()], dtype=float)
+        points = points @ world[:3, :3].T + world[:3, 3]
+        slots = slots.reshape(-1)
+        ends, near = slots[:ends.size].reshape(-1, 2), slots[ends.size:].reshape(-1, 2, 3)
+        a, b, c = (points[near[:, :, index]] for index in range(3))
+        out = np.cross(b - a, c - a) * (-1.0 if np.linalg.det(world[:3, :3]) < 0.0 else 1.0)
+        camera = _camera(canvas.state, *size)
+        look = a - np.array(camera.position) if camera.perspective else np.array(camera.forward)
+        front = ((out * look).sum(axis=2) < 0.0).any(axis=1)
+        flat = np.column_stack((points, np.ones(len(points)))) @ screen_matrix(canvas.state, *size, np.eye(4)).T
+        ahead = flat[:, 2] > 1e-6
+        spots = flat[:, :2] / np.where(ahead, flat[:, 2], 1.0)[:, None]
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        faint = QColor(color)
+        faint.setAlpha(70)
+        seen, widths = ahead[ends].all(axis=1), np.broadcast_to(widths, len(ends))
+        for shown, tint, share in ((~front, faint, 0.5), (front, color, 1.0)):
+            for width in np.unique(widths[shown & seen]).tolist():
+                painter.setPen(QPen(tint, share * width))
+                for one, two in ends[shown & seen & (widths == width)].tolist():
+                    painter.drawLine(QPointF(*spots[one]), QPointF(*spots[two]))
+        painter.restore()
+
+
 class _Signals(QObject):
     progress = Signal(object, float, str)
     completed = Signal(object, object, object)
@@ -92,7 +144,7 @@ class UvTools(QObject):
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(1)
         self._worker = self._dialog = self._done = self._state = None
-        self._seam_cache = None
+        self._seam_lines = EdgeLines()
         self.unwrap_panel = self.ao_panel = None
 
     # -- working in the background -------------------------------------------
@@ -285,48 +337,8 @@ class UvTools(QObject):
     def draw(self, painter, canvas):
         """The seams as pink lines, faint where the model hides them."""
         obj = self._shown()
-        if obj is None:
-            return
-        mesh = obj.mesh
-        known = self._seam_cache
-        if known is None or known[0] is not mesh.seams or known[1] is not mesh.faces:
-            seams = real_seams(mesh)
-            beside = {edge: [] for edge in seams}
-            for face in mesh.faces:
-                for one, two in zip(face, (*face[1:], face[0])):
-                    found = beside.get((min(one, two), max(one, two)))
-                    if found is not None:
-                        found.append(face[:3])
-            near = [(places + places)[:2] if places else [(0, 0, 0)] * 2 for places in beside.values()]
-            known = self._seam_cache = (mesh.seams, mesh.faces, np.array(seams, dtype=np.intp).reshape(-1, 2),
-                                        np.array(near, dtype=np.intp).reshape(-1, 2, 3))
-        _seams, _faces, ends, near = known
-        if not len(ends):
-            return
-        size = max(1, canvas.width()), max(1, canvas.height())
-        world = np.array(object_world_matrix(self.window.scene, obj.id), dtype=float)
-        used, slots = np.unique(np.concatenate((ends.reshape(-1), near.reshape(-1))), return_inverse=True)
-        points = np.array([mesh.vertices[index] for index in used.tolist()], dtype=float)
-        points = points @ world[:3, :3].T + world[:3, 3]
-        slots = slots.reshape(-1)
-        ends, near = slots[:ends.size].reshape(-1, 2), slots[ends.size:].reshape(-1, 2, 3)
-        a, b, c = (points[near[:, :, index]] for index in range(3))
-        out = np.cross(b - a, c - a) * (-1.0 if np.linalg.det(world[:3, :3]) < 0.0 else 1.0)
-        camera = _camera(canvas.state, *size)
-        look = a - np.array(camera.position) if camera.perspective else np.array(camera.forward)
-        front = ((out * look).sum(axis=2) < 0.0).any(axis=1)
-        flat = np.column_stack((points, np.ones(len(points)))) @ screen_matrix(canvas.state, *size, np.eye(4)).T
-        ahead = flat[:, 2] > 1e-6
-        spots = flat[:, :2] / np.where(ahead, flat[:, 2], 1.0)[:, None]
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        faint = QColor(_SEAM)
-        faint.setAlpha(70)
-        for shown, pen in ((~front, QPen(faint, 1.5)), (front, QPen(_SEAM, 3.0))):
-            painter.setPen(pen)
-            for one, two in ends[shown & ahead[ends].all(axis=1)].tolist():
-                painter.drawLine(QPointF(*spots[one]), QPointF(*spots[two]))
-        painter.restore()
+        if obj is not None:
+            self._seam_lines.draw(painter, canvas, self.window.scene, obj, obj.mesh.seams, lambda: real_seams(obj.mesh), _SEAM)
 
     # -- the AO map ----------------------------------------------------------
 

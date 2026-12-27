@@ -5,10 +5,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from .creases import carried
 from .uv_unwrap import carried_seams, stitch
 
 MAP_NAME = "UVMap"
 _KEEP = frozenset({"set_uv_seams", "open_modifier", "change_stack", "stitch_uv_edge"})  # these bring the right seams themselves
+_BAKED = _KEEP | {"convert_to_editable_poly", "collapse_modifiers"}  # and these bring the right creases
 
 _BY_HAND = frozenset({"transform_uv_map", "transform_uv_faces", "set_uv_corner", "pack_uv_islands", "set_active_uv_map",
                       "create_planar_uv_map"})
@@ -136,15 +138,15 @@ def _active_uvs(mesh):
 
 
 def before_edit(scene) -> dict:
-    """What is needed to find the seams again after an edit, and to know whether an AO map still fits."""
+    """What is needed to find the seams and creases again after an edit, and to know whether an AO map still fits."""
     return {obj.id: (list(obj.mesh.vertices), list(obj.mesh.faces), list(obj.mesh.seams), obj.below, obj.ao_map,
-                     _active_uvs(obj.mesh))
-            for obj in scene.objects.values() if obj.mesh.seams or obj.ao_map}
+                     _active_uvs(obj.mesh), list(obj.mesh.creases))
+            for obj in scene.objects.values() if obj.mesh.seams or obj.mesh.creases or obj.ao_map}
 
 
 def after_edit(scene, operation_id: str, earlier: dict, preserved: bool = False) -> None:
     """``preserved``: Preserve UVs kept every picture in place, so an AO map still fits."""
-    for object_id, (points, faces, seams, below, ao_map, uvs) in earlier.items():
+    for object_id, (points, faces, seams, below, ao_map, uvs, creases) in earlier.items():
         obj = scene.objects.get(object_id)
         if obj is None:
             continue
@@ -152,6 +154,10 @@ def after_edit(scene, operation_id: str, earlier: dict, preserved: bool = False)
         if ao_map and obj.ao_map == ao_map and obj.below == below and operation_id != "set_ao_map" \
                 and not preserved and _active_uvs(mesh) != uvs:
             obj.ao_map = None  # its shadows would land in the wrong places
+        if creases and operation_id not in _BAKED and not (below == obj.below and mesh.faces == faces):
+            found = carried(points, faces, creases, mesh)
+            if found != mesh.creases:
+                mesh = obj.mesh = replace(mesh, creases=found)
         if operation_id in _KEEP or below == obj.below and mesh.faces == faces and mesh.seams == seams:
             continue
         found = carried_seams(points, faces, seams, mesh)

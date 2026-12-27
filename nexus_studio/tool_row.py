@@ -155,7 +155,7 @@ class ToolRow(QWidget):
                                    SelectPanel(window))
         layout.addWidget(self.select)
         self.pulls = {tool: button(label, f"{tip}. {todo}", lambda chosen=tool: window.drag_tools.toggle(chosen))
-                      for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS and tool not in MIRRORS and tool not in ("array", "ffd")}
+                      for tool, (label, _mode, tip, todo) in TOOLS.items() if tool not in DEFORMS and tool not in MIRRORS and tool not in ("array", "ffd", "slice")}
         self.deform = QToolButton()
         self.deform.setToolTip("Bend, Twist, Taper, Stretch or roughen the whole model. You can change or remove it later")
         self.deform.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -626,6 +626,8 @@ class ToolRow(QWidget):
         tools = self.window.drag_tools
         if tools.tool == "mirror":
             tools.mirror.change(axis=axis)
+        elif tools.tool == "slice":
+            tools.slicer.change(axis=axis)
         else:
             tools.symmetry.change(axis=axis)
         self.refresh()
@@ -644,6 +646,7 @@ class ToolRow(QWidget):
         tools = window.drag_tools
         mirroring = tools.tool == "mirror"
         item = tools.symmetry.item() if tools.tool == "symmetry" else None
+        cutting = tools.slicer.item() if tools.tool == "slice" else None
         self.mirror.setVisible(whole and not window.shape_drawing.active and (tools.tool is None or tools.tool in MIRRORS))
         self.mirror.setEnabled(chosen)
         self.mirror.setText("Symmetry" if item is not None else "Mirror")
@@ -653,7 +656,7 @@ class ToolRow(QWidget):
         for made in (self.mirror_copy, self.mirror_offset):
             made.setVisible(mirroring)
         self.mirror_cancel.setVisible(mirroring or tools.tool == "array")
-        self.mirror_axis.setVisible(mirroring or item is not None)
+        self.mirror_axis.setVisible(mirroring or item is not None or cutting is not None)
         self.mirror_flip.setVisible(item is not None)
         for made in self.mirror_axis.menu().actions():
             made.setVisible(mirroring or len(made.text()) == 1)
@@ -669,7 +672,9 @@ class ToolRow(QWidget):
         if item is not None:
             self.mirror_axis.setText(f"Axis: {item['parameters']['axis']}")
             self.mirror_flip.setChecked(item["parameters"]["flip"])
-        return mirroring or item is not None
+        if cutting is not None:
+            self.mirror_axis.setText(f"Axis: {cutting['parameters']['axis']}")
+        return mirroring or item is not None or cutting is not None
 
     def _close_line(self):
         pen = self.window.shape_drawing.pen

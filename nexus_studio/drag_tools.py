@@ -32,6 +32,7 @@ from .mesh_ops import _add, _area_normal, _cross, _dot3, _edge, _sub, _unit
 from .paint_tools import TIP as PAINT_TIP, PaintTool
 from .poly_tool_panels import TargetWeld
 from .poly_tools import connect_edges, edge_places, slide_room
+from .slice_tools import SLICE_TIP, SliceHandles
 from .shape_drawing import _START, _size, _travel_along
 from .splines import controls, curves, record
 from .sweeps import CUSTOM, measure, resized, sweep_places
@@ -82,6 +83,8 @@ TOOLS = {  # name -> (label, selection it works on, button tip, what to do)
                "Drag the Offset square to move the result. Done keeps it, Cancel takes it back."),
     "symmetry": ("Symmetry", "object", SYMMETRY_TIP,
                  "Drag the Mirror square to move the mirror. Then edit the points of one half; the other half follows."),
+    "slice": ("Slice", "object", SLICE_TIP,
+              "Drag the Slice square to move the sheet, and a Tilt square to lean it over. Slice Type is in the Modify tab."),
     "ffd": ("FFD", "object", FFD_TIP, "Drag a control point. Ctrl + click chooses more of them, and dragging over an empty "
                                       "spot chooses all points inside the box."),
     "array": ("Array", "object", ARRAY_TIP, "Drag the orange squares. Done keeps the copies, Cancel takes them back."),
@@ -94,7 +97,7 @@ _LOFT = {"place": "place", "loft_size": "scale", "loft_angle": "angle"}  # handl
 _KEPT = ("amount", "degrees", "size", "angle", "slide", *_LOFT)  # these start from the value they have
 _WORDS = {"extrude": "Extrude", "inset": "Inset", "height": "Height", "outline": "Outline", "chamfer": "Chamfer",
           "fillet": "Radius", "amount": "Extrude", "axis": "Axis", "degrees": "Degrees", "size": "Size", "angle": "Angle", "slide": "Slide",
-          "offset": "Offset", "plane": "Mirror",
+          "offset": "Offset", "plane": "Mirror", "slice": "Slice", "tilt": "Tilt",
           "place": "Place", "loft_size": "Size", "loft_angle": "Angle"}
 CLICKING = ("target", "cut", "swift", "create", "paint", "ffd")  # these have no handles of their own
 _ARROWS = ("extrude", "height", "amount")
@@ -122,6 +125,7 @@ class DragTools:
         self.ffd = FfdTool(window)
         self.mirror = MirrorTool(window)
         self.symmetry = SymmetryHandles(window)
+        self.slicer = SliceHandles(window)
         self.array = ArrayTool(window)
 
     @property
@@ -144,7 +148,7 @@ class DragTools:
             return obj is not None and (obj.spline is None) == (tool == "target")
         if tool in ("mirror", "array"):
             return bool(self.mirror.selected())
-        if tool in DEFORMS or tool in ("symmetry", "ffd"):
+        if tool in DEFORMS or tool in ("symmetry", "slice", "ffd"):
             return self.deforms.model() is not None
         return tool not in _FOR_LINES or self._line() is not None
 
@@ -167,6 +171,9 @@ class DragTools:
             return
         if wanted == "symmetry":
             self.start_symmetry()
+            return
+        if wanted == "slice":
+            self.start_slice()
             return
         if wanted == "ffd":
             self.start_ffd()
@@ -236,22 +243,29 @@ class DragTools:
 
     def start_symmetry(self, new: bool = False):
         """Show the mirror, and put Symmetry on the selected model when it has none yet."""
+        self._start_plane("symmetry", self.symmetry, new)
+
+    def start_slice(self, new: bool = False):
+        """Show the sheet, and put Slice on the selected model when it has none yet."""
+        self._start_plane("slice", self.slicer, new)
+
+    def _start_plane(self, tool: str, handles, new: bool):
         window = self.window
         if window.scene.selection_mode != "object":
             window.set_edit_level("object")
         self.set_tool(None)
         obj = self.deforms.model()
-        item = None if new else self.symmetry.item()
+        item = None if new else handles.item()
         if item is None or not item["enabled"]:
             wanted = {"object_id": window.scene.active_object_id, **({"new": True} if item is None else
                                                                      {"modifier_id": item["id"]})}
-            result = window._run("symmetry_object", wanted) if obj is not None else None
+            result = window._run(f"{tool}_object", wanted) if obj is not None else None
             if result is None:
                 return
             self.deforms.choose(result.details["modifier_id"])
         else:
             self.deforms.choose(item["id"])
-        self.set_tool("symmetry")
+        self.set_tool(tool)
 
     # -- Array ----------------------------------------------------------------
 
@@ -467,6 +481,7 @@ class DragTools:
             self.window.statusBar().showMessage(TOOLS[tool][3], 10000)
         self.window.deform_panel.refresh()
         self.window.symmetry_panel.refresh()
+        self.window.slice_panel.refresh()
         self.window.ffd_panel.refresh()
 
     def set_separate(self, on: bool):
@@ -482,6 +497,7 @@ class DragTools:
         if self.tool == "ffd":
             self.ffd.refresh()
         if (self.tool == "symmetry" and self.symmetry.item() is None
+                or self.tool == "slice" and self.slicer.item() is None
                 or self.tool == "ffd" and self.ffd.item() is None
                 or self.tool == "mirror" and self.mirror.finished()
                 or self.tool == "array" and self.array.finished()):
@@ -503,7 +519,7 @@ class DragTools:
         if self.tool == "mirror":
             made = self.mirror.state["made"] if self.mirror.state else []
             return self.window.scene.objects.get(made[0]) if made else None, [0]
-        if self.tool in DEFORMS or self.tool in ("symmetry", "ffd"):
+        if self.tool in DEFORMS or self.tool in ("symmetry", "slice", "ffd"):
             return self.deforms.model(), [0]
         scene = self.window.scene
         obj = scene.objects.get(scene.component_object_id)
@@ -523,6 +539,8 @@ class DragTools:
             return self.deforms.places(self.tool)
         if self.tool == "array":
             return self.array.places()
+        if self.tool == "slice":
+            return self.slicer.places()
         if self.tool in MIRRORS:
             return self.mirror.places() if self.tool == "mirror" else self.symmetry.places()
         points, faces = obj.mesh.vertices, obj.mesh.faces
@@ -639,6 +657,8 @@ class DragTools:
                     if length < 1e-6:
                         dx, dy, length = (1.0, 0.0, 1.0) if what.endswith("size") else (0.0, -1.0, 1.0)
                     spot = (middle[0][0] + least * dx / length, middle[0][1] + least * dy / length)
+            elif what.startswith("tilt") and found and math.dist(foot, found[0][1]) < 30.0:
+                continue  # seen end-on it would cover the Slice square
             elif what in ("chamfer", "fillet") and found:
                 continue  # one of the two sides is enough
             elif what in ("chamfer", "fillet") and _travel_along(canvas, world, along, QPointF(), QPointF(1, 1)) is None:
@@ -702,7 +722,7 @@ class DragTools:
             return True
         if self.tool == "array" and selection_target(scene, hit) in scene.selected_object_ids:
             return True
-        if self.tool in _FOR_LINES or self.tool in DEFORMS or self.tool in MIRRORS or self.tool == "array":
+        if self.tool in _FOR_LINES or self.tool in DEFORMS or self.tool in MIRRORS or self.tool in ("array", "slice"):
             if selection_target(scene, hit) != selection_target(scene, scene.active_object_id):
                 canvas._select_at(point)
             elif self.tool == "raise":
@@ -766,6 +786,8 @@ class DragTools:
             self.array.begin(self.drag, part)
         elif what == "plane":
             self.symmetry.begin(self.drag)
+        elif what in ("slice", "tilt"):
+            self.slicer.begin(self.drag, part)
         elif what == "offset":
             self.drag.update(value=self.mirror.offset, begin=self.mirror.offset)
             self.mirror.restore(self.drag)
@@ -790,6 +812,8 @@ class DragTools:
             return self.deforms.request(drag, value)
         if what == "plane":
             return self.symmetry.request(drag, value)
+        if what in ("slice", "tilt"):
+            return self.slicer.request(drag, value)
         if what == "amount":
             return ("extrude_spline", {**target, "amount": value}) if abs(value) >= LEAST else None
         if what == "degrees":
@@ -891,7 +915,7 @@ class DragTools:
             window._refresh_transform_preview()
             return
         value = self._place(point) if drag["what"] == "place" else drag["begin"] + self._amount(point)
-        if drag["what"] in ("degrees", "angle", "loft_angle"):
+        if drag["what"] in ("degrees", "angle", "loft_angle", "tilt"):
             step = window.angle_step.value() if window.angle_snap.isChecked() else 1.0
             value = round(value / step) * step
             if drag["what"] == "loft_angle":  # more than one turn twists the model further
@@ -902,6 +926,11 @@ class DragTools:
             value = min(1.0, max(-1.0, value))
         elif window.snap_toggle.isChecked() and not self._in_percent() and drag["what"] != "place":
             value = window.snapping.step(value)
+        if drag["what"] in ("slice", "tilt"):
+            drag["value"] = self.slicer.value(drag, value)
+            self.slicer.preview(drag, drag["value"])
+            window._refresh_transform_preview()
+            return
         if drag["what"] in ("offset", "plane"):
             owner = self.mirror if drag["what"] == "offset" else self.symmetry
             drag["value"] = value if drag["what"] == "offset" else self.symmetry.value(drag, value)
@@ -1070,6 +1099,8 @@ class DragTools:
             return f"Place {drag['value']:.0f}%"
         if drag["what"] in ("angle", "loft_angle"):
             return f"Angle {drag['value']:.0f}\u00b0"
+        if drag["what"] == "tilt":
+            return f"Tilt {drag['value']:.0f}\u00b0"
         if drag["what"] == "slide":
             return f"Slide {100.0 * drag['value']:.0f}"
         if self._in_percent():
@@ -1098,6 +1129,8 @@ class DragTools:
             self.deforms.draw(painter, canvas, self.tool, _COLOR)
         if self.tool == "symmetry":
             self.symmetry.draw(painter, canvas)
+        if self.tool == "slice":
+            self.slicer.draw(painter, canvas)
         if self.tool == "mirror":
             self.mirror.draw(painter, canvas, drag["value"] if drag else None)
         if self.tool == "array":
@@ -1131,7 +1164,7 @@ class DragTools:
             pill(painter, QPointF(tip.x() + 14, tip.y() - 10),
                  f"Shape {int(what[6:]) + 1}" if what.startswith("place:") else
                  self.array.label(what) if what.startswith("array:") else
-                 DEFORM_WORDS[what[7:]] if what.startswith("deform:") else _WORDS[what])
+                 DEFORM_WORDS[what[7:]] if what.startswith("deform:") else _WORDS[what.partition(":")[0]])
 
     @staticmethod
     def cursor():

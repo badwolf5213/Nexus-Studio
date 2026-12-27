@@ -110,6 +110,8 @@ from .uv_editor_window import UvEditorPanel, help_for
 from .lod_tools import LodPanel, LodTools
 from .optimize import OPTIMIZE
 from .optimize_tools import OPTIMIZE_TIP, OptimizePanel, patiently
+from .slice_tools import SLICE_TIP, SlicePanel
+from .crease_tools import CreaseTools
 from .check_tools import CHECK_TIP, CheckPanel, CheckTools
 from .upload_models import companions, refusal as upload_refusal
 from . import uv_page
@@ -686,6 +688,7 @@ class ViewportCanvas(QOpenGLWidget):
             painter.setPen(QPen(self._view_color(67, 210, 194), 1, Qt.PenStyle.DashLine))
             painter.setBrush(QColor(54, 191, 178, 42))
             painter.drawRect(rectangle)
+        self.window.crease_tools.draw(painter, self)
         self.window.uv_tools.draw(painter, self)
         self._edit_gizmos.draw(painter)
 
@@ -1495,6 +1498,7 @@ class NexusMainWindow(QMainWindow):
         self.drag_tools = DragTools(self)
         self.poly_tools = PolyTools(self)
         self.part_tools = PartTools(self)
+        self.crease_tools = CreaseTools(self)
         self.uv_tools = UvTools(self)
         self.uvw_tools = UvwTools(self)
         self.checker_view = CheckerView(self)
@@ -3879,14 +3883,15 @@ class NexusMainWindow(QMainWindow):
         self.roof_panel.refresh()
         self.deform_panel.refresh()
         self.symmetry_panel.refresh()
+        self.slice_panel.refresh()
         self.ffd_panel.refresh()
         self.optimize_panel.refresh()
         self.modifier_form.setRowVisible(self.edit_poly_note, chosen is not None and chosen["type"] == "edit_poly")
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
-        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "wall", "railing", "roof", "symmetry", "ffd", "optimize", *DEFORMS))  # these work at once
+        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "wall", "railing", "roof", "symmetry", "ffd", "optimize", "slice", *DEFORMS))  # these work at once
         self.modify_boxes.refresh()
-        if self.drag_tools.tool in (*DEFORMS, "symmetry", "ffd"):  # another one of the same kind may be chosen now
+        if self.drag_tools.tool in (*DEFORMS, "symmetry", "slice", "ffd"):  # another one of the same kind may be chosen now
             self._refresh_tool_row()
         if modifier is None:
             return
@@ -3987,6 +3992,9 @@ class NexusMainWindow(QMainWindow):
             return
         if kind == "symmetry":
             self.drag_tools.start_symmetry(new=True)
+            return
+        if kind == "slice":
+            self.drag_tools.start_slice(new=True)
             return
         if kind == "ffd":
             self.drag_tools.start_ffd(new=True)
@@ -4102,7 +4110,7 @@ class NexusMainWindow(QMainWindow):
         self.modifier_type.setMaxVisibleItems(24)
         self.modifier_type.addItem("Modifier List", None)
         for label, value in (("Edit Poly", "edit_poly"), ("Mirror", "mirror"), ("Symmetry", "symmetry"), ("Bevel", "bevel"),
-                             ("Shell", "shell"), ("Subdivision", "subdivision"), ("Optimize", "optimize"),
+                             ("Shell", "shell"), ("Subdivision", "subdivision"), ("Optimize", "optimize"), ("Slice", "slice"),
                              *((label, kind) for kind, label in DEFORM_NAMES.items()), ("FFD (cage)", "ffd"),
                              ("Extrude (lines)", "extrude"),
                              ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep"),
@@ -4211,6 +4219,8 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.ffd_panel)
         self.optimize_panel = OptimizePanel(self)
         modifier_form.addRow(self.optimize_panel)
+        self.slice_panel = SlicePanel(self)
+        modifier_form.addRow(self.slice_panel)
         self.edit_poly_note = QLabel("Choose Vertex, Edge or Polygon and change the model with any tool. The modifiers below "
                                      "stay, and your edits follow when you change them.")
         self.edit_poly_note.setWordWrap(True)
@@ -4218,7 +4228,7 @@ class NexusMainWindow(QMainWindow):
         self.modifier_form = modifier_form
         kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
                  ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), ("wall",), ("railing",), ("roof",), tuple(DEFORMS),
-                 ("symmetry",), ("ffd",), ("optimize",))
+                 ("symmetry",), ("ffd",), ("optimize",), ("slice",))
         self.modifier_rows = tuple(enumerate(kinds))
         apply_modifier = QPushButton("Apply Modifier Settings")
         apply_modifier.clicked.connect(self.apply_modifier_parameters)
@@ -11247,6 +11257,7 @@ class NexusMainWindow(QMainWindow):
         for size, label in CAGES.items():
             deform.addAction(label, lambda chosen=size: self._ffd(object_id, chosen))
         menu.addAction("Symmetry", lambda: self._line_tool(object_id, "symmetry"))
+        menu.addAction("Slice", lambda: self._line_tool(object_id, "slice")).setToolTip(SLICE_TIP)
         menu.addAction("Optimize", lambda: self.optimize_object(object_id)).setToolTip(OPTIMIZE_TIP)
 
     def optimize_object(self, object_id: str):

@@ -61,6 +61,29 @@ In the **Modify** tab, under **Edit Geometry**:
 - **Detach:** splits the selected polygons off.
 - **Separate Pieces:** makes every loose piece its own object.
 
+## Cut a model with a flat sheet
+
+**Slice** cuts straight through a whole model, for example to halve a wall or to add a line of edges for a window.
+
+1. Select your model. In the **Modify** tab, choose **Slice** in the **Modifier List**. You can also right-click the model and choose **Slice**.
+2. Drag the orange **Slice** square to move the sheet. Drag a **Tilt** square to lean it over. **Axis** in the row above the views turns it to face another way.
+3. In the **Modify** tab, choose the **Slice Type**:
+   - **Refine Mesh** only adds edges where the sheet goes through.
+   - **Split Mesh** cuts the model into two halves.
+   - **Remove Top** and **Remove Bottom** take one side away.
+
+**Cap** closes the model where it was cut. Your model stays whole underneath, so you can move the sheet again later. To make the cut permanent, choose **Collapse > Collapse All**.
+
+## Keep edges sharp when a model is rounded
+
+**Subdivision** rounds everything. **Crease** keeps the edges you choose sharp, such as the rim of a cup.
+
+1. In the **Modify** tab, click **Edge** and select the edges in a view.
+2. Under **Edit Edges**, drag the **Crease** slider. 0% is round and 100% is fully sharp. Creased edges turn blue.
+3. Click **Object** to see the rounded model. If it is not round yet, add **Subdivision** from the **Modifier List**.
+
+You can also right-click selected edges and choose **Crease** or **Remove Crease**. **Select Creased** finds them all again.
+
 ## Use fewer polygons
 
 Fewer polygons usually mean a lower land impact. **Optimize** takes out the ones you will miss least:
