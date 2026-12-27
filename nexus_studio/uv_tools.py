@@ -332,7 +332,7 @@ class UvTools(QObject):
                 or window._viewer_morph_reference_preview is not None):
             return None
         there = (window.scene.selection_mode == "edge" or window.command_tabs.currentWidget() is window.uv_material_scroll
-                 or window.uv_dock.isVisible())
+                 or window.uv_window.isVisible())
         return obj if there else None
 
     def draw(self, painter, canvas):

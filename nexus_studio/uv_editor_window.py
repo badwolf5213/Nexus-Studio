@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""The UV Editor around its drawing area, laid out like the Edit UVWs window of 3ds Max.
+"""The UV Editor, a window of its own laid out like the Edit UVWs window of 3ds Max.
 
 Tools and the picture are above the map, Vertex, Edge, Polygon and Element below it, and the boxes
 with everything else beside it.
@@ -8,7 +8,8 @@ with everything else beside it.
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QByteArray, QSignalBlocker, Qt, Signal
+from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
     QSizePolicy, QVBoxLayout, QWidget,
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (
 from . import uv_edit
 from .panel_widgets import CollapsibleSection
 from .uv_editor_canvas import UVEditorCanvas
+from .uv_page import unwrap_sections
 from .uv_tools import _button, _column
 
 _TOOLS = (("Freeform", "freeform", "All in one frame: drag inside it to move, a square to resize, a round knob to turn.\n"
@@ -28,6 +30,75 @@ _HELP = {"freeform": "Drag inside the frame to move, a square to resize, a round
          "move": "Drag the selection, or one arrow to move it straight", "rotate": "Drag the ring to turn the selection",
          "scale": "Drag the middle to resize evenly, or one arm to stretch",
          "stitch": "Click an orange edge to join the two pieces that share it"}
+
+
+_PLACE = "standalone/uv_window_geometry"
+
+
+class UvEditorWindow(QWidget):
+    """Stays in front of Nexus, and can be made larger, put away or moved to another screen."""
+
+    shown = Signal()  # opened or closed
+
+    def __init__(self, window):
+        super().__init__(window, Qt.WindowType.Window | Qt.WindowType.WindowMinMaxButtonsHint | Qt.WindowType.WindowCloseButtonHint)
+        self.window_, self._placed = window, False
+        self.setWindowTitle("UV Editor")
+        self.setWindowIcon(window.windowIcon())
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        rows = QVBoxLayout(self)
+        rows.setContentsMargins(0, 0, 0, 0)
+        self.panel = UvEditorPanel(window)
+        rows.addWidget(self.panel)
+        for key, action in (("Ctrl+Z", window.undo), ("Ctrl+Shift+Z", window.redo), ("Ctrl+Y", window.redo),
+                            ("Ctrl+S", window.save_project)):  # keys of the main window do not reach this one
+            QShortcut(QKeySequence(key), self).activated.connect(action)
+        self.toggle = QAction("UV Editor", window)
+        self.toggle.setCheckable(True)
+        self.toggle.triggered.connect(lambda on: window.open_uv_editor() if on else self.close())
+
+    def open(self):
+        if not self._placed:
+            self._placed = True
+            saved = self.window_.settings.value(_PLACE)
+            if not (isinstance(saved, QByteArray) and saved and self.restoreGeometry(saved)):
+                self.start_place()
+        if self.isMinimized():
+            self.showNormal()
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def start_place(self):
+        """Large enough to work in, in the middle of Nexus."""
+        screen = self.window_.screen().availableGeometry()
+        self.resize(min(1150, screen.width() * 9 // 10), min(820, screen.height() * 8 // 10))
+        frame = self.frameGeometry()
+        frame.moveCenter(self.window_.frameGeometry().center())
+        self.move(max(screen.left(), min(frame.left(), screen.right() - frame.width())),
+                  max(screen.top() + 30, min(frame.top(), screen.bottom() - frame.height())))
+
+    def forget_place(self):
+        self.window_.settings.remove(_PLACE)
+        self._placed = False
+        self.close()
+
+    def save_place(self):
+        if self._placed:
+            self.window_.settings.setValue(_PLACE, self.saveGeometry())
+
+    def showEvent(self, event):  # noqa: N802
+        super().showEvent(event)
+        self._told()
+
+    def hideEvent(self, event):  # noqa: N802
+        super().hideEvent(event)
+        self.save_place()
+        self._told()
+
+    def _told(self):
+        self.toggle.setChecked(not self.isHidden())
+        self.shown.emit()
 
 
 class UvEditorPanel(QWidget):
@@ -158,6 +229,8 @@ class UvEditorPanel(QWidget):
         window.uv_allow_rotation.setChecked(True)
         window.uv_allow_rotation.setToolTip("Pack may turn pieces a quarter when they fit better")
         self.selected_only += [self.across, self.upright, *self.turns, self.break_off, self.weld, *self.mirrors]
+        for title, content, opened in unwrap_sections(self.window):
+            layout.addWidget(CollapsibleSection(title, content, expanded=opened))
         for title, made in (("Quick Transform", (self.across, self.upright, self.to_edge, tuple(self.turns))),
                             ("Reshape Elements", (self.straight, self.relax)), ("Stitch and Weld", (self.stitch, self.weld)),
                             ("Explode", (self.break_off,)),
@@ -295,8 +368,8 @@ class UvEditorPanel(QWidget):
 
     def _hidden(self) -> bool:
         """While the window is closed, its map is not worked out."""
-        dock = getattr(self.window, "uv_dock", None)
-        return dock is None or dock.isHidden()
+        opened = getattr(self.window, "uv_window", None)
+        return opened is None or opened.isHidden()
 
 
 def help_for(tool: str) -> str:

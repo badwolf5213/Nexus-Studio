@@ -18,6 +18,7 @@ from .avatar_rig import CLASSIC_JOINTS, CLASSIC_PROFILE_ID, MAX_CLASSIC_JOINTS
 from .avatar_shape import REFERENCE_ID as AVATAR_SHAPE_REFERENCE_ID
 from .avatar_shape import evaluate_parameter_drivers, parameter_map, parameter_catalog
 from .groups import surfaces_of
+from .main_prim import main_first, main_of, upload_names
 from .scene import Scene, SceneError, SceneObject
 from .rigging import SkinBinding
 from .smoothing import mesh_corner_normals
@@ -838,7 +839,7 @@ def export_collada(
     if target_profile not in EXPORT_PROFILES:
         raise ColladaExportError(f"Unknown rigged COLLADA target profile: {target_profile!r}")
     objects = []
-    for object_id in surfaces_of(scene, selected):
+    for object_id in main_first(scene, surfaces_of(scene, selected)):
         if not isinstance(object_id, str) or object_id not in scene.objects:
             raise ColladaExportError(f"Unknown scene object: {object_id}")
         source_obj = scene.objects[object_id]
@@ -873,6 +874,9 @@ def export_collada(
         objects.append(obj)
     if not objects:
         raise ColladaExportError("Lines and empty groups have no surface to export")
+    # Before anything is baked: a viewer builds the linked object from these names, see main_prim.py.
+    part_names = upload_names([_collada_name(obj.name.strip() or f"Object {index + 1}") for index, obj in enumerate(objects)],
+                              main_of(scene, [obj.id for obj in objects]) is not None)
     # An explicitly reviewed, untouched imported skin controller can be
     # preserved byte-for-byte. This avoids re-authoring a valid source
     # controller from incomplete scene-level bind context. Any edit, pose,
@@ -1080,7 +1084,7 @@ def export_collada(
                 mesh.validate()
                 label = obj.name.strip() or f"Object {index + 1}"
                 geometry_id = f"geometry-{index}"
-                stream.write(f'<geometry id="{geometry_id}" name="{_collada_name(label)}"><mesh>')
+                stream.write(f'<geometry id="{geometry_id}" name="{part_names[index]}"><mesh>')
                 stream.write(f'<source id="positions-{index}"><float_array id="positions-array-{index}" count="{len(mesh.vertices) * 3}">')
                 transfer_context = transfer_export_contexts.get(obj.id)
                 matrix = transfer_context[0] if transfer_context is not None else world_matrices[obj.id]
@@ -1259,11 +1263,11 @@ def export_collada(
                 label = obj.name.strip() or f"Object {index + 1}"
                 rig_data = rig_by_object.get(obj.id)
                 if rig_data is None:
-                    stream.write(f'<node id="node-{index}" name="{_collada_name(label)}"><instance_geometry url="#geometry-{index}">')
+                    stream.write(f'<node id="node-{index}" name="{part_names[index]}"><instance_geometry url="#geometry-{index}">')
                 else:
                     rig_entry, _binding, _palette, _palette_index = rig_data
                     root_bone = next(bone for bone in rig_entry["rig"].bones if bone.parent_id is None)
-                    stream.write(f'<node id="node-{index}" name="{_collada_name(label)}"><instance_controller url="#controller-{index}">')
+                    stream.write(f'<node id="node-{index}" name="{part_names[index]}"><instance_controller url="#controller-{index}">')
                     required_roots = [bone for bone in rig_entry["rig"].bones
                                       if bone.parent_id is None and bone.id in rig_entry["required_ids"]]
                     for skeleton_root in required_roots or [root_bone]:

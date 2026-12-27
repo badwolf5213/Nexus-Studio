@@ -72,7 +72,7 @@ class CommandColumnTests(unittest.TestCase):
 
     def test_special_features_are_in_nexus_and_avatar_keeps_its_tab(self):
         sections = self.window._command_sections()
-        self.assertEqual(["Live Mesh", "LOD and Physics", "Cloth"], [key[6:] for key in sections if key.startswith("Nexus/")])
+        self.assertEqual(["Live Mesh", "Main Prim", "LOD and Physics", "Cloth"], [key[6:] for key in sections if key.startswith("Nexus/")])
         self.assertEqual(11, len([key for key in sections if key.startswith("Avatar/")]))
         self.assertTrue(self.window.nexus_scroll.isAncestorOf(self.window.live_mesh_start_button))
 

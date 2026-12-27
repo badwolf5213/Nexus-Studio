@@ -22,6 +22,7 @@ from .collada_export import ColladaExportError, _texture_extension
 from .fbx_file import FbxError, Long, Node
 from .fbx_import import FRAME_RATES, MAX_FRAMES, TICKS, _pure_turns, _turned
 from .groups import surfaces_of
+from .main_prim import main_first
 from .live_mesh import LiveMeshError, _triangulate_face
 from .scene import Scene
 from .smoothing import mesh_corner_normals
@@ -467,7 +468,7 @@ def export_fbx(path: str | os.PathLike[str], scene: Scene, object_ids: tuple[str
     selected = tuple(scene.objects) if object_ids is None else tuple(object_ids)
     if len(set(selected)) != len(selected) or any(item not in scene.objects for item in selected):
         raise FbxError("Select the objects to export")
-    ids = surfaces_of(scene, selected)
+    ids = main_first(scene, surfaces_of(scene, selected))
     ids = [item for item in ids if scene.objects[item].shown_mesh().faces]
     if not ids:
         raise FbxError("Lines and empty groups have no surface to export")

@@ -27,9 +27,10 @@ Drag the orange frame on the model to move, turn or resize the picture. **Fit** 
 
 For clothing, or to paint a texture yourself, the model has to be laid out flat.
 
-1. Click **Auto Unwrap** for a quick result, or choose where to cut: click **Pick Edges**, select edges, click **Mark Seam**, then **Unwrap with Seams**.
-2. Click **Open UV Editor…** to move, turn and size the pieces.
-3. **Relax** takes out stretching, and **Stitch** joins two pieces.
+1. Click **Open UV Editor…**. It is a window of its own: move it beside Nexus or to another screen.
+2. Click **Auto Unwrap** for a quick result, or choose where to cut: click **Pick Edges**, select edges in a view, click **Mark Seam**, then **Unwrap with Seams**.
+3. Move, turn and size the pieces in the window.
+4. **Relax** takes out stretching, and **Stitch** joins two pieces.
 
 ## Shadows and light in the picture
 

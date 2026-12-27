@@ -31,6 +31,16 @@ First [check your model](Editing-Models.md#check-and-repair-a-model) for holes a
 4. Click **Export for Upload…** and choose a folder.
 5. In your Viewer, upload the model and pick the files Nexus made for each level.
 
+### Choose the main prim
+
+When you upload several parts together, they become one linked object, and one part is its main (root) prim. For a house that is usually the floor.
+
+1. Select only the floor.
+2. Open the **Nexus** tab and click **Make Main Prim**. Or click the floor with the right mouse button and choose it there. The Scene Explorer shows **[Main]** behind its name.
+3. Select all parts and export them as COLLADA.
+
+You choose it once; it is saved with your project. Every group can have its own. Without a choice, a part that all others are linked to in Nexus is used. In the file, the name of the main prim may start with **A-**, because Firestorm goes by the names.
+
 Nexus does not upload anything itself. Your Viewer and grid decide the final land impact and cost.
 
 ## Live Mesh

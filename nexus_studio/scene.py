@@ -1904,6 +1904,7 @@ class SceneObject:
     ao_map: str | None = None  # the picture made by AO Map, see ao_bake.py
     uvw_map: dict[str, Any] | None = None  # the frame its picture was laid on with, see uvw_map.py
     upload: dict[str, Any] | None = None  # how to make its LOD models and physics shape, see upload_models.py
+    main_prim: bool = False  # the root when its group is uploaded, see main_prim.py
     # Width, depth and height of the hole a door or window cuts into its wall, see walls.py. It stays
     # when the door is edited by hand, so the hole does too.
     opening: list[float] | None = None
@@ -1991,6 +1992,8 @@ class SceneObject:
             wrong = upload_problem(self.upload)
             if wrong:
                 raise SceneError(wrong)
+        if type(self.main_prim) is not bool:
+            raise SceneError("Main prim must be on or off")
         if self.opening is not None and (not isinstance(self.opening, list)
                                          or min(_vector(self.opening, 3, "Door or window size")) <= 0.0):
             raise SceneError("A door or window needs a size")
@@ -2092,6 +2095,7 @@ class SceneObject:
             **({"ao_map": self.ao_map} if self.ao_map is not None else {}),
             **({"uvw_map": copy.deepcopy(self.uvw_map)} if self.uvw_map is not None else {}),
             **({"upload": dict(self.upload)} if self.upload is not None else {}),
+            **({"main_prim": True} if self.main_prim else {}),
             **({"opening": list(self.opening)} if self.opening is not None else {}),
             **({"light": copy.deepcopy(self.light)} if self.light is not None else {}),
             **({"painted_light": copy.deepcopy(self.painted_light)} if self.painted_light is not None else {}),
@@ -2131,6 +2135,7 @@ class SceneObject:
             ao_map=data.get("ao_map"),
             uvw_map=copy.deepcopy(data.get("uvw_map")),
             upload=data.get("upload"),
+            main_prim=data.get("main_prim", False),
             opening=(list(data["opening"]) if isinstance(data.get("opening"), (list, tuple)) else data.get("opening")),
             light=copy.deepcopy(data.get("light")),
             painted_light=copy.deepcopy(data.get("painted_light")),

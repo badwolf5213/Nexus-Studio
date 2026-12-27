@@ -217,11 +217,17 @@ def _material_box(window) -> QWidget:
 def _unwrap_box(window) -> QWidget:
     box = QWidget()
     layout = _column(box)
-    editor = _button("Open UV Editor…", "See the model laid flat, and move, turn and size its pieces", window.open_uv_editor)
+    editor = _button("Open UV Editor…", "Opens a window of its own, with everything to unwrap the model and to move,\n"
+                     "turn and size its pieces. You can put it on another screen", window.open_uv_editor)
     editor.setMinimumHeight(34)
     layout.addWidget(editor)
-    layout.addWidget(UnwrapPanel(window.uv_tools))
+    return box
 
+
+def unwrap_sections(window) -> list:
+    """The boxes that start the side of the UV Editor window: (title, content, open)."""
+    unwrap = QWidget()
+    _column(unwrap).addWidget(UnwrapPanel(window.uv_tools))
     more = QWidget()
     inner = _column(more)
     window.uv_info = QLabel()
@@ -244,8 +250,7 @@ def _unwrap_box(window) -> QWidget:
     _buttons(inner, 1, ("Apply to Whole Map", "Scale, turn and shift the whole UV map by these numbers", window.apply_uv_transform),
              ("Apply to Selected Polygons", "Scale, turn and shift only the selected polygons in the UV map",
               window.apply_selected_uv_transform))
-    layout.addWidget(CollapsibleSection("Maps and Exact Numbers", more))
-    return box
+    return [("Unwrap", unwrap, True), ("Maps and Exact Numbers", more, False)]
 
 
 def _extras_box(window) -> QWidget:

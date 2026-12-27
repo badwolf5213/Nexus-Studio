@@ -21,7 +21,7 @@ import zlib
 from .preserve_uvs import preserved
 from .scene import Material, MeshData, Scene, SceneError
 from .rigging import Skeleton
-from . import arrays, clipboard, creases, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, mesh_check, mirrors, poly_tools, railings, reference_pictures, roofs, slicing, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
+from . import arrays, clipboard, creases, cuts, deforms, doors_windows, edit_levels, ffd, groups, joining, layers, lights, line_corners, line_cuts, line_models, line_welds, lofts, loops, main_prim, mesh_check, mirrors, poly_tools, railings, reference_pictures, roofs, slicing, splines, sweeps, symmetry, upload_models, uv_layouts, uvw_map, walls
 from .viewport_render import object_world_matrix, rotate_object_world, scene_bounds, translate_object_world
 
 
@@ -1943,6 +1943,10 @@ class OperationEngine:
             upload_models.set_upload(scene, args["object_ids"], args["settings"])
             return (), {"object_ids": list(args["object_ids"])}
 
+        def set_main_prim(scene: Scene, args: Mapping[str, Any]):
+            main_prim.set_main(scene, args["object_id"], args["on"])
+            return (), {"object_id": args["object_id"]}
+
         def set_active_object(scene: Scene, args: Mapping[str, Any]):
             scene.set_active(args["object_id"])
             return (), {"active_object_id": args["object_id"]}
@@ -2600,6 +2604,7 @@ class OperationEngine:
             ("paint_light", {"object_id", "asset_id"}, {"uv_faces"}, paint_light, ("object_id",)),
             ("remove_painted_light", {"object_id"}, set(), remove_painted_light, ("object_id",)),
             ("set_upload_models", {"object_ids", "settings"}, set(), set_upload_models, ("object_ids",)),
+            ("set_main_prim", {"object_id", "on"}, set(), set_main_prim, ("object_id",)),
             ("set_active_object", {"object_id"}, set(), set_active_object, ()),
             ("select_objects", {"object_ids", "active_object_id"}, set(), select_objects, ()),
             ("select_components", {"object_id", "mode", "indices"}, set(), select_components, ()),

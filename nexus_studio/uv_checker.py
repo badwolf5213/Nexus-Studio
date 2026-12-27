@@ -50,7 +50,7 @@ class CheckerView:
     @property
     def on(self) -> bool:
         window = self.window
-        return (hasattr(window, "uv_dock") and not window.uv_dock.isHidden() and window.uv_show_diffuse.isChecked()
+        return (hasattr(window, "uv_window") and not window.uv_window.isHidden() and window.uv_show_diffuse.isChecked()
                 and window.uv_map_role.currentData() == "checker")
 
     def shown_scene(self, scene):

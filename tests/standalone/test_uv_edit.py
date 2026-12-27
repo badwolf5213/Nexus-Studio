@@ -311,7 +311,7 @@ class WindowTests(unittest.TestCase):
         window.refresh_scene()
         self.assertEqual("checker", window.uv_map_role.currentData())
         self.assertEqual((before, assets), (window.scene.to_dict(), window._project_assets))
-        window.uv_dock.hide()
+        window.uv_window.close()
         self.assertIsNone(window._drawn_scene().objects[self.item].material_id)
 
     def test_drawing_with_every_tool_and_level(self):

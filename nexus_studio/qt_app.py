@@ -108,7 +108,8 @@ from .soft_selection import (
 from .view_rotation_controls import ViewRotationControls
 from . import command_column
 from .uv_checker import CHECKER, CheckerView, checker_picture
-from .uv_editor_window import UvEditorPanel, help_for
+from .main_prim_panel import MainPrimPanel, TIP as MAIN_TIP
+from .uv_editor_window import UvEditorWindow, help_for
 from .lod_tools import LodPanel, LodTools
 from .optimize import OPTIMIZE
 from .optimize_tools import OPTIMIZE_TIP, OptimizePanel, patiently
@@ -3565,11 +3566,8 @@ class NexusMainWindow(QMainWindow):
         return scroll
 
     def _build_uv_editor(self):
-        panel = UvEditorPanel(self)
-        self.uv_dock = self._dock("UV Editor", panel, Qt.DockWidgetArea.BottomDockWidgetArea)
-        self.uv_dock.setMinimumHeight(220)
-        self.uv_dock.hide()
-        self.uv_dock.visibilityChanged.connect(lambda _visible: self._uv_editor_shown())
+        self.uv_window = UvEditorWindow(self)
+        self.uv_window.shown.connect(self._uv_editor_shown)
 
     @staticmethod
     def _page_layout(title: str):
@@ -8689,6 +8687,8 @@ class NexusMainWindow(QMainWindow):
             live_mesh_buttons.addWidget(button)
         live_mesh_layout.addLayout(live_mesh_buttons)
         layout.addWidget(CollapsibleSection.from_group(live_mesh_group, expanded=True))
+        self.main_prim_panel = MainPrimPanel(self)
+        layout.addWidget(CollapsibleSection("Main Prim", self.main_prim_panel, expanded=True))
         layout.addWidget(CollapsibleSection("LOD and Physics", LodPanel(self.lod_tools), expanded=True))
         layout.addWidget(CollapsibleSection("Cloth", self.cloth_box))
         layout.addStretch(1)
@@ -9475,6 +9475,7 @@ class NexusMainWindow(QMainWindow):
         for dock in self._docks.values():
             if dock not in (self.command_dock, self.nexus_dock):
                 view_menu.addAction(dock.toggleViewAction())
+        view_menu.addAction(self.uv_window.toggle)
         view_menu.addSeparator()
         reset_workspace = view_menu.addAction("Reset Workspace")
         reset_workspace.setToolTip("Restore the default panel arrangement and a usable window size")
@@ -9693,6 +9694,7 @@ class NexusMainWindow(QMainWindow):
 
     def reset_workspace(self):
         self.restoreState(self._default_workspace_state, 1)
+        self.uv_window.forget_place()
         self.resize(1500, 940)
         self._ensure_window_visible()
         self._schedule_session_save()
@@ -10645,6 +10647,8 @@ class NexusMainWindow(QMainWindow):
             label = obj.name if not obj.group else f"[{obj.name}]" + (" (open)" if obj.group == "open" else "")
             if obj.light is not None and not obj.light["on"]:
                 label += "  (off)"
+            if obj.main_prim:
+                label += "  [Main]"
             if obj.id in self.scene.protected_components:
                 label += "  [Protected]"
             if obj.id in frozen:
@@ -10706,6 +10710,7 @@ class NexusMainWindow(QMainWindow):
         self._sync_display_controls()
         self._refresh_uv_controls(active)
         self.lod_tools.refresh()
+        self.main_prim_panel.refresh()
         self.check_tools.refresh()
         self._refresh_material_controls(active)
         self._refresh_selection_set_controls()
@@ -11359,6 +11364,10 @@ class NexusMainWindow(QMainWindow):
         menu.addSeparator()
         self.select_tools.fill_object_menu(menu, object_id)
         menu.addAction("Check Model", self.check_tools.open).setToolTip(CHECK_TIP)
+        obj = self.scene.objects[object_id]
+        if surfaces_of(self.scene, [object_id]) == [object_id]:
+            menu.addAction("Clear Main Prim" if obj.main_prim else "Make Main Prim",
+                           lambda: self.main_prim_panel.set(not obj.main_prim, object_id)).setToolTip(MAIN_TIP)
         menu.addSeparator()
         menu.addAction("Hide Object", lambda: self._run("set_objects_hidden", {
             "object_ids": [object_id], "hidden": True,
@@ -11494,12 +11503,11 @@ class NexusMainWindow(QMainWindow):
         self._uv_editor_shown()
 
     def open_uv_editor(self):
-        self.uv_dock.show()
-        self.uv_dock.raise_()
+        self.uv_window.open()
         self._uv_editor_shown()
 
     def _uv_editor_shown(self):
-        if self.uv_dock.isHidden():
+        if self.uv_window.isHidden():
             self.uv_canvas.cancel()
         self.uv_canvas.panel.refresh()
         self.uv_canvas.update()
@@ -13507,6 +13515,7 @@ class NexusMainWindow(QMainWindow):
                 if event_to_stop is not None:
                     event_to_stop.set()
             self.openrouter_panel.cancel()
+            self.uv_window.close()
             self._release_gpu_shared_buffers()
             event.accept()
         else:
