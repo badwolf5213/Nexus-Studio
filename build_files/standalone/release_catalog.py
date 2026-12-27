@@ -72,7 +72,8 @@ def check_trusted(key: Ed25519PrivateKey, sources: Path) -> None:
         raise ReleaseError("The address of the list of versions is missing in update-sources.json.")
 
 
-def signed_list(package: Path, version: str, commit: str, notes: str, key: Ed25519PrivateKey) -> bytes:
+def signed_list(package: Path, version: str, commit: str, notes: str, key: Ed25519PrivateKey,
+                setup: Path | None = None) -> bytes:
     """The list names only the newest version, because Nexus never offers another one."""
     with zipfile.ZipFile(package) as archive:
         name = next(name for name in archive.namelist() if name.endswith("/nexus-build-info.json"))
@@ -81,9 +82,10 @@ def signed_list(package: Path, version: str, commit: str, notes: str, key: Ed255
     payload = json.dumps({"schema": 1, "product": "nexus-studio", "releases": [{
         "tag": tag, "published_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "source_revision": commit, "notes": notes, "artifacts": [{
-            "os": "windows", "architecture": "x86_64", "package_type": "zip",
-            "edition": "safe-graphics" if safe else "standard", "path": f"{DOWNLOADS}/{tag}/{package.name}",
-            "size": package.stat().st_size, "sha256": digest(package)}]}]},
+            "os": "windows", "architecture": "x86_64", "package_type": kind,
+            "edition": "safe-graphics" if safe else "standard", "path": f"{DOWNLOADS}/{tag}/{file.name}",
+            "size": file.stat().st_size, "sha256": digest(file)}
+            for kind, file in (("zip", package), ("setup", setup)) if file is not None]}]},
         sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return json.dumps({"payload": payload, "signature": key.sign(payload.encode("utf-8")).hex()},
                       ensure_ascii=False).encode("utf-8")
@@ -106,8 +108,9 @@ def main(arguments=None, sources: Path = SOURCES) -> int:
         if options.check:
             return github_release.main(["--check"])
         version = source_version(ROOT)
-        (package, _sums), commit = read_build(options.folder, version)
-        data = signed_list(package, version, commit, os.environ.get("WHATS_NEW", "").strip(), key)
+        (package, *setup, _sums), commit = read_build(options.folder, version)
+        data = signed_list(package, version, commit, os.environ.get("WHATS_NEW", "").strip(), key,
+                           setup[0] if setup else None)
         code = github_release.main(["--folder", str(options.folder)])
         if code:
             return code

@@ -17,6 +17,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, QSiz
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPen, QPolygonF, QTransform
 from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFileDialog, QFormLayout, QWidget
 
+from . import work_folders
 from .reference_pictures import SIDES, ReferencePicture, axes, corners, shown_in
 from .shape_drawing import _START, _size
 from .viewport_render import drawing_point, project_world_point
@@ -197,7 +198,9 @@ class PictureTools:
         if not window._ensure_editable():
             return
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(window, f"Add Picture to the {side.title()} View", "", FILTER)
+            path, _ = QFileDialog.getOpenFileName(
+                window, f"Add Picture to the {side.title()} View", work_folders.start(window.settings, work_folders.PICTURES), FILTER)
+            work_folders.used(window.settings, work_folders.PICTURES, path)
         if not path:
             return
         try:

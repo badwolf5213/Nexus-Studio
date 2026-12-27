@@ -140,6 +140,32 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual({self.zip.name, "SHA256SUMS.txt"}, {item["name"] for item in release["assets"]})
         self.assertIn("Focus & \"Isolate\"", release["body"])
 
+    def _add_setup(self, name=None):
+        setup = self.folder / (name or f"{self.zip.stem}-Setup.exe")
+        setup.write_bytes(b"setup")
+        with (self.folder / "SHA256SUMS.txt").open("a") as sums:
+            sums.write(f"{github_release.digest(setup)}  {setup.name}\n")
+        return setup
+
+    def test_a_setup_is_published_too(self):
+        self._run()
+        self.assertNotIn("Setup.exe", next(iter(self.server.releases.values()))["body"])
+        self.server.releases.clear()
+        setup = self._add_setup()
+        code, said = self._run()
+        self.assertEqual(0, code, said)
+        release, = self.server.releases.values()
+        self.assertEqual({self.zip.name, setup.name, "SHA256SUMS.txt"}, {item["name"] for item in release["assets"]})
+        self.assertIn("To install Nexus", release["body"])
+        self.assertNotIn("@@", release["body"])
+        setup.write_bytes(b"other")
+        with self.assertRaisesRegex(github_release.ReleaseError, "checksums"):
+            github_release.read_build(self.folder, self.version)
+        self._build()
+        self._add_setup("Other-Setup.exe")
+        with self.assertRaisesRegex(github_release.ReleaseError, "does not belong"):
+            github_release.read_build(self.folder, self.version)
+
     def test_a_published_version_is_never_touched(self):
         self._run()
         before = json.dumps(self.server.releases)
@@ -219,6 +245,15 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(f"https://github.com/badwolf5213/Nexus-Studio/releases/download/v{version}/{self.zip.name}",
                              found.address)
         self.assertEqual(3, len(self.server.releases))
+        catalog = updates.open_catalog(raw, [PUBLIC])
+        self.assertIsNone(updates.newest_release(catalog, "0.1.117", release_catalog.LIST_ADDRESS, package="setup"))
+        self._next_version("0.9.1")
+        setup = self._add_setup()
+        self.assertEqual(0, self._publish()[0])
+        catalog = updates.open_catalog(self._list()[1], [PUBLIC])
+        for package, file in (("zip", self.zip), ("setup", setup)):
+            found = updates.newest_release(catalog, "0.1.117", release_catalog.LIST_ADDRESS, package=package)
+            self.assertEqual((file.name, github_release.digest(file)), (found.address.rsplit("/", 1)[1], found.sha256))
 
     def test_a_list_that_arrives_damaged_leaves_the_old_one_and_the_next_release_repairs_it(self):
         self._next_version("0.8.0")

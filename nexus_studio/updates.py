@@ -100,8 +100,12 @@ def open_catalog(raw: bytes, keys: list[str]) -> dict:
     return catalog
 
 
-def newest_release(catalog: dict, current: str, source: str, edition: str = "standard") -> Release | None:
-    """The newest version above ``current``, or None. An older version is never offered."""
+def newest_release(catalog: dict, current: str, source: str, edition: str = "standard",
+                   package: str = "zip") -> Release | None:
+    """The newest version above ``current``, or None. An older version is never offered.
+
+    ``package`` is "setup" for a Nexus in Program Files. A version without a Setup is not offered there.
+    """
     best, best_numbers = None, version_numbers(current)
     for item in catalog["releases"]:
         try:
@@ -109,7 +113,7 @@ def newest_release(catalog: dict, current: str, source: str, edition: str = "sta
             if numbers <= best_numbers:
                 continue
             files = [file for file in item["artifacts"]
-                     if file["os"] == "windows" and file["architecture"] == "x86_64" and file["package_type"] == "zip"]
+                     if file["os"] == "windows" and file["architecture"] == "x86_64" and file["package_type"] == package]
             # Without its own edition the normal one works too: Nexus repairs a start the graphics card spoils.
             file = next((entry for entry in files if entry.get("edition", "standard") == edition),
                         files[0] if files else None)
@@ -136,7 +140,8 @@ def _open(address: str, headers=None):
                    timeout=_TIMEOUT)
 
 
-def check(current: str, sources: list[str], keys: list[str], edition: str = "standard") -> Release | None:
+def check(current: str, sources: list[str], keys: list[str], edition: str = "standard",
+          package: str = "zip") -> Release | None:
     """Ask each address in turn until one gives a list that can be trusted."""
     if not sources or not keys:
         raise UpdateError("Updates are not set up in this version of Nexus.")
@@ -147,7 +152,7 @@ def check(current: str, sources: list[str], keys: list[str], edition: str = "sta
                 raw = response.read(_CATALOG_LIMIT + 1)
             if len(raw) > _CATALOG_LIMIT:
                 raise UpdateError("The list of versions is too large.")
-            return newest_release(open_catalog(raw, keys), current, source, edition)
+            return newest_release(open_catalog(raw, keys), current, source, edition, package)
         except UpdateError as error:
             problem = error
         except (OSError, HTTPException, ValueError):
@@ -156,7 +161,7 @@ def check(current: str, sources: list[str], keys: list[str], edition: str = "sta
 
 
 def download(release: Release, path: Path, progress, cancel: threading.Event) -> None:
-    """Save the zip. A broken connection continues where it stopped; only the exact file is accepted."""
+    """Save the file. A broken connection continues where it stopped; only the exact file is accepted."""
     received, digest = 0, hashlib.sha256()
     with path.open("xb") as target:
         for attempt in range(4):

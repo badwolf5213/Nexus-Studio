@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import update_install as installer
-from . import updates
+from . import setup_update, updates
 from .splash import StartupSplash
 
 MODE, SKIPPED = "standalone/update_mode", "standalone/skipped_update"
@@ -113,6 +113,7 @@ class Updates(QObject):
         self.sources = listed[0] if sources is None else sources
         self.keys = listed[1] if keys is None else keys
         self.failure = failure
+        self.by_setup = setup_update.by_setup(install)  # in Program Files, so its Setup makes the change
         self.state, self.job, self.release, self.work, self.wanted = "idle", None, None, None, False
         self.helper, self.helper_since, self.dialog = None, 0.0, None
         self.timer = QTimer(self)
@@ -154,7 +155,12 @@ class Updates(QObject):
 
         def work(_job):
             edition = "safe-graphics" if updates.build_info(install).get("software_graphics") is True else "standard"
-            release = updates.check(version, self.sources, keys, edition)
+            release = updates.check(version, self.sources, keys, edition, "setup" if self.by_setup else "zip")
+            if self.by_setup:
+                place = setup_update.home()
+                ready = setup_update.find_prepared(release, place) if release else None
+                setup_update.tidy(place, ready)
+                return release, ready
             ready = installer.find_prepared(install, release.revision) if release else None
             installer.tidy(install, ready)
             return release, ready
@@ -162,8 +168,7 @@ class Updates(QObject):
         self._run("checking", work)
 
     def download(self):
-        release, install = self.release, self.install
-        self._run("downloading", lambda job: updates.prepare(release, install, job.report, job.cancel))
+        self.download_quietly()
         self._show()
 
     def _look(self):
@@ -214,6 +219,9 @@ class Updates(QObject):
 
     def download_quietly(self):
         release, install = self.release, self.install
+        if self.by_setup:
+            return self._run("downloading", lambda job: setup_update.prepare(
+                release, setup_update.home(), job.report, job.cancel))
         self._run("downloading", lambda job: updates.prepare(release, install, job.report, job.cancel))
 
     def _problem(self, text: str):
@@ -259,7 +267,8 @@ class Updates(QObject):
                         ("Cancel", self._cancel), ("Hide", dialog.reject), progress=True)
         elif self.state == "ready":
             dialog.fill(f"Nexus Studio {release.version} is ready",
-                        "Nexus closes, updates itself and opens again. If something is not saved yet, "
+                        ("Windows asks whether Nexus Studio Setup may make changes. Choose Yes. " if self.by_setup else "")
+                        + "Nexus closes, updates itself and opens again. If something is not saved yet, "
                         "Nexus asks you first.",
                         ("Not Now", dialog.reject), ("Restart and Update", self.change_over), news=release.notes)
         elif self.state == "handing over":
@@ -301,7 +310,7 @@ class Updates(QObject):
         self.state = "handing over"
         self._show()
         try:
-            self.helper = installer.start_helper(self.work, self.install, self.release.version, self.app_data)
+            self.helper = setup_update.start(self.work, self.release) if self.by_setup else installer.start_helper(self.work, self.install, self.release.version, self.app_data)
         except OSError:
             return self._keep_version()
         self.helper_since = time.monotonic()
@@ -327,7 +336,9 @@ class Updates(QObject):
             installer.call_off(self.work)
         except OSError:
             pass
-        self._problem("The new version could not start on this computer, so Nexus kept the one you have.")
+        self._problem("Setup did not get permission to make the change, so Nexus kept the version you have. To try "
+                      "again, use Help > Check for Updates and choose Yes when Windows asks." if self.by_setup else
+                      "The new version could not start on this computer, so Nexus kept the one you have.")
         self._show()
 
 

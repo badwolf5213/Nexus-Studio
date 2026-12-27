@@ -112,6 +112,7 @@ from .optimize import OPTIMIZE
 from .optimize_tools import OPTIMIZE_TIP, OptimizePanel, patiently
 from .slice_tools import SLICE_TIP, SlicePanel
 from .crease_tools import CreaseTools
+from . import setup_update, work_folders
 from .check_tools import CHECK_TIP, CheckPanel, CheckTools
 from .upload_models import companions, refusal as upload_refusal
 from . import uv_page
@@ -5019,10 +5020,12 @@ class NexusMainWindow(QMainWindow):
             self.report_error("Select an animation clip and its skeleton before exporting .anim.")
             return
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export Second Life Animation", f"{clip.name}.anim", "Second Life Animation (*.anim)"
+            self, "Export Second Life Animation",
+            work_folders.start(self.settings, work_folders.ANIMATIONS, f"{clip.name}.anim"), "Second Life Animation (*.anim)"
         )
         if not path:
             return
+        work_folders.used(self.settings, work_folders.ANIMATIONS, path)
         try:
             result = export_sl_anim(
                 path, clip, skeleton, skeleton.id,
@@ -5046,10 +5049,12 @@ class NexusMainWindow(QMainWindow):
             self.report_error("Add and select the separate canonical SL animation skeleton before importing .anim.")
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import Second Life Animation", "", "Second Life Animation (*.anim)"
+            self, "Import Second Life Animation", work_folders.start(self.settings, work_folders.ANIMATIONS),
+            "Second Life Animation (*.anim)"
         )
         if not path:
             return
+        work_folders.used(self.settings, work_folders.ANIMATIONS, path)
         try:
             from pathlib import Path
             from .anim_import import AnimImportError, MAX_ANIM_BYTES, import_sl_anim
@@ -5080,10 +5085,12 @@ class NexusMainWindow(QMainWindow):
         if clip is None or skeleton is None:
             self.report_error("Select an animation clip and its skeleton before exporting BVH.")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Export BVH Animation", f"{clip.name}.bvh",
+        path, _ = QFileDialog.getSaveFileName(self, "Export BVH Animation",
+                                               work_folders.start(self.settings, work_folders.ANIMATIONS, f"{clip.name}.bvh"),
                                                "BioVision Hierarchy (*.bvh)")
         if not path:
             return
+        work_folders.used(self.settings, work_folders.ANIMATIONS, path)
         try:
             result, report = export_bvh(
                 path, clip, skeleton, skeleton.id,
@@ -6249,10 +6256,11 @@ class NexusMainWindow(QMainWindow):
         if rig is None:
             self.report_error("Select or create the target skeleton before importing an avatar shape.")
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Import Second Life Avatar Shape", "",
+        path, _ = QFileDialog.getOpenFileName(self, "Import Second Life Avatar Shape", work_folders.start(self.settings, work_folders.AVATARS),
                                               "Avatar shape XML (*.xml);;All files (*.*)")
         if not path:
             return
+        work_folders.used(self.settings, work_folders.AVATARS, path)
         try:
             source = Path(path)
             if source.stat().st_size > MAX_SHAPE_XML_BYTES:
@@ -6281,10 +6289,11 @@ class NexusMainWindow(QMainWindow):
             self.report_error(f"Could not import avatar shape XML: {exc}")
 
     def _write_avatar_shape_xml(self, title: str, payload: bytes) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, title, "Nexus Avatar Shape.xml",
+        path, _ = QFileDialog.getSaveFileName(self, title, work_folders.start(self.settings, work_folders.AVATARS, "Nexus Avatar Shape.xml"),
                                               "Avatar shape XML (*.xml)")
         if not path:
             return
+        work_folders.used(self.settings, work_folders.AVATARS, path)
         target = Path(path)
         temporary = None
         try:
@@ -6332,10 +6341,11 @@ class NexusMainWindow(QMainWindow):
         rig = self._active_shape_rig()
         if rig is None:
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Save Avatar Shape Preset", "Avatar Shape.json",
+        path, _ = QFileDialog.getSaveFileName(self, "Save Avatar Shape Preset", work_folders.start(self.settings, work_folders.AVATARS, "Avatar Shape.json"),
                                               "Nexus shape preset (*.json)")
         if not path:
             return
+        work_folders.used(self.settings, work_folders.AVATARS, path)
         payload = {"format": "nexus-avatar-shape", "version": 1, "reference": REFERENCE_ID,
                    "sex": rig.avatar_shape_sex, "values": rig.avatar_shape_values}
         target = Path(path)
@@ -6351,10 +6361,11 @@ class NexusMainWindow(QMainWindow):
         rig = self._active_shape_rig()
         if rig is None:
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Load Avatar Shape Preset", "",
+        path, _ = QFileDialog.getOpenFileName(self, "Load Avatar Shape Preset", work_folders.start(self.settings, work_folders.AVATARS),
                                               "Nexus shape preset (*.json)")
         if not path:
             return
+        work_folders.used(self.settings, work_folders.AVATARS, path)
         try:
             source = Path(path)
             if source.stat().st_size > 1_048_576:
@@ -6486,9 +6497,11 @@ class NexusMainWindow(QMainWindow):
 
     def add_clothing_fit_shape_sample(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Add Shape Sample", "", "Shape presets and Linden XML (*.json *.xml);;All files (*.*)")
+            self, "Add Shape Sample", work_folders.start(self.settings, work_folders.AVATARS),
+            "Shape presets and Linden XML (*.json *.xml);;All files (*.*)")
         if not path:
             return
+        work_folders.used(self.settings, work_folders.AVATARS, path)
         source = Path(path)
         try:
             if source.suffix.lower() == ".xml":
@@ -7989,11 +8002,12 @@ class NexusMainWindow(QMainWindow):
             return None
         path, _ = QFileDialog.getOpenFileName(
             self, "Import Skeleton",
-            str(self.settings.value("standalone/last_project_directory", str(Path.home())) or Path.home()),
+            work_folders.start(self.settings, work_folders.AVATARS),
             "Skeleton files (*.fbx *.blend *.dae *.ma);;FBX skeleton (*.fbx);;Blender armature (*.blend);;COLLADA skeleton (*.dae);;Maya ASCII skeleton (*.ma)",
         )
         if not path:
             return None
+        work_folders.used(self.settings, work_folders.AVATARS, path)
         self.settings.setValue("standalone/last_project_directory", str(Path(path).parent))
         try:
             staged = import_skeleton_file(path)
@@ -9371,6 +9385,9 @@ class NexusMainWindow(QMainWindow):
         self.recent_projects_menu = file_menu.addMenu("Open Recent")
         self._refresh_recent_projects_menu()
         self.file_actions["save_next"].setToolTip("Save a new file: House01, House02. The older ones stay")
+        folder_action = file_menu.addAction("Open Work Folder")
+        folder_action.setToolTip("Show Documents > Nexus Studio, with folders for your scenes, imports, exports and pictures")
+        folder_action.triggered.connect(lambda _checked=False: work_folders.show())
         saving_action = file_menu.addAction("Autosave and Saving…")
         saving_action.setToolTip("Choose how often Nexus saves a copy by itself, where, and whether saves get numbers")
         saving_action.triggered.connect(lambda _checked=False: self.show_preferences("Saving"))
@@ -9436,7 +9453,8 @@ class NexusMainWindow(QMainWindow):
         update_action.setToolTip("See whether there is a newer Nexus, and what is new in it")
         update_action.triggered.connect(lambda _checked=False: self.updates.look_now())
         folder = self.updates.install
-        if folder is not None and not update_install.is_installed(folder, update_install.Places.usual()):
+        if (folder is not None and not setup_update.by_setup(folder)
+                and not update_install.is_installed(folder, update_install.Places.usual())):
             install_action = help_menu.addAction("Install Nexus Studio…")
             install_action.setToolTip("Give Nexus its own place on this computer and an icon in the Start menu")
             install_action.triggered.connect(
@@ -9524,7 +9542,7 @@ class NexusMainWindow(QMainWindow):
         if self.project_path is not None and saving.folder_is_there(self.project_path.parent):
             return str(self.project_path.parent / default_name) if default_name else str(self.project_path.parent)
         saved = str(self.settings.value("standalone/last_project_directory", "") or "")
-        directory = Path(saved).expanduser() if saved else Path.home()
+        directory = Path(saved).expanduser() if saved else work_folders.root() / work_folders.SCENES
         if not saving.folder_is_there(directory):
             directory = Path.home()
         return str(directory / default_name) if default_name else str(directory)
@@ -11716,9 +11734,11 @@ class NexusMainWindow(QMainWindow):
                 "Click the polygons for the picture. Hold Ctrl to add more. Then click Put Picture again.", 15000)
             return
         filename, _kind = QFileDialog.getOpenFileName(
-            self, "Choose a Picture", "", "Pictures (*.png *.jpg *.jpeg *.bmp *.tga *.jp2 *.j2k *.j2c)")
+            self, "Choose a Picture", work_folders.start(self.settings, work_folders.PICTURES),
+            "Pictures (*.png *.jpg *.jpeg *.bmp *.tga *.jp2 *.j2k *.j2c)")
         if not filename:
             return
+        work_folders.used(self.settings, work_folders.PICTURES, filename)
         asset_id = None
         try:
             asset_id, payload, media_type = self._read_picture(filename)
@@ -11772,11 +11792,12 @@ class NexusMainWindow(QMainWindow):
         filename, _ = QFileDialog.getOpenFileName(
             self,
             f"Load {role.title()} Map Image",
-            "",
+            work_folders.start(self.settings, work_folders.PICTURES),
             "Supported images (*.png *.jpg *.jpeg *.bmp *.tga *.jp2 *.j2k *.j2c)",
         )
         if not filename:
             return
+        work_folders.used(self.settings, work_folders.PICTURES, filename)
         try:
             asset_id, payload, media_type = self._read_picture(filename)
             self._store_asset(asset_id, payload, media_type)
@@ -12658,10 +12679,11 @@ class NexusMainWindow(QMainWindow):
         if getattr(self, "_import_worker", None) is not None:
             self.statusBar().showMessage("An import is already in progress.", 4000)
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Import Model", "",
+        path, _ = QFileDialog.getOpenFileName(self, "Import Model", work_folders.start(self.settings, work_folders.IMPORT),
             "Supported Models (*.fbx *.blend *.dae *.gltf *.glb *.ma *.obj *.stl *.3ds)")
         if not path:
             return
+        work_folders.used(self.settings, work_folders.IMPORT, path)
         try:
             current_asset_bytes = sum(len(payload) for payload in self._project_assets.values())
             checkpoint = self.engine.recovery.create(self.scene, f"Before import: {Path(path).name}")
@@ -12834,10 +12856,11 @@ class NexusMainWindow(QMainWindow):
         if wrong:
             self.report_error(wrong)
             return
-        path, _ = QFileDialog.getSaveFileName(self, f"Export {extension.upper()}", "",
+        path, _ = QFileDialog.getSaveFileName(self, f"Export {extension.upper()}", work_folders.start(self.settings, work_folders.EXPORT),
             f"{extension.upper()} (*.{extension})")
         if not path:
             return
+        work_folders.used(self.settings, work_folders.EXPORT, path)
         if versions:
             there = [item.name for item in companions(Path(path)).values() if item.exists()]
             if there and QMessageBox.question(
@@ -13507,6 +13530,12 @@ def _small_window(kind: str, arguments: list[str], application, folder: Path, ve
     return run_helper(Path(arguments[2]), StartupSplash(QPixmap(str(art / "Nexus_Banner.png")), version))
 
 
+def _project_argument(arguments: list[str]) -> Path | None:
+    """The project Nexus was started for, when somebody double-clicked one."""
+    found = arguments[1] if len(arguments) == 2 else ""
+    return Path(found) if found.casefold().endswith(".nexus") and not found.startswith("-") else None
+
+
 def _report_opened(window, report) -> QTimer:
     """An update waits until the new Nexus is open: its window stays for a moment, or it asks something."""
     watcher = QTimer(window)
@@ -13617,6 +13646,8 @@ def main(argv: list[str] | None = None) -> int:
             report.say("splash")
             _close_splash_for_questions(splash)
             application.processEvents()
+    if update_install.install_folder() is not None and not hidden:
+        work_folders.make()
     window = NexusMainWindow(report=splash.step if splash is not None else None)
     if branding_dir is not None:
         window.setWindowIcon(icon)
@@ -13637,6 +13668,9 @@ def main(argv: list[str] | None = None) -> int:
         application.processEvents()
         splash.step("Everything is loaded", 1.0, "Ready")
         QTimer.singleShot(_SPLASH_DELAY_MS, splash, splash.close)
+    project = _project_argument(arguments)
+    if project is not None:  # a double-clicked project
+        QTimer.singleShot(0, window, lambda: window._open_recent_project(str(project)))
     result = application.exec()
     report.say("opened")  # closed again very quickly, which is no failure
     return result

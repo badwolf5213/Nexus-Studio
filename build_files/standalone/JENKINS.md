@@ -1,7 +1,7 @@
 # Building Nexus Studio on Jenkins
 
-The `Jenkinsfile` at the top of the repository makes the portable Windows test build. Jenkins keeps the
-zip and its SHA-256 checksum with the build. It publishes a release only when asked to, and never makes an installer.
+The `Jenkinsfile` at the top of the repository makes the Windows build: a zip that runs without installing, and a
+Setup. Jenkins keeps them and their SHA-256 checksums with the build. It publishes a release only when asked to.
 
 ## One-time setup by a Jenkins administrator
 
@@ -22,7 +22,9 @@ zip and its SHA-256 checksum with the build. It publishes a release only when as
 
 - The label `rain-windows`. To use another Windows x64 machine, change the label in the `Jenkinsfile`.
 - Git, and 64-bit Python 3.11 with the `py` launcher. Python 3.12 is used when 3.11 is missing.
-- Internet access to GitHub and PyPI. Nothing is installed system-wide.
+- Inno Setup 6.3 or newer, from <https://jrsoftware.org/isdl.php>, installed **for all users**. Without it the build still
+  works, but the log says `NO SETUP WAS MADE` and there is only a zip.
+- Internet access to GitHub and PyPI. The build itself installs nothing system-wide.
 
 ## Making a build
 
@@ -30,7 +32,7 @@ zip and its SHA-256 checksum with the build. It publishes a release only when as
    second number for a feature, the third for a bug fix or minor update. The build adds the Git commit ID,
    for example `0.1.59.5fbf3808`, and the splash screen and zip name show all four parts.
 2. Press **Build with Parameters**. `SOFTWARE_GRAPHICS` makes a build whose 3D views skip the graphics card.
-3. Download the zip from the finished build.
+3. Download the Setup or the zip from the finished build.
 
 The build downloads only the files Nexus needs, about 8 MB, not the whole repository of about 1 GB. If that
 does not work, the log says `The small download did not work` and the build uses the normal, slower checkout.
@@ -76,6 +78,10 @@ its tag in place: every Nexus looks there. Nexus sends no key or name when it lo
 - `catalogs`: the web addresses of `catalog.json`, in the order to try.
 - `public_keys`: the public half of the signing key. While this is empty, updates are **off** and Jenkins refuses
   to publish a release.
+
+A Nexus that Setup put in Program Files downloads the new Setup instead of the zip, and Windows asks for permission.
+A release without a Setup is not offered to it, so check that every release has one. Both halves of this are in
+`nexus_studio/setup_update.py` and `nexus-setup.iss`.
 
 ### One-time setup of the signing key
 

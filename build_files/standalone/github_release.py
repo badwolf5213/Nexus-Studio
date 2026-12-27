@@ -27,12 +27,16 @@ TOKEN_NAME = "NEXUS_RELEASE_TOKEN"
 MARK = "<!-- made by Nexus Jenkins -->"
 INTRO = """Nexus Studio for Windows.
 
-1. Download the zip under **Assets**.
-2. Extract the **whole** zip to a normal folder. Nexus cannot run from inside the zip window.
-3. Double-click `NexusStudio.exe`, or **Install Nexus Studio** to put it in your Start menu.
+@@SETUP@@**Without installing:** download the zip, extract the **whole** zip to a normal folder and double-click
+`NexusStudio.exe`. Nexus cannot run from inside the zip window.
 
 Nexus is still being made, so keep copies of work you care about. Windows may show a blue
 "Windows protected your PC" box, because this build is not signed. Click **More info**, then **Run anyway**."""
+
+
+WITH_SETUP = """**To install Nexus:** download the file that ends in `-Setup.exe` under **Assets** and double-click it.
+
+"""
 
 
 class ReleaseError(Exception):
@@ -58,13 +62,19 @@ def source_version(repo: Path) -> str:
 
 
 def read_build(folder: Path, version: str) -> tuple[list[Path], str]:
-    """Return the files to publish and the commit they were made from, after checking them."""
+    """Return the files to publish and the commit they were made from, after checking them.
+
+    The zip comes first and SHA256SUMS.txt last. Between them is the Setup, when the build machine could make one.
+    """
     zips = list(folder.glob("*.zip"))
     sums = folder / "SHA256SUMS.txt"
     if len(zips) != 1 or not sums.is_file():
         raise ReleaseError("Expected one zip and SHA256SUMS.txt from the build.")
-    if sums.read_text(encoding="utf-8").split() != [digest(zips[0]), zips[0].name]:
-        raise ReleaseError("The zip does not match its checksum.")
+    setups = list(folder.glob("*.exe"))
+    if setups and [item.name for item in setups] != [f"{zips[0].stem}-Setup.exe"]:
+        raise ReleaseError("The Setup does not belong to the zip.")
+    if sums.read_text(encoding="utf-8").split() != [part for item in (*zips, *setups) for part in (digest(item), item.name)]:
+        raise ReleaseError("The files do not match their checksums.")
     with zipfile.ZipFile(zips[0]) as archive:
         names = [name for name in archive.namelist() if name.endswith("/nexus-build-info.json")]
         if len(names) != 1:
@@ -77,7 +87,7 @@ def read_build(folder: Path, version: str) -> tuple[list[Path], str]:
         raise ReleaseError("The build was made from files that differ from the commit.")
     if f"-{version}.{commit[:8]}-" not in zips[0].name:
         raise ReleaseError("The zip name does not match the version.")
-    return [zips[0], sums], commit
+    return [*zips, *setups, sums], commit
 
 
 class GitHub:
@@ -179,7 +189,7 @@ class GitHub:
 def main(arguments=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="only check that this version can be published")
-    parser.add_argument("--folder", type=Path, help="the finished build: one zip and SHA256SUMS.txt")
+    parser.add_argument("--folder", type=Path, help="the finished build: one zip, perhaps its Setup, and SHA256SUMS.txt")
     options = parser.parse_args(arguments)
     try:
         version = source_version(Path(__file__).resolve().parents[2])
@@ -193,7 +203,8 @@ def main(arguments=None) -> int:
             parser.error("--folder is required")
         paths, commit = read_build(options.folder, version)
         new = os.environ.get("WHATS_NEW", "").strip()
-        notes = (f"## What is new\n\n{new}\n\n" if new else "") + f"## Download\n\n{INTRO}"
+        notes = (f"## What is new\n\n{new}\n\n" if new else "") + "## Download\n\n" + INTRO.replace(
+            "@@SETUP@@", WITH_SETUP if len(paths) > 2 else "")
         # Everything before 1.0.0 is a preview.
         address = github.publish(tag, commit, f"Nexus Studio {version}", notes, paths, version.startswith("0."))
         print(f"Published: {address}")

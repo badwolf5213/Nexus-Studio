@@ -10,11 +10,11 @@ It is a program of its own and does not need Blender or any other 3D program. Au
 
 ## Where it stands
 
-**Version 0.1.122, December 27, 2026. Nexus Studio is still being made.**
+**Version 0.1.123, December 27, 2026. Nexus Studio is still being made.**
 
 - Early versions for Windows are under **Releases** on GitHub. There is no finished release yet.
 - The 3D modeling tools come first. Version 1.0.0 follows when all of them are done.
-- The automatic tests pass (1,688 on December 27, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
+- The automatic tests pass (1,697 on December 27, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
 - Uploading to a Viewer and wearing or using the results in-world have not been confirmed.
 
 Keep copies of work you care about.
@@ -55,6 +55,10 @@ Not everything in every file comes across. For example, modifiers in a Blender f
 - **Updates:** Nexus can look for a new version when it opens and update itself after asking. It gets them from the releases on GitHub. No update has been done this way by a person yet.
 
 ## Start using it
+
+**To install:** double-click the file that ends in `-Setup.exe` and follow the steps. Nexus goes to Program Files and the Start menu, and your own work gets folders in `Documents\Nexus Studio`.
+
+**Without installing:**
 
 1. Extract the **whole** zip of a test build to a normal folder. Nexus cannot run from inside the zip window.
 2. Double-click `NexusStudio.exe`. To put Nexus in your Start menu, double-click **Install Nexus Studio** instead.

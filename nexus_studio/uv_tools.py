@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from . import work_folders
 from .ao_bake import SIZES, bake
 from .operations import OperationRequest
 from .uv_layouts import MAP_NAME, refusal
@@ -428,7 +429,10 @@ class UvTools(QObject):
     def write_picture(self, obj, payload: bytes, title: str, ending: str):
         """Ask where a picture of an object goes, and save it there."""
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", obj.name).strip(" .") or "Object"
-        filename, _kind = QFileDialog.getSaveFileName(self.window, title, f"{name}_{ending}.png", "PNG picture (*.png)")
+        filename, _kind = QFileDialog.getSaveFileName(
+            self.window, title, work_folders.start(self.window.settings, work_folders.PICTURES, f"{name}_{ending}.png"),
+            "PNG picture (*.png)")
+        work_folders.used(self.window.settings, work_folders.PICTURES, filename)
         if not filename:
             return
         path = Path(filename)

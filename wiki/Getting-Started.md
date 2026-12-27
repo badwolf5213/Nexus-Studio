@@ -1,6 +1,18 @@
 # Getting Started
 
-## Open Nexus
+## Install Nexus
+
+1. Double-click the file that ends in `-Setup.exe`.
+2. Windows asks whether it may make changes. Choose **Yes**.
+3. Follow the steps and click **Install**. You can choose another folder and whether you want an icon on the desktop.
+
+Nexus goes to `C:\Program Files\Nexus Studio`. It gets a place in the Start menu, and a double-click on a `.nexus` project opens it. To remove it, open Windows **Settings > Apps > Installed apps**, find Nexus Studio and choose **Uninstall**. Your projects and settings stay.
+
+### Your work folder
+
+The first time it opens, Nexus makes the folder `Documents\Nexus Studio`, with a folder each for **Scenes**, **Import**, **Export**, **Pictures**, **Animations** and **Avatars**. Nexus looks there first when you open or save something. You can use any other folder too, and Nexus remembers it. **File > Open Work Folder** shows it.
+
+## Use Nexus without installing
 
 1. **Extract the whole zip** to a normal folder. Nexus cannot run from inside the zip window.
 2. Keep everything in that folder together.
@@ -8,7 +20,7 @@
 
 That is enough to use Nexus. To remove it, delete the folder.
 
-### Put Nexus in your Start menu
+### Install it without an administrator
 
 1. In the same folder, double-click **Install Nexus Studio**. Inside Nexus, **Help > Install Nexus Studio…** does the same.
 2. Choose whether you also want an icon on the desktop, and click **Install**.
@@ -23,7 +35,9 @@ When Nexus opens, it looks for a new version. If there is one, it shows what is 
 - **Not Now** asks again the next time you open Nexus.
 - **Skip This Version** stays quiet until there is a newer one.
 
-If the new version does not open on your computer, Nexus goes back to the one you had. To look yourself, choose **Help > Check for Updates…**. To change when Nexus asks, choose **Edit > Preferences… > Updates**.
+If you installed Nexus with Setup, Windows asks for permission at each update. Choose **Yes**. If you use the zip and the new version does not open on your computer, Nexus goes back to the one you had.
+
+To look yourself, choose **Help > Check for Updates…**. To change when Nexus asks, choose **Edit > Preferences… > Updates**.
 
 Version 0.1.116 and older cannot find updates. Download a newer one yourself once; from then on Nexus does it.
 

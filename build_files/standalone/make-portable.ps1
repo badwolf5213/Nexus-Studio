@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Makes the unzip-and-run Windows build. Jenkins runs this, and it also works on a developer PC.
-# Works in Windows PowerShell 5.1. This is not an installer or a signed release.
+# Makes the Windows build: a zip to unpack and run, and a Setup when Inno Setup is on this computer. Jenkins runs this, and it also works on a developer PC.
+# Works in Windows PowerShell 5.1.
 [CmdletBinding()]
 param(
     # A new or empty folder outside the source folder. Receives the zip and its checksum.
@@ -11,7 +11,9 @@ param(
     # Diagnostic builds only: draw the 3D views without the graphics driver.
     [switch]$SoftwareGraphics,
     # Names the zip as a release instead of a test build.
-    [switch]$Release
+    [switch]$Release,
+    # The Inno Setup compiler. Leave empty to look in the usual places.
+    [string]$InnoSetup = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -65,9 +67,32 @@ try {
     $zip = Join-Path $output "$name.zip"
     & $Python -c "import shutil, sys; shutil.make_archive(sys.argv[1][:-4], 'zip', sys.argv[2], sys.argv[3])" $zip $work $name
     if ($LASTEXITCODE -ne 0) { throw "Could not zip the build." }
-    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-    [System.IO.File]::WriteAllText((Join-Path $output "SHA256SUMS.txt"), "$hash  $name.zip`n")
-    Write-Host "Portable build ready: $zip"
+    $files = @($zip)
+
+    if (-not $InnoSetup) {
+        $command = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+        $places = @(if ($command) { $command.Source })
+        foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles, "$env:LOCALAPPDATA\Programs")) {
+            foreach ($number in @("7", "6")) { $places += "$base\Inno Setup $number\ISCC.exe" }
+        }
+        $InnoSetup = $places | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    }
+    if ($InnoSetup) {
+        $numbers = ($version -split "\.")[0..2] -join "."
+        & $InnoSetup /Qp "/DPackage=$package" "/DVersion=$version" "/DNumbers=$numbers.0" "/DOutputFolder=$output" `
+            "/DOutputName=$name-Setup" "/DArt=$(Join-Path $repo 'build_files\nexus_studio\branding')" `
+            (Join-Path $PSScriptRoot "nexus-setup.iss")
+        if ($LASTEXITCODE -ne 0) { throw "Could not make the Setup." }
+        $files += Join-Path $output "$name-Setup.exe"
+    }
+    else {
+        Write-Warning "NO SETUP WAS MADE: Inno Setup is not on this computer. Only the zip is ready."
+    }
+    $sums = foreach ($file in $files) {
+        (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() + "  " + (Split-Path -Leaf $file) + "`n"
+    }
+    [System.IO.File]::WriteAllText((Join-Path $output "SHA256SUMS.txt"), ($sums -join ""))
+    foreach ($file in $files) { Write-Host "Ready: $file" }
 }
 finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
