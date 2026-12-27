@@ -29,7 +29,7 @@ from .symmetry import other_half
 from .viewport_render import (
     FROZEN_COLOR, ViewportRenderError, _face_normal, _world_matrices, hidden_object_ids, mesh_edge_array, turned_inside_out,
 )
-from .viewport import ViewportState
+from .viewport import ViewportState, grid_lines
 
 
 @dataclass(frozen=True)
@@ -565,40 +565,11 @@ def build_grid_buffer(viewport: ViewportState,
     """Prepare only the per-view grid; model geometry can be shared by views."""
     viewport.validate()
     grid = array("f")
-
-    def put_edge(target: array, first: Vec3, second: Vec3, color):
-        target.extend((*first, *color, *second, *color))
-
-    if viewport.grid_visible:
-        span = max(1.0, min(50.0, viewport.distance * 0.5))
-        divisions = min(50, max(4, math.ceil(span * 2.0)))
-        step = max(0.1, math.ceil((span * 2.0 / divisions) * 10.0) / 10.0)
-        count = min(100, math.ceil(span / step))
-        for index in range(-count, count + 1):
-            offset = index * step
-            if viewport.view_type in ("top", "bottom", "perspective"):
-                first = ((viewport.target[0] - span, viewport.target[1] + offset, viewport.target[2]),
-                         (viewport.target[0] + offset, viewport.target[1] - span, viewport.target[2]))
-                second = ((viewport.target[0] + span, viewport.target[1] + offset, viewport.target[2]),
-                          (viewport.target[0] + offset, viewport.target[1] + span, viewport.target[2]))
-                colors = ((0.68, 0.29, 0.31, 1.0) if index == 0 else line_color,
-                          (0.25, 0.59, 0.40, 1.0) if index == 0 else line_color)
-            elif viewport.view_type in ("front", "back"):
-                first = ((viewport.target[0] - span, viewport.target[1], viewport.target[2] + offset),
-                         (viewport.target[0] + offset, viewport.target[1], viewport.target[2] - span))
-                second = ((viewport.target[0] + span, viewport.target[1], viewport.target[2] + offset),
-                          (viewport.target[0] + offset, viewport.target[1], viewport.target[2] + span))
-                colors = ((0.68, 0.29, 0.31, 1.0) if index == 0 else line_color,
-                          (0.32, 0.53, 0.75, 1.0) if index == 0 else line_color)
-            else:
-                first = ((viewport.target[0], viewport.target[1] - span, viewport.target[2] + offset),
-                         (viewport.target[0], viewport.target[1] + offset, viewport.target[2] - span))
-                second = ((viewport.target[0], viewport.target[1] + span, viewport.target[2] + offset),
-                          (viewport.target[0], viewport.target[1] + offset, viewport.target[2] + span))
-                colors = ((0.25, 0.59, 0.40, 1.0) if index == 0 else line_color,
-                          (0.32, 0.53, 0.75, 1.0) if index == 0 else line_color)
-            put_edge(grid, first[0], second[0], colors[0])
-            put_edge(grid, first[1], second[1], colors[1])
+    bright = 0.8 if sum(line_color[:3]) > 1.5 else 1.5  # every tenth line stands out, in dark and in light
+    colors = {"": line_color, "ten": (*(part * bright for part in line_color[:3]), line_color[3]),
+              "x": (0.68, 0.29, 0.31, 1.0), "y": (0.25, 0.59, 0.40, 1.0), "z": (0.32, 0.53, 0.75, 1.0)}
+    for first, second, kind in grid_lines(viewport):
+        grid.extend((*first, *colors[kind], *second, *colors[kind]))
     return grid.tobytes(), len(grid) // 7
 
 

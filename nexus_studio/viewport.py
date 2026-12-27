@@ -38,6 +38,7 @@ class ViewportState:
     shading: str = "solid"
     grid_visible: bool = True
     overlays_visible: bool = True
+    grid_square: float = 1.0  # meters
     xray: bool = False  # see through the models, and click what is behind them
 
     def validate(self) -> None:
@@ -57,6 +58,9 @@ class ViewportState:
             raise ViewportError("Viewport distance must be a finite positive number")
         if any(type(flag) is not bool for flag in (self.grid_visible, self.overlays_visible, self.xray)):
             raise ViewportError("Viewport display flags must be boolean")
+        if (isinstance(self.grid_square, bool) or not isinstance(self.grid_square, (int, float))
+                or not 0.001 <= self.grid_square <= 1000.0):
+            raise ViewportError("Grid squares can be 0.001 to 1000 meters")
 
     @property
     def see_through(self) -> bool:
@@ -75,6 +79,7 @@ class ViewportState:
             "shading": self.shading,
             "grid_visible": self.grid_visible,
             "overlays_visible": self.overlays_visible,
+            **({"grid_square": float(self.grid_square)} if self.grid_square != 1.0 else {}),
             **({"xray": True} if self.xray else {}),
         }
 
@@ -92,10 +97,42 @@ class ViewportState:
             shading=data.get("shading", "solid"),
             grid_visible=data.get("grid_visible", True),
             overlays_visible=data.get("overlays_visible", True),
+            grid_square=data.get("grid_square", 1.0),
             xray=data.get("xray", False),
         )
         state.validate()
         return state
+
+
+GRID_SQUARES = (0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0)
+
+
+def grid_lines(view: ViewportState) -> list:
+    """The lines of the grid: [(start, end, kind)], with kind "x", "y" or "z" for a world axis, "ten" for
+    every tenth line, or "".
+
+    A square always has the size that was chosen, and the lines stay in place in the world: they run
+    through its zero point, whichever way the view moves. Far away the grid ends before it gets too dense.
+    """
+    if not view.grid_visible:
+        return []
+    square = float(view.grid_square)
+    across, along, depth = {"front": (0, 2, 1), "back": (0, 2, 1), "left": (1, 2, 0), "right": (1, 2, 0)}.get(
+        view.view_type, (0, 1, 2))
+    count = min(100, max(10, math.ceil(view.distance / square)))
+    # The floor of the Perspective view is the real floor. Straight on, depth does not show.
+    level = 0.0 if view.view_type == "perspective" else view.target[depth]
+    middle = {axis: round(view.target[axis] / square) for axis in (across, along)}
+    found = []
+    for way, other in ((across, along), (along, across)):
+        for number in range(middle[other] - count, middle[other] + count + 1):
+            ends = []
+            for side in (-count, count):
+                spot = [0.0, 0.0, 0.0]
+                spot[way], spot[other], spot[depth] = (middle[way] + side) * square, number * square, level
+                ends.append(tuple(spot))
+            found.append((*ends, "xyz"[way] if number == 0 else "ten" if number % 10 == 0 else ""))
+    return sorted(found, key=lambda line: ("", "ten").index(line[2]) if line[2] in ("", "ten") else 2)  # axes on top
 
 
 def _default_view(view_type: str) -> ViewportState:

@@ -492,7 +492,7 @@ class ViewportCanvas(QOpenGLWidget):
             (triangle_buffer, selected_edge_buffer, regular_edge_buffer, point_buffer), textured_buffers = self.window._gpu_buffers_for(
                 geometry_signature, geometry, self._upload
             )
-            grid_signature = (self.state.view_type, self.state.grid_visible,
+            grid_signature = (self.state.view_type, self.state.grid_visible, self.state.grid_square,
                               self.state.target, self.state.distance, self.window.light_mode)
             if self._grid_signature != grid_signature:
                 grid_data, self._grid_vertices = (
@@ -12629,6 +12629,16 @@ class NexusMainWindow(QMainWindow):
         if state.grid_visible == bool(visible):
             return
         state.grid_visible = bool(visible)
+        self.mark_dirty()
+        self.refresh_viewports()
+
+    def set_grid_square(self, meters: float):
+        """The same size in every view, so they can be compared."""
+        views = self.layout.viewports
+        if all(state.grid_square == meters for state in views):
+            return
+        for state in views:
+            state.grid_square = meters
         self.mark_dirty()
         self.refresh_viewports()
 

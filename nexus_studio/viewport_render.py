@@ -17,7 +17,7 @@ from .scene import Scene, SceneObject, Vec3
 from .line_models import is_flat
 from .symmetry import other_half
 from .splines import curves, drawn_vertices
-from .viewport import ViewportState
+from .viewport import ViewportState, grid_lines
 
 
 class ViewportRenderError(ValueError):
@@ -774,32 +774,20 @@ def _face_normal(points: list[Vec3]) -> Vec3:
 
 
 def _grid(camera: _Camera, viewport: ViewportState, width: int, height: int):
-    if not viewport.grid_visible:
-        return ()
-    target = viewport.target
-    span = max(1.0, min(50.0, viewport.distance * 0.5))
-    divisions = min(50, max(4, math.ceil(span * 2.0)))
-    step = max(0.1, math.ceil((span * 2.0 / divisions) * 10.0) / 10.0)
-    count = min(100, math.ceil(span / step))
+    colors = {"": _GRID, "ten": _GRID, "x": _AXIS_X, "y": _AXIS_Y, "z": _AXIS_Z}
     lines = []
-    for index in range(-count, count + 1):
-        offset = index * step
-        for axis in (0, 1):
-            if viewport.view_type in ("top", "bottom", "perspective"):
-                start = (target[0] - span, target[1] + offset, target[2]) if axis == 0 else (target[0] + offset, target[1] - span, target[2])
-                end = (target[0] + span, target[1] + offset, target[2]) if axis == 0 else (target[0] + offset, target[1] + span, target[2])
-                color = _AXIS_X if axis == 0 and index == 0 else _AXIS_Y if axis == 1 and index == 0 else _GRID
-            elif viewport.view_type in ("front", "back"):
-                start = (target[0] - span, target[1], target[2] + offset) if axis == 0 else (target[0] + offset, target[1], target[2] - span)
-                end = (target[0] + span, target[1], target[2] + offset) if axis == 0 else (target[0] + offset, target[1], target[2] + span)
-                color = _AXIS_X if axis == 0 and index == 0 else _AXIS_Z if axis == 1 and index == 0 else _GRID
-            else:  # left/right view, horizontal axis is world Y
-                start = (target[0], target[1] - span, target[2] + offset) if axis == 0 else (target[0], target[1] + offset, target[2] - span)
-                end = (target[0], target[1] + span, target[2] + offset) if axis == 0 else (target[0], target[1] + offset, target[2] + span)
-                color = _AXIS_Y if axis == 0 and index == 0 else _AXIS_Z if axis == 1 and index == 0 else _GRID
-            first, last = _project(start, camera, width, height), _project(end, camera, width, height)
-            if first is not None and last is not None:
-                lines.append(ProjectedLine(first[0], last[0], color, 1.4 if index == 0 else 1.0))
+    for start, end, kind in grid_lines(viewport):
+        if camera.perspective:  # cut off what is behind the viewer
+            near = 0.01
+            one, two = (_dot(_sub(spot, camera.position), camera.forward) - near for spot in (start, end))
+            if one <= 0.0 and two <= 0.0:
+                continue
+            if one * two < 0.0:
+                cut = tuple(a + (b - a) * one / (one - two) for a, b in zip(start, end))
+                start, end = (cut, end) if one < 0.0 else (start, cut)
+        first, last = _project(start, camera, width, height), _project(end, camera, width, height)
+        if first is not None and last is not None:
+            lines.append(ProjectedLine(first[0], last[0], colors[kind], {"": 1.0, "ten": 1.8}.get(kind, 1.4)))
     return tuple(lines)
 
 

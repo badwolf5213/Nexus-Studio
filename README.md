@@ -10,11 +10,11 @@ It is a program of its own and does not need Blender or any other 3D program. Au
 
 ## Where it stands
 
-**Version 0.1.123, December 27, 2026. Nexus Studio is still being made.**
+**Version 0.1.124, December 27, 2026. Nexus Studio is still being made.**
 
 - Early versions for Windows are under **Releases** on GitHub. There is no finished release yet.
 - The 3D modeling tools come first. Version 1.0.0 follows when all of them are done.
-- The automatic tests pass (1,697 on December 27, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
+- The automatic tests pass (1,702 on December 27, 2026). They run without a visible window, so they do not show how the program looks or feels. Many of the newest tools have not been tried by a person yet.
 - Uploading to a Viewer and wearing or using the results in-world have not been confirmed.
 
 Keep copies of work you care about.

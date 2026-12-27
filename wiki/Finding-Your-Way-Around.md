@@ -43,6 +43,12 @@ At its bottom you choose between **Command**, **Nexus** and **Nyx**. Command has
 
 To choose how many views you see, and which side each one shows, click **Views** in the top row.
 
+## The grid
+
+One square of the grid is 1 meter, at every zoom. Every tenth line is brighter, so those are 10 meters apart. The grid lies on the floor and stays in place, and the red and green lines cross at the zero point of the world.
+
+For small things such as jewelry, choose another size: open the **Display** tab on the right and choose a **Grid Square**, from 10 cm to 10 m. It changes in every view. The steps you snap to are set apart from it, under **Snaps** above the views.
+
 ## Focus and Isolate
 
 - **Focus** fills the view with what you selected, or with the whole scene when nothing is selected. The small arrow beside it has more choices.

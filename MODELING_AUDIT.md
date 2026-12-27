@@ -11,9 +11,9 @@
 | Result | Items |
 |---|---:|
 | Done | 636 |
-| 🟡 Partly | 110 |
+| 🟡 Partly | 111 |
 | 🟠 Wrong | 0 |
-| Missing | 599 |
+| Missing | 598 |
 | ⚪ Not needed | 68 |
 | Total | 1413 |
 
@@ -1302,8 +1302,8 @@ If Nexus Studio is intended to be a complete general-purpose 3D creation suite, 
 ### Modeling overlays
 
 - [x] Floor grid
-- [x] Adaptive grid
-- [ ] Configurable grid spacing
+- [ ] 🟡 Adaptive grid (partly: it follows the view, but its squares keep the size you choose)
+- [x] Configurable grid spacing
 - [ ] World axes
 - [ ] Object origins
 - [ ] 3D cursor

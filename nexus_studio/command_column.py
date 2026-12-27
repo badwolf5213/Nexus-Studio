@@ -10,11 +10,12 @@ from __future__ import annotations
 from PySide6.QtCore import QRect, QSignalBlocker, QSize
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
-    QButtonGroup, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QPushButton, QStyle, QStyleOptionTab, QStylePainter,
+    QButtonGroup, QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QStyle, QStyleOptionTab, QStylePainter,
     QTabBar, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .panel_widgets import CollapsibleSection
+from .viewport import GRID_SQUARES
 
 PAGES = {  # name -> (icon, tip)
     "Create": ("page_create", "Make new shapes, lines, walls, roofs and stairs"),
@@ -177,6 +178,17 @@ def fill_display_boxes(window):
         action.toggled.connect(box.setChecked)
         window.display_switches.append((box, action))
         window.display_boxes.layout().addWidget(box)
+        if action is window.grid_display_action:
+            window.grid_square = QComboBox()
+            for meters in GRID_SQUARES:
+                window.grid_square.addItem(f"{meters:g} m" if meters >= 1.0 else f"{100.0 * meters:g} cm", meters)
+            window.grid_square.setToolTip("How large one square of the grid is, in every view. Every tenth line is brighter")
+            window.grid_square.activated.connect(lambda _index: window.set_grid_square(window.grid_square.currentData()))
+            row = QHBoxLayout()
+            row.addWidget(QLabel("Grid Square"))
+            row.addWidget(window.grid_square, 1)
+            window.display_boxes.layout().addLayout(row)
+    sync_display_boxes(window)
 
 
 def sync_display_boxes(window):
@@ -185,6 +197,8 @@ def sync_display_boxes(window):
         blocker = QSignalBlocker(box)
         box.setChecked(action.isChecked())
         del blocker
+    if hasattr(window, "grid_square"):
+        window.grid_square.setCurrentIndex(window.grid_square.findData(window._active_view().grid_square))
 
 
 class ModifyBoxes:
