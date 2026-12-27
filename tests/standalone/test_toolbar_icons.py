@@ -57,11 +57,10 @@ class ToolbarIconTests(unittest.TestCase):
             self.assertTrue(any(dark[name]), name)
             self.assertNotEqual(dark[name], picture(name, True), name)
 
-    def test_one_views_button_has_the_layouts_and_the_sides(self):
+    def test_the_views_button_has_the_layouts(self):
         window, layout, button = self.window, self.window.layout, self.window.views_button
         choices = {action.text(): action for action in button.menu().actions() if action.text()}
-        self.assertEqual(["Single", "2 Views", "3 Views", "Quad", "Maximize Active", "Perspective (P)", "Top (T)",
-                          "Bottom (B)", "Front (F)", "Back", "Left (L)", "Right"], list(choices))
+        self.assertEqual(["Single", "2 Views", "3 Views", "Quad", "Maximize Active"], list(choices))
         self.assertTrue(all(not action.icon().isNull() and action.isIconVisibleInMenu() for action in choices.values()))
 
         def ticked():
@@ -72,20 +71,12 @@ class ToolbarIconTests(unittest.TestCase):
             choices[name].trigger()
             self.assertEqual(count, len(layout.visible_viewport_ids))
             self.assertEqual(name, ticked()[0])
-        choices["Top (T)"].trigger()
-        active = next(state for state in layout.viewports if state.viewport_id == layout.active_viewport_id)
-        self.assertEqual("top", active.view_type)
-        self.assertEqual(["Quad", "Top (T)"], ticked())
-        choices["Top (T)"].trigger()  # again: it stays
-        self.assertEqual(["Quad", "Top (T)"], ticked())
-        window._view_keys["F"].activated.emit()
-        self.assertEqual(["Quad", "Front (F)"], ticked())
         choices["Maximize Active"].trigger()
         self.assertIsNotNone(layout.maximized_viewport_id)
-        self.assertEqual(["Quad", "Maximize Active", "Front (F)"], ticked())
+        self.assertEqual(["Quad", "Maximize Active"], ticked())
         choices["Maximize Active"].trigger()
         self.assertEqual(4, len(layout.visible_viewport_ids))
-        self.assertEqual(["Quad", "Front (F)"], ticked())
+        self.assertEqual(["Quad"], ticked())
         self.assertTrue(window.active_view_combo.isHidden())
         for control in (window.units_combo, window.shading, button):
             self.assertIs(self.bar, control.parent())

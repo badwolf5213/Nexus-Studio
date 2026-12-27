@@ -90,7 +90,7 @@ class ViewRotationControls:
                 and self.canvas.width() >= 190 and self.canvas.height() >= 170)
 
     def _scale(self) -> float:
-        return 1.0 if min(self.canvas.width(), self.canvas.height()) >= _SMALL_VIEW else 0.72
+        return 0.85 if min(self.canvas.width(), self.canvas.height()) >= _SMALL_VIEW else 0.65
 
     def cube_center(self) -> QPointF:
         room = (_REACH + _ARROW + 8.0) * self._scale()
@@ -339,7 +339,7 @@ class ViewRotationControls:
             painter.drawRoundedRect(rect, 5, 5)
             painter.setPen(QColor("#ffffff"))
             if name == "reset":
-                painter.setFont(self._font(11 * scale))
+                painter.setFont(self._font(max(10, 11 * scale)))
                 painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Home")
                 continue
             column, row = _ARROWS[name][:2]

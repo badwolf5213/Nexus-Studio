@@ -78,6 +78,7 @@ from .toolbar_icons import toolbar_icon
 from .focus_tools import (
     ISOLATE_TIP, FocusButton, everything_bounds, focus_view, in_sight, middle, selection_bounds, selection_size,
 )
+from .view_label import ViewLabel
 from .view_menu import ViewsButton
 from .deform_tools import DeformPanel
 from .deforms import DEFAULTS as DEFORMS, NAMES as DEFORM_NAMES
@@ -300,6 +301,7 @@ class ViewportCanvas(QOpenGLWidget):
         self._right_press_point = None
         self._orbit = None
         self._view_controls = ViewRotationControls(self)
+        self._view_label = ViewLabel(self)
         self._edit_gizmos = EditGizmos(self)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self._frame = None
@@ -631,9 +633,7 @@ class ViewportCanvas(QOpenGLWidget):
 
     def _draw_labels(self):
         painter = QPainter(self)
-        painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
-        painter.setPen(QColor("#d8e9ed"))
-        painter.drawText(15, 23, self.state.view_type.upper())
+        self._view_label.draw(painter)
         preview_edges = self.window._active_detached_mesh_preview()
         if preview_edges is not None:
             for line in project_mesh_preview_edges(
@@ -811,9 +811,7 @@ class ViewportCanvas(QOpenGLWidget):
                 painter.setBrush(QColor("#39c9b7") if vertex.selected else QColor("#e4f2f4"))
                 painter.drawEllipse(QPointF(*vertex.point), 4.0, 4.0)
             self.window.picture_tools.paint(painter, self, front=True)
-            painter.fillRect(7, 7, 94, 22, QColor(13, 20, 28, 218))
-            painter.setPen(QColor("#d8e9ed"))
-            painter.drawText(15, 23, frame.view_name.upper())
+            self._view_label.draw(painter)
             if self._gpu_error:
                 painter.setPen(self._view_color(230, 185, 111))
                 painter.drawText(10, 44, "OpenGL unavailable; CPU fallback (hover for details)")
@@ -892,7 +890,7 @@ class ViewportCanvas(QOpenGLWidget):
 
     def mousePressEvent(self, event):  # noqa: N802
         self.setFocus(Qt.FocusReason.MouseFocusReason)
-        if self._view_controls.press(event) or self._edit_gizmos.press(event):
+        if self._view_label.press(event) or self._view_controls.press(event) or self._edit_gizmos.press(event):
             return
         if self.window._viewer_morph_reference_preview is not None:
             self._press_point = None
@@ -997,7 +995,7 @@ class ViewportCanvas(QOpenGLWidget):
         return True
 
     def mouseMoveEvent(self, event):  # noqa: N802
-        if self._view_controls.move(event) or self._edit_gizmos.move(event):
+        if self._view_label.move(event) or self._view_controls.move(event) or self._edit_gizmos.move(event):
             return
         if self.window._viewer_morph_reference_preview is not None:
             state = self.window._viewer_reference_viewport(self.state.viewport_id)
@@ -1284,6 +1282,7 @@ class ViewportCanvas(QOpenGLWidget):
         return super().event(event)
 
     def leaveEvent(self, event):  # noqa: N802
+        self._view_label.leave()
         self._view_controls.leave()
         self._edit_gizmos.leave()
         super().leaveEvent(event)
@@ -9315,7 +9314,7 @@ class NexusMainWindow(QMainWindow):
         self._toolbar_icons.append((self.display_menu_button, "display"))
         toolbar.addSeparator()
         self.active_view_combo.setParent(toolbar)
-        self.active_view_combo.hide()  # the Views list does its work; it only remembers the side
+        self.active_view_combo.hide()  # the name in each view does its work; it only remembers the side
         self.views_button = ViewsButton(self)
         toolbar.addWidget(self.views_button)
         toolbar.addWidget(self.units_combo)

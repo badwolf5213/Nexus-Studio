@@ -53,7 +53,9 @@ OpenRouter and the makers of the AI models receive what you type, and free model
 
 **The view turns around what you selected.** With nothing selected, it turns around the scene.
 
-To choose how many views you see, and which side each one shows, click **Views** in the top row.
+**To choose what a view shows,** click its name in the corner of the view, such as **PERSPECTIVE**, and pick from the list: Perspective, Top, Bottom, Front, Back, Left or Right.
+
+To choose how many views you see, click **Views** in the top row.
 
 ## The grid
 
