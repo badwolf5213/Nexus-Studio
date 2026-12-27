@@ -26,6 +26,7 @@ from .deforms import DEFAULTS as DEFORMS, deformed, settings_problem as deform_p
 from .edit_levels import DEFAULTS as EDITS, applied, below_problem, misfit as edit_misfit, settings_problem as edit_problem
 from .ffd import DEFAULTS as FFD, formed, settings_problem as ffd_problem
 from .line_models import DEFAULTS as LINE_MODIFIERS, shape_problem
+from .optimize import OPTIMIZE, optimize_problem, optimized
 from .symmetry import DEFAULTS as SYMMETRY, settings_problem as symmetry_problem, symmetrical
 from .layers import MAIN, MOST as MOST_LAYERS, Layer, LayerError, frozen_object_ids
 from .reference_pictures import MOST as MOST_PICTURES, PictureError, ReferencePicture
@@ -155,6 +156,8 @@ class MeshData:
                 result.vertices = formed(result.vertices, params)
             elif kind == "symmetry":
                 result = symmetrical(result, params)
+            elif kind == "optimize":
+                result = optimized(result, params)
             elif kind in LINE_MODIFIERS:
                 raise SceneError("Extrude, Lathe, Sweep, Loft, Wall, Railing and Roof work on a line, and one of them has to be its first modifier")
             else:
@@ -1748,6 +1751,7 @@ _MODIFIER_DEFAULTS: dict[str, dict[str, Any]] = {
     **LINE_MODIFIERS,
     **DEFORMS,
     **SYMMETRY,
+    **OPTIMIZE,
     **FFD,
     **EDITS,
 }
@@ -1806,6 +1810,10 @@ def validate_modifiers(modifiers: Any) -> None:
                 raise SceneError(wrong)
         elif kind in FFD:
             wrong = ffd_problem(parameters)
+            if wrong:
+                raise SceneError(wrong)
+        elif kind in OPTIMIZE:
+            wrong = optimize_problem(parameters)
             if wrong:
                 raise SceneError(wrong)
         elif kind in SYMMETRY:
@@ -3694,6 +3702,10 @@ class Scene:
             raise SceneError("A group has no surface of its own. Open the group and select an object in it")
         if obj.light is not None and candidate:
             raise SceneError(f"{obj.name} is a light and has no surface, so modifiers do not work on it")
+        if (obj.skin_binding is not None or obj.unresolved_skin is not None or obj.collada_skin_controller is not None) and (
+                any(item["type"] == "optimize" for item in candidate) and not any(item["type"] == "optimize" for item in obj.modifiers)):
+            raise SceneError(f"{obj.name} is attached to a skeleton, and its bone weights would not fit fewer points. "
+                             "Use Optimize before attaching it. For uploads, LOD and Physics in the Nexus tab works on it")
         # Evaluate before changing persistent state so an invalid parameter or
         # topology failure cannot leave a broken modifier stack behind.
         trial = replace(obj, modifiers=candidate)

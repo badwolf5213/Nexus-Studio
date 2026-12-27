@@ -70,8 +70,11 @@ def _expand(starts, counts):
 class Simplifier:
     """Takes triangles out of one model step by step; ``result`` can be asked for in between."""
 
-    def __init__(self, mesh, points=None, cancelled=None):
-        """``points`` are the vertices in the world, so a stretched object is judged by what is seen."""
+    def __init__(self, mesh, points=None, cancelled=None, every_map=False):
+        """``points`` are the vertices in the world, so a stretched object is judged by what is seen.
+
+        LOD models only need the active UV map; with ``every_map`` the seams of all of them count.
+        """
         if not mesh.faces:
             raise SimplifyError("This object has no polygons")
         self.mesh, self.cancelled = mesh, cancelled or (lambda: False)
@@ -85,17 +88,17 @@ class Simplifier:
         self.first = first
         self.points = (points[first] - points.min(axis=0)) / size
         tri = spots[vertices]
-        uv_faces = mesh.uv_maps.get(mesh.active_uv_map or "")
-        self.uvs = None if uv_faces is None else np.array(
-            list(chain.from_iterable(uv_faces)), dtype=float).reshape(-1, 2)[corners]
+        self.maps = {
+            name: np.array(list(chain.from_iterable(uv_faces)), dtype=float).reshape(-1, 2)[corners]
+            for name, uv_faces in mesh.uv_maps.items() if every_map or name == mesh.active_uv_map}
         names = mesh.face_material_ids
         slots = {name: slot for slot, name in enumerate(dict.fromkeys(names))}
         slot = np.array([slots[name] for name in names], dtype=np.intp) if names else np.zeros(len(mesh.faces), np.intp)
         self.slot = slot[self.owner]
         # A wedge is one side of a point: the polygons there share their UV corner and material.
         keys = [tri.reshape(-1), np.repeat(self.slot, 3)]
-        if self.uvs is not None:
-            keys += list(np.rint(self.uvs.reshape(-1, 2) * 1e6).astype(np.int64).T)
+        for uvs in self.maps.values():
+            keys += list(np.rint(uvs.reshape(-1, 2) * 1e6).astype(np.int64).T)
         _unique, self.example, wedge = np.unique(np.column_stack(keys), axis=0, return_index=True, return_inverse=True)
         wedge = wedge.reshape(-1, 3)
         self.wedge_spot = tri.reshape(-1)[self.example]
@@ -107,7 +110,7 @@ class Simplifier:
         if not len(kept):
             raise SimplifyError("This object has no surface")
         self.tri, self.wedge, self.owner, self.slot = tri[kept], wedge[kept], self.owner[kept], self.slot[kept]
-        self.uvs = None if self.uvs is None else self.uvs.reshape(-1, 2)[self.example]
+        self.maps = {name: uvs.reshape(-1, 2)[self.example] for name, uvs in self.maps.items()}
         self.fixed = np.zeros(len(self.points), dtype=bool)
         used = np.unique(self.tri)
         for axis in range(3):  # viewers stretch every version to the size of the full model
@@ -347,10 +350,8 @@ class Simplifier:
         used, number = np.unique(self.tri, return_inverse=True)
         origins = self.first[used].tolist()
         mesh, owner = self.mesh, self.owner.tolist()
-        uv_maps = {}
-        if self.uvs is not None:
-            corners = self.uvs[self.wedge].tolist()
-            uv_maps = {mesh.active_uv_map: [[tuple(spot) for spot in face] for face in corners]}
+        uv_maps = {name: [[tuple(spot) for spot in face] for face in uvs[self.wedge].tolist()]
+                   for name, uvs in self.maps.items()}
         made = MeshData([tuple(mesh.vertices[index]) for index in origins],
                         [tuple(face) for face in number.reshape(-1, 3).tolist()],
                         uv_maps, mesh.active_uv_map if uv_maps else None,

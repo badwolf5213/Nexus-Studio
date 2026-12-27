@@ -108,6 +108,8 @@ from . import command_column
 from .uv_checker import CHECKER, CheckerView, checker_picture
 from .uv_editor_window import UvEditorPanel, help_for
 from .lod_tools import LodPanel, LodTools
+from .optimize import OPTIMIZE
+from .optimize_tools import OPTIMIZE_TIP, OptimizePanel, patiently
 from .check_tools import CHECK_TIP, CheckPanel, CheckTools
 from .upload_models import companions, refusal as upload_refusal
 from . import uv_page
@@ -3878,10 +3880,11 @@ class NexusMainWindow(QMainWindow):
         self.deform_panel.refresh()
         self.symmetry_panel.refresh()
         self.ffd_panel.refresh()
+        self.optimize_panel.refresh()
         self.modifier_form.setRowVisible(self.edit_poly_note, chosen is not None and chosen["type"] == "edit_poly")
         for row, kinds in self.modifier_rows:  # only what belongs to the chosen modifier
             self.modifier_form.setRowVisible(row, enabled and modifier["type"] in kinds)
-        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "wall", "railing", "roof", "symmetry", "ffd", *DEFORMS))  # these work at once
+        self.modifier_apply.setVisible(enabled and modifier["type"] not in ("sweep", "loft", "wall", "railing", "roof", "symmetry", "ffd", "optimize", *DEFORMS))  # these work at once
         self.modify_boxes.refresh()
         if self.drag_tools.tool in (*DEFORMS, "symmetry", "ffd"):  # another one of the same kind may be chosen now
             self._refresh_tool_row()
@@ -3993,9 +3996,10 @@ class NexusMainWindow(QMainWindow):
             "bevel": {"width": 0.05 * factor, "segments": 1},
             "shell": {"thickness": 0.05 * factor},
             "subdivision": {"levels": 1},
+            "optimize": dict(OPTIMIZE["optimize"]),
         }[kind]
         name = {"mirror": "Mirror", "bevel": "Bevel", "shell": "Shell",
-                "subdivision": "Catmull-Clark"}[kind]
+                "subdivision": "Catmull-Clark", "optimize": "Optimize"}[kind]
         modifiers = [dict(item, parameters=dict(item["parameters"])) for item in obj.modifiers]
         if kind == "bevel" and obj.spline is None:  # letters and other small parts need less than the usual width
             fitting = self._fitting_bevel(obj, parameters["width"])
@@ -4004,7 +4008,11 @@ class NexusMainWindow(QMainWindow):
                 self.statusBar().showMessage("The Bevel was made narrower, so it fits the small parts of this object", 6000)
         modifiers.append({"id": str(uuid.uuid4()), "name": name, "type": kind,
                           "enabled": True, "parameters": parameters})
-        self._run("set_object_modifiers", {"object_id": obj.id, "modifiers": modifiers})
+        request = {"object_id": obj.id, "modifiers": modifiers}
+        if kind == "optimize":
+            patiently(lambda: self._run("set_object_modifiers", request))
+        else:
+            self._run("set_object_modifiers", request)
 
     @staticmethod
     def _fitting_bevel(obj, width: float) -> float:
@@ -4094,7 +4102,7 @@ class NexusMainWindow(QMainWindow):
         self.modifier_type.setMaxVisibleItems(24)
         self.modifier_type.addItem("Modifier List", None)
         for label, value in (("Edit Poly", "edit_poly"), ("Mirror", "mirror"), ("Symmetry", "symmetry"), ("Bevel", "bevel"),
-                             ("Shell", "shell"), ("Subdivision", "subdivision"),
+                             ("Shell", "shell"), ("Subdivision", "subdivision"), ("Optimize", "optimize"),
                              *((label, kind) for kind, label in DEFORM_NAMES.items()), ("FFD (cage)", "ffd"),
                              ("Extrude (lines)", "extrude"),
                              ("Lathe (lines)", "lathe"), ("Sweep (lines)", "sweep"),
@@ -4201,6 +4209,8 @@ class NexusMainWindow(QMainWindow):
         modifier_form.addRow(self.symmetry_panel)
         self.ffd_panel = FfdPanel(self)
         modifier_form.addRow(self.ffd_panel)
+        self.optimize_panel = OptimizePanel(self)
+        modifier_form.addRow(self.optimize_panel)
         self.edit_poly_note = QLabel("Choose Vertex, Edge or Polygon and change the model with any tool. The modifiers below "
                                      "stay, and your edits follow when you change them.")
         self.edit_poly_note.setWordWrap(True)
@@ -4208,7 +4218,7 @@ class NexusMainWindow(QMainWindow):
         self.modifier_form = modifier_form
         kinds = (("mirror",), ("mirror",), ("bevel",), ("bevel",), ("shell",), ("subdivision",), ("extrude",),
                  ("extrude",), ("extrude", "lathe"), *((("lathe",),) * 5), ("sweep",), ("loft",), ("wall",), ("railing",), ("roof",), tuple(DEFORMS),
-                 ("symmetry",), ("ffd",))
+                 ("symmetry",), ("ffd",), ("optimize",))
         self.modifier_rows = tuple(enumerate(kinds))
         apply_modifier = QPushButton("Apply Modifier Settings")
         apply_modifier.clicked.connect(self.apply_modifier_parameters)
@@ -11237,6 +11247,23 @@ class NexusMainWindow(QMainWindow):
         for size, label in CAGES.items():
             deform.addAction(label, lambda chosen=size: self._ffd(object_id, chosen))
         menu.addAction("Symmetry", lambda: self._line_tool(object_id, "symmetry"))
+        menu.addAction("Optimize", lambda: self.optimize_object(object_id)).setToolTip(OPTIMIZE_TIP)
+
+    def optimize_object(self, object_id: str):
+        """Put Optimize on an object, or show the one it has, with its slider."""
+        if self.scene.selection_mode != "object" or self.scene.active_object_id != object_id:
+            self.scene.set_object_selection([object_id], object_id)
+            self.refresh_scene()
+        self.show_command_tab()
+        self.command_tabs.setCurrentIndex(next(
+            index for index in range(self.command_tabs.count()) if self.command_tabs.tabText(index) == "Modify"))
+        found = next((item for item in reversed(self.scene.objects[object_id].modifiers) if item["type"] == "optimize"), None)
+        if found is not None:
+            self.modifier_stack.setCurrentIndex(self.modifier_stack.findData(found["id"]))
+        else:
+            self.modifier_type.setCurrentIndex(self.modifier_type.findData("optimize"))
+            self.add_modifier()
+            self.modifier_type.setCurrentIndex(0)
 
     def _ffd(self, object_id: str, size: int):
         if self.scene.selection_mode != "object" or self.scene.active_object_id != object_id:

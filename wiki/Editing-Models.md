@@ -61,6 +61,18 @@ In the **Modify** tab, under **Edit Geometry**:
 - **Detach:** splits the selected polygons off.
 - **Separate Pieces:** makes every loose piece its own object.
 
+## Use fewer polygons
+
+Fewer polygons usually mean a lower land impact. **Optimize** takes out the ones you will miss least:
+
+1. Right-click your model and choose **Optimize**. It is also in the **Modifier List** in the **Modify** tab.
+2. Drag the **Keep** slider to the left. The views show the result while you drag, and **Triangles** shows how many are left. You can also type the number you want.
+3. **Keep Open Edges** leaves the points around open sides in place, so parts that meet still fit.
+
+Colors, pictures and smoothing come along. Your model stays as it was underneath, so you can change your mind at any time. To edit the points of the result, choose **Collapse > Collapse All**.
+
+Use **Optimize** before you attach a model to a skeleton, because its bone weights would not fit afterwards.
+
 ## Check and repair a model
 
 Holes, doubled polygons and polygons facing the wrong way often cause trouble in-world. To find them:
